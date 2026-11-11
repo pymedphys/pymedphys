@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2025-2026 Matthew Ward
 # Copyright (C) 2019 South Western Sydney Local Health District,
@@ -41,15 +42,18 @@
 
 # pylint: disable = redefined-outer-name
 
+import logging
 import os
 import struct
 import tempfile
+from types import SimpleNamespace
 from zipfile import ZipFile
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 from pymedphys._data import download
+from pymedphys._pinnacle.image import convert_image
 from pymedphys._pinnacle.rtdose import construct_dose_from_binary, read_binary_data
 from pymedphys.pinnacle import PinnacleExport
 
@@ -615,3 +619,138 @@ def test_file_size_check(temp_binary_file):
 
     assert result is not None
     assert len(result) == 400  # 100 floats * 4 bytes
+
+
+# Tests for converting image sets that have no DICOM files
+def _make_image_set(path, x_dim, y_dim, pixel_size_cm, patient_position="HFS"):
+    """Supply a two-slice Pinnacle image set that has no DICOM files.
+
+    ``ImageSet_0.img`` holds int16 pixel values, one slice after another,
+    and there is no ``ImageSet_0.DICOM`` directory, so ``convert_image``
+    creates CT files from the pixel values. Header values are strings, as
+    ``PinnacleImage.image_header`` reads them from ``ImageSet_0.header``.
+    """
+    number_of_slices = 2
+    pixels = np.arange(number_of_slices * y_dim * x_dim, dtype=np.int16)
+    pixels.tofile(path / "ImageSet_0.img")
+    x_pixdim, y_pixdim = pixel_size_cm
+
+    return SimpleNamespace(
+        logger=logging.getLogger(__name__),
+        path=str(path),
+        image={"ImageSetID": 0},
+        pinnacle=SimpleNamespace(
+            patient_info={
+                "FullName": "Synthetic^Test",
+                "MedicalRecordNumber": "synthetic",
+                "DOB": "20000101",
+            }
+        ),
+        image_header={
+            "patient_position": patient_position,
+            "x_dim": str(x_dim),
+            "y_dim": str(y_dim),
+            "z_dim": str(number_of_slices),
+            "x_pixdim": str(x_pixdim),
+            "y_pixdim": str(y_pixdim),
+            "z_pixdim": "0.3",
+        },
+        image_info=[
+            {
+                "TablePosition": -0.3 * index,
+                "InstanceUID": f"1.2.3.{10 + index}",
+                "ClassUID": "1.2.840.10008.5.1.4.1.1.2",
+                "SliceNumber": index + 1,
+                "FrameUID": "1.2.3.5",
+                "StudyInstanceUID": "1.2.3.4",
+                "SeriesUID": "1.2.3.6",
+            }
+            for index in range(number_of_slices)
+        ],
+        image_set={"scan_date": "20260101", "scan_time": "120000"},
+    )
+
+
+def _convert(image, export_path):
+    export_path.mkdir()
+    convert_image(image, str(export_path))
+    return [pydicom.dcmread(path) for path in sorted(export_path.glob("CT.*.dcm"))]
+
+
+def _pixel_centre(dataset, row, column):
+    """Patient position (mm) of a pixel centre, by DICOM PS3.3 C.7.6.2.1.1.
+
+    Pixel Spacing is the spacing between adjacent rows, then between
+    adjacent columns (PS3.3 10.7.1.3). Moving one column moves along the
+    row direction, and moving one row moves along the column direction.
+    """
+    position = np.array(dataset.ImagePositionPatient, dtype=float)
+    row_direction = np.array(dataset.ImageOrientationPatient[:3], dtype=float)
+    column_direction = np.array(dataset.ImageOrientationPatient[3:], dtype=float)
+    row_spacing, column_spacing = (float(value) for value in dataset.PixelSpacing)
+
+    return (
+        position
+        + column * column_spacing * row_direction
+        + row * row_spacing * column_direction
+    )
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("patient_position", ["HFS", "HFP", "FFS", "FFP"])
+def test_image_conversion_spaces_pixels_by_their_x_and_y_size(
+    tmp_path, patient_position
+):
+    """Space pixel centres 1 mm apart along x and 2.5 mm apart along y.
+
+    The image set has 0.1 cm X pixels and 0.25 cm Y pixels. Each row of
+    the converted CT runs along the patient's x axis, so adjacent columns
+    must be one X pixel apart and adjacent rows one Y pixel apart.
+    """
+    image = _make_image_set(
+        tmp_path, 3, 3, pixel_size_cm=(0.1, 0.25), patient_position=patient_position
+    )
+
+    datasets = _convert(image, tmp_path / "export")
+
+    assert len(datasets) == 2
+    for dataset in datasets:
+        assert (dataset.Rows, dataset.Columns) == (3, 3)
+        first_pixel = _pixel_centre(dataset, 0, 0)
+        np.testing.assert_allclose(
+            np.abs(_pixel_centre(dataset, 0, 1) - first_pixel), [1.0, 0.0, 0.0]
+        )
+        np.testing.assert_allclose(
+            np.abs(_pixel_centre(dataset, 1, 0) - first_pixel), [0.0, 2.5, 0.0]
+        )
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("x_dim, y_dim", [(4, 2), (2, 4)])
+def test_image_conversion_refuses_unequal_x_and_y_dimensions(tmp_path, x_dim, y_dim):
+    """Write nothing for an image set whose X and Y dimensions differ.
+
+    No test data yet shows how Pinnacle orders the pixel values of such an
+    image set, so its Rows and Columns cannot be checked (issue #1653).
+    """
+    image = _make_image_set(tmp_path, x_dim, y_dim, pixel_size_cm=(0.1, 0.1))
+    export_path = tmp_path / "export"
+    export_path.mkdir()
+
+    with pytest.raises(ValueError, match="X and Y dimensions are not equal"):
+        convert_image(image, str(export_path))
+
+    assert not list(export_path.iterdir())
+
+
+@pytest.mark.pydicom
+def test_image_conversion_writes_patient_name_and_birth_date(tmp_path):
+    image = _make_image_set(tmp_path, 2, 2, pixel_size_cm=(0.1, 0.1))
+
+    datasets = _convert(image, tmp_path / "export")
+
+    assert len(datasets) == 2
+    for dataset in datasets:
+        assert dataset.PatientName == "Synthetic^Test"
+        assert dataset.PatientID == "synthetic"
+        assert dataset.PatientBirthDate == "20000101"
