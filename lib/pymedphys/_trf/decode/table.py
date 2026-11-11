@@ -193,10 +193,10 @@ def convert_positional_items(
     # This include Gantry, Collimator, Couch as well as Diaphragms Leaves and DLGs (in Agility).
     dataframe2 = dataframe.iloc[:, column_start_index:column_end_index].divide(10)
 
-    ### SOME Rollbacks to ensure regression passes:
-    dataframe2["Table Isocentric/Scaled Actual (deg)"] = (
-        dataframe2["Table Isocentric/Scaled Actual (deg)"].divide(0.1).astype(int)
-    )
+    # The isocentric table angle is recorded in whole degrees, so it keeps
+    # the value read from the file.
+    table_isocentric = "Table Isocentric/Scaled Actual (deg)"
+    dataframe2[table_isocentric] = dataframe[table_isocentric]
 
     # Remaining columns post 'Mlc Status/Actual Value (None)'.
     dataframe3 = dataframe.iloc[:, column_end_index:]
