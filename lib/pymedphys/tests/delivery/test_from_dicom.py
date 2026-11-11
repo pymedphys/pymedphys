@@ -16,6 +16,7 @@
 
 # pylint: disable = redefined-outer-name
 
+from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 import pymedphys
@@ -181,3 +182,283 @@ def _plan(positions_by_control_point):
             ],
         }
     )
+
+
+# Synthetic RT Plans whose beams are open 100 mm x 100 mm static fields on
+# the MLCX and ASYMY collimators that Delivery.from_dicom supports.
+
+# Marks an attribute that a synthetic plan leaves out.
+ABSENT = object()
+
+# DICOM PS3.3 C.8.8.14.1: the meterset at a control point is the Beam
+# Meterset multiplied by the control point's Cumulative Meterset Weight and
+# divided by the Final Cumulative Meterset Weight. The first treatment beam
+# has 100 MU and weights 0, 0.5 and 2 out of 2, so 0, 25 and 100 MU. The
+# second has 50 MU and weights 0 and 1 out of 1, so 0 and 50 MU, which the
+# delivery accumulates after the first beam's 100 MU.
+EXPECTED_TREATMENT_MU = [0, 25, 100, 100, 150]
+
+
+def _item(**elements):
+    item = pydicom.Dataset()
+    for keyword, value in elements.items():
+        setattr(item, keyword, value)
+
+    return item
+
+
+def _beam(
+    number,
+    gantry_angle,
+    weights,
+    final_weight,
+    delivery_type="TREATMENT",
+    collimator_positions=True,
+):
+    beam = _item(BeamNumber=number)
+    if delivery_type is not None:
+        beam.TreatmentDeliveryType = delivery_type
+
+    beam.BeamLimitingDeviceSequence = [
+        _item(RTBeamLimitingDeviceType="ASYMY", NumberOfLeafJawPairs=1),
+        _item(
+            RTBeamLimitingDeviceType="MLCX",
+            NumberOfLeafJawPairs=80,
+            LeafPositionBoundaries=[float(edge) for edge in range(-200, 201, 5)],
+        ),
+    ]
+
+    if final_weight is not ABSENT:
+        beam.FinalCumulativeMetersetWeight = final_weight
+
+    control_points = []
+    for index, weight in enumerate(weights):
+        control_point = _item(ControlPointIndex=index, CumulativeMetersetWeight=weight)
+        if index == 0:
+            control_point.GantryAngle = gantry_angle
+            control_point.BeamLimitingDeviceAngle = 0.0
+
+        if collimator_positions:
+            control_point.BeamLimitingDevicePositionSequence = [
+                _item(RTBeamLimitingDeviceType="ASYMY", LeafJawPositions=[-50.0, 50.0]),
+                _item(
+                    RTBeamLimitingDeviceType="MLCX",
+                    LeafJawPositions=[-50.0] * 80 + [50.0] * 80,
+                ),
+            ]
+
+        control_points.append(control_point)
+
+    beam.ControlPointSequence = control_points
+
+    return beam
+
+
+def _plan_referencing(*beams_and_metersets):
+    """Reference each beam from one fraction group with its Beam Meterset."""
+    references = []
+    for beam, beam_meterset in beams_and_metersets:
+        reference = _item(ReferencedBeamNumber=beam.BeamNumber)
+        if beam_meterset is not ABSENT:
+            reference.BeamMeterset = beam_meterset
+
+        references.append(reference)
+
+    return _item(
+        BeamSequence=[beam for beam, _ in beams_and_metersets],
+        FractionGroupSequence=[
+            _item(
+                FractionGroupNumber=1,
+                NumberOfBeams=len(references),
+                ReferencedBeamSequence=references,
+            )
+        ],
+    )
+
+
+def _treatment_beams():
+    return [
+        (_beam(1, gantry_angle=0.0, weights=(0.0, 0.5, 2.0), final_weight=2.0), 100.0),
+        (_beam(2, gantry_angle=90.0, weights=(0.0, 1.0), final_weight=1.0), 50.0),
+    ]
+
+
+def test_treatment_beams_follow_their_meterset_weights():
+    delivery = pymedphys.Delivery.from_dicom(_plan_referencing(*_treatment_beams()))
+
+    np.testing.assert_allclose(delivery.mu, EXPECTED_TREATMENT_MU)
+
+
+# Beams that deliver no meterset, given as the keyword arguments for _beam
+# and the beam's Beam Meterset in the fraction group (issue #1925).
+NO_METERSET_BEAMS = {
+    "setup-beam-without-beam-meterset": (
+        {"delivery_type": "SETUP", "weights": (0.0, 1.0), "final_weight": 1.0},
+        ABSENT,
+    ),
+    "setup-beam-with-empty-weights": (
+        {"delivery_type": "SETUP", "weights": (None, None), "final_weight": ABSENT},
+        0.0,
+    ),
+    "setup-beam-with-zero-weights": (
+        {"delivery_type": "SETUP", "weights": (0.0, 0.0), "final_weight": 0.0},
+        0.0,
+    ),
+    "setup-beam-without-collimator-positions": (
+        {
+            "delivery_type": "SETUP",
+            "weights": (0.0, 1.0),
+            "final_weight": 1.0,
+            "collimator_positions": False,
+        },
+        0.0,
+    ),
+    "setup-beam-with-a-beam-meterset": (
+        {"delivery_type": "SETUP", "weights": (0.0, 1.0), "final_weight": 1.0},
+        10.0,
+    ),
+    "beam-without-beam-meterset": (
+        {"delivery_type": None, "weights": (0.0, 1.0), "final_weight": 1.0},
+        ABSENT,
+    ),
+    "beam-with-empty-beam-meterset": (
+        {"delivery_type": None, "weights": (0.0, 1.0), "final_weight": 1.0},
+        None,
+    ),
+    "beam-with-zero-beam-meterset": (
+        {"weights": (0.0, 1.0), "final_weight": 1.0},
+        0.0,
+    ),
+    "beam-with-zero-beam-meterset-and-zero-weights": (
+        {"delivery_type": None, "weights": (0.0, 0.0), "final_weight": 0.0},
+        0.0,
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "beam_options, beam_meterset",
+    list(NO_METERSET_BEAMS.values()),
+    ids=list(NO_METERSET_BEAMS),
+)
+def test_beams_that_deliver_no_meterset_are_left_out(beam_options, beam_meterset):
+    first, second = _treatment_beams()
+    no_meterset = (_beam(3, gantry_angle=270.0, **beam_options), beam_meterset)
+    plan = _plan_referencing(first, no_meterset, second)
+
+    delivery = pymedphys.Delivery.from_dicom(plan)
+
+    np.testing.assert_allclose(delivery.mu, EXPECTED_TREATMENT_MU)
+
+    treatment_only = pymedphys.Delivery.from_dicom(
+        _plan_referencing(*_treatment_beams())
+    )
+    for field in treatment_only._fields:
+        np.testing.assert_array_equal(
+            getattr(delivery, field), getattr(treatment_only, field)
+        )
+
+    all_fraction_groups = pymedphys.Delivery.from_dicom(
+        plan, fraction_group_number="all"
+    )
+    np.testing.assert_allclose(all_fraction_groups[1].mu, EXPECTED_TREATMENT_MU)
+
+
+def test_a_setup_beam_with_zero_meterset_weights_adds_nothing_to_the_metersetmap():
+    first, second = _treatment_beams()
+    setup = _beam(
+        3,
+        gantry_angle=270.0,
+        weights=(0.0, 0.0),
+        final_weight=0.0,
+        delivery_type="SETUP",
+    )
+
+    metersetmap = pymedphys.Delivery.from_dicom(
+        _plan_referencing(first, (setup, 0.0), second)
+    ).metersetmap()
+
+    # Both treatment beams are the same open field, so the inside of the field
+    # receives their combined 150 MU.
+    assert not np.isnan(metersetmap).any()
+    assert np.max(metersetmap) == pytest.approx(150)
+
+
+@pytest.mark.parametrize(
+    "weights, final_weight, message",
+    [
+        ((0.0, 0.0), 0.0, "Final Cumulative Meterset Weight"),
+        ((0.0, 1.0), ABSENT, "Final Cumulative Meterset Weight"),
+        ((None, None), ABSENT, "Cumulative Meterset weight not set"),
+    ],
+    ids=[
+        "zero-weights",
+        "no-final-cumulative-meterset-weight",
+        "empty-weights",
+    ],
+)
+def test_a_beam_meterset_without_meterset_weights_is_an_error(
+    weights, final_weight, message
+):
+    first, second = _treatment_beams()
+    beam = _beam(3, gantry_angle=270.0, weights=weights, final_weight=final_weight)
+
+    with pytest.raises(ValueError, match=message):
+        pymedphys.Delivery.from_dicom(_plan_referencing(first, (beam, 20.0), second))
+
+
+def test_a_fraction_group_that_delivers_no_meterset_is_an_error():
+    setup = _beam(
+        1, gantry_angle=0.0, weights=(0.0, 1.0), final_weight=1.0, delivery_type="SETUP"
+    )
+
+    with pytest.raises(ValueError, match="No beam in this fraction group"):
+        pymedphys.Delivery.from_dicom(_plan_referencing((setup, ABSENT)))
+
+
+def _two_fraction_group_plan(second_group_beams_and_metersets):
+    """Group 1 holds one treatment beam; group 2 the beams given."""
+    treatment = (
+        _beam(1, gantry_angle=0.0, weights=(0.0, 0.5, 2.0), final_weight=2.0),
+        100.0,
+    )
+    plan = _plan_referencing(treatment)
+    other = _plan_referencing(*second_group_beams_and_metersets)
+
+    plan.BeamSequence.extend(other.BeamSequence)
+    second_group = other.FractionGroupSequence[0]
+    second_group.FractionGroupNumber = 2
+    plan.FractionGroupSequence.append(second_group)
+
+    return plan
+
+
+def _setup_beam(beam_number):
+    return _beam(
+        beam_number,
+        gantry_angle=0.0,
+        weights=(0.0, 1.0),
+        final_weight=1.0,
+        delivery_type="SETUP",
+    )
+
+
+def test_all_fraction_groups_leaves_out_a_group_that_delivers_no_meterset():
+    plan = _two_fraction_group_plan([(_setup_beam(2), 0.0)])
+
+    all_fraction_groups = pymedphys.Delivery.from_dicom(plan, "all")
+    first_group = pymedphys.Delivery.from_dicom(plan, 1)
+
+    assert list(all_fraction_groups) == [1]
+    for field in first_group._fields:
+        np.testing.assert_array_equal(
+            getattr(all_fraction_groups[1], field), getattr(first_group, field)
+        )
+
+
+def test_all_fraction_groups_is_an_error_when_none_delivers_a_meterset():
+    plan = _two_fraction_group_plan([(_setup_beam(2), 0.0)])
+    plan.FractionGroupSequence[0].ReferencedBeamSequence[0].BeamMeterset = 0.0
+
+    with pytest.raises(ValueError, match="No beam in any fraction group"):
+        pymedphys.Delivery.from_dicom(plan, "all")

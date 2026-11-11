@@ -46,6 +46,31 @@ credential and endpoint fields. Passwords containing reserved URL characters
 URL delimiters, avoiding connection failures or unintended destinations.
 [PR #2634](https://github.com/pymedphys/pymedphys/pull/2634)
 
+### DICOM RT Plans with setup beams
+
+`pymedphys.Delivery.from_dicom`, which the MetersetMap app uses for DICOM
+plans, now leaves out every beam that delivers no meterset: SETUP beams, whose
+Treatment Delivery Type means that no treatment beam is applied, and beams
+whose Beam Meterset is absent, empty or zero. Earlier versions raised
+`AttributeError` when such a beam had no Beam Meterset, Final Cumulative
+Meterset Weight or collimator positions, which the app reported as "Does not
+appear to be a photon DICOM plan". When its Final Cumulative Meterset Weight
+was zero, they gave NaN monitor units for it and for every later beam, and NaN
+in the MetersetMap. Such plans now give the same delivery as they would
+without those beams. **Recalculate MetersetMaps and monitor units from plans
+with a SETUP beam whose Beam Meterset is not zero**, which earlier versions
+counted. A beam with a zero Beam Meterset no longer adds control points to the
+delivery, so its arrays are shorter, but its monitor units and MetersetMap are
+unchanged. A beam with a non-zero Beam Meterset and an absent, empty or zero
+Final Cumulative Meterset Weight now raises `ValueError`, as does a fraction
+group in which no beam delivers a meterset. Reading all fraction groups
+(`fraction_group_number="all"`, as the MetersetMap app does) leaves out a
+fraction group in which no beam delivers a meterset, and raises `ValueError`
+only when none does. Plans whose beams all deliver a meterset give the same
+results as before.
+[Issue #1925](https://github.com/pymedphys/pymedphys/issues/1925)
+[PR #TBD](https://github.com/pymedphys/pymedphys/pull/TBD)
+
 ### Mosaiq treatment sessions follow Mosaiq's rule
 
 The private Mosaiq session helpers in `pymedphys._mosaiq.sessions` now group
@@ -737,6 +762,7 @@ Given lists of dose and distance criteria, `pymedphys.gamma` returns gamma for e
 ### (Potentially) breaking changes
 
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define one ASYMY and one MLCX device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
+- `pymedphys.Delivery.from_dicom` leaves out beams that deliver no meterset; see "DICOM RT Plans with setup beams" above. The meterset of a SETUP beam whose Beam Meterset is not zero is no longer counted, and the control points of a beam with a zero Beam Meterset are no longer in the returned `mu`, `gantry`, `collimator`, `mlc` and `jaw` arrays. It raises `ValueError` for a fraction group in which no beam delivers a meterset, except with `fraction_group_number="all"`, which leaves such a group out and raises only when no fraction group delivers a meterset, and for a beam with a non-zero Beam Meterset whose Final Cumulative Meterset Weight is absent, empty or zero, where earlier versions could return a delivery, give NaN monitor units or raise `AttributeError`. [PR #TBD](https://github.com/pymedphys/pymedphys/pull/TBD)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 - `pymedphys gui` now serves only the computer that runs it. It listens on `127.0.0.1` instead of every network interface, and accepts the WebSocket connections that run the apps only when they are addressed to `localhost` or `127.0.0.1`, which protects those connections against DNS rebinding. To serve other computers, for example from a department server, pass the address to listen on with the new `--address` option, such as `pymedphys gui --address 0.0.0.0`. The apps have no login and handle patient data, so anyone who can reach that address and port can use them, over unencrypted HTTP. The GUI also turns off Streamlit's usage statistics. It passes these settings to Streamlit on the command line, so they override Streamlit's configuration files and environment variables: a `server.address` set there no longer takes effect; use `--address` instead. See [Graphical apps](https://docs.pymedphys.com/en/latest/users/ref/cli/gui.html). [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166), [PR #2167](https://github.com/pymedphys/pymedphys/pull/2167)
 - `pymedphys[mosaiq]` no longer installs attrs, scikit-learn, SQLAlchemy, or toml. Install `pymedphys[trf,mosaiq]` to identify TRF files against Mosaiq, and `pymedphys[user]` for everything else. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)

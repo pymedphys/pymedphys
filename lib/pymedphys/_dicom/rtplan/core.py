@@ -275,8 +275,10 @@ def get_fraction_group_beam_sequence_and_meterset(dicom_dataset, fraction_group_
         dicom_dataset, fraction_group_number
     )
 
+    # Beam Meterset (300A,0086) is optional (Type 3), so it may be absent.
     metersets = [
-        referenced_beam.BeamMeterset for referenced_beam in referenced_beam_sequence
+        getattr(referenced_beam, "BeamMeterset", None)
+        for referenced_beam in referenced_beam_sequence
     ]
 
     beam_sequence_number_mapping = {

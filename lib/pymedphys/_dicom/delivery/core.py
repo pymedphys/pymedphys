@@ -160,11 +160,52 @@ def _check_control_points_that_leave_out_a_device(
             )
 
 
+def _is_absent_empty_or_zero(value) -> bool:
+    # pydicom reads an empty value from a file as None, and keeps "" when a
+    # value is set to an empty string; callers pass None for an absent one.
+    return value in (None, "") or float(value) == 0
+
+
+def _delivers_no_meterset(beam: "pydicom.Dataset", beam_meterset) -> bool:
+    """Whether a beam that a fraction group references delivers no
+    meterset, so that ``pymedphys.Delivery.from_dicom`` leaves it out.
+
+    A SETUP beam applies no treatment beam (Treatment Delivery Type
+    (300A,00CE), DICOM PS3.3 Section C.8.8.14). Any other beam delivers
+    its Beam Meterset (300A,0086), which is optional in the RT Fraction
+    Scheme Module (PS3.3 Section C.8.8.13), so a beam whose Beam Meterset
+    is absent, empty or zero delivers no meterset either.
+
+    Parameters
+    ----------
+    beam
+        An item of the ``BeamSequence`` of an RT Plan DICOM dataset.
+    beam_meterset
+        The Beam Meterset that the fraction group gives for this beam, or
+        ``None`` when it is absent.
+
+    """
+    if getattr(beam, "TreatmentDeliveryType", None) == "SETUP":
+        return True
+
+    return _is_absent_empty_or_zero(beam_meterset)
+
+
 class DeliveryDicom(DeliveryBase):
     @classmethod
     def from_dicom(cls, rtplan: dicom_path_or_dataset, fraction_group_number=None):
         """Create a ``pymedphys.Delivery`` object from an RT Plan DICOM
         dataset.
+
+        Within each beam, the monitor units at a control point are the
+        Beam Meterset (300A,0086) multiplied by the control point's
+        Cumulative Meterset Weight (300A,0134) and divided by the beam's
+        Final Cumulative Meterset Weight (300A,010E), as DICOM PS3.3
+        Section C.8.8.14.1 defines; the delivery accumulates them over the
+        beams in turn. Beams that deliver no meterset are left out: SETUP
+        beams, whose Treatment Delivery Type (300A,00CE) means that no
+        treatment beam is applied, and beams whose Beam Meterset is
+        absent, empty or zero.
 
         Parameters
         ----------
@@ -183,6 +224,20 @@ class DeliveryDicom(DeliveryBase):
         Returns
         -------
         delivery : pymedphys.Delivery or dict of pymedphys.Delivery
+            With ``fraction_group_number='all'``, a dict keyed by
+            fraction group number that leaves out the fraction groups in
+            which no beam delivers a meterset.
+
+        Raises
+        ------
+        ValueError
+            If the plan has more than one fraction group and
+            ``fraction_group_number`` is not given; if no beam in the
+            fraction group delivers a meterset (with ``'all'``, only if
+            no beam in any fraction group does); if a beam that does has
+            empty Cumulative Meterset Weights or an absent, empty or zero
+            Final Cumulative Meterset Weight; or if a beam's beam limiting
+            devices are not supported.
 
         """
 
@@ -210,6 +265,21 @@ class DeliveryDicom(DeliveryBase):
                     f"   Fraction numbers to choose from are: {fraction_group_numbers}"
                 )
 
+        delivery = cls._from_fraction_group(rtplan_dataset, fraction_group_number)
+
+        if delivery is None:
+            raise ValueError(
+                "No beam in this fraction group delivers a meterset: each "
+                "referenced beam is a SETUP beam or has an absent, empty or "
+                "zero Beam Meterset (300A,0086)."
+            )
+
+        return delivery
+
+    @classmethod
+    def _from_fraction_group(cls, rtplan_dataset, fraction_group_number):
+        """The combined delivery of one fraction group, or ``None`` when no
+        beam in it delivers a meterset."""
         (
             beam_sequence,
             metersets,
@@ -219,7 +289,13 @@ class DeliveryDicom(DeliveryBase):
 
         delivery_data_by_beam_sequence = []
         for beam, meterset in zip(beam_sequence, metersets):
+            if _delivers_no_meterset(beam, meterset):
+                continue
+
             delivery_data_by_beam_sequence.append(cls._from_dicom_beam(beam, meterset))
+
+        if not delivery_data_by_beam_sequence:
+            return None
 
         return cls.combine(*delivery_data_by_beam_sequence)
 
@@ -331,10 +407,18 @@ class DeliveryDicom(DeliveryBase):
             for fraction_group in dicom_dataset.FractionGroupSequence
         )
 
-        all_fraction_groups = {
-            fraction_group_number: cls.from_dicom(dicom_dataset, fraction_group_number)
-            for fraction_group_number in fraction_group_numbers
-        }
+        all_fraction_groups = {}
+        for fraction_group_number in fraction_group_numbers:
+            delivery = cls._from_fraction_group(dicom_dataset, fraction_group_number)
+            if delivery is not None:
+                all_fraction_groups[fraction_group_number] = delivery
+
+        if not all_fraction_groups:
+            raise ValueError(
+                "No beam in any fraction group delivers a meterset: each "
+                "referenced beam is a SETUP beam or has an absent, empty or "
+                "zero Beam Meterset (300A,0086)."
+            )
 
         return all_fraction_groups
 
@@ -409,11 +493,6 @@ class DeliveryDicom(DeliveryBase):
 
         jaw[:, 1] = -jaw[:, 1]
 
-        final_mu_weight = np.array(beam.FinalCumulativeMetersetWeight)
-
-        if final_mu_weight is None:
-            raise ValueError("FinalCumulativeMetersetWeight should not be None")
-
         # https://dicom.innolitics.com/ciods/rt-plan/rt-beams/300a00b0/300a0111/300a0134
         # http://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.8.14.html#sect_C.8.8.14.1
 
@@ -428,6 +507,20 @@ class DeliveryDicom(DeliveryBase):
                     "This may be due to the plan being exported from a planning system "
                     "without the dose being calculated."
                 )
+
+        # The divisor of the meterset calculation. It is absent when the
+        # weights are empty, which the check above reports first.
+        final_mu_weight = getattr(beam, "FinalCumulativeMetersetWeight", None)
+
+        if _is_absent_empty_or_zero(final_mu_weight):
+            raise ValueError(
+                "A beam with a non-zero Beam Meterset (300A,0086) has an "
+                "absent, empty or zero Final Cumulative Meterset Weight "
+                "(300A,010E), so its meterset cannot be divided among its "
+                "control points."
+            )
+
+        final_mu_weight = np.array(final_mu_weight)
 
         # The weight is divided by the final weight first, so that a large
         # weight does not overflow its product with the meterset. The NumPy
