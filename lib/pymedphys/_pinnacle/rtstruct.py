@@ -424,7 +424,7 @@ def convert_struct(plan, export_path, skip_pattern):
         struct_filename, {}, file_meta=file_meta, preamble=b"\x00" * 128
     )
 
-    struct_series_instuid = pydicom.uid.generate_uid()
+    struct_series_instuid = pydicom.uid.generate_uid(prefix=plan.uid_prefix)
     ds.ReferencedStudySequence = pydicom.sequence.Sequence()
 
     # not sure what I want here, going off of template dicom file
