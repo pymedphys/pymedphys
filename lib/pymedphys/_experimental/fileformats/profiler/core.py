@@ -32,8 +32,10 @@ def read_prs(file_name):
     -------
     Profiler : named tuple
         | Profiler.cax = float dose at central axis
-        | Profiler.x = list of (x, dose) tuples
-        | Profiler.y = list of (y, dose) tuples
+        | Profiler.x = list of (x, dose) tuples for the 57 X detectors,
+          x from -11.2 cm to 11.2 cm in 0.4 cm steps
+        | Profiler.y = list of (y, dose) tuples for the 83 Y detectors,
+          y from -16.4 cm to 16.4 cm in 0.4 cm steps
     """
 
     Profiler = namedtuple("Profiler", ["cax", "x", "y"])
@@ -54,8 +56,8 @@ def read_prs(file_name):
     y_vals = [-16.4 + 0.4 * i for i in range(83)]
     x_vals = [-11.2 + 0.4 * i for i in range(57)]
 
-    x_prof = list(zip(y_vals, dose[:57]))
-    y_prof = list(zip(x_vals, dose[57:]))
+    x_prof = list(zip(x_vals, dose[:57]))
+    y_prof = list(zip(y_vals, dose[57:]))
 
     assert np.allclose(y_prof[41][1], x_prof[28][1])
     cax_dose = y_prof[41][1]
