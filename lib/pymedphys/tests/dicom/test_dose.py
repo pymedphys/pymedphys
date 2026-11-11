@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018, 2021, 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,13 +16,15 @@
 """A test suite for the DICOM RT Dose toolbox."""
 
 import copy
+import io
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 from pymedphys._dicom import collection, create, dose, orientation
+from pymedphys._dicom.uid import PYMEDPHYS_ROOT_UID
 
-from ._synthetic_rtdose import ORIENTATIONS, rtdose
+from ._synthetic_rtdose import DOSE_GRID_SCALING, ORIENTATIONS, rtdose
 
 
 @pytest.mark.pydicom
@@ -199,3 +202,112 @@ def test_sum_doses_in_datasets():
         ds2.ImagePositionPatient = [-1, -1.1, -1]
         dose.sum_doses_in_datasets([ds1, ds2])
     ds2.ImagePositionPatient = [-1, -1, -1]
+
+
+def _rtdose_file(pixel_values, transfer_syntax, sop_instance_uid):
+    """Return a 16-bit RT Dose as read back from a file in `transfer_syntax`."""
+    transfer_syntax = pydicom.uid.UID(transfer_syntax)
+    dataset = rtdose("HFS", shape=pixel_values.shape)
+    dataset.PatientID = "SYNTHETIC"
+    dataset.SOPClassUID = pydicom.uid.RTDoseStorage
+    dataset.SOPInstanceUID = sop_instance_uid
+    # pydicom encodes RLE Lossless with at most 16 bits allocated.
+    dataset.BitsAllocated, dataset.BitsStored, dataset.HighBit = 16, 16, 15
+    byte_order = "<" if transfer_syntax.is_little_endian else ">"
+    dataset.PixelData = pixel_values.astype(f"{byte_order}u2").tobytes()
+    dataset.file_meta = pydicom.dataset.FileMetaDataset()
+    if transfer_syntax.is_encapsulated:
+        dataset.file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+        dataset.compress(transfer_syntax, generate_instance_uid=False)
+    else:
+        dataset.file_meta.TransferSyntaxUID = transfer_syntax
+
+    buffer = io.BytesIO()
+    dataset.save_as(buffer, enforce_file_format=True)
+    buffer.seek(0)
+    return pydicom.dcmread(buffer)
+
+
+@pytest.mark.pydicom
+def test_sum_doses_in_datasets_gives_a_new_sop_instance_uid():
+    # The sum is a new RT Dose instance, so it needs a UID of its own (PS3.3
+    # C.12.1.1.1), which its File Meta Information repeats (PS3.10 Section
+    # 7.1). An archive holding the first dose could otherwise reject the sum
+    # as a duplicate, or replace one dose with the other.
+    input_uids = ["2.25.1", "2.25.2"]
+    datasets = [
+        _rtdose_file(
+            np.arange(60).reshape(3, 4, 5), pydicom.uid.ExplicitVRLittleEndian, uid
+        )
+        for uid in input_uids
+    ]
+
+    summed = dose.sum_doses_in_datasets(datasets)
+
+    uid = summed.SOPInstanceUID
+    assert uid not in input_uids
+    assert uid.is_valid
+    assert uid.startswith(f"{PYMEDPHYS_ROOT_UID}.")
+    assert summed.file_meta.MediaStorageSOPInstanceUID == uid
+    assert [ds.SOPInstanceUID for ds in datasets] == input_uids
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "transfer_syntax, summed_transfer_syntax",
+    [
+        ("ImplicitVRLittleEndian", "ImplicitVRLittleEndian"),
+        ("ExplicitVRLittleEndian", "ExplicitVRLittleEndian"),
+        ("ExplicitVRBigEndian", "ExplicitVRBigEndian"),
+        ("RLELossless", "ExplicitVRLittleEndian"),
+    ],
+)
+def test_sum_doses_in_datasets_pixel_data_match_transfer_syntax(
+    transfer_syntax, summed_transfer_syntax
+):
+    # The sum is stored as native Pixel Data, so an encapsulated (compressed)
+    # transfer syntax of the first dataset gives way to Explicit VR Little
+    # Endian, and the stored values follow the transfer syntax's byte order.
+    transfer_syntax = getattr(pydicom.uid, transfer_syntax)
+    summed_transfer_syntax = getattr(pydicom.uid, summed_transfer_syntax)
+    pixel_values = 100 * np.arange(60).reshape(3, 4, 5)
+    datasets = [
+        _rtdose_file(pixel_values, transfer_syntax, "2.25.1"),
+        _rtdose_file(pixel_values + 50, transfer_syntax, "2.25.2"),
+    ]
+    # Dose is the stored value times Dose Grid Scaling (PS3.3 C.8.8.3).
+    expected = (2 * pixel_values + 50) * DOSE_GRID_SCALING
+
+    summed = dose.sum_doses_in_datasets(datasets)
+
+    assert summed.file_meta.TransferSyntaxUID == summed_transfer_syntax
+    # Only encapsulated Pixel Data has an undefined length (PS3.5 A.4).
+    # pynetdicom encodes a data set for sending without the correction that
+    # dcmwrite makes.
+    assert not summed["PixelData"].is_undefined_length
+    np.testing.assert_allclose(dose.dose_from_dataset(summed), expected, rtol=1e-6)
+
+    buffer = io.BytesIO()
+    summed.save_as(buffer, enforce_file_format=True)
+    buffer.seek(0)
+    saved = pydicom.dcmread(buffer)
+    assert saved.file_meta.TransferSyntaxUID == summed_transfer_syntax
+    # Native Pixel Data with more than 8 bits allocated is OW (PS3.5 Annex A).
+    assert saved["PixelData"].VR == "OW"
+    np.testing.assert_allclose(dose.dose_from_dataset(saved), expected, rtol=1e-6)
+
+
+@pytest.mark.pydicom
+def test_sum_doses_in_datasets_writes_unsigned_pixel_data():
+    # The sum is stored as unsigned 32-bit values, scaled so that the hottest
+    # voxel holds 2**31, even when the first dose's values are signed. Read as
+    # two's complement (Pixel Representation 1), that voxel would be negative.
+    dataset = rtdose("HFS")
+    dataset.PatientID = "SYNTHETIC"
+    dataset.PixelRepresentation = 1
+    expected = 2 * np.arange(60).reshape(3, 4, 5) * DOSE_GRID_SCALING
+
+    summed = dose.sum_doses_in_datasets([dataset, dataset])
+
+    assert summed.PixelRepresentation == 0
+    np.testing.assert_allclose(dose.dose_from_dataset(summed), expected, rtol=1e-6)
