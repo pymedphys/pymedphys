@@ -42,6 +42,7 @@
 # One function, convert_plan, builds the whole RT Plan, so the module is long.
 
 
+import math
 import os
 import re
 import time
@@ -60,6 +61,91 @@ from .constants import (
     RTPlanSOPClassUID,
     RTStructSOPClassUID,
 )
+
+# The Leaf Position Boundaries (mm) of a Varian Millennium 120 MLC, which
+# has 40 leaf pairs 5 mm wide between two sets of 10 pairs 10 mm wide
+MILLENNIUM_120_LEAF_POSITION_BOUNDARIES = (
+    list(range(-200, -100, 10)) + list(range(-100, 100, 5)) + list(range(100, 201, 10))
+)
+
+
+def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number, logger):
+    """Return the Leaf Position Boundaries of a beam's MLC in mm.
+
+    An MLC of N leaf pairs has N + 1 boundaries, the edges of its leaf
+    pairs (PS3.3 C.8.8.14). Pinnacle gives each leaf pair of a machine's
+    MLC by its YCenterPosition and Width in cm. Without its machine's
+    leaf pairs, an MLC of 60 leaf pairs is taken, with a warning, to be a
+    Varian Millennium 120, whose boundaries earlier versions wrote for
+    every MLC.
+
+    Parameters
+    ----------
+    leaf_pairs : list of dict or None
+        The MultiLeaf LeafPairList of the beam's machine in
+        plan.Pinnacle.Machines, or None if it has none.
+    number_of_leaf_pairs : int
+        The number of leaf pairs in the beam's MLC positions.
+    beam_number : int
+        The beam's number, for messages.
+    logger : logging.Logger
+        The logger for the warning.
+
+    Returns
+    -------
+    list of float
+        The number_of_leaf_pairs + 1 boundaries, in increasing order.
+
+    Raises
+    ------
+    ValueError
+        If there are no leaf pairs and the MLC does not have 60 leaf
+        pairs, or the leaf pairs differ in number from the MLC's or are
+        not adjacent.
+    """
+    if not leaf_pairs:
+        if number_of_leaf_pairs != 60:
+            raise ValueError(
+                "plan.Pinnacle.Machines gives no MLC leaf pairs for the machine "
+                f"of beam {beam_number}, so the Leaf Position Boundaries of its "
+                "MLC are unknown"
+            )
+        logger.warning(
+            "plan.Pinnacle.Machines gives no MLC leaf pairs for the machine of "
+            "beam %s; using the Leaf Position Boundaries of a Varian "
+            "Millennium 120 MLC",
+            beam_number,
+        )
+        return list(MILLENNIUM_120_LEAF_POSITION_BOUNDARIES)
+
+    if len(leaf_pairs) != number_of_leaf_pairs:
+        raise ValueError(
+            f"The MLC of the machine of beam {beam_number} in "
+            "plan.Pinnacle.Machines has a different number of leaf pairs from "
+            "the beam's control points"
+        )
+
+    # In mm, from the most negative Y, whichever end the file lists first
+    centres_and_widths = sorted(
+        (10 * pair["YCenterPosition"], 10 * pair["Width"]) for pair in leaf_pairs
+    )
+    boundaries = [centre - width / 2 for centre, width in centres_and_widths]
+    last_centre, last_width = centres_and_widths[-1]
+    boundaries.append(last_centre + last_width / 2)
+
+    # Each leaf pair must end where the next begins, within 0.01 mm for
+    # the rounding of the values in the file
+    for (_, width), lower, upper in zip(centres_and_widths, boundaries, boundaries[1:]):
+        if width <= 0 or not math.isclose(upper - lower, width, abs_tol=0.01):
+            raise ValueError(
+                f"The MLC leaf pairs of the machine of beam {beam_number} in "
+                "plan.Pinnacle.Machines are not adjacent, so Leaf Position "
+                "Boundaries cannot describe them"
+            )
+
+    # Rounding removes floating-point error, which could make a value
+    # longer than the 16 characters of a DS (PS3.5 Table 6.2-1)
+    return [round(boundary, 5) for boundary in boundaries]
 
 
 def _value_changes(cp_values, key):
@@ -425,12 +511,15 @@ def convert_plan(plan, export_path):
 
         beam_energy = re.findall(r"[-+]?\d*\.\d+|\d+", beam["MachineEnergyName"])[0]
 
-        # Find the DosePerMuAtCalibration parameter from the machine data
+        # Find the DosePerMuAtCalibration parameter and the MLC leaf pairs
+        # from the machine data
         dose_per_mu_at_cal = -1
+        leaf_pairs = None
         if (
             machine_info["Name"] == machinename
             and machine_info["VersionTimestamp"] == machineversion
         ):
+            leaf_pairs = (machine_info.get("MultiLeaf") or {}).get("LeafPairList")
             for energy in machine_info["PhotonEnergyList"]:
                 if energy["Name"] == machineenergyname:
                     dose_per_mu_at_cal = energy["PhysicsData"]["OutputFactor"][
@@ -439,6 +528,10 @@ def convert_plan(plan, export_path):
                     plan.logger.debug(
                         "Using DosePerMuAtCalibration of: %s", dose_per_mu_at_cal
                     )
+
+        bounds = _leaf_position_boundaries(
+            leaf_pairs, len(leafpositions) // 2, beam_count, plan.logger
+        )
 
         prescripdose = beam["MonitorUnitInfo"]["PrescriptionDose"]
         normdose = beam["MonitorUnitInfo"]["NormalizedDose"]
@@ -683,69 +776,6 @@ def convert_plan(plan, export_path):
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
                 ].NumberOfLeafJawPairs = p_count / 2
-                bounds = [
-                    "-200",
-                    "-190",
-                    "-180",
-                    "-170",
-                    "-160",
-                    "-150",
-                    "-140",
-                    "-130",
-                    "-120",
-                    "-110",
-                    "-100",
-                    "-95",
-                    "-90",
-                    "-85",
-                    "-80",
-                    "-75",
-                    "-70",
-                    "-65",
-                    "-60",
-                    "-55",
-                    "-50",
-                    "-45",
-                    "-40",
-                    "-35",
-                    "-30",
-                    "-25",
-                    "-20",
-                    "-15",
-                    "-10",
-                    "-5",
-                    "0",
-                    "5",
-                    "10",
-                    "15",
-                    "20",
-                    "25",
-                    "30",
-                    "35",
-                    "40",
-                    "45",
-                    "50",
-                    "55",
-                    "60",
-                    "65",
-                    "70",
-                    "75",
-                    "80",
-                    "85",
-                    "90",
-                    "95",
-                    "100",
-                    "110",
-                    "120",
-                    "130",
-                    "140",
-                    "150",
-                    "160",
-                    "170",
-                    "180",
-                    "190",
-                    "200",
-                ]
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
                 ].LeafPositionBoundaries = bounds
@@ -956,69 +986,6 @@ def convert_plan(plan, export_path):
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
                 ].NumberOfLeafJawPairs = p_count / 2
-                bounds = [
-                    "-200",
-                    "-190",
-                    "-180",
-                    "-170",
-                    "-160",
-                    "-150",
-                    "-140",
-                    "-130",
-                    "-120",
-                    "-110",
-                    "-100",
-                    "-95",
-                    "-90",
-                    "-85",
-                    "-80",
-                    "-75",
-                    "-70",
-                    "-65",
-                    "-60",
-                    "-55",
-                    "-50",
-                    "-45",
-                    "-40",
-                    "-35",
-                    "-30",
-                    "-25",
-                    "-20",
-                    "-15",
-                    "-10",
-                    "-5",
-                    "0",
-                    "5",
-                    "10",
-                    "15",
-                    "20",
-                    "25",
-                    "30",
-                    "35",
-                    "40",
-                    "45",
-                    "50",
-                    "55",
-                    "60",
-                    "65",
-                    "70",
-                    "75",
-                    "80",
-                    "85",
-                    "90",
-                    "95",
-                    "100",
-                    "110",
-                    "120",
-                    "130",
-                    "140",
-                    "150",
-                    "160",
-                    "170",
-                    "180",
-                    "190",
-                    "200",
-                ]
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
                 ].LeafPositionBoundaries = bounds

@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
+from pymedphys._pinnacle.pinn_yaml import pinn_to_dict
 from pymedphys._pinnacle.pinnacle_exceptions import (
     MissingBeamDoseError,
     MissingCTImageError,
@@ -190,14 +191,15 @@ def test_exports_reject_missing_trial_beams(tmp_path, exporter, beam_list):
     assert not list(tmp_path.glob("*.dcm"))
 
 
-def _control_point(gantry, weight, leaf_cm, jaw_cm=5):
-    """Supply a Pinnacle control point with two leaf pairs.
+def _control_point(gantry, weight, leaf_cm, jaw_cm=5, leaf_pairs=2):
+    """Supply a Pinnacle control point with an MLC of leaf_pairs leaf pairs.
 
     Every leaf is leaf_cm and every jaw jaw_cm from the central axis, so
     in DICOM its MLCX positions are -10 * leaf_cm mm on the first bank
     and 10 * leaf_cm mm on the second, and each jaw pair is at
     -10 * jaw_cm and 10 * jaw_cm mm.
     """
+    points = ", ".join([str(leaf_cm)] * (2 * leaf_pairs))
     return {
         "Gantry": gantry,
         "Collimator": 0,
@@ -208,7 +210,7 @@ def _control_point(gantry, weight, leaf_cm, jaw_cm=5):
         "TopJawPosition": jaw_cm,
         "BottomJawPosition": jaw_cm,
         "WedgeContext": {"WedgeName": "No Wedge"},
-        "MLCLeafPositions": {"RawData": {"Points[]": ", ".join([str(leaf_cm)] * 4)}},
+        "MLCLeafPositions": {"RawData": {"Points[]": points}},
     }
 
 
@@ -235,6 +237,32 @@ def _beam(name, isocenter_name, beam_type, control_points):
     }
 
 
+def _multileaf(path, widths_mm):
+    """Read the MultiLeaf of a machine whose leaf pairs have these widths.
+
+    The leaf pairs are adjacent, centred on the central axis and listed
+    from the most negative Y. As in plan.Pinnacle.Machines, each is given
+    by its YCenterPosition and Width in cm.
+    """
+    lower_mm = -sum(widths_mm) / 2
+    leaf_pairs = ""
+    for width_mm in widths_mm:
+        leaf_pairs += (
+            "    MLCLeafPair ={\n"
+            f"      YCenterPosition = {(lower_mm + width_mm / 2) / 10:g};\n"
+            "      NegateLeafCoordinate = 0;\n"
+            f"      Width = {width_mm / 10:g};\n"
+            "    };\n"
+        )
+        lower_mm += width_mm
+
+    machines_path = path / "plan.Pinnacle.Machines"
+    machines_path.write_text(
+        f"MultiLeaf ={{\n  LeafPairList ={{\n{leaf_pairs}  }};\n}};\n"
+    )
+    return pinn_to_dict(str(machines_path))["MultiLeaf"]
+
+
 def _make_rtplan(path, beams):
     """Supply a head first supine plan with two isocentre points.
 
@@ -242,7 +270,8 @@ def _make_rtplan(path, beams):
     point (10x, -10y, -10z) mm, so Iso1 at (1, 2, 3) cm is
     (10, -20, -30) mm and Iso2 at (-4, -5, -6) cm is (-40, 50, 60) mm.
     As for a plan read from Pinnacle files, the plan's own isocentre is
-    the last point named like an isocentre, Iso2.
+    the last point named like an isocentre, Iso2. The machine's MLC has
+    two leaf pairs 10 mm wide, as _control_point gives by default.
     """
     plan = _make_plan(path, [])
     plan.trial_info["BeamList"] = beams
@@ -255,6 +284,7 @@ def _make_rtplan(path, beams):
                 "PhysicsData": {"OutputFactor": {"DosePerMuAtCalibration": 0.01}},
             }
         ],
+        "MultiLeaf": _multileaf(path, [10, 10]),
     }
     plan.primary_image.image_header = {"patient_position": "HFS"}
     plan.points = [
@@ -282,6 +312,16 @@ def _positions(control_point, device_type):
         if device.RTBeamLimitingDeviceType == device_type:
             return _floats(device.LeafJawPositions)
     return None
+
+
+def _mlc(beam):
+    """Return a beam's MLCX item of its Beam Limiting Device Sequence."""
+    (mlc,) = [
+        device
+        for device in beam.BeamLimitingDeviceSequence
+        if device.RTBeamLimitingDeviceType == "MLCX"
+    ]
+    return mlc
 
 
 def _cumulative_weights(beam):
@@ -465,3 +505,143 @@ def test_export_plan_isocentre_fallbacks(tmp_path):
         _floats(reference.BeamDoseSpecificationPoint)
         for reference in rtplan.FractionGroupSequence[0].ReferencedBeamSequence
     ] == expected
+
+
+@pytest.mark.parametrize(
+    "widths, boundaries",
+    [
+        pytest.param([10] * 40, list(range(-200, 201, 10)), id="40-pairs-10-mm"),
+        pytest.param(
+            [5] * 14 + [2.5] * 32 + [5] * 14,
+            list(range(-110, -40, 5))
+            + [2.5 * step for step in range(-16, 16)]
+            + list(range(40, 111, 5)),
+            id="60-pairs-2.5-and-5-mm",
+        ),
+        pytest.param(
+            [2.4] * 40,
+            # The floats nearest to -48 + 2.4 * pair mm
+            [(24 * pair - 480) / 10 for pair in range(41)],
+            id="40-pairs-2.4-mm",
+        ),
+    ],
+)
+def test_export_plan_leaf_position_boundaries_from_machine(
+    tmp_path, widths, boundaries
+):
+    """Each beam's MLC has the boundaries of its machine's leaf pairs.
+
+    An MLC of N leaf pairs has N + 1 Leaf Position Boundaries, the edges
+    of its leaf pairs in mm (PS3.3 C.8.8.14). The 60 leaf pairs of 2.5
+    and 5 mm, as in a Varian HD120 MLC, differ from the 60 pairs of 5
+    and 10 mm that earlier versions wrote for every MLC. Floating point
+    can give an edge of the 2.4 mm leaves, such as -45.6 mm, as
+    -45.60000000000001, but each boundary must be exact and fit the 16
+    characters of a DS value (PS3.5 Table 6.2-1).
+    """
+    leaf_pairs = len(widths)
+    plan = _make_rtplan(
+        tmp_path,
+        [
+            _beam(
+                "B1", "Iso1", "Static", [_control_point(0, 1, 1, leaf_pairs=leaf_pairs)]
+            ),
+            _beam(
+                "B2",
+                "Iso1",
+                "Step & Shoot MLC",
+                [
+                    _control_point(0, 0.5, 1, leaf_pairs=leaf_pairs),
+                    _control_point(0, 0.5, 2, leaf_pairs=leaf_pairs),
+                ],
+            ),
+        ],
+    )
+    plan.machine_info["MultiLeaf"] = _multileaf(tmp_path, widths)
+
+    for beam in _export_rtplan(plan, tmp_path).BeamSequence:
+        mlc = _mlc(beam)
+        assert mlc.NumberOfLeafJawPairs == leaf_pairs
+        assert _floats(mlc.LeafPositionBoundaries) == boundaries
+        assert max(len(str(value)) for value in mlc.LeafPositionBoundaries) <= 16
+        for cp in beam.ControlPointSequence:
+            assert len(_positions(cp, "MLCX")) == 2 * leaf_pairs
+
+
+def test_export_plan_leaf_pairs_listed_from_positive_y(tmp_path):
+    """The boundaries increase whichever end of the MLC is listed first."""
+    plan = _make_rtplan(
+        tmp_path, [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)])]
+    )
+    plan.machine_info["MultiLeaf"]["LeafPairList"].reverse()
+
+    (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
+
+    assert _floats(_mlc(beam).LeafPositionBoundaries) == [-10, 0, 10]
+
+
+def test_export_plan_60_leaf_pairs_without_machine_leaf_pairs(tmp_path, caplog):
+    """Without its machine's leaf pairs, a 60-pair MLC is a Millennium 120.
+
+    A Varian Millennium 120 MLC has 40 leaf pairs 5 mm wide between two
+    sets of 10 pairs 10 mm wide, centred on the central axis. Earlier
+    versions wrote its boundaries for every MLC.
+    """
+    plan = _make_rtplan(
+        tmp_path,
+        [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1, leaf_pairs=60)])],
+    )
+    del plan.machine_info["MultiLeaf"]
+
+    (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
+
+    widths = [10] * 10 + [5] * 40 + [10] * 10
+    assert _floats(_mlc(beam).LeafPositionBoundaries) == [
+        -200 + sum(widths[:pair]) for pair in range(61)
+    ]
+    assert "Varian Millennium 120" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "change_machine, message",
+    [
+        pytest.param(
+            lambda machine: machine.pop("MultiLeaf"),
+            "gives no MLC leaf pairs",
+            id="no-leaf-pairs",
+        ),
+        pytest.param(
+            lambda machine: machine.update(Name="Other"),
+            "gives no MLC leaf pairs",
+            id="other-machine",
+        ),
+        pytest.param(
+            lambda machine: machine["MultiLeaf"]["LeafPairList"].pop(),
+            "different number of leaf pairs",
+            id="one-leaf-pair",
+        ),
+        pytest.param(
+            lambda machine: machine["MultiLeaf"]["LeafPairList"][1].update(
+                YCenterPosition=0.6
+            ),
+            "not adjacent",
+            id="gap-between-leaf-pairs",
+        ),
+    ],
+)
+def test_export_plan_rejects_unknown_leaf_boundaries(tmp_path, change_machine, message):
+    """Export stops rather than write boundaries that the MLC lacks.
+
+    The control points give two leaf pairs, which match the machine's two
+    adjacent 10 mm leaf pairs until the machine data is changed. Earlier
+    versions wrote the 61 boundaries of a 60-pair MLC.
+    """
+    plan = _make_rtplan(
+        tmp_path, [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)])]
+    )
+    change_machine(plan.machine_info)
+
+    with pytest.raises(ValueError, match=message):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("*.dcm"))
