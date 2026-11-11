@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -37,6 +38,9 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# pylint: disable = too-many-lines
+# One function, convert_plan, builds the whole RT Plan, so the module is long.
+
 
 import os
 import re
@@ -56,6 +60,44 @@ from .constants import (
     RTPlanSOPClassUID,
     RTStructSOPClassUID,
 )
+
+
+def _value_changes(cp_values, key):
+    """Return whether a value differs between a beam's control points."""
+    return any(values[key] != cp_values[0][key] for values in cp_values)
+
+
+def _add_control_point_values(control_point, cp_values, index):
+    """Add a Pinnacle control point's values to a later DICOM control point.
+
+    A beam's first control point gives every value, and a value that
+    changes at any control point of the beam is given at every one (PS3.3
+    C.8.8.14.5). The MLC positions are given at every control point.
+
+    Parameters
+    ----------
+    control_point : pydicom.dataset.Dataset
+        The DICOM control point, with an empty Beam Limiting Device
+        Position Sequence.
+    cp_values : list of dict
+        For each Pinnacle control point of the beam, its angles by
+        attribute keyword and its jaw and leaf positions by RT Beam
+        Limiting Device Type.
+    index : int
+        The index of the Pinnacle control point that the DICOM control
+        point encodes.
+    """
+    values = cp_values[index]
+    for keyword in ("GantryAngle", "BeamLimitingDeviceAngle", "PatientSupportAngle"):
+        if _value_changes(cp_values, keyword):
+            setattr(control_point, keyword, values[keyword])
+
+    for device_type in ("ASYMX", "ASYMY", "MLCX"):
+        if device_type == "MLCX" or _value_changes(cp_values, device_type):
+            device = pydicom.dataset.Dataset()
+            device.RTBeamLimitingDeviceType = device_type
+            device.LeafJawPositions = values[device_type]
+            control_point.BeamLimitingDevicePositionSequence.append(device)
 
 
 def convert_plan(plan, export_path):
@@ -156,8 +198,6 @@ def convert_plan(plan, export_path):
     ds.FractionGroupSequence.append(pydicom.dataset.Dataset())
     ds.FractionGroupSequence[0].ReferencedBeamSequence = pydicom.sequence.Sequence()
 
-    metersetweight = ["0"]
-
     num_fractions = 0
     beam_count = 0
     beam_list = trial_info["BeamList"] if trial_info["BeamList"] else []
@@ -218,6 +258,19 @@ def convert_plan(plan, export_path):
             "MachineNameAndVersion"
         ].partition(":")[0]
 
+        isocenter = None
+        for point in plan.points:
+            if point["Name"] == beam.get("IsocenterName"):
+                isocenter = plan.convert_point(point)
+                break
+
+        if not isocenter:
+            plan.logger.warning(
+                "No point matches the isocentre of beam %s; using the plan's isocentre",
+                beam_count,
+            )
+            isocenter = plan.iso_center
+
         doserefpt = None
         for point in plan.points:
             if point["Name"] == beam["PrescriptionPointName"]:
@@ -226,7 +279,7 @@ def convert_plan(plan, export_path):
 
         if not doserefpt:
             plan.logger.debug("No dose reference point, setting to isocenter")
-            doserefpt = plan.iso_center
+            doserefpt = isocenter
 
         plan.logger.debug("Dose reference point: %s", doserefpt)
 
@@ -246,24 +299,12 @@ def convert_plan(plan, export_path):
 
         numctrlpts = cp_manager["NumberOfControlPoints"]
         currentmeterset = 0.0
+        metersetweight = ["0"]
         plan.logger.debug("Number of control points: %s", numctrlpts)
 
-        x1 = ""
-        x2 = ""
-        y1 = ""
-        y2 = ""
-        leafpositions = []
+        cp_values = []
         for cp in cp_manager["ControlPointList"]:
             metersetweight.append(cp["Weight"])
-
-            if x1 == "":
-                x1 = -cp["LeftJawPosition"] * 10
-            if x2 == "":
-                x2 = cp["RightJawPosition"] * 10
-            if y2 == "":
-                y2 = cp["TopJawPosition"] * 10
-            if y1 == "":
-                y1 = -cp["BottomJawPosition"] * 10
 
             points = cp["MLCLeafPositions"]["RawData"]["Points[]"].split(",")
             p_count = 0
@@ -282,9 +323,16 @@ def convert_plan(plan, export_path):
                     leafpositions2 = list(reversed(leafpositions2))
                     leafpositions = leafpositions1 + leafpositions2
 
-            gantryangle = cp["Gantry"]
-            colangle = cp["Collimator"]
-            psupportangle = cp["Couch"]
+            cp_values.append(
+                {
+                    "GantryAngle": cp["Gantry"],
+                    "BeamLimitingDeviceAngle": cp["Collimator"],
+                    "PatientSupportAngle": cp["Couch"],
+                    "ASYMX": [-cp["LeftJawPosition"] * 10, cp["RightJawPosition"] * 10],
+                    "ASYMY": [-cp["BottomJawPosition"] * 10, cp["TopJawPosition"] * 10],
+                    "MLCX": leafpositions,
+                }
+            )
             numwedges = 0
             if (
                 cp["WedgeContext"]["WedgeName"] == "No Wedge"
@@ -352,6 +400,15 @@ def convert_plan(plan, export_path):
                         "0"  # temporary until I find out what to put here
                     )
                 plan.logger.debug("Wedge name = %s", wedgename)
+
+        # The first DICOM control point gives the first Pinnacle control
+        # point's values; _add_control_point_values gives the later ones.
+        gantryangle = cp_values[0]["GantryAngle"]
+        colangle = cp_values[0]["BeamLimitingDeviceAngle"]
+        psupportangle = cp_values[0]["PatientSupportAngle"]
+        x1, x2 = cp_values[0]["ASYMX"]
+        y1, y2 = cp_values[0]["ASYMY"]
+        leafpositions = cp_values[0]["MLCX"]
 
         # Get the prescription for this beam
         prescription = [
@@ -575,26 +632,17 @@ def convert_plan(plan, export_path):
                     ].PatientSupportRotationDirection = "NONE"
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].IsocenterPosition = plan.iso_center
+                    ].IsocenterPosition = isocenter
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].GantryRotationDirection = gantryrotdir
                 else:
-                    ds.BeamSequence[beam_count - 1].ControlPointSequence[
-                        j
-                    ].BeamLimitingDevicePositionSequence.append(
-                        pydicom.dataset.Dataset()
-                    )  # This will be the mlcs for control points other than the first
-                    ds.BeamSequence[beam_count - 1].ControlPointSequence[
-                        j
-                    ].BeamLimitingDevicePositionSequence[
-                        0
-                    ].RTBeamLimitingDeviceType = "MLCX"
-                    ds.BeamSequence[beam_count - 1].ControlPointSequence[
-                        j
-                    ].BeamLimitingDevicePositionSequence[
-                        0
-                    ].LeafJawPositions = leafpositions
+                    # Segment i opens at control point 2i and closes at 2i + 1
+                    _add_control_point_values(
+                        ds.BeamSequence[beam_count - 1].ControlPointSequence[j],
+                        cp_values,
+                        j // 2,
+                    )
                 ds.BeamSequence[
                     beam_count - 1
                 ].NumberOfWedges = (
@@ -703,7 +751,12 @@ def convert_plan(plan, export_path):
                 ].LeafPositionBoundaries = bounds
         else:
             plan.logger.debug("Not using Step & Shoot")
-            ds.BeamSequence[beam_count - 1].NumberOfControlPoints = numctrlpts + 1
+            # A static beam's only control point opens and closes its field.
+            # Each control point of a dynamic beam, such as an arc, is one
+            # DICOM control point, and its Pinnacle weight is the fraction of
+            # the beam's MU delivered from it to the next.
+            numdicomctrlpts = 2 if numctrlpts == 1 else numctrlpts
+            ds.BeamSequence[beam_count - 1].NumberOfControlPoints = numdicomctrlpts
             ds.BeamSequence[beam_count - 1].SourceToSurfaceDistance = beam["SSD"] * 10
             if numwedges > 0:
                 ds.BeamSequence[
@@ -723,7 +776,7 @@ def convert_plan(plan, export_path):
                     0
                 ].WedgeOrientation = wedgeorientation
                 ds.BeamSequence[beam_count - 1].WedgeSequence[0].WedgeFactor = ""
-            for j in range(0, numctrlpts + 1):
+            for j in range(0, numdicomctrlpts):
                 ds.BeamSequence[beam_count - 1].ControlPointSequence.append(
                     pydicom.dataset.Dataset()
                 )
@@ -741,7 +794,9 @@ def convert_plan(plan, export_path):
                 ].ReferencedDoseReferenceSequence.append(pydicom.dataset.Dataset())
                 ds.BeamSequence[beam_count - 1].ControlPointSequence[
                     j
-                ].CumulativeMetersetWeight = metersetweight[j]
+                ].CumulativeMetersetWeight = sum(
+                    float(weight) for weight in metersetweight[: j + 1]
+                )
                 if j == 0:  # first control point beam meterset always zero
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
@@ -841,7 +896,7 @@ def convert_plan(plan, export_path):
                     ].PatientSupportRotationDirection = "NONE"
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].IsocenterPosition = plan.iso_center
+                    ].IsocenterPosition = isocenter
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].GantryRotationDirection = gantryrotdir
@@ -855,22 +910,11 @@ def convert_plan(plan, export_path):
                     ds.BeamSequence[beam_count - 1].NumberOfBoli = "0"  # Also temporary
                     ds.BeamSequence[beam_count - 1].NumberOfBlocks = "0"  # Temp
                 else:
-                    # This will be the mlcs for control points other than the first
-                    ds.BeamSequence[beam_count - 1].ControlPointSequence[
-                        j
-                    ].BeamLimitingDevicePositionSequence.append(
-                        pydicom.dataset.Dataset()
+                    _add_control_point_values(
+                        ds.BeamSequence[beam_count - 1].ControlPointSequence[j],
+                        cp_values,
+                        min(j, numctrlpts - 1),
                     )
-                    ds.BeamSequence[beam_count - 1].ControlPointSequence[
-                        j
-                    ].BeamLimitingDevicePositionSequence[
-                        0
-                    ].RTBeamLimitingDeviceType = "MLCX"
-                    ds.BeamSequence[beam_count - 1].ControlPointSequence[
-                        j
-                    ].BeamLimitingDevicePositionSequence[
-                        0
-                    ].LeafJawPositions = leafpositions
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].ReferencedDoseReferenceSequence[
