@@ -16,7 +16,7 @@ Metrics
 
 ModulationComplexity
     Has methods to calculate the Leaf Sequence Variability and Aperture Area
-    Variability as defined in the publication ??????? This calculation assumes
+    Variability as defined by McNiven et al (info.py). This calculation assumes
     the VMAT definition i.e. the average of two control points to take into
     account the moving jaws/leaves in between CP. This should still work for
     step/shoot IMRT as these have two CP/segment where the jaw/MLC positions
@@ -33,13 +33,12 @@ BeamComplexity - Has methods which calculate:
 *******************************************************************************
 """
 
-import math
 from math import pi
 
 from pymedphys._imports import numpy as np
 
 from . import data as MLCdata
-from .operations import getBeamType, getMLCdata
+from .operations import getBeamType, getMLCdata, openInField
 
 
 class jawPositionError(ValueError):
@@ -73,41 +72,19 @@ class Metrics:
 
 
 def _calcLSV(left, right, y1, y2, indices):
-    leftMax = abs(np.nanmax(left) - np.nanmin(left))
-    rightMax = abs(np.nanmax(right) - np.nanmin(right))
-    lsvLeft = 0
-    lsvRight = 0
-    leafDiffSum = 0
-    leaves = 0
+    # McNiven et al 2010: for each bank, compare adjacent leaves among the N
+    # open leaf pairs within the Y jaws (the same pairs for both banks), and
+    # multiply the two banks' values.
     assert len(left) == len(right)
-    for l in range(len(left) - 1):  # looping through each leaf
-        if indices[l] > float(y1) or indices[l] < float(y2):
+    counted = openInField(indices, left, right, y1, y2)
+    lsvSegment = 1
+    for bank in (left, right):
+        pos = np.asarray(bank, dtype=float)[counted]
+        posMax = np.max(pos) - np.min(pos) if len(pos) > 1 else 0
+        if posMax == 0:  # no leaf varies, so this factor is 1
             continue
-        leafDiff = abs(left[l] - left[l + 1])
-        leafDiffSum_ = leftMax - leafDiff
-        leafDiffSum = leafDiffSum + leafDiffSum_
-        leaves = leaves + 1
-    try:  # handling for divide by 0 errors i.e. this factor needs to = 1 if no modulation
-        lsvLeft = leafDiffSum / (leaves * leftMax)
-    except ZeroDivisionError:
-        lsvLeft = 1
-
-    leafDiffSum = 0
-    leaves = 0
-    for l in range(len(right) - 1):
-        leafDiff = abs(right[l] - right[l + 1])
-        if math.isnan(leafDiff):
-            continue
-        leafDiffSum_ = rightMax - leafDiff
-        leafDiffSum = leafDiffSum + leafDiffSum_
-        leaves = leaves + 1
-
-    try:
-        lsvRight = leafDiffSum / (leaves * rightMax)
-    except ZeroDivisionError:
-        lsvRight = 1
-
-    lsvSegment = lsvLeft * lsvRight
+        leafDiffSum = np.sum(posMax - np.abs(np.diff(pos)))
+        lsvSegment = lsvSegment * leafDiffSum / ((len(pos) - 1) * posMax)
     return lsvSegment
 
 
@@ -121,20 +98,16 @@ class ModulationComplexity(Metrics):
         return "str function to be coded later"
 
     def calcAAV(self, left, right, beamName, y1, y2, indices):
-        leafSepSum = 0
+        # McNiven et al 2010: the leaf gaps of the open leaf pairs within the
+        # Y jaws, over the sum of each leaf pair's widest opening in the beam
         assert len(left) == len(right)
-        for l in range(0, 60):  # looping round all the leaves
-            if indices[l] > float(y1) or indices[l] < float(y2):
-                continue
-            leafSep = abs(right[l] - left[l])
-            if leafSep > 0.5:
-                leafSepSum = leafSepSum + leafSep
-        try:
-            m = self.maxSepSum.get(beamName)
-            aavSegment = leafSepSum / m
-        except (ZeroDivisionError, RuntimeWarning):
-            aavSegment = 1
+        counted = openInField(indices, left, right, y1, y2)
+        leafSepSum = np.sum(np.abs(np.asarray(right) - np.asarray(left))[counted])
+        m = self.maxSepSum.get(beamName)
+        if m == 0:  # no leaf pair opens in this beam
+            return 1
 
+        aavSegment = leafSepSum / m
         return aavSegment
 
     def calcMCSs(self, b):
@@ -172,6 +145,8 @@ class ModulationComplexity(Metrics):
             indices = self.mlcData.get(b)[c + 1][:, 0]
             A = self.mlcData.get(b)[c + 1][:, 1]
             B = self.mlcData.get(b)[c + 1][:, 2]
+            y1 = self.jawData.get(b)[c + 1][3, 1]
+            y2 = self.jawData.get(b)[c + 1][2, 1]
             lsvSeg_ = self.calcLSV(A, B, y1, y2, indices)
             aavSeg_ = self.calcAAV(A, B, b, y1, y2, indices)
 
@@ -220,48 +195,21 @@ def _calcApertureArea(indices, A, B, y1, y2):
 
 
 def _calcAperturePerim(indices, A, B, y1, y2):
-    edgesSeg = 0
-    endsSeg = 0
-    for i in range(0, 60):
-        # ignore leaf paris which are behind the jaws
-        if indices[i] > float(y1) or indices[i] < float(y2):
-            continue
+    # The aperture is the union of the rectangles of the open leaf pairs
+    # within the Y jaws, each a leaf thickness high and its leaf gap wide. Its
+    # perimeter is the sum of their perimeters, less twice the length of each
+    # edge that two adjacent open leaf pairs share.
+    counted = openInField(indices, A, B, y1, y2)
+    thick = np.asarray(MLCdata.TrueBeamThick, dtype=float)[counted]
+    lower = np.minimum(A, B)
+    upper = np.maximum(A, B)
+    rectangles = np.sum(2 * (thick + (upper - lower)[counted]))
 
-        # check if leaf pair is open to get the contribution of the leaf
-        # ends to the perimeter as twice the leaf thickness which is looked
-        # up from the MLCData.py file
-        if abs(A[i] - B[i]) > 5:
-            endsSeg = endsSeg + 2 * MLCdata.TrueBeamThick[i]
+    adjacent = counted[:-1] & counted[1:]
+    overlap = np.minimum(upper[:-1], upper[1:]) - np.maximum(lower[:-1], lower[1:])
+    shared = np.sum(np.clip(overlap, 0, None)[adjacent])
 
-        # work out the contribution of the leaf edges to the perimeter
-        # Calculated by looking at the leaves above and below and checking
-        # whether any part of either edge is contributing to the shape of the
-        # segment. For the first and last leaf pairs there is no leaf above/below
-        # so these need to be ignored.
-        if i == 0:  # no leaf above so only checking one side
-            if A[i + 1] < A[i]:
-                edgesSeg = edgesSeg + abs(A[i + 1] - A[i])
-            if B[i + 1] > B[i]:
-                edgesSeg = edgesSeg + abs(B[i + 1] - B[i])
-            continue
-        if i == 60:  # no leaf below so only checking one side
-            if A[i - 1] < A[i]:
-                edgesSeg = edgesSeg + abs(A[i - 1] - A[i])
-            if B[i - 1] > B[i]:
-                edgesSeg = edgesSeg + abs(B[i - 1] - B[i])
-            continue
-
-        # checking both sides of each lead
-        if A[i + 1] < A[i]:
-            edgesSeg = edgesSeg + abs(A[i + 1] - A[i])
-        if A[i - 1] > A[i]:
-            edgesSeg = edgesSeg + abs(A[i - 1] - A[i])
-        if B[i + 1] < B[i]:
-            edgesSeg = edgesSeg + abs(B[i + 1] - B[i])
-        if B[i + 1] > B[i]:
-            edgesSeg = edgesSeg + abs(B[i + 1] - B[i])
-
-    APSeg = (edgesSeg + endsSeg) / 10  # divide by 10 to convert to cm
+    APSeg = float(rectangles - 2 * shared) / 10  # divide by 10 to convert to cm
     return APSeg
 
 
@@ -297,10 +245,12 @@ class BeamComplexity(Metrics):
             aMax = self.maxPositions.get(b)[:, 0]
             bMax = self.maxPositions.get(b)[:, 1]
 
+            # The union of the apertures, from each leaf pair's widest opening
             indices = self.mlcData.get(b)[0][:, 0]
             unionArea = self.calcApertureArea(indices, aMax, bMax, 200, -200)
             controlPoints = len(self.mlcData.get(b))
-            for c in range(0, controlPoints):
+            # each interval between control points, with its first aperture
+            for c in range(0, controlPoints - 1):
                 indices = self.mlcData.get(b)[c][:, 0]
                 A = self.mlcData.get(b)[c][:, 1]
                 B = self.mlcData.get(b)[c][:, 2]
