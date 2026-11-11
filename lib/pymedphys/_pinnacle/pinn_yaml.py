@@ -42,6 +42,15 @@ import re
 
 from pymedphys._imports import yaml
 
+STORE_BLOCK_START = re.compile(r"^\s*Store = {")
+QUOTED_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+STORE_BLOCK_WITHOUT_END = (
+    "Unable to find where a Store block ends in a Pinnacle text file"
+)
+STORE_BLOCK_ON_FIRST_LINE = (
+    "Unable to read a Pinnacle text file whose first line opens a Store block"
+)
+
 
 def pinn_to_dict(filename):
     result = None
@@ -51,6 +60,18 @@ def pinn_to_dict(filename):
         # Split data into smaller chunks, if first line appears more than one
         # Useful for plan.Trial files with more than one Trial
         first_line = data[0]
+        # The file is split at each copy of its first line. A first line that
+        # opens a Store block, which is skipped, would leave a file of several
+        # trials as one section, and YAML would keep only its last trial. A
+        # file of one line, and a first line that the converter drops anyway
+        # (one that holds a "}" or ends a comment), are read as before.
+        if (
+            len(data) > 1
+            and STORE_BLOCK_START.search(first_line)
+            and "}" not in first_line
+            and "*/" not in first_line
+        ):
+            raise ValueError(STORE_BLOCK_ON_FIRST_LINE)
         indices = [i for i, line in enumerate(data) if line == first_line]
 
         for i, _ in enumerate(indices):
@@ -74,10 +95,18 @@ def pinn_to_dict(filename):
     return result
 
 
+def _brace_balance(line):
+    """Return the number of ``{`` less the number of ``}`` outside quoted strings."""
+    unquoted = QUOTED_STRING.sub("", line)
+    return unquoted.count("{") - unquoted.count("}")
+
+
 def convert_to_yaml(data):
     out = ""
     listIndents = []
     in_comment = False
+    store_depth = 0
+    store_indent = 0
     c = 0
     for _, line in enumerate(data, 0):
         # Remove comment lines
@@ -87,6 +116,24 @@ def convert_to_yaml(data):
 
         if re.search(r"\*\/", line):
             in_comment = False
+            continue
+
+        # Skip Store blocks ("Store = {" followed by "At .Name = Type {"
+        # entries), which the export does not use and which do not convert
+        # to YAML. Count the braces outside quoted strings to find where
+        # each block ends. Braces that close at a smaller indent than the
+        # block's first line, or never close, would take the lines after the
+        # block with it, so such a block is refused, as is one whose count
+        # of "{" less "}" falls below zero. A Store line that also holds a
+        # "}" opens no block: it is dropped below, with every other line
+        # that holds one.
+        if store_depth > 0 or (STORE_BLOCK_START.search(line) and "}" not in line):
+            indent = len(re.match(r"^\s*", line).group())
+            if store_depth == 0:
+                store_indent = indent
+            store_depth += _brace_balance(line)
+            if store_depth < 0 or (store_depth == 0 and indent < store_indent):
+                raise ValueError(STORE_BLOCK_WITHOUT_END)
             continue
 
         # Get the indentation of this line
@@ -120,6 +167,9 @@ def convert_to_yaml(data):
 
         out += "" + line
         c += 1
+
+    if store_depth > 0:
+        raise ValueError(STORE_BLOCK_WITHOUT_END)
 
     return out
 
