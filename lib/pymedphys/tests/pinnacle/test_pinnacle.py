@@ -190,6 +190,10 @@ def assert_same_dose(dose_a, dose_b):
     # Ensure dose volumes are the same size
     assert exported_vol.shape == pinn_vol.shape
 
+    # Check the same voxel positions, which equal pixel data cannot show
+    for attribute in ("ImagePositionPatient", "PixelSpacing", "GridFrameOffsetVector"):
+        assert np.allclose(getattr(dose_a, attribute), getattr(dose_b, attribute))
+
     # Apply dose grid scaling
     exported_vol = exported_vol * dose_a.DoseGridScaling
     pinn_vol = pinn_vol * dose_b.DoseGridScaling
