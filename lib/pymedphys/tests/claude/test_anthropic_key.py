@@ -1,5 +1,6 @@
 import os
 import warnings
+from types import SimpleNamespace
 
 import pytest
 
@@ -60,16 +61,53 @@ def test_anthropic_api_key(capsys):
         # Get the actual text for display
         response_text = message.content[0].text
         print(f"\nAPI Response: '{response_text}'")
-
-        # Optional: Check if the response has approximately 5 words
-        # This is not perfect as Claude might not always follow the exact instruction
-        word_count = len(response_text.split())
-        assert 4 <= word_count <= 6, f"Expected approximately 5 words, got {word_count}"
     except Exception as e:
         if response_text:
             pytest.fail(f"{str(e)} - Response was: '{response_text}'")
         else:
             pytest.fail(str(e))
+
+
+def _use_stub_client(monkeypatch, content):
+    """Replace the API client with a stub whose replies hold ``content``.
+
+    A placeholder key keeps ``test_anthropic_api_key`` from skipping.
+    """
+
+    class StubMessages:
+        def create(self, **_kwargs):
+            return SimpleNamespace(content=content)
+
+    class StubClient:
+        def __init__(self, api_key):  # pylint: disable = unused-argument
+            self.messages = StubMessages()
+
+    monkeypatch.setattr(anthropic, "Anthropic", StubClient)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "stub-key")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["Hello!", "Hello there, how are you doing today?"],
+    ids=["one-word", "seven-words"],
+)
+def test_anthropic_api_key_ignores_reply_length(reply, monkeypatch, capsys):
+    """A working key passes however many words the model replies with.
+
+    The model does not always give the five words the prompt asks for, so
+    the key test must not count them (issue #1902).
+    """
+    _use_stub_client(monkeypatch, [TextBlock(type="text", text=reply)])
+
+    test_anthropic_api_key(capsys)
+
+
+def test_anthropic_api_key_fails_without_reply(monkeypatch, capsys):
+    """The key test still fails when the API returns no text."""
+    _use_stub_client(monkeypatch, [])
+
+    with pytest.raises(pytest.fail.Exception, match="Message content array is empty"):
+        test_anthropic_api_key(capsys)
 
 
 # Optional: Add a parametrized test for multiple models
