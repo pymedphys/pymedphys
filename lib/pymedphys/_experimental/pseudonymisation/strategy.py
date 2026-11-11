@@ -75,7 +75,7 @@ def _get_pepper():
         if "pepper" not in pseudo_config:
             pseudo_config["pepper"] = pepper.decode("ASCII")
 
-        with open(config_path, "w") as f:
+        with open(config_path, "w", encoding="utf-8") as f:
             toml.dump(_config, f)
 
     return pepper
@@ -117,7 +117,7 @@ def _get_epoch_jitter():
         if "epoch_jitter" not in pseudo_config:
             pseudo_config["epoch_jitter"] = epoch_jitter
 
-        with open(config_path, "w") as f:
+        with open(config_path, "w", encoding="utf-8") as f:
             toml.dump(_config, f)
 
     return epoch_jitter

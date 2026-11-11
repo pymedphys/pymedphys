@@ -57,7 +57,9 @@ def get_config_path(path=None) -> pathlib.Path:
             )
         visited.add(resolved)
 
-        with open(config_path) as f:
+        # TOML files are UTF-8; "utf-8-sig" also skips a byte-order mark,
+        # which Notepad and Windows PowerShell 5.1 can write.
+        with open(config_path, encoding="utf-8-sig") as f:
             results = toml.load(f)
 
         try:
@@ -73,5 +75,5 @@ def get_config_path(path=None) -> pathlib.Path:
 
 
 def get_config(path=None):
-    with open(get_config_path(path)) as f:
+    with open(get_config_path(path), encoding="utf-8-sig") as f:
         return toml.load(f)
