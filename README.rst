@@ -201,7 +201,7 @@ Recent contributors
 Recent contributions include code, review, testing, documentation, and user
 support.
 
-* `Jeffrey D. Cooney <https://github.com/jdotc1>`_ (core contributor)
+* `Jeffrey D. Cooney <https://github.com/jdotc1>`_
 
 * `Cody Crewson`_
     * `Saskatchewan Cancer Agency`_, Canada
