@@ -328,8 +328,8 @@ def search_for_centre_of_largest_bounded_circle(x, y, callback=None):
     """Find the centre of the largest circle that fits within the insert.
 
     The search is deterministic. It uses ``shapely.ops.polylabel``, which
-    returns the point furthest from the insert boundary. The tolerance is
-    a millionth of the insert's bounding-box diagonal, so it scales with
+    returns the point furthest from the insert boundary. The search tolerance is
+    approximate a millionth of the insert's bounding-box diagonal, so it scales with
     whatever units the outline uses.
 
     Parameters
@@ -385,7 +385,29 @@ def calculate_length(x, y, width):
 
 
 def parameterise_insert(x, y, callback=None):
-    """Return the parameterisation of an insert given x and y coords."""
+    """Return the parameterisation of an insert given x and y coords.
+
+    The width is the diameter of the largest circle that fits inside the
+    insert. It is found with a deterministic search, so the result is
+    repeatable. It is an approximation: the search can stop before it meets
+    its tolerance, so the width may differ slightly from the exact diameter.
+
+    Parameters
+    ----------
+    x, y : array-like
+        The coordinates of the insert outline.
+    callback : callable, optional
+        Called once, after the search, as ``callback(centre, objective,
+        accept)`` with the final circle centre, the negative circle radius
+        and ``True``. It is not called during the search, and its return
+        value is ignored, so it cannot report progress or stop the search.
+
+    Returns
+    -------
+    width, length, circle_centre
+        The equivalent ellipse width and length, and the centre of the
+        largest circle.
+    """
     circle_centre = search_for_centre_of_largest_bounded_circle(x, y, callback=callback)
     width = calculate_width(x, y, circle_centre)
     length = calculate_length(x, y, width)
