@@ -22,8 +22,8 @@ finished. Given each case's weight, about how long it takes to measure
 workers' fair share of the whole (:func:`heavy_cases`) is instead read
 once, here, and each of its frames is a task of its own; every other case is
 one task, measured whole by a worker. Reading a case's frames again in each
-worker would decode its files once for each worker, which, for large
-compressed images, costs more than sharing their measures saves.
+worker would decode each of its files once for each worker; reading it once
+decodes each file once.
 
 A frame's measure depends on its case and number alone, not on the frames
 measured before it (:func:`~.text_evaluation_injection.frame_rng`), and
