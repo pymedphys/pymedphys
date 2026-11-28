@@ -1086,9 +1086,13 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("\n      max-parallel: 4\n", shards)
         self.assertEqual(shards.count(" idc-measure \\\n"), 2)
         self.assertEqual(shards.count('--shard "${SHARD}/${SHARDS}"'), 2)
-        # Each measurement logs the runner's memory and swap alone, from
-        # free, in a loop started before it measures, and kills that loop,
-        # by its own process number, when the step's shell exits.
+        # The runner's processors are described before it measures.
+        self.assertEqual(shards.count("\n      - name: Describe the runner\n"), 1)
+        self.assertIn('echo "$(nproc) processors: $(lscpu | sed -n', shards)
+        # Each measurement logs the runner's memory, swap, and load alone,
+        # from free and /proc/loadavg, in a loop started before it measures,
+        # and kills that loop, by its own process number, when the step's
+        # shell exits.
         measurements = re.findall(
             r"(?ms)^      - name: (Measure the series(?: as converted)?)\n(.*?)(?=^      - |\Z)",
             shards,
@@ -1100,6 +1104,7 @@ class WorkflowContractTests(unittest.TestCase):
         for name, step in measurements:
             with self.subTest(step=name):
                 self.assertEqual(step.count("free --mebi | awk"), 1)
+                self.assertEqual(step.count("/proc/loadavg"), 1)
                 self.assertEqual(step.count("watcher=$!"), 1)
                 self.assertEqual(step.count("trap 'kill \"${watcher}\"' EXIT"), 1)
                 self.assertRegex(
