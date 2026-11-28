@@ -12,44 +12,67 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The text detector's evaluation (D-056) in worker processes, a large case
-in parts.
+"""The text detector's evaluation (D-056) in worker processes, a large
+case's frames shared among them.
 
-Each worker measures one task at a time, and each case is at least one
-task, so a case much larger than the rest would keep one worker busy long
-after the others had finished. Given each case's weight, about how long it
-takes to measure (:func:`~.text_evaluation_shards.case_weight`), a case
-heavier than the workers' fair share of the whole is cut into parts
-(:func:`parts_of`): part ``k`` of ``n`` measures the case's items ``k``,
-``k + n``, ``k + 2n``, and so on, still reading every item, and the parts
-start heaviest first. A part counts its own items as one measure of the
-whole case would; each frame's injected text depends on its case and
-number alone (:func:`~.text_evaluation_injection.frame_rng`), not on the
-frames measured before it, and every count adds. So the parts' counts,
-added (:func:`joined`), are the case's counts, and a case that raises is
-counted by where one measure of it would first have raised.
+Each worker measures one task at a time. A case is one task, so a case much
+larger than the rest would keep one worker busy long after the others had
+finished. Given each case's weight, about how long it takes to measure
+(:func:`~.text_evaluation_shards.case_weight`), a case heavier than the
+workers' fair share of the whole (:func:`heavy_cases`) is instead read
+once, here, and each of its frames is a task of its own; every other case is
+one task, measured whole by a worker. Reading a case's frames again in each
+worker would decode its files once for each worker, which, for large
+compressed images, costs more than sharing their measures saves.
+
+A frame's measure depends on its case and number alone, not on the frames
+measured before it (:func:`~.text_evaluation_injection.frame_rng`), and
+every count adds, so the frames' counts, added, are the case's. A case that
+raises is counted by where one process measuring it whole would first have
+raised: on reading an item, or on measuring a frame read before it.
 """
 
 from __future__ import annotations
 
+import collections
 import concurrent.futures
 import dataclasses
 import multiprocessing
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
-from .text_evaluation_frames import EvaluationRefused
+from .face_validation import crash_site
+from .text_evaluation_frames import EvaluationFrame, EvaluationRefused
+from .text_evaluation_sources import Skipped
 
 if TYPE_CHECKING:
     from .text_evaluation import CaseResult, EvaluationSettings, MeasuredDetector
     from .text_evaluation_sources import CaseSource
 
-    # A part of a case, as text_evaluation measures it: its result and
-    # where it raised, if it did.
-    CasePart = Callable[
-        [CaseSource, MeasuredDetector, EvaluationSettings, int, int],
-        tuple[CaseResult, int | None],
+
+@dataclasses.dataclass(frozen=True)
+class CaseMeasures:
+    """How :mod:`~.text_evaluation` measures a case, each picklable.
+
+    Attributes
+    ----------
+    whole : callable
+        A case's result, from its source, a detector, and the settings.
+    head : callable
+        A case's result before any item is counted, from its source and the
+        settings.
+    frame : callable
+        Counts a frame, given a detector and the settings, into a result.
+    crashed : callable
+        The result of a case, from its head, that raised at a site.
+    """
+
+    whole: Callable[[CaseSource, MeasuredDetector, EvaluationSettings], CaseResult]
+    head: Callable[[CaseSource, EvaluationSettings], CaseResult]
+    frame: Callable[
+        [EvaluationFrame, MeasuredDetector, EvaluationSettings, CaseResult], None
     ]
+    crashed: Callable[[CaseResult, str], CaseResult]
 
 
 def check_workers(cases: int, workers: int, weights: Sequence[float] | None) -> None:
@@ -60,99 +83,205 @@ def check_workers(cases: int, workers: int, weights: Sequence[float] | None) -> 
         raise EvaluationRefused("Every case needs a weight.")
 
 
-def parts_of(weights: Sequence[float], workers: int) -> list[tuple[int, int, int]]:
-    """The tasks that measure cases of these weights with this many workers:
-    for each, the case's place, the part, and the case's parts, the
-    heaviest parts first, and among equals the earlier case and part.
-
-    A case of more than the workers' fair share of the whole is cut into
-    as many parts as it holds fair shares, rounded up, and at most one for
-    each worker; every other case is one part.
-    """
-    if workers < 1:
-        raise EvaluationRefused("There must be at least one worker.")
-    total = sum(weights)
-    share = total / workers
-    tasks = []
-    for place, weight in enumerate(weights):
-        parts = min(workers, -(-weight // share)) if 0 < share < weight else 1
-        tasks.extend((place, part, int(parts)) for part in range(int(parts)))
-    return sorted(
-        tasks,
-        key=lambda task: (-weights[task[0]] / task[2], task[0], task[1]),
-    )
+def heavy_cases(weights: Sequence[float], workers: int) -> list[int]:
+    """The places of the cases heavier than the workers' fair share of the
+    whole, the heaviest first, and among equals the earlier."""
+    check_workers(len(weights), workers, weights)
+    share = sum(weights) / workers
+    heavy = [place for place, weight in enumerate(weights) if 0 < share < weight]
+    return sorted(heavy, key=lambda place: (-weights[place], place))
 
 
 def measured_in_workers(
     cases: Sequence[CaseSource],
     detector: Callable[[], MeasuredDetector],
     settings: EvaluationSettings,
+    measures: CaseMeasures,
     *,
     workers: int,
     weights: Sequence[float] | None,
-    case_part: CasePart,
 ) -> list[CaseResult]:
-    """Every case's result, in the order of the cases, measured by
-    ``case_part`` in this many worker processes: a case to a task without
-    weights, and as :func:`parts_of` cuts them with one weight a case."""
+    """Every case's result, in the order of the cases, measured in this many
+    worker processes: each case whole, or, with weights, each heavy case
+    (:func:`heavy_cases`) read here and its frames shared."""
     check_workers(len(cases), workers, weights)
-    tasks = (
-        [(place, 0, 1) for place in range(len(cases))]
-        if weights is None
-        else parts_of(weights, workers)
-    )
-    found: dict[int, list[tuple[int, CaseResult, int | None]]] = {}
+    heavy = [] if weights is None or workers == 1 else heavy_cases(weights, workers)
+    shared = set(heavy)
+    light = [place for place in range(len(cases)) if place not in shared]
+    if weights is not None:
+        light.sort(key=lambda place: (-weights[place], place))
     with concurrent.futures.ProcessPoolExecutor(
         max_workers=workers,
         mp_context=multiprocessing.get_context("spawn"),
         initializer=_start_worker,
-        initargs=(detector, case_part),
+        initargs=(detector, measures),
     ) as pool:
-        done = pool.map(
-            _part_in_worker,
-            [cases[place] for place, _, _ in tasks],
-            [settings] * len(tasks),
-            [part for _, part, _ in tasks],
-            [parts for _, _, parts in tasks],
+        return _Schedule(pool, cases, settings, measures, workers).run(light, heavy)
+
+
+@dataclasses.dataclass
+class _Reading:
+    """A heavy case being read here: its head, its items still to read, the
+    counts of those measured, its frames still being measured, and where it
+    first raised, by the order of one measure of the whole case: ``2 * i``
+    reading the item at place ``i``, and that plus one measuring it."""
+
+    place: int
+    head: CaseResult
+    items: Iterator[EvaluationFrame | Skipped] | None
+    read: int = 0
+    measuring: int = 0
+    raised: tuple[int, str] | None = None
+
+    def raise_at(self, at: int, site: str) -> None:
+        if self.raised is None or at < self.raised[0]:
+            self.raised = (at, site)
+        # Nothing after where it raised is counted, so nothing more is read.
+        self.items = None
+
+
+class _Schedule:
+    """Keeps every worker busy and at most as many tasks again waiting:
+    a heavy case's frames first, as they are read, and a light case where
+    fewer tasks are given than there are workers, so that the workers
+    measure light cases while a heavy case is read."""
+
+    def __init__(
+        self,
+        pool: concurrent.futures.Executor,
+        cases: Sequence[CaseSource],
+        settings: EvaluationSettings,
+        measures: CaseMeasures,
+        workers: int,
+    ) -> None:
+        self.pool = pool
+        self.cases = cases
+        self.settings = settings
+        self.measures = measures
+        self.workers = workers
+        self.results: list[CaseResult | None] = [None] * len(cases)
+        self.given: dict[concurrent.futures.Future, tuple[int, _Reading | None]] = {}
+
+    def run(self, light: list[int], heavy: list[int]) -> list[CaseResult]:
+        waiting = collections.deque(light)
+        unread = collections.deque(heavy)
+        reading: _Reading | None = None
+        while True:
+            while len(self.given) < 2 * self.workers:
+                if waiting and len(self.given) < self.workers:
+                    self._give_whole(waiting.popleft())
+                    continue
+                if reading is None and unread:
+                    reading = self._start(unread.popleft())
+                if reading is not None and reading.items is not None:
+                    self._read_one(reading)
+                    continue
+                if reading is not None and not reading.measuring:
+                    self._finish(reading)
+                    reading = None
+                    continue
+                if waiting:
+                    self._give_whole(waiting.popleft())
+                    continue
+                break
+            if not self.given:
+                break
+            done, _ = concurrent.futures.wait(
+                self.given, return_when=concurrent.futures.FIRST_COMPLETED
+            )
+            for future in done:
+                self._done(future)
+        found = [result for result in self.results if result is not None]
+        if len(found) != len(self.results):
+            raise RuntimeError("A case was left unmeasured.")
+        return found
+
+    def _give_whole(self, place: int) -> None:
+        future = self.pool.submit(_whole_in_worker, self.cases[place], self.settings)
+        self.given[future] = (place, None)
+
+    def _start(self, place: int) -> _Reading:
+        source = self.cases[place]
+        head = self.measures.head(source, self.settings)
+        return _Reading(place, head, iter(source.read()) if head.evaluated else None)
+
+    def _read_one(self, reading: _Reading) -> None:
+        if reading.items is None:
+            return
+        place = reading.read
+        try:
+            item = next(reading.items)
+        except StopIteration:
+            reading.items = None
+            return
+        # Where reading raised is kept, never the message, which could
+        # quote a value.
+        except Exception as error:  # pylint: disable = broad-exception-caught
+            reading.raise_at(2 * place, crash_site(error))
+            return
+        reading.read += 1
+        if isinstance(item, Skipped):
+            reading.head.tally.count("skipped", item.reason)
+            return
+        future = self.pool.submit(
+            _frame_in_worker, item, self.settings, _blank(reading.head)
         )
-        for (place, part, _), (result, raised_at) in zip(tasks, done):
-            found.setdefault(place, []).append((part, result, raised_at))
-    return [joined(found[place]) for place in range(len(cases))]
+        self.given[future] = (2 * place + 1, reading)
+        reading.measuring += 1
+
+    def _finish(self, reading: _Reading) -> None:
+        self.results[reading.place] = (
+            reading.head
+            if reading.raised is None
+            else self.measures.crashed(reading.head, reading.raised[1])
+        )
+
+    def _done(self, future: concurrent.futures.Future) -> None:
+        key, reading = self.given.pop(future)
+        if reading is None:
+            self.results[key] = future.result()
+            return
+        reading.measuring -= 1
+        counted, site = future.result()
+        if site is not None:
+            reading.raise_at(key, site)
+        elif counted is not None:
+            _add(reading.head, counted)
+
+
+def _blank(head: CaseResult) -> CaseResult:
+    return dataclasses.replace(head, tally=type(head.tally)(), clusters={})
+
+
+def _add(whole: CaseResult, part: CaseResult) -> None:
+    whole.tally.add(part.tally)
+    for key, row in part.clusters.items():
+        existing = whole.clusters.setdefault(key, [0] * len(row))
+        for position, value in enumerate(row):
+            existing[position] += value
 
 
 _WORKER: dict[str, Any] = {}
 
 
 def _start_worker(
-    detector: Callable[[], MeasuredDetector], case_part: CasePart
+    detector: Callable[[], MeasuredDetector], measures: CaseMeasures
 ) -> None:
     _WORKER["detector"] = detector()
-    _WORKER["case_part"] = case_part
+    _WORKER["measures"] = measures
 
 
-def _part_in_worker(
-    source: CaseSource, settings: EvaluationSettings, part: int, parts: int
-) -> tuple[CaseResult, int | None]:
-    return _WORKER["case_part"](source, _WORKER["detector"], settings, part, parts)
+def _whole_in_worker(source: CaseSource, settings: EvaluationSettings) -> CaseResult:
+    return _WORKER["measures"].whole(source, _WORKER["detector"], settings)
 
 
-def joined(found: Sequence[tuple[int, CaseResult, int | None]]) -> CaseResult:
-    """A case's result from its parts' results, each with its part and
-    where it raised, if it did: the result of the part that raised where one
-    measure of the whole case would first have met it, or else every part's
-    counts, added."""
-    ordered = sorted(found, key=lambda each: each[0])
-    if len(ordered) == 1:
-        return ordered[0][1]
-    raised = [(at, part, result) for part, result, at in ordered if at is not None]
-    if raised:
-        return min(raised, key=lambda each: (each[0], each[1]))[2]
-    first = ordered[0][1]
-    whole = dataclasses.replace(first, tally=type(first.tally)(), clusters={})
-    for _, result, _ in ordered:
-        whole.tally.add(result.tally)
-        for key, row in result.clusters.items():
-            existing = whole.clusters.setdefault(key, [0] * len(row))
-            for position, value in enumerate(row):
-                existing[position] += value
-    return whole
+def _frame_in_worker(
+    frame: EvaluationFrame, settings: EvaluationSettings, blank: CaseResult
+) -> tuple[CaseResult | None, str | None]:
+    """A frame's counts, in a blank result of its case, or where measuring
+    it raised, never the message, which could quote a value."""
+    try:
+        _WORKER["measures"].frame(frame, _WORKER["detector"], settings, blank)
+    except Exception as error:  # pylint: disable = broad-exception-caught
+        return None, crash_site(error)
+    return blank, None

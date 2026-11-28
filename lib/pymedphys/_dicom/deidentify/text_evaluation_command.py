@@ -395,7 +395,7 @@ def _measure(arguments: argparse.Namespace) -> dict[str, str]:
     detector, settings = _detector(arguments)
     cases = _cases(arguments)
     # A case's frames, as its headers give them, place it in a shard and,
-    # where it is heavier than a worker's share, split it across workers.
+    # where it is heavier than the workers' fair share, share out its frames.
     weights = [case_weight(each) for each in cases]
     if arguments.shard is not None:
         shard, shards = arguments.shard

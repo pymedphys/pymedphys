@@ -109,7 +109,7 @@ from .text_evaluation_injection import InjectionPlan, inject, zone_of
 from .text_evaluation_intervals import cluster_bootstrap, seed_of, wilson
 from .text_evaluation_benchmarks import tier_of
 from .text_evaluation_models import BoxPoint
-from .text_evaluation_parts import check_workers, measured_in_workers
+from .text_evaluation_parts import CaseMeasures, check_workers, measured_in_workers
 from .text_evaluation_sources import CaseSource, Skipped
 
 FORMAT = "pymedphys-deid-text-detector-evaluation/3"
@@ -391,35 +391,42 @@ def evaluate(
     workers : int
         Processes that measure the cases; one measures them here.
     weights : sequence of float, optional
-        About how long each case takes, with which workers measure a large
-        case in parts (:mod:`~.text_evaluation_parts`), to the same results.
+        About how long each case takes, with which workers share the frames
+        of a large case (:mod:`~.text_evaluation_parts`), to the same results.
     """
     check_workers(len(cases), workers, weights)
     made = detector()
     if workers == 1:
-        results = [_case_part(each, made, settings, 0, 1)[0] for each in cases]
+        results = [_case(each, made, settings) for each in cases]
     else:
+        measures = CaseMeasures(_case, _head, _frame, _crashed)
         results = measured_in_workers(
-            cases,
-            detector,
-            settings,
-            workers=workers,
-            weights=weights,
-            case_part=_case_part,
+            cases, detector, settings, measures, workers=workers, weights=weights
         )
     return Evaluation(settings, dict(made.method), results)
 
 
-def _case_part(
-    source: CaseSource,
-    detector: MeasuredDetector,
-    settings: EvaluationSettings,
-    part: int,
-    parts: int,
-) -> tuple[CaseResult, int | None]:
-    """Every ``parts``-th item of a case from ``part``, counted as one measure
-    of the whole case counts them, and where it raised, if it did: twice an
-    item's place reading it, and that plus one measuring it."""
+def _case(
+    source: CaseSource, detector: MeasuredDetector, settings: EvaluationSettings
+) -> CaseResult:
+    result = _head(source, settings)
+    if not result.evaluated:
+        return result
+    try:
+        for item in source.read():
+            if isinstance(item, Skipped):
+                result.tally.count("skipped", item.reason)
+                continue
+            _frame(item, detector, settings, result)
+    # A case that raises is counted by where, and its counts dropped; the
+    # message, which could quote a value, is never kept.
+    except Exception as error:  # pylint: disable = broad-exception-caught
+        return _crashed(result, crash_site(error))
+    return result
+
+
+def _head(source: CaseSource, settings: EvaluationSettings) -> CaseResult:
+    """A case's result before any of its items is counted."""
     subject = subject_of(source)
     namespace = namespace_of(source)
     split = split_of(
@@ -428,46 +435,32 @@ def _case_part(
         settings.held_out_collections,
         namespace=namespace,
     )
-    evaluated = settings.evaluated in ("all", split)
     public = getattr(source, "public", None)
     public = (
         {str(key): str(value) for key, value in public.items()}
         if isinstance(public, Mapping)
         else None
     )
-    result = CaseResult(
+    return CaseResult(
         source.collection,
         split,
-        evaluated,
+        settings.evaluated in ("all", split),
         public=public,
         subject=subject,
         namespace=namespace,
     )
-    if not evaluated:
-        return result, None
-    at = 0
-    try:
-        for place, item in enumerate(source.read()):
-            if place % parts == part:
-                at = 2 * place + 1
-                if isinstance(item, Skipped):
-                    result.tally.count("skipped", item.reason)
-                else:
-                    _frame(item, detector, settings, result)
-            at = 2 * (place + 1)
-    # A case that raises is counted by where, and its counts dropped; the
-    # message, which could quote a value, is never kept.
-    except Exception as error:  # pylint: disable = broad-exception-caught
-        crashed = CaseResult(
-            source.collection,
-            split,
-            evaluated,
-            crashed=crash_site(error),
-            public=public,
-            subject=subject,
-        )
-        return crashed, at
-    return result, None
+
+
+def _crashed(head: CaseResult, site: str) -> CaseResult:
+    """The result of a case that raised at ``site``, without its counts."""
+    return CaseResult(
+        head.collection,
+        head.split,
+        head.evaluated,
+        crashed=site,
+        public=head.public,
+        subject=head.subject,
+    )
 
 
 def _frame(

@@ -12,14 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The text detector evaluation's large cases, measured in parts by more
-than one worker, to the same results as one process.
+"""The text detector evaluation's large cases, read once and their frames
+shared among workers, to the same results as one process.
 
 Detectors here are stand-ins whose boxes are known. Every value is
 invented."""
 
-# pylint: disable = protected-access
+import dataclasses
 
+from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
 from pymedphys._dicom.deidentify import text_evaluation as evaluation
@@ -30,6 +31,8 @@ from pymedphys._dicom.deidentify.text_evaluation_cases import cases_report
 from pymedphys._dicom.deidentify.text_evaluation_frames import EvaluationRefused
 
 from ._text_evaluation_stand_ins import (
+    SECRET,
+    SHAPE,
     BoxDetector,
     box_detector,
     Frames,
@@ -39,32 +42,69 @@ from ._text_evaluation_stand_ins import (
     _settings,
 )
 
+# A frame this wide, or this tall, makes the picky detector raise, each
+# where the other does not.
+WIDE = (SHAPE[0], SHAPE[1] + 2)
+TALL = (SHAPE[0] + 2, SHAPE[1])
 
-def test_a_heavy_case_splits_into_parts_and_the_heaviest_start_first():
-    # The fair share of 22 over 4 workers is 5.5, so the case of 9 is cut
-    # in two; every other case is one part.
-    assert parts.parts_of((1, 9, 4, 4, 3, 1), 4) == [
-        (1, 0, 2),
-        (1, 1, 2),
-        (2, 0, 1),
-        (3, 0, 1),
-        (4, 0, 1),
-        (0, 0, 1),
-        (5, 0, 1),
-    ]
-    # One case of nearly the whole goes to every worker, and no further.
-    assert parts.parts_of((100, 1, 1, 1, 1), 4)[:4] == [
-        (0, part, 4) for part in range(4)
-    ]
-    # Two equal cases over four workers take two each.
-    assert parts.parts_of((5, 5), 4) == [
-        (0, 0, 2),
-        (0, 1, 2),
-        (1, 0, 2),
-        (1, 1, 2),
-    ]
-    assert parts.parts_of((5, 5), 2) == [(0, 0, 1), (1, 0, 1)]
-    assert parts.parts_of((0, 0), 2) == [(0, 0, 1), (1, 0, 1)]
+
+class PickyDetector(BoxDetector):
+    """A stand-in detector that raises on a frame of the shape ``WIDE`` or
+    ``TALL``."""
+
+    def probabilities(self, frame):
+        if frame.shape[:2] == WIDE:
+            raise ValueError(SECRET)
+        if frame.shape[:2] == TALL:
+            raise TypeError(SECRET)
+        return super().probabilities(frame)
+
+
+def picky_detector():
+    """Makes a :class:`PickyDetector`, picklable for worker processes."""
+    return PickyDetector()
+
+
+@dataclasses.dataclass(frozen=True)
+class RaisingAfter:
+    """A case that gives its items, then raises on reading the next."""
+
+    collection: str
+    case: str
+    items: tuple
+
+    def read(self):
+        yield from self.items
+        raise ValueError(SECRET)
+
+
+# Each read of a counted case, in this process.
+READS = []
+
+
+@dataclasses.dataclass(frozen=True)
+class Counted:
+    """A case that notes each time it is read."""
+
+    collection: str
+    case: str
+    items: tuple
+
+    def read(self):
+        READS.append(self.case)
+        yield from self.items
+
+
+def test_only_a_case_heavier_than_a_fair_share_is_shared():
+    # The fair share of 22 over 4 workers is 5.5.
+    assert parts.heavy_cases((1, 9, 4, 4, 3, 1), 4) == [1]
+    assert parts.heavy_cases((100, 1, 1, 1, 1), 4) == [0]
+    # Over four workers, both cases of two equal ones are heavy, the
+    # earlier first; over two, neither is.
+    assert parts.heavy_cases((5, 5), 4) == [0, 1]
+    assert parts.heavy_cases((5, 7), 4) == [1, 0]
+    assert parts.heavy_cases((5, 5), 2) == []
+    assert parts.heavy_cases((0, 0), 2) == []
 
 
 def _many_frames(case):
@@ -79,56 +119,65 @@ def _many_frames(case):
     return Frames("c", case, tuple(items))
 
 
-def test_a_case_in_parts_gives_the_same_results_as_one_process():
+def test_a_shared_case_gives_the_same_results_as_one_process():
+    # The fair share of 41 over 3 workers is under 14, so the first and the
+    # last case are read here and their frames shared.
     cases = [_many_frames("a"), Frames("c", "b", (_frame(case="b"),)), Raising()]
     settings = _settings(plan=injection.InjectionPlan(texts=2))
     one = evaluation.evaluate(cases, box_detector, settings)
-    parted = evaluation.evaluate(
+    shared = evaluation.evaluate(
         cases, box_detector, settings, workers=3, weights=(20, 1, 20)
     )
-    assert [each.crashed for each in parted.results] == [
+    assert [each.crashed for each in shared.results] == [
         each.crashed for each in one.results
     ]
-    assert cases_report(parted) == cases_report(one)
+    assert cases_report(shared) == cases_report(one)
     first = evaluation.summarise(one, replicates=200)
-    second = evaluation.summarise(parted, replicates=200)
+    second = evaluation.summarise(shared, replicates=200)
     del first["software"], second["software"]
     assert first == second
 
 
-def test_each_part_counts_only_its_own_items():
-    case = _many_frames("a")
-    settings = _settings()
-    whole, _ = evaluation._case_part(case, BoxDetector(), settings, 0, 1)
-    pieces = [
-        evaluation._case_part(case, BoxDetector(), settings, part, 3)
-        for part in range(3)
-    ]
-    assert all(at is None for _, at in pieces)
-    added = evaluation.Tally()
-    for result, _ in pieces:
-        added.add(result.tally)
-    assert added == whole.tally
-    # Part 0 is items 0, 3, and 6: the frames numbered 0 and 5, and the item
-    # after frame 2, which is not read; part 2 holds no such item.
-    assert pieces[0][0].tally.counts[("skipped", "not-read")] == 1
-    assert ("skipped", "not-read") not in pieces[2][0].tally.counts
-
-
-def test_a_case_in_parts_raises_where_one_process_would_first_meet_it():
-    # Raising reads one frame, then raises on reading the next: every part
-    # meets that at the second item's reading.
-    for part in range(2):
-        result, at = evaluation._case_part(
-            Raising(), BoxDetector(), _settings(), part, 2
+def test_a_shared_case_raises_where_one_process_would_first_meet_it():
+    wide = _frame(np.full(WIDE, 1024, np.uint16), case="x", number=1)
+    good = [_frame(case="x", number=number) for number in (0, 2)]
+    measured_first = RaisingAfter("c", "x", (good[0], wide, good[1]))
+    read_first = RaisingAfter("c", "x", tuple(good))
+    skipped_then_wide = Frames(
+        "c", "x", (good[0], sources.Skipped("not-read"), wide, good[1])
+    )
+    tall = _frame(np.full(TALL, 1024, np.uint16), case="x", number=3)
+    wide_then_tall = RaisingAfter("c", "x", (wide, good[0], tall))
+    light = Frames("c", "y", (_frame(case="y"),))
+    sites = []
+    for case in (measured_first, read_first, skipped_then_wide, wide_then_tall):
+        cases = [case, light]
+        one = evaluation.evaluate(cases, picky_detector, _settings())
+        shared = evaluation.evaluate(
+            cases, picky_detector, _settings(), workers=2, weights=(10, 1)
         )
-        assert at == 2
-        assert result.crashed is not None
-    early = evaluation.CaseResult("c", "tuning", True, crashed="early")
-    late = evaluation.CaseResult("c", "tuning", True, crashed="late")
-    fine = evaluation.CaseResult("c", "tuning", True)
-    assert parts.joined([(0, fine, None), (1, late, 7), (2, early, 3)]) is early
-    assert parts.joined([(1, late, 3), (0, early, 3)]) is early
+        assert shared.results[0].crashed == one.results[0].crashed
+        assert shared.results[0].crashed is not None
+        assert shared.results[1] == one.results[1]
+        sites.append(shared.results[0].crashed)
+    # Measuring the wide frame raises before reading past the last does.
+    assert "probabilities" in sites[0] and "read" in sites[1]
+    assert sites[2] == sites[0]
+    assert sites[3] == sites[0]
+
+
+def test_a_shared_case_is_read_once():
+    READS.clear()
+    items = tuple(_frame(case="x", number=number) for number in range(5))
+    cases = [Counted("c", "x", items), Frames("c", "y", (_frame(case="y"),))]
+    run = evaluation.evaluate(
+        cases, box_detector, _settings(), workers=2, weights=(10, 1)
+    )
+    assert READS == ["x"]
+    assert (
+        run.results[0].tally
+        == evaluation.evaluate(cases[:1], box_detector, _settings()).results[0].tally
+    )
 
 
 def test_every_case_needs_a_weight_and_there_must_be_a_worker():
@@ -138,4 +187,4 @@ def test_every_case_needs_a_weight_and_there_must_be_a_worker():
                 [Raising()], box_detector, _settings(), workers=workers, weights=(1, 2)
             )
     with pytest.raises(EvaluationRefused):
-        parts.parts_of((1,), 0)
+        parts.heavy_cases((1,), 0)
