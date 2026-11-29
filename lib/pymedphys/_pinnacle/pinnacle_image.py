@@ -67,6 +67,30 @@ class PinnacleImage:
         self._image_header = None  # Data from .header file
         self._image_set = None  # Data from .ImageSet file
 
+    def _image_set_path(self, extension):
+        """Confine file names from the exported ImageSetID to this patient.
+
+        A Pinnacle Patient file can be copied or supplied from an untrusted
+        archive. Never follow separators or pre-existing filesystem aliases
+        into another patient's files.
+        """
+        image_id = str(self._image["ImageSetID"])
+        forbidden = {"/", "\\", ":", "*", "?", '"', "<", ">", "|"}
+        if not image_id or any(
+            character in forbidden or ord(character) < 32
+            for character in image_id
+        ):
+            raise ValueError("Unsafe Pinnacle image set identifier")
+
+        root = os.path.realpath(self._path)
+        candidate = os.path.join(root, f"ImageSet_{image_id}{extension}")
+        if (
+            os.path.islink(candidate)
+            or os.path.dirname(os.path.realpath(candidate)) != root
+        ):
+            raise ValueError("Unsafe Pinnacle image set path")
+        return candidate
+
     @property
     def logger(self):
         """Gets the configured logger.
@@ -122,9 +146,7 @@ class PinnacleImage:
         """
 
         if not self._image_info:
-            path_image_info = os.path.join(
-                self._path, f"ImageSet_{self._image['ImageSetID']}.ImageInfo"
-            )
+            path_image_info = self._image_set_path(".ImageInfo")
 
             # Make sure the ImageInfo file really exists
             if not os.path.exists(path_image_info):
@@ -147,9 +169,7 @@ class PinnacleImage:
         """
 
         if not self._image_header:
-            path_image_header = os.path.join(
-                self._path, f"ImageSet_{self._image['ImageSetID']}.header"
-            )
+            path_image_header = self._image_set_path(".header")
 
             # Make sure the ImageInfo file really exists
             if not os.path.exists(path_image_header):
@@ -185,9 +205,7 @@ class PinnacleImage:
         """
 
         if not self._image_set:
-            path_image_set = os.path.join(
-                self._path, f"ImageSet_{self._image['ImageSetID']}.ImageSet"
-            )
+            path_image_set = self._image_set_path(".ImageSet")
 
             # Make sure the ImageInfo file really exists
             if not os.path.exists(path_image_set):
