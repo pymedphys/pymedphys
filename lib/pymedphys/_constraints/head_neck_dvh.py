@@ -474,12 +474,15 @@ def check_plan(
     metrics : dict of str to dict of str to float
         Measured values per OAR, e.g.
         {"spinal_cord": {"dmax": 43.0}, "brainstem": {"dmax": 52.0}}. Only
-        the organs supplied by the caller are checked.
+        the organs supplied by the caller are checked, and a pass covers
+        only those supplied measurements.
     corrections : dict, optional
         NOT SUPPORTED: passing any value raises ValueError. (The argument
-        used to be accepted and silently ignored.) BED or partial-volume
-        adjustments must be applied to the measured values by the caller
-        before calling.
+        used to be accepted and silently ignored.) Measurements must be
+        the physical dose or volume defined by each source's limit (for
+        example physical D0.035 cc in Gy or V60 in percent); do not pass
+        BED- or fractionation-adjusted values. Use ``bed`` / ``eqd2`` for
+        biological calculations separately.
 
     Returns
     -------
@@ -489,7 +492,11 @@ def check_plan(
         ``fail`` or ``incomplete``. ``hard_fails``, ``soft_fails``,
         ``near_limits``, ``incomplete`` and ``all_results`` hold the
         per-OAR results; ``incomplete`` collects missing/invalid metrics,
-        unknown OARs and modalities with no defined limit.
+        unknown OARs and modalities with no defined limit. Known
+        violations are reported independently of completeness: an organ
+        with a known exceedance whose other required measurements are
+        missing appears in both the matching violation list and
+        ``incomplete``. ``reason`` is present only for empty input.
         ``parotid_pair_quantec`` reports the QUANTEC paired-gland rule when
         both parotids are supplied under CONVENTIONAL fractionation
         (informational; it does not change ``plan_pass``). It is None for
@@ -509,13 +516,36 @@ def check_plan(
     >>> # the spinal cord hard constraint (45 Gy) is exceeded
     >>> result["plan_pass"]
     False
+    >>> # a result covers only the measurements supplied; empty
+    >>> # input can never be certified as passing
+    >>> check_plan(Modality.CONVENTIONAL, {})["plan_status"]
+    'incomplete'
     """
     if corrections is not None:
         raise ValueError(
-            "check_plan() does not support 'corrections'; apply BED or "
-            "partial-volume adjustments to the measured values before "
-            "calling, or compare against adjusted limits explicitly."
+            "check_plan() does not support 'corrections'; supply the "
+            "physical dose or volume measurements defined by each "
+            "limit's source (not BED- or fractionation-adjusted values), "
+            "and use bed()/eqd2() for biological calculations."
         )
+
+    if not metrics:
+        # Nothing was checked, so nothing can be certified as passing.
+        return {
+            "plan_pass": False,
+            "plan_status": "incomplete",
+            "hard_fails": [],
+            "soft_fails": [],
+            "near_limits": [],
+            "incomplete": [],
+            "all_results": [],
+            "parotid_pair_quantec": None,
+            "modality": modality.value,
+            "reason": (
+                "empty input: no measurements supplied; a pass covers "
+                "only the measurements provided"
+            ),
+        }
 
     results = []
     hard_fails, soft_fails, near_limits, incomplete = [], [], [], []
@@ -524,14 +554,19 @@ def check_plan(
         r = check_constraint(oar_name, modality, oar_metrics)
         results.append(r)
 
-        if r["overall"] == "hard_fail":
+        # Known violations stay visible even when other required
+        # measurements of the same organ are missing: the exceedance and
+        # the incompleteness are reported independently, so an organ with
+        # a known hard failure appears in both lists.
+        levels = {v["level"] for v in r.get("violations", [])}
+        if "hard_fail" in levels:
             hard_fails.append(r)
-        elif r["overall"] == "soft_fail":
+        elif "soft_fail" in levels:
             soft_fails.append(r)
-        elif r["overall"] == "near_limit":
+        elif "near_limit" in levels:
             near_limits.append(r)
-        elif r["overall"] != "pass":
-            # incomplete / not_evaluated / error: cannot certify a pass
+        if r["overall"] in ("incomplete", "not_evaluated", "error"):
+            # missing/invalid metrics, unknown OARs, unsupported modality
             incomplete.append(r)
 
     if hard_fails:

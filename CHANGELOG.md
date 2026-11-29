@@ -41,7 +41,7 @@ URL delimiters, avoiding connection failures or unintended destinations.
   BED/EQD2 helpers, plan checking that reports hard, soft, incomplete and
   not-evaluated outcomes (an unevaluated check never passes), the QUANTEC
   paired-parotid rule, and prescription-level re-irradiation dose
-  estimation.
+  estimation. [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033)
 
 
 ### Mosaiq treatment sessions follow Mosaiq's rule

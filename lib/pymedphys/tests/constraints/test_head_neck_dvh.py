@@ -533,3 +533,53 @@ class TestSourceAttributionRound3:
         # in-domain boundary values are accepted
         r4 = check_plan(Modality.CONVENTIONAL, {"mandible": {"dmax": 60.0, "v60": 0.0}})
         assert r4["plan_pass"] is True
+
+
+class TestRound5Review:
+    """Round-5 review: empty input, dual reporting, physical-dose basis."""
+
+    def test_empty_input_is_incomplete_not_pass(self):
+        """An empty measurement dict must never report a pass (P2-1)."""
+        r = check_plan(Modality.CONVENTIONAL, {})
+        assert r["plan_pass"] is False
+        assert r["plan_status"] == "incomplete"
+        assert r["all_results"] == []
+        assert r["hard_fails"] == []
+        assert "empty input" in r["reason"]
+        assert "only the measurements provided" in r["reason"]
+        # non-empty subsets remain supported and can still pass
+        s = check_plan(Modality.CONVENTIONAL, {"spinal_cord": {"dmax": 40.0}})
+        assert s["plan_pass"] is True
+        assert s["plan_status"] == "pass"
+
+    def test_known_failure_reported_alongside_missing_data(self):
+        """Known exceedance and missing metric are reported independently."""
+        # dmax 100 Gy is 42.9% above the 70 Gy soft target (>30% escalates
+        # to hard), while the required v60 was never supplied (P2-2).
+        r = check_plan(Modality.CONVENTIONAL, {"mandible": {"dmax": 100.0}})
+        assert r["plan_pass"] is False
+        assert r["plan_status"] == "fail"
+        assert len(r["hard_fails"]) == 1  # the known exceedance
+        assert len(r["incomplete"]) == 1  # and the missing v60
+        assert r["hard_fails"][0] is r["incomplete"][0]
+        v = r["all_results"][0]["violations"][0]
+        assert v["metric"] == "dmax"
+        assert v["level"] == "hard_fail"
+        assert v["excess_pct"] == 42.9
+        # a purely missing case stays incomplete, not fail
+        p = check_plan(Modality.CONVENTIONAL, {"spinal_cord": {"dmean": 10.0}})
+        assert p["plan_status"] == "incomplete"
+        assert p["hard_fails"] == []
+
+    def test_corrections_error_asks_for_physical_measurements(self):
+        """The rejection message asks for source-defined physical values."""
+        with pytest.raises(ValueError) as e:
+            check_plan(
+                Modality.CONVENTIONAL,
+                {"spinal_cord": {"dmax": 40.0}},
+                corrections={"bed": True},
+            )
+        msg = str(e.value)
+        assert "physical dose or volume" in msg
+        assert "fractionation-adjusted" in msg
+        assert "eqd2()" in msg
