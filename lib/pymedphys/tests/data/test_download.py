@@ -331,6 +331,8 @@ def test_explicit_zip_extraction_ignores_unused_symlinked_cache_directory(
     # The same legacy link must still be rejected if using managed extraction.
     with pytest.raises(ValueError, match="may not contain symlinks or junctions"):
         download.zip_data_paths("archive.zip", check_hash=False)
+
+
 def test_oversized_response_is_rejected_without_replacing_cached_file(
     tmp_path: pathlib.Path, monkeypatch
 ):
