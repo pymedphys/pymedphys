@@ -160,3 +160,22 @@ def test_distinct_large_doses_get_distinct_exact_download_payloads():
         assert int(decoded.pixel_array[0, 128, 100]) == dose_pixels
 
     assert first["file_name"] != second["file_name"]
+
+    # Test Streamlit's actual in-memory download store, not just the widget.
+    from streamlit.runtime.media_file_storage import MediaFileKind
+    from streamlit.runtime.memory_media_file_storage import MemoryMediaFileStorage
+
+    storage = MemoryMediaFileStorage("/media")
+    file_ids = []
+    for download in (first, second):
+        file_id = storage.load_and_get_id(
+            download["data"],
+            download["mime"],
+            MediaFileKind.DOWNLOADABLE,
+            download["file_name"],
+        )
+        file_ids.append(file_id)
+        stored_filename = storage.get_url(file_id).rsplit("/", 1)[-1]
+        assert storage.get_file(stored_filename).content == download["data"]
+
+    assert file_ids[0] != file_ids[1]
