@@ -239,6 +239,10 @@ Active contributors
 
 .. _`Vishu`: https://github.com/httpsVishu
 
+* `Marchant Van der Walt`_
+
+.. _`Marchant Van der Walt`: https://github.com/kkushsyndrome-stack
+
 |uth| |ccr|
 
 Past contributors
