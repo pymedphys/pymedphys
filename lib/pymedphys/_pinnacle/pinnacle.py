@@ -172,14 +172,19 @@ class PinnacleExport:
             safe_plans = []
             for plan in self.patient_info["PlanList"]:
                 plan_id = str(plan["PlanID"])
+                invalid_characters = {"/", "\\", ":", "*", "?", '"', "<", ">", "|"}
                 if not plan_id or any(
-                    character in plan_id for character in "/\\\\\\x00:*?\\"<>|"
-                ) or any(ord(character) < 32 for character in plan_id):
+                    character in invalid_characters or ord(character) < 32
+                    for character in plan_id
+                ):
                     raise ValueError("Unsafe Pinnacle plan identifier")
                 path_plan = os.path.join(root, f"Plan_{plan_id}")
                 # Reject pre-existing symlink/junction aliases as well as
                 # traversal, even when the alias resolves to a sibling plan.
-                if os.path.realpath(os.path.dirname(path_plan)) != root or os.path.islink(path_plan) or os.path.dirname(os.path.realpath(path_plan)) != root:
+                if (
+                    os.path.islink(path_plan)
+                    or os.path.dirname(os.path.realpath(path_plan)) != root
+                ):
                     raise ValueError("Unsafe Pinnacle plan directory")
                 safe_plans.append((plan, path_plan))
 
