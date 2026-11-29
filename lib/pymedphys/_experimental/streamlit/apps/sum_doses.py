@@ -13,6 +13,7 @@
 # limitations under the License.
 
 
+import hashlib
 import io
 import warnings
 from typing import BinaryIO, List, Sequence
@@ -72,11 +73,14 @@ def main():
         st.write("Summing doses...")
 
         ds_summed = _sum_doses_showing_warnings(datasets)
+        payload = _summed_dicom_bytes(ds_summed)
+        # Streamlit's large-file cache samples payloads; distinguish all bytes.
+        digest = hashlib.sha256(payload).hexdigest()
         st.write("Done!")
         st.download_button(
             "Download summed DICOM RT Dose",
-            data=_summed_dicom_bytes(ds_summed),
-            file_name="RD.Summed.dcm",
+            data=payload,
+            file_name=f"RD.Summed-{digest}.dcm",
             mime="application/dicom",
         )
 
@@ -142,7 +146,7 @@ def _validate_dicom_dataset(ds):
 
 
 def _summed_dicom_bytes(ds: "pydicom.dataset.Dataset") -> bytes:
-    """Return a private download payload without writing it to shared static files."""
+    """Serialize RT Dose without writing to shared static files."""
     destination = io.BytesIO()
     ds.save_as(destination)
     return destination.getvalue()
