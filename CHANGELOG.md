@@ -12,6 +12,11 @@ This project adheres to
 
 ## Unreleased
 
+### Executed-test coverage evidence
+
+Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.
+[PR #2714](https://github.com/pymedphys/pymedphys/pull/2714)
+
 ### iCOM listeners stop reading closed connections
 
 A remote closure of an iCOM connection raises `ConnectionError` and closes
