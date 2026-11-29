@@ -1084,6 +1084,11 @@ class WorkflowContractTests(unittest.TestCase):
         # counts; the merge job reads only the shards' records.
         shards, merge = patients.split("\n  merge:\n", 1)
         self.assertIn("\n      max-parallel: 4\n", shards)
+        # Each choice of shards gives a matrix of as many, up to sixteen.
+        self.assertIn("options: ['1', '2', '3', '4', '6', '8', '12', '16']", text)
+        for count in (2, 3, 4, 6, 8, 12, 16):
+            listed = ", ".join(str(each) for each in range(count))
+            self.assertIn(f"'[{listed}]'", shards)
         self.assertEqual(shards.count(" idc-measure \\\n"), 2)
         self.assertEqual(shards.count('--shard "${SHARD}/${SHARDS}"'), 2)
         # The runner's processors are described before it measures.

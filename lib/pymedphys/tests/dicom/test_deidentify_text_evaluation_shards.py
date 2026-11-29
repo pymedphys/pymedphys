@@ -32,6 +32,7 @@ from pymedphys._dicom.deidentify.text_evaluation_criteria import (
 from pymedphys._dicom.deidentify.text_evaluation_detector import PostProcessing
 from pymedphys._dicom.deidentify.text_evaluation_frames import EvaluationRefused
 from pymedphys._dicom.deidentify.text_evaluation_idc import OPEN_COLLECTIONS
+from pymedphys._dicom.deidentify.text_evaluation_parts import CasePart
 from pymedphys._dicom.deidentify.text_evaluation_sources import (
     DicomCase,
     SkippedFiles,
@@ -320,3 +321,271 @@ def test_a_record_needs_each_cases_place():
         shards.shard_record(
             run, [0], len(cases), shard=0, shards=1, owners=[0] * len(cases)
         )
+
+
+@dataclasses.dataclass(frozen=True)
+class RaisingCase(Case):
+    """A case whose reading raises after its frames."""
+
+    def read(self):
+        yield from self.frames
+        raise ValueError(SECRET)
+
+
+def _split_run_cases():
+    """The run's cases, with two more that the report names and that are
+    their subjects' only cases: one of five frames, and one whose reading
+    raises after three."""
+    found = _cases()
+    found.append(
+        Case(
+            "first",
+            f"{SECRET}/long",
+            tuple(
+                _frame(case=f"{SECRET}/long", number=n, texts=_texts(n % 3, "2 sigma"))
+                for n in range(5)
+            ),
+            public=_public(50),
+        )
+    )
+    found.insert(
+        3,
+        RaisingCase(
+            "second",
+            f"{SECRET}/raises",
+            tuple(_frame(case=f"{SECRET}/raises", number=n) for n in range(3)),
+            public=_public(51),
+        ),
+    )
+    return found
+
+
+def _split_sharded(cases, settings, count, parts):
+    owners = shards.plan(shards.case_groups(cases), count, None, parts)
+    records = []
+    for shard in range(count):
+        mine = [
+            (place, part)
+            for place, owned in enumerate(owners)
+            for part, owner in enumerate(owned)
+            if owner == shard
+        ]
+        run = evaluation.evaluate(
+            [
+                cases[place]
+                if parts[place] == 1
+                else CasePart(cases[place], part, parts[place])
+                for place, part in mine
+            ],
+            box_detector,
+            settings,
+        )
+        record = shards.shard_record(
+            run,
+            [place for place, _ in mine],
+            len(cases),
+            shard=shard,
+            shards=count,
+            owners=owners,
+        )
+        records.append(json.loads(json.dumps(record)))
+    return records
+
+
+def _split_parts(cases, settings, count):
+    heads = [evaluation.case_head(each, settings) for each in cases]
+    splittable = shards.splittable_cases(shards.case_groups(cases), heads)
+    return [count if each else 1 for each in splittable]
+
+
+def test_only_a_named_measured_case_alone_in_its_subject_may_be_split():
+    cases = _split_run_cases()
+    settings = _settings(points=_points())
+    heads = [evaluation.case_head(each, settings) for each in cases]
+    splittable = shards.splittable_cases(shards.case_groups(cases), heads)
+    # Of the named cases, the 9th is alone in its subject, as are the two
+    # added; the others share theirs.
+    assert [each.case for each, split in zip(cases, splittable) if split] == [
+        f"{SECRET}/raises",
+        f"{SECRET}/9",
+        f"{SECRET}/long",
+    ]
+    # A case that is not measured is not split.
+    unmeasured = [dataclasses.replace(each, evaluated=False) for each in heads]
+    assert not any(shards.splittable_cases(shards.case_groups(cases), unmeasured))
+
+
+@pytest.mark.parametrize("evaluated", ["tuning", "all"])
+@pytest.mark.parametrize("count, parts", [(2, 2), (3, 2), (3, 3), (4, 3)])
+def test_a_run_with_cases_split_across_shards_merges_to_the_run_on_one_runner(
+    evaluated, count, parts
+):
+    cases = _split_run_cases()
+    settings = _settings(points=_points(), evaluated=evaluated)
+    split = _split_parts(cases, settings, parts)
+    assert sum(each > 1 for each in split) >= 1
+    whole = evaluation.evaluate(cases, box_detector, settings)
+    records = _split_sharded(cases, settings, count, split)
+    assert any(record["parts"] for record in records)
+    merged = shards.merged(records, settings)
+    expected = evaluation.summarise(whole, replicates=200)
+    found = evaluation.summary_of(
+        merged.settings, merged.detector, merged.totals, replicates=200
+    )
+    assert json.dumps(found) == json.dumps(expected)
+    report = cases_report(merged.named, withheld=merged.withheld)
+    assert json.dumps(report) == json.dumps(cases_report(whole))
+    text = json.dumps(records)
+    assert SECRET not in text and SUBJECT not in text
+
+
+def test_a_record_splits_no_case_that_the_report_withholds():
+    cases = _cases()
+    settings = _settings(points=_points())
+    withheld = next(
+        place
+        for place, each in enumerate(cases)
+        if isinstance(each, Case) and not each.public
+    )
+    run = evaluation.evaluate([CasePart(cases[withheld], 0, 2)], box_detector, settings)
+    with pytest.raises(EvaluationRefused, match="names"):
+        shards.shard_record(
+            run, [withheld], len(cases), shard=0, shards=2, owners=[0] * len(cases)
+        )
+
+
+def test_a_merge_refuses_a_part_missing_repeated_or_of_another_case():
+    cases = _split_run_cases()
+    settings = _settings(points=_points())
+    records = _split_sharded(cases, settings, 3, _split_parts(cases, settings, 2))
+    holder = next(each for each in records if each["parts"])
+    others = [each for each in records if each is not holder]
+    first = holder["parts"][0]
+    for changed, message in (
+        (dict(holder, parts=holder["parts"][1:]), "each case"),
+        (dict(holder, parts=[*holder["parts"], first]), "each case"),
+        (
+            dict(holder, parts=[dict(first, parts=3), *holder["parts"][1:]]),
+            "each case|one run",
+        ),
+        (
+            dict(holder, parts=[dict(first, collection="other"), *holder["parts"][1:]]),
+            "one run",
+        ),
+        (
+            dict(holder, parts=[dict(first, place=99), *holder["parts"][1:]]),
+            "each case",
+        ),
+    ):
+        with pytest.raises(EvaluationRefused, match=message):
+            shards.merged([changed, *others], settings)
+
+
+def test_a_plan_without_parts_is_the_placement_and_parts_go_to_separate_shards():
+    groups = (0, 1, 2, 3, 4, 0)
+    weights = (1, 9, 4, 4, 3, 1)
+    for count in range(1, 6):
+        assert shards.plan(groups, count, weights) == tuple(
+            (each,) for each in shards.placement(groups, count, weights)
+        )
+    # The 9 in three parts of 3: the 4s go first, to shards 0 and 1, then
+    # the subject of 3 and the parts, each to the lightest, so the parts
+    # are on all three shards, and last the subject of 2 to shard 2.
+    found = shards.plan(groups, 3, weights, (1, 3, 1, 1, 1, 1))
+    assert sorted(found[1]) == [0, 1, 2]
+    assert found == ((2,), (2, 0, 1), (0,), (1,), (2,), (2,))
+    with pytest.raises(EvaluationRefused, match="part"):
+        shards.plan(groups, 3, weights, (1, 0, 1, 1, 1, 1))
+
+
+def _cost(units, frames, largest):
+    return shards.CaseCost(units, frames, largest)
+
+
+def test_a_case_is_split_only_where_one_runner_cannot_measure_it_in_its_share():
+    weights = (40, 10, 10, 10, 10)
+    costs = [_cost(w, w, 1.0) for w in weights]
+    # The share over 4 shards is 20: the case of 40, shareable, takes two.
+    assert shards.parts_of(weights, costs, [True] * 5, shards=4, workers=4) == (
+        2,
+        1,
+        1,
+        1,
+        1,
+    )
+    # Not splittable, it is whole.
+    assert (
+        shards.parts_of(
+            weights, costs, [False, True, True, True, True], shards=4, workers=4
+        )
+        == (1,) * 5
+    )
+    # Its frames too large to share, one worker takes it, so it must fit in
+    # 20 over 4 workers: eight parts, but no more than the shards.
+    large = [_cost(40, 40, 9.0), *costs[1:]]
+    assert shards.parts_of(weights, large, [True] * 5, shards=4, workers=4) == (
+        4,
+        1,
+        1,
+        1,
+        1,
+    )
+    assert shards.parts_of(weights, large, [True] * 5, shards=16, workers=4)[0] == 16
+    # No more parts than frames.
+    few = [_cost(40, 3, 9.0), *costs[1:]]
+    assert shards.parts_of(weights, few, [True] * 5, shards=16, workers=4)[0] == 3
+    # Each case needs its weight, its cost, and whether it may be split.
+    with pytest.raises(EvaluationRefused):
+        shards.parts_of(weights, costs[:2], [True] * 5, shards=4, workers=4)
+
+
+def test_a_cases_cost_is_its_frames_network_input(tmp_path):
+    def saved(name, rows, columns, frames):
+        dataset = pydicom.Dataset()
+        dataset.NumberOfFrames = frames
+        dataset.Rows = rows
+        dataset.Columns = columns
+        dataset.SOPClassUID = "1.2.840.10008.5.1.4.1.1.7"
+        dataset.SOPInstanceUID = f"1.2.826.0.1.3680043.2.1125.{rows}"
+        dataset.file_meta = pydicom.dataset.FileMetaDataset()
+        dataset.file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+        dataset.file_meta.MediaStorageSOPClassUID = dataset.SOPClassUID
+        dataset.file_meta.MediaStorageSOPInstanceUID = dataset.SOPInstanceUID
+        path = tmp_path / name
+        dataset.save_as(path, enforce_file_format=True)
+        return str(path)
+
+    # A 512 by 512 frame is one unit, scaled up to 736 by 736 as every frame
+    # of that size; one of 2048 by 2048 is neither scaled up nor down, and
+    # so is (2048 / 736) squared units, about 7.7.
+    slices = saved("slices.dcm", 512, 512, 3)
+    large = saved("large.dcm", 2048, 2048, 2)
+    each = (2048 / 736) ** 2
+    cost = shards.case_cost(DicomCase("c", "case", (slices, large)))
+    assert cost.frames == 5
+    assert cost.units == pytest.approx(3 + 2 * each)
+    assert cost.largest == pytest.approx(each)
+    assert not shards.shareable(cost)
+    assert shards.shareable(shards.case_cost(DicomCase("c", "case", (slices,))))
+    assert shards.case_weight(DicomCase("c", "case", (slices, large))) == 18
+
+
+def test_a_split_case_raises_where_its_earliest_part_raised():
+    cases = _split_run_cases()
+    settings = _settings(points=_points())
+    records = _split_sharded(cases, settings, 3, _split_parts(cases, settings, 2))
+    place = next(
+        place for place, each in enumerate(cases) if each.case == f"{SECRET}/long"
+    )
+    sites = {0: (7, "LaterError at a"), 1: (4, "EarlierError at b")}
+    for record in records:
+        for each in record["parts"]:
+            if each["place"] == place:
+                each["raised_at"], each["crashed"] = sites[each["part"]]
+    merged = shards.merged(records, settings)
+    found = merged.named.results
+    named = [p for p, each in enumerate(cases) if getattr(each, "public", None)]
+    result = found[named.index(place)]
+    assert result.crashed == "EarlierError at b"
+    assert not result.tally.texts
+    assert merged.totals.collections["first"]["crashed"]["EarlierError at b"] == 1

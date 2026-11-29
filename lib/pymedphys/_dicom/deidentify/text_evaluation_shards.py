@@ -21,14 +21,25 @@ A run's cases are listed in a fixed order, and each case's subject
 appears in that list (:func:`case_groups`). Each subject goes to one
 shard, so that its cases, which the bootstrap resamples together, are
 measured together: the subjects are taken from the heaviest down, by the
-frames that their cases' files hold (:func:`case_weight`), each to the
-shard least loaded so far (:func:`placement`), so that the shards'
-measurements take about as long as each other. The frames are read from
-the files' headers alone, which every shard reads alike, so every shard
-of a run places every subject in the same shard; each record carries a
-digest of the whole placement, which :func:`merged` checks is the same in
-every record, so that shards that placed the cases differently, and might
-have measured a case twice and another not at all, are never merged.
+network input of the frames that their cases' files hold
+(:func:`case_cost`), each to the shard least loaded so far (:func:`plan`),
+so that the shards' measurements take about as long as each other. The
+frames are read from the files' headers alone, which every shard reads
+alike, so every shard of a run places every subject in the same shard;
+each record carries a digest of the whole placement, which :func:`merged`
+checks is the same in every record, so that shards that placed the cases
+differently, and might have measured a case twice and another not at all,
+are never merged.
+
+A case too heavy for one runner to measure in its share of the run
+(:func:`parts_of`) is split into parts on different shards
+(:class:`~.text_evaluation_parts.CasePart`), each measuring every
+``parts``-th of its items; but only a case that the per-case report names
+and that is its subject's only case (:func:`splittable_cases`), so that
+its parts' clusters are its subject's. A record gives each part's counts
+by its case's place, as the report gives the case's, and :func:`merged`
+adds a case's parts into the case's before the totals, so that the merged
+run is still the one that one runner measures.
 
 A shard's record (:func:`shard_record`, labelled :data:`SHARD_FORMAT`)
 holds what :func:`~.text_evaluation.summary_of` and
@@ -50,9 +61,11 @@ once.
 
 from __future__ import annotations
 
+import collections
 import dataclasses
 import hashlib
 import json
+import math
 import pathlib
 import struct
 from collections.abc import Iterable, Mapping, Sequence
@@ -71,13 +84,38 @@ from .text_evaluation import (
     subject_of,
     totals,
 )
+from .text_detection import DetectionParameters, network_shape
 from .text_evaluation_cases import reported
 from .text_evaluation_converted import ConvertedCase
 from .text_evaluation_frames import EvaluationRefused
 from .text_evaluation_idc import IdcSeriesCase
+from .text_evaluation_parts import LARGE_FRAME
 from .text_evaluation_sources import DicomCase
 
-SHARD_FORMAT = "pymedphys-deid-text-detector-shard/2"
+SHARD_FORMAT = "pymedphys-deid-text-detector-shard/3"
+
+# The network input of a 512 by 512 slice, at the detector's own scaling:
+# one unit of a case's cost.
+_UNIT = math.prod(network_shape((512, 512), DetectionParameters()))
+
+
+@dataclasses.dataclass(frozen=True)
+class CaseCost:
+    """About how much a case takes to measure, from its files' headers.
+
+    Attributes
+    ----------
+    units : float
+        Its frames' network input, in units of a 512 by 512 slice's; a
+        frame of unknown size, or a file that is not DICOM, one unit.
+    frames : int
+    largest : float
+        Its largest frame's units.
+    """
+
+    units: float
+    frames: int
+    largest: float
 
 
 @dataclasses.dataclass
@@ -118,7 +156,7 @@ def shard_positions(
     groups: Sequence[int],
     shard: int,
     shards: int,
-    weights: Sequence[int] | None = None,
+    weights: Sequence[float] | None = None,
 ) -> list[int]:
     """The places in the list of the cases that shard ``shard`` of
     ``shards`` measures, by :func:`placement`."""
@@ -129,38 +167,126 @@ def shard_positions(
 
 
 def placement(
-    groups: Sequence[int], shards: int, weights: Sequence[int] | None = None
+    groups: Sequence[int], shards: int, weights: Sequence[float] | None = None
 ) -> tuple[int, ...]:
-    """Each case's shard.
+    """Each case's shard, by :func:`plan` with no case split."""
+    return tuple(owned[0] for owned in plan(groups, shards, weights))
 
-    Each subject, with its cases' weights summed (one a case where
-    ``weights`` is None), is taken from the heaviest down, and the lowest
-    numbered first among equals, and goes to the shard of least weight so
-    far, the lowest numbered first among equals.
+
+def plan(
+    groups: Sequence[int],
+    shards: int,
+    weights: Sequence[float] | None = None,
+    parts: Sequence[int] | None = None,
+) -> tuple[tuple[int, ...], ...]:
+    """Each case's shards, one for each of its parts (one part a case where
+    ``parts`` is None).
+
+    Each subject, with the weights of its unsplit cases summed (one a case
+    where ``weights`` is None), and each part of a split case, its case's
+    weight shared equally among its parts, is taken from the heaviest down,
+    subjects before parts among equals and then the lowest numbered, and
+    goes to the shard of least weight so far, the lowest numbered first
+    among equals.
     """
     if shards < 1:
         raise EvaluationRefused("A shard must be one of the run's shards.")
     if weights is None:
         weights = [1] * len(groups)
-    if len(weights) != len(groups):
+    if parts is None:
+        parts = [1] * len(groups)
+    if len(weights) != len(groups) or len(parts) != len(groups):
         raise EvaluationRefused("A shard needs each case's weight.")
-    subjects: dict[int, int] = {}
-    for group, weight in zip(groups, weights):
-        subjects[group] = subjects.get(group, 0) + weight
-    loads = [0] * shards
-    owners: dict[int, int] = {}
-    for group in sorted(subjects, key=lambda each: (-subjects[each], each)):
+    if any(each < 1 for each in parts):
+        raise EvaluationRefused("A case has at least one part.")
+    items: dict[tuple[int, int, int], float] = {}
+    for place, (group, weight, count) in enumerate(zip(groups, weights, parts)):
+        if count == 1:
+            items[(0, group, 0)] = items.get((0, group, 0), 0) + weight
+        else:
+            for part in range(count):
+                items[(1, place, part)] = weight / count
+    loads: list[float] = [0] * shards
+    owners: dict[tuple[int, int, int], int] = {}
+    for key in sorted(items, key=lambda each: (-items[each], each)):
         lightest = min(range(shards), key=lambda each: (loads[each], each))
-        owners[group] = lightest
-        loads[lightest] += subjects[group]
-    return tuple(owners[group] for group in groups)
+        owners[key] = lightest
+        loads[lightest] += items[key]
+    return tuple(
+        (
+            (owners[(0, group, 0)],)
+            if count == 1
+            else tuple(owners[(1, place, part)] for part in range(count))
+        )
+        for place, (group, count) in enumerate(zip(groups, parts))
+    )
+
+
+def parts_of(
+    weights: Sequence[float],
+    costs: Sequence[CaseCost],
+    splittable: Sequence[bool],
+    *,
+    shards: int,
+    workers: int,
+) -> tuple[int, ...]:
+    """Each case's parts: one, or, for a case that may be split and that is
+    heavier than one runner can measure in its share of the run, as many as
+    bring each part within it, at most one a shard and one a frame.
+
+    A runner's share is the run's weight over the shards. A case whose
+    frames its workers may share (:func:`shareable`) takes about its weight
+    over the workers; any other, measured by one worker, its whole weight,
+    so that it must fit in a share over the workers.
+    """
+    if not len(weights) == len(costs) == len(splittable):
+        raise EvaluationRefused("A shard needs each case's weight.")
+    if shards < 1 or workers < 1:
+        raise EvaluationRefused("A shard must be one of the run's shards.")
+    share = sum(weights) / shards
+    found = []
+    for weight, cost, split in zip(weights, costs, splittable):
+        limit = share if shareable(cost) else share / workers
+        if split and 0 < limit < weight and cost.frames > 1:
+            found.append(min(shards, cost.frames, math.ceil(weight / limit)))
+        else:
+            found.append(1)
+    return tuple(found)
+
+
+def shareable(cost: CaseCost) -> bool:
+    """Whether a runner's workers may share a case's frames: none of them
+    larger than :data:`~.text_evaluation_parts.LARGE_FRAME` units."""
+    return cost.largest <= LARGE_FRAME
+
+
+def splittable_cases(groups: Sequence[int], heads: Sequence[CaseResult]) -> list[bool]:
+    """Whether each case may be split: measured, named by the per-case
+    report, and its subject's only case."""
+    counts = collections.Counter(groups)
+    return [
+        head.evaluated and counts[group] == 1 and reported(head.public) is not None
+        for group, head in zip(groups, heads)
+    ]
 
 
 def case_weight(case: object) -> int:
-    """About how long a case takes to measure: the frames that its files
-    hold, as their headers give them, a file that is not DICOM counting as
-    one, and at least one a case."""
-    return max(1, sum(_frames(path) for path in _files(case)))
+    """About how long a case takes to measure: its units
+    (:func:`case_cost`), rounded, and at least one."""
+    return max(1, round(case_cost(case).units))
+
+
+def case_cost(case: object) -> CaseCost:
+    """A case's cost, from its files' headers alone."""
+    units = 0.0
+    frames = 0
+    largest = 0.0
+    for path in _files(case):
+        count, each = _frames(path)
+        units += count * each
+        frames += count
+        largest = max(largest, each)
+    return CaseCost(units, frames, largest)
 
 
 def _files(case: object) -> Iterable[pathlib.Path]:
@@ -176,12 +302,17 @@ def _files(case: object) -> Iterable[pathlib.Path]:
     return []
 
 
-def _frames(path: pathlib.Path) -> int:
+def _frames(path: pathlib.Path) -> tuple[int, float]:
+    """A file's frames, and each one's units."""
     try:
         found = pydicom.dcmread(
-            path, stop_before_pixels=True, specific_tags=["NumberOfFrames"]
+            path,
+            stop_before_pixels=True,
+            specific_tags=["NumberOfFrames", "Rows", "Columns"],
         )
-        return max(1, int(found.get("NumberOfFrames", 1) or 1))
+        count = max(1, int(found.get("NumberOfFrames", 1) or 1))
+        rows = int(found.get("Rows", 0) or 0)
+        columns = int(found.get("Columns", 0) or 0)
     except (
         OSError,
         EOFError,
@@ -190,7 +321,11 @@ def _frames(path: pathlib.Path) -> int:
         struct.error,
         pydicom.errors.InvalidDicomError,
     ):
-        return 1
+        return 1, 1.0
+    if rows < 1 or columns < 1:
+        return count, 1.0
+    shape = network_shape((rows, columns), DetectionParameters())
+    return count, math.prod(shape) / _UNIT
 
 
 def shard_record(
@@ -200,7 +335,7 @@ def shard_record(
     *,
     shard: int,
     shards: int,
-    owners: Sequence[int],
+    owners: Sequence[object],
     run: Mapping[str, object] | None = None,
 ) -> dict[str, Any]:
     """The record of one shard's evaluation, for JSON, as the module
@@ -218,15 +353,33 @@ def shard_record(
     run : mapping, optional
         What else names the run, such as the arguments that chose its
         detector and cases, which every record of it must share.
-    owners : sequence of int
-        Each case's shard in the run (:func:`placement`), of which the
-        record keeps a digest alone.
+    owners : sequence
+        Each case's shard, or shards, in the run (:func:`placement`,
+        :func:`plan`), of which the record keeps a digest alone.
+
+    Raises
+    ------
+    EvaluationRefused
+        Where a part of a split case is of a case that the per-case report
+        does not name.
     """
     if len(positions) != len(evaluation.results):
         raise EvaluationRefused("A shard's record needs each case's place.")
-    named = [
+    whole = [
         (place, result)
         for place, result in zip(positions, evaluation.results)
+        if result.part is None
+    ]
+    parts = [
+        (place, result)
+        for place, result in zip(positions, evaluation.results)
+        if result.part is not None
+    ]
+    if any(reported(result.public) is None for _, result in parts):
+        raise EvaluationRefused("Only a case that the report names is split.")
+    named = [
+        (place, result)
+        for place, result in whole
         if reported(result.public) is not None
     ]
     return {
@@ -238,9 +391,10 @@ def shard_record(
         "placement": _digest(list(owners)),
         "detector": _plain(evaluation.detector),
         "settings": _settings_of(evaluation.settings),
-        "totals": _totals_out(totals(evaluation.results)),
+        "totals": _totals_out(totals([result for _, result in whole])),
         "named": [_named_out(result, place) for place, result in named],
-        "withheld": len(evaluation.results) - len(named),
+        "parts": [_part_out(result, place) for place, result in parts],
+        "withheld": len(whole) - len(named),
     }
 
 
@@ -277,11 +431,13 @@ def _merged(
         raise EvaluationRefused("The records must be of the settings given.")
     if sorted(record["shard"] for record in records) != list(range(first["shards"])):
         raise EvaluationRefused("A sharded run needs one record of each shard.")
-    entries = sorted(
-        (each for record in records for each in record["named"]),
-        key=lambda each: each["place"],
-    )
-    places = [each["place"] for each in entries]
+    entries = [
+        (int(each["place"]), _named_in(each))
+        for record in records
+        for each in record["named"]
+    ]
+    split = _split_cases([each for record in records for each in record["parts"]])
+    places = [place for place, _ in entries] + list(split)
     withheld = sum(int(record["withheld"]) for record in records)
     if (
         len(set(places)) != len(places)
@@ -292,9 +448,72 @@ def _merged(
     found = Totals(Tally(), [], {}, dict.fromkeys(SPLITS, 0))
     for record in records:
         _add(found, _totals_in(record["totals"]))
+    _add(found, totals(list(split.values())))
+    entries += split.items()
     detector = dict(first["detector"])
-    named = Evaluation(settings, detector, [_named_in(each) for each in entries])
+    named = Evaluation(
+        settings, detector, [result for _, result in sorted(entries, key=_first)]
+    )
     return Merged(settings, detector, found, named, withheld)
+
+
+def _first(entry: tuple[int, CaseResult]) -> int:
+    return entry[0]
+
+
+def _split_cases(entries: Sequence[Mapping[str, Any]]) -> dict[int, CaseResult]:
+    """Each split case's result, by its place, from its parts' entries:
+    their counts added, or, where any part raised, the case's result as one
+    process measuring it would have counted it, raised where the earliest
+    did."""
+    by_place: dict[int, list[Mapping[str, Any]]] = {}
+    for each in entries:
+        by_place.setdefault(int(each["place"]), []).append(each)
+    found = {}
+    for place, parts in by_place.items():
+        count = int(parts[0]["parts"])
+        if count < 2 or sorted(int(each["part"]) for each in parts) != list(
+            range(count)
+        ):
+            raise EvaluationRefused("The records must hold each case of the run once.")
+        if any(
+            int(each["parts"]) != count
+            or {key: each[key] for key in _HEAD}
+            != {key: parts[0][key] for key in _HEAD}
+            for each in parts
+        ):
+            raise EvaluationRefused("The records must be of one run.")
+        head = parts[0]
+        # A part of its own subject, as the case is its subject's only one,
+        # whose name no record gives.
+        result = CaseResult(
+            collection=head["collection"],
+            split=head["split"],
+            evaluated=head["evaluated"],
+            public=dict(head["public"]),
+            subject=str(place),
+            namespace="split cases",
+        )
+        raised = sorted(
+            (int(each["raised_at"]), str(each["crashed"]))
+            for each in parts
+            if each["raised_at"] is not None
+        )
+        if raised:
+            result.crashed = raised[0][1]
+        else:
+            for each in parts:
+                result.tally.add(_tally_in(each["tally"]))
+                for key, row in _table_in(each["clusters"], list).items():
+                    mine = result.clusters.setdefault(key, [0] * len(row))
+                    for position, value in enumerate(row):
+                        mine[position] += value
+        found[place] = result
+    return found
+
+
+# What every part of a split case gives alike.
+_HEAD = ("collection", "split", "evaluated", "public")
 
 
 def _add(found: Totals, other: Totals) -> None:
@@ -369,6 +588,19 @@ def _named_out(result: CaseResult, place: int) -> dict[str, Any]:
         "crashed": result.crashed,
         "public": result.public,
         "tally": _tally_out(result.tally),
+    }
+
+
+def _part_out(result: CaseResult, place: int) -> dict[str, Any]:
+    part = result.part
+    if part is None:
+        raise EvaluationRefused("A part's record needs its part.")
+    return {
+        **_named_out(result, place),
+        "part": part.part,
+        "parts": part.parts,
+        "raised_at": part.raised_at,
+        "clusters": _table_out(result.clusters),
     }
 
 

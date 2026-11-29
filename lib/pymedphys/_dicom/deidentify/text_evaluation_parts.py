@@ -25,6 +25,16 @@ one task, measured whole by a worker. Reading a case's frames again in each
 worker would decode each of its files once for each worker; reading it once
 decodes each file once.
 
+A case whose frames are each large (:data:`LARGE_FRAME`) is never shared
+this way, since each worker measuring one of its frames would need as much
+memory as the network's input for it takes, which on a hosted runner four
+such workers at once may not have; it is measured whole, by one worker.
+
+A case too heavy for one runner is instead split across runners
+(:mod:`~.text_evaluation_shards`): each of its parts (:class:`CasePart`) reads
+the whole case and measures only every ``parts``-th item from its own
+(:func:`measured_part`), and the shards' merge adds the parts.
+
 A frame's measure depends on its case and number alone, not on the frames
 measured before it (:func:`~.text_evaluation_injection.frame_rng`), and
 every count adds, so the frames' counts, added, are the case's. A case that
@@ -44,6 +54,11 @@ from typing import TYPE_CHECKING, Any
 from .face_validation import crash_site
 from .text_evaluation_frames import EvaluationFrame, EvaluationRefused
 from .text_evaluation_sources import Skipped
+
+# Above this many units of network input a frame (as
+# :func:`~.text_evaluation_shards.case_cost` counts them, a 512 by 512 slice's
+# being one), a case is measured by one worker alone.
+LARGE_FRAME = 2.0
 
 if TYPE_CHECKING:
     from .text_evaluation import CaseResult, EvaluationSettings, MeasuredDetector
@@ -75,21 +90,116 @@ class CaseMeasures:
     crashed: Callable[[CaseResult, str], CaseResult]
 
 
-def check_workers(cases: int, workers: int, weights: Sequence[float] | None) -> None:
-    """Refuse fewer than one worker, or weights that are not one a case."""
+@dataclasses.dataclass(frozen=True)
+class PartOf:
+    """Which part of a split case a result counts, and where, if anywhere,
+    the part first raised, by the order of one measure of the whole case:
+    ``2 * i`` reading the item at place ``i``, and that plus one measuring
+    it."""
+
+    part: int
+    parts: int
+    raised_at: int | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class CasePart:
+    """Part ``part`` of ``parts`` of a case: every item of it whose place,
+    counting from zero, leaves ``part`` when divided by ``parts``."""
+
+    source: CaseSource
+    part: int
+    parts: int
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.part < self.parts:
+            raise EvaluationRefused("A part must be one of its case's parts.")
+
+
+def check_workers(
+    cases: int,
+    workers: int,
+    weights: Sequence[float] | None,
+    shareable: Sequence[bool] | None = None,
+) -> None:
+    """Refuse fewer than one worker, or weights or shareable flags that are
+    not one a case."""
     if workers < 1:
         raise EvaluationRefused("There must be at least one worker.")
     if weights is not None and len(weights) != cases:
         raise EvaluationRefused("Every case needs a weight.")
+    if shareable is not None and len(shareable) != cases:
+        raise EvaluationRefused("Every case needs to be shareable or not.")
 
 
-def heavy_cases(weights: Sequence[float], workers: int) -> list[int]:
+def heavy_cases(
+    weights: Sequence[float],
+    workers: int,
+    shareable: Sequence[bool] | None = None,
+) -> list[int]:
     """The places of the cases heavier than the workers' fair share of the
-    whole, the heaviest first, and among equals the earlier."""
-    check_workers(len(weights), workers, weights)
+    whole that may be shared (all, where ``shareable`` is None), the
+    heaviest first, and among equals the earlier."""
+    check_workers(len(weights), workers, weights, shareable)
     share = sum(weights) / workers
-    heavy = [place for place, weight in enumerate(weights) if 0 < share < weight]
+    heavy = [
+        place
+        for place, weight in enumerate(weights)
+        if 0 < share < weight and (shareable is None or shareable[place])
+    ]
     return sorted(heavy, key=lambda place: (-weights[place], place))
+
+
+def measured_part(
+    source: CasePart,
+    detector: MeasuredDetector,
+    settings: EvaluationSettings,
+    measures: CaseMeasures,
+) -> CaseResult:
+    """A part's result: its case's head, the counts of the part's own items,
+    and, where it raised, where (:class:`PartOf`). Every item is read, as
+    one process would read it, but only the part's own are counted, so the
+    parts' counts, added, are the case's."""
+    head = measures.head(source.source, settings)
+    part = PartOf(source.part, source.parts)
+    result = dataclasses.replace(head, part=part)
+    if not head.evaluated:
+        return result
+    items = iter(source.source.read())
+    place = 0
+    while True:
+        # Where it raised is kept, never the message, which could quote a
+        # value.
+        try:
+            item = next(items)
+        except StopIteration:
+            return result
+        except Exception as error:  # pylint: disable = broad-exception-caught
+            return _part_crashed(result, measures, part, 2 * place, crash_site(error))
+        own = place % source.parts == source.part
+        place += 1
+        if not own:
+            continue
+        if isinstance(item, Skipped):
+            result.tally.count("skipped", item.reason)
+            continue
+        try:
+            measures.frame(item, detector, settings, result)
+        except Exception as error:  # pylint: disable = broad-exception-caught
+            return _part_crashed(
+                result, measures, part, 2 * place - 1, crash_site(error)
+            )
+
+
+def _part_crashed(
+    result: CaseResult, measures: CaseMeasures, part: PartOf, at: int, site: str
+) -> CaseResult:
+    crashed = measures.crashed(result, site)
+    return dataclasses.replace(
+        crashed,
+        namespace=result.namespace,
+        part=dataclasses.replace(part, raised_at=at),
+    )
 
 
 def measured_in_workers(
@@ -100,12 +210,23 @@ def measured_in_workers(
     *,
     workers: int,
     weights: Sequence[float] | None,
+    shareable: Sequence[bool] | None = None,
 ) -> list[CaseResult]:
     """Every case's result, in the order of the cases, measured in this many
     worker processes: each case whole, or, with weights, each heavy case
-    (:func:`heavy_cases`) read here and its frames shared."""
-    check_workers(len(cases), workers, weights)
-    heavy = [] if weights is None or workers == 1 else heavy_cases(weights, workers)
+    (:func:`heavy_cases`) that may be shared, and is not a part of a split
+    case, read here and its frames shared."""
+    check_workers(len(cases), workers, weights, shareable)
+    if shareable is None:
+        shareable = [True] * len(cases)
+    shareable = [
+        each and not isinstance(case, CasePart) for each, case in zip(shareable, cases)
+    ]
+    heavy = (
+        []
+        if weights is None or workers == 1
+        else heavy_cases(weights, workers, shareable)
+    )
     shared = set(heavy)
     light = [place for place in range(len(cases)) if place not in shared]
     if weights is not None:

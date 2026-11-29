@@ -188,3 +188,115 @@ def test_every_case_needs_a_weight_and_there_must_be_a_worker():
             )
     with pytest.raises(EvaluationRefused):
         parts.heavy_cases((1,), 0)
+
+
+def test_a_case_whose_frames_may_not_be_shared_is_never_heavy():
+    # The fair share of 14 over 4 workers is 3.5: the heaviest case may not
+    # be shared, so only the next is.
+    assert parts.heavy_cases((1, 9, 4), 4, (True, False, True)) == [2]
+    assert parts.heavy_cases((1, 9, 4), 4, (True, True, True)) == [1, 2]
+    assert parts.heavy_cases((1, 9, 4), 4, (True, False, False)) == []
+    with pytest.raises(EvaluationRefused):
+        parts.heavy_cases((1, 9), 4, (True,))
+
+
+def _added(results):
+    """One result of a case's parts' counts, added."""
+    whole = dataclasses.replace(results[0], tally=type(results[0].tally)(), part=None)
+    whole.clusters = {}
+    for each in results:
+        parts._add(whole, each)  # pylint: disable = protected-access
+    return whole
+
+
+@pytest.mark.parametrize("count", [2, 3, 7])
+def test_a_case_s_parts_add_to_the_case(count):
+    case = _many_frames("a")
+    settings = _settings(plan=injection.InjectionPlan(texts=2))
+    (whole,) = evaluation.evaluate([case], box_detector, settings).results
+    pieces = evaluation.evaluate(
+        [parts.CasePart(case, each, count) for each in range(count)],
+        box_detector,
+        settings,
+    ).results
+    assert [each.part for each in pieces] == [
+        parts.PartOf(each, count) for each in range(count)
+    ]
+    # No part counts all the case.
+    assert all(each.tally != whole.tally for each in pieces)
+    added = _added(pieces)
+    assert added.tally == whole.tally
+    assert added.clusters == whole.clusters
+
+
+def test_parts_measured_in_workers_add_to_the_case():
+    case = _many_frames("a")
+    settings = _settings(plan=injection.InjectionPlan(texts=2))
+    (whole,) = evaluation.evaluate([case], box_detector, settings).results
+    # A part is never shared, however heavy.
+    pieces = evaluation.evaluate(
+        [parts.CasePart(case, each, 2) for each in range(2)],
+        box_detector,
+        settings,
+        workers=2,
+        weights=(90, 10),
+    ).results
+    added = _added(pieces)
+    assert added.tally == whole.tally
+    assert added.clusters == whole.clusters
+
+
+def _earliest(pieces):
+    raised = [each for each in pieces if each.part.raised_at is not None]
+    return min(raised, key=lambda each: each.part.raised_at).crashed
+
+
+@pytest.mark.parametrize("count", [1, 2, 3])
+@pytest.mark.parametrize(
+    "case",
+    [
+        # Reading raises after four frames.
+        RaisingAfter(
+            "c", "after", tuple(_frame(case="after", number=n) for n in range(4))
+        ),
+        # Measuring raises on the third frame, and differently on the fifth.
+        Frames(
+            "c",
+            "picky",
+            (
+                _frame(case="picky", number=0),
+                _frame(case="picky", number=1),
+                _frame(np.full(WIDE, 1024, np.uint16), case="picky", number=2),
+                _frame(case="picky", number=3),
+                _frame(np.full(TALL, 1024, np.uint16), case="picky", number=4),
+            ),
+        ),
+        # Measuring raises on the second frame, before reading raises.
+        RaisingAfter(
+            "c",
+            "both",
+            (
+                _frame(case="both", number=0),
+                _frame(np.full(TALL, 1024, np.uint16), case="both", number=1),
+            ),
+        ),
+    ],
+    ids=["reading", "measuring", "measuring-first"],
+)
+def test_a_case_s_parts_raise_where_one_process_first_meets_it(case, count):
+    settings = _settings()
+    (whole,) = evaluation.evaluate([case], picky_detector, settings).results
+    assert whole.crashed is not None
+    pieces = evaluation.evaluate(
+        [parts.CasePart(case, each, count) for each in range(count)],
+        picky_detector,
+        settings,
+    ).results
+    assert _earliest(pieces) == whole.crashed
+    assert SECRET not in repr(pieces)
+
+
+def test_a_part_must_be_one_of_its_case_s_parts():
+    for part, count in ((2, 2), (-1, 2), (0, 0)):
+        with pytest.raises(EvaluationRefused):
+            parts.CasePart(_many_frames("a"), part, count)

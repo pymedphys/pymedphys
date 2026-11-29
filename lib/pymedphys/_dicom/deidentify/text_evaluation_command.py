@@ -81,6 +81,7 @@ from .text_detection import TextDetectionError
 from .text_evaluation import (
     EVALUATED,
     EvaluationSettings,
+    case_head,
     evaluate,
     namespace_of,
     split_of,
@@ -123,12 +124,16 @@ from .text_evaluation_phantom_report import (
 )
 from .text_evaluation_phantoms import phantom_cases
 from .text_evaluation_search import GRIDS, VARIANTS
+from .text_evaluation_parts import CasePart
 from .text_evaluation_shards import (
+    case_cost,
     case_groups,
-    case_weight,
     merged,
-    placement,
+    parts_of,
+    plan,
     shard_record,
+    shareable,
+    splittable_cases,
 )
 from .text_evaluation_sources import DicomCase, SkippedFiles
 from .text_evaluation_archives import (
@@ -394,19 +399,48 @@ _RUN = ("model", "settings", "variant", "grid", "evaluated", "converted")
 def _measure(arguments: argparse.Namespace) -> dict[str, str]:
     detector, settings = _detector(arguments)
     cases = _cases(arguments)
-    # A case's frames, as its headers give them, place it in a shard and,
-    # where it is heavier than the workers' fair share, share out its frames.
-    weights = [case_weight(each) for each in cases]
+    # A case's frames' network input, as its headers give it, places it in a
+    # shard, splits it across shards where one runner could not measure it
+    # in its share, and, where it is heavier than the workers' fair share,
+    # shares out its frames, unless they are too large to share. A case that
+    # is not measured costs nothing.
+    costs = [case_cost(each) for each in cases]
+    heads = [case_head(each, settings) for each in cases]
+    weights = [
+        max(1.0, cost.units) if head.evaluated else 0.0
+        for cost, head in zip(costs, heads)
+    ]
+    shared = [shareable(cost) for cost in costs]
     if arguments.shard is not None:
         shard, shards = arguments.shard
-        owners = placement(case_groups(cases), shards, weights)
-        positions = [place for place, owner in enumerate(owners) if owner == shard]
+        groups = case_groups(cases)
+        parts = parts_of(
+            weights,
+            costs,
+            splittable_cases(groups, heads),
+            shards=shards,
+            workers=arguments.workers,
+        )
+        owners = plan(groups, shards, weights, parts)
+        mine = [
+            (place, part)
+            for place, owned in enumerate(owners)
+            for part, owner in enumerate(owned)
+            if owner == shard
+        ]
+        positions = [place for place, _ in mine]
         run = evaluate(
-            [cases[place] for place in positions],
+            [
+                cases[place]
+                if parts[place] == 1
+                else CasePart(cases[place], part, parts[place])
+                for place, part in mine
+            ],
             detector,
             settings,
             workers=arguments.workers,
-            weights=[weights[place] for place in positions],
+            weights=[weights[place] / parts[place] for place, _ in mine],
+            shareable=[shared[place] for place, _ in mine],
         )
         named = {key: getattr(arguments, key) for key in _RUN}
         record = shard_record(
@@ -420,7 +454,12 @@ def _measure(arguments: argparse.Namespace) -> dict[str, str]:
         )
         return {"shard.json": _json(record)}
     run = evaluate(
-        cases, detector, settings, workers=arguments.workers, weights=weights
+        cases,
+        detector,
+        settings,
+        workers=arguments.workers,
+        weights=weights,
+        shareable=shared,
     )
     return _written(summarise(run), cases_report(run), arguments)
 

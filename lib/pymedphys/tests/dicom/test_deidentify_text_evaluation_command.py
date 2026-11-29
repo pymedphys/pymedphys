@@ -447,19 +447,22 @@ def test_a_run_measured_in_shards_merges_to_the_run_measured_whole(
         each["subject"] for each in json.loads((selected / "series.json").read_text())
     ]
     held = []
+    split = []
     for record in records:
         assert sorted(each.name for each in record.parent.iterdir()) == ["shard.json"]
         text = record.read_text()
         assert not any(name in text for name in ("INVENTED", *subjects))
         found = json.loads(text)
         held.append(len(found["named"]) + found["withheld"])
-    # Four subjects in three shards, by their frames: the fourth series'
-    # subject, of nine frames, fills the first shard; the patient's two
-    # series, of six, stay together in the second; and the two subjects of
-    # three frames each go to the third. Counted by cases alone, the two
-    # series would fill the first shard instead.
+        split.append([(each["part"], each["parts"]) for each in found["parts"]])
+    # Four subjects in three shards, by their frames' network input: the
+    # fourth series, of nine frames and its subject's only case, is more than
+    # one shard's share, so it is split in two, each part to a shard of its
+    # own; the patient's two series, of six frames, stay together in the
+    # first; and the two subjects of three frames each fill the others.
     assert len(set(subjects)) == 4
-    assert held == [1, 2, 2]
+    assert held == [2, 1, 1]
+    assert split == [[], [(0, 2)], [(1, 2)]]
     out = tmp_path / "merged"
     assert command.main(["idc-merge", *map(str, records), "--out", str(out)]) == 0
     names = sorted(each.name for each in whole.iterdir())

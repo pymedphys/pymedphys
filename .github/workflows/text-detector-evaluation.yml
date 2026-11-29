@@ -109,7 +109,7 @@ on:
           The patients' runners, each measuring a shard of the cases, whose
           records one job merges.
         type: choice
-        options: ['1', '2', '3', '4', '6', '8']
+        options: ['1', '2', '3', '4', '6', '8', '12', '16']
         default: '1'
       evaluated:
         description: The part of the split to measure.
@@ -163,7 +163,10 @@ jobs:
       max-parallel: 4
       matrix:
         shard: >-
-          ${{ fromJSON(inputs.shards == '8' && '[0, 1, 2, 3, 4, 5, 6, 7]'
+          ${{ fromJSON(inputs.shards == '16'
+          && '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]'
+          || inputs.shards == '12' && '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]'
+          || inputs.shards == '8' && '[0, 1, 2, 3, 4, 5, 6, 7]'
           || inputs.shards == '6' && '[0, 1, 2, 3, 4, 5]'
           || inputs.shards == '4' && '[0, 1, 2, 3]'
           || inputs.shards == '3' && '[0, 1, 2]'
