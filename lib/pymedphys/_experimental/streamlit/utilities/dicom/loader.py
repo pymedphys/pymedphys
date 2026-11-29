@@ -18,6 +18,7 @@
 # to pick up the batton of doing this while I'm gone :).
 
 import collections
+import logging
 from typing import BinaryIO, Sequence, Union, cast
 
 from pymedphys._imports import pydicom
@@ -28,6 +29,8 @@ from pymedphys._dicom import utilities as _dcm_utilities
 File = BinaryIO
 Files = Sequence[File]
 UploadedFiles = Union[Files, File]
+
+LOGGER = logging.getLogger(__name__)
 
 
 def dicom_file_loader(
@@ -96,9 +99,10 @@ def dicom_file_loader(
             dataset = pydicom.dcmread(
                 a_file, force=True, stop_before_pixels=stop_before_pixels
             )
-        except Exception:  # pylint: disable = broad-exception-caught
-            # Uploaded filenames and pydicom exception messages may identify a
-            # patient. Do not render those details in a browser error message.
+        except Exception as error:  # pylint: disable = broad-exception-caught
+            # Record only the exception class, never the uploaded filename,
+            # exception text, or traceback, which may contain patient details.
+            LOGGER.warning("DICOM upload decoding failed (%s)", type(error).__name__)
             st.error(
                 "Unable to read the uploaded DICOM file. Decoder details are "
                 "withheld because they may contain patient information."
