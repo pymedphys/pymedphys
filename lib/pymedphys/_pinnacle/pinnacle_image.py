@@ -151,14 +151,18 @@ class PinnacleImage:
                 self._path, f"ImageSet_{self._image['ImageSetID']}.header"
             )
 
-            # Make sure the ImageInfo file really exists
+            # Make sure the image header file really exists. Log messages give
+            # its name only, since the folders above it can name the patient.
             if not os.path.exists(path_image_header):
                 self.logger.warning(
-                    "ImageHeader path doesn't exist: %s", path_image_header
+                    "ImageHeader file doesn't exist: %s",
+                    os.path.basename(path_image_header),
                 )
                 return None
 
-            self.logger.debug("Reading image data from: %s", path_image_header)
+            self.logger.debug(
+                "Reading image data from: %s", os.path.basename(path_image_header)
+            )
             self._image_header = {}
             with open(path_image_header, encoding="ISO-8859-1") as f:
                 for line in f:

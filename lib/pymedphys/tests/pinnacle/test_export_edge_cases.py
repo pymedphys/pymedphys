@@ -228,19 +228,46 @@ def test_image_header_is_read_as_latin_1(tmp_path):
     }
 
 
-@pytest.mark.usefixtures("utf8_default_open")
-def test_struct_export_reads_latin_1_roi_names(tmp_path):
-    """Export an ROI name from an ISO 8859-1 plan.roi to the RTSTRUCT unchanged.
+def test_image_header_logs_file_names_not_paths(tmp_path, caplog):
+    """Give the image header's file name in the log, not its path.
 
-    Decoded with the locale's encoding instead, the name cannot be read
-    where that encoding is UTF-8, as on Linux and macOS.
+    The folders above a Pinnacle file can identify the patient.
     """
-    roi_name = "Moelle épinière"
-    roi_file = (
+    caplog.set_level(logging.DEBUG, logger=__name__)
+    folder = tmp_path / "source"
+    folder.mkdir()
+    (folder / "ImageSet_0.header").write_bytes(b"patient_position : HFS\n")
+    pinnacle = SimpleNamespace(logger=logging.getLogger(__name__))
+
+    assert PinnacleImage(pinnacle, str(folder), {"ImageSetID": 1}).image_header is None
+    assert PinnacleImage(pinnacle, str(folder), {"ImageSetID": 0}).image_header == {
+        "patient_position": "HFS"
+    }
+
+    assert [r.getMessage() for r in caplog.records if r.name == __name__] == [
+        "ImageHeader file doesn't exist: ImageSet_1.header",
+        "Reading image data from: ImageSet_0.header",
+    ]
+
+
+def _export_struct(path, roi_names, skip_pattern="^$", points=(), color="red"):
+    """Export an RTSTRUCT from an ISO 8859-1 plan.roi with one triangle per ROI.
+
+    plan.roi is written to ``path / "source"`` and the RTSTRUCT to
+    ``path / "export"``. The plan is the synthetic dose plan above, with
+    the fields that ``convert_struct`` needs (``ReferringPhysician``,
+    ``TablePosition``, ``SeriesUID``, ``InstanceUID`` and a header with
+    ``patient_position``), the given points of interest, and the given
+    colour for every ROI.
+    """
+    source, export = path / "source", path / "export"
+    source.mkdir()
+    export.mkdir()
+    roi_file = "".join(
         f"//  Beginning of ROI: {roi_name}\n"
         "roi={\n"
         "  roiinterpretedtype: ORGAN\n"
-        "  color: red\n"
+        f"  color: {color}\n"
         "//  Curve 1 of 1\n"
         "  curve={\n"
         "    num_points =  3;\n"
@@ -251,19 +278,112 @@ def test_struct_export_reads_latin_1_roi_names(tmp_path):
         "    };  // End of points for curve 1\n"
         "  }; // End of curve 1\n"
         "}; // End of ROI\n"
+        for roi_name in roi_names
     )
-    (tmp_path / "plan.roi").write_bytes(roi_file.encode("iso-8859-1"))
-    plan = _make_plan(tmp_path, [])
-    plan.points = []
+    (source / "plan.roi").write_bytes(roi_file.encode("iso-8859-1"))
+    plan = _make_plan(source, [])
+    plan.points = list(points)
     plan.pinnacle.patient_info["ReferringPhysician"] = ""
     plan.primary_image.image_header = {"patient_position": "HFS"}
     plan.primary_image.image_info[0].update(
         TablePosition=0, SeriesUID="1.2.3.9", InstanceUID="1.2.3.10"
     )
 
-    PinnacleExport.export_struct(plan, export_path=tmp_path)
+    PinnacleExport.export_struct(plan, export_path=export, skip_pattern=skip_pattern)
 
-    (struct_file,) = tmp_path.glob("RS.*.dcm")
-    structure_set = pydicom.dcmread(struct_file)
+    (struct_file,) = export.glob("RS.*.dcm")
+    return pydicom.dcmread(struct_file)
+
+
+@pytest.mark.usefixtures("utf8_default_open")
+def test_struct_export_reads_latin_1_roi_names(tmp_path):
+    """Export an ROI name from an ISO 8859-1 plan.roi to the RTSTRUCT unchanged.
+
+    Decoded with the locale's encoding instead, the name cannot be read
+    where that encoding is UTF-8, as on Linux and macOS.
+    """
+    roi_name = "Moelle épinière"
+
+    structure_set = _export_struct(tmp_path, [roi_name])
+
     assert structure_set.SpecificCharacterSet == "ISO_IR 100"
     assert structure_set.StructureSetROISequence[0].ROIName == roi_name
+
+
+@pytest.mark.usefixtures("utf8_default_open")
+@pytest.mark.parametrize(
+    "roi_name, exported_name",
+    [
+        pytest.param("Cord\x92s \x81\x9f", "Cord?s ??", id="inside"),
+        pytest.param("Cord\x85", "Cord?", id="trailing-0x85"),
+    ],
+)
+def test_struct_export_replaces_control_codes_in_roi_names(
+    tmp_path, caplog, roi_name, exported_name
+):
+    """Export each byte from 0x80 to 0x9F in an ROI name as ``?``, with a warning.
+
+    ISO 8859-1 reads these bytes as control codes, which an ROI Name, a
+    Long String (LO), cannot contain. Code page 1252 reads 0x85, 0x92 and
+    0x9F as punctuation and a letter that ISO_IR 100 cannot encode, and
+    cannot decode 0x81. ``str.rstrip`` removes U+0085 as whitespace, so the
+    trailing 0x85 shows that the name is stripped after the replacement.
+    The warning gives the ROI's position in plan.roi and its ROI Number,
+    which differ because a point of interest comes first.
+    """
+    caplog.set_level(logging.WARNING, logger=__name__)
+    point = {"Name": "Iso", "Color": "red", "XCoord": 0, "YCoord": 0, "ZCoord": 0}
+
+    structure_set = _export_struct(tmp_path, [roi_name], points=[point])
+
+    assert structure_set.StructureSetROISequence[1].ROIName == exported_name
+    warning_messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == __name__ and record.levelno == logging.WARNING
+    ]
+    assert warning_messages == [
+        "The name of ROI 1 in plan.roi (ROI Number 2) contains bytes from 0x80 "
+        "to 0x9F, which ISO 8859-1 reads as control codes; each is exported as '?'"
+    ]
+
+
+@pytest.mark.usefixtures("utf8_default_open")
+def test_struct_export_logs_roi_positions_instead_of_names(tmp_path, caplog):
+    """Identify each ROI in the export's log by its position in plan.roi.
+
+    The log must not contain ROI names, other values from plan.roi or the
+    source path, whether an ROI is exported or skipped. A point of interest
+    comes first, so an ROI's position and its ROI Number differ. The skip
+    pattern sees the name as exported, with ``?`` for byte 0x92, and the
+    skipped ROI gives no warning.
+    """
+    caplog.set_level(logging.DEBUG, logger=__name__)
+    roi_names = ["Moelle épinière", "Skipped Zoë", "Cord\x92s"]
+    point = {"Name": "Iso", "Color": "red", "XCoord": 0, "YCoord": 0, "ZCoord": 0}
+
+    structure_set = _export_struct(
+        tmp_path,
+        roi_names,
+        skip_pattern=r"^(Skipped|Cord\?)",
+        points=[point],
+        color="unlisted",
+    )
+
+    assert [roi.ROIName for roi in structure_set.StructureSetROISequence] == [
+        "Iso",
+        "Moelle épinière",
+    ]
+    records = [r for r in caplog.records if r.name == __name__]
+    messages = [r.getMessage() for r in records]
+    assert "Exporting ROI 1 in plan.roi as ROI Number 2" in messages
+    assert "Skipping ROI 2 in plan.roi: its name matches the skip pattern" in messages
+    assert "Skipping ROI 3 in plan.roi: its name matches the skip pattern" in messages
+    colour_messages = [m for m in messages if m.startswith("The colour of ROI 1 ")]
+    assert len(colour_messages) == 1
+    assert colour_messages[0].startswith(
+        "The colour of ROI 1 in plan.roi is not known; assigning "
+    )
+    assert not [r for r in records if r.levelno >= logging.WARNING]
+    forbidden = [*roi_names, "Cord?s", "unlisted", str(tmp_path / "source")]
+    assert not [m for m in messages if any(value in m for value in forbidden)]
