@@ -18,17 +18,15 @@ import ast
 from pathlib import Path
 
 
-SOURCE = (
-    Path(__file__).resolve().parents[2] / "_streamlit/utilities/monaco.py"
-)
+SOURCE = Path(__file__).resolve().parents[2] / "_streamlit/utilities/monaco.py"
 
 
 def test_monaco_patient_name_cache_is_session_scoped():
     syntax = ast.parse(SOURCE.read_text(encoding="utf-8"))
     function = next(
-        node for node in syntax.body
-        if isinstance(node, ast.FunctionDef)
-        and node.name == "read_monaco_patient_name"
+        node
+        for node in syntax.body
+        if isinstance(node, ast.FunctionDef) and node.name == "read_monaco_patient_name"
     )
     assert any(
         isinstance(decorator, ast.Call)
