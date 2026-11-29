@@ -126,6 +126,33 @@ def test_sandbox_zenodo_https_endpoint_is_accepted(zenodo, monkeypatch):
     assert fake.calls[0]["headers"]["Authorization"] == "Bearer sandbox-token"
 
 
+@pytest.mark.parametrize("verify", [False, ""])
+def test_disabled_zenodo_tls_verification_is_rejected(zenodo, monkeypatch, verify):
+    install, _ = zenodo
+    fake_requests = install()
+    monkeypatch.setattr(
+        upload,
+        "get_zenodo_access_token",
+        lambda *_args: pytest.fail("Must not read a credential without verified TLS"),
+    )
+
+    with pytest.raises(ValueError, match="require TLS certificate verification"):
+        upload.zenodo_api_with_helpful_fallback(URL, "get", verify=verify)
+
+    assert fake_requests.calls == []
+
+
+@pytest.mark.parametrize("verify", [None, True, "certificates.pem"])
+def test_zenodo_tls_verification_options_are_forwarded(zenodo, verify):
+    install, _ = zenodo
+    fake_requests = install(_Response(200))
+
+    upload.zenodo_api_with_helpful_fallback(URL, "get", verify=verify)
+
+    (call,) = fake_requests.calls
+    assert call["verify"] == verify
+
+
 @pytest.mark.parametrize("method", ["get", "post", "put", "delete"])
 @pytest.mark.parametrize("status_code", [301, 302, 303, 307, 308])
 def test_authenticated_zenodo_redirects_are_rejected(zenodo, method, status_code):

@@ -41,6 +41,11 @@ def zenodo_api_with_helpful_fallback(url, method, **kwargs):
         or parsed.port not in (None, 443)
     ):
         raise ValueError("Zenodo API requests require an HTTPS Zenodo endpoint")
+
+    verify = kwargs.get("verify")
+    if verify is not None and not verify:
+        raise ValueError("Zenodo API requests require TLS certificate verification")
+
     hostname = parsed.hostname
     caller_headers = kwargs.pop("headers", {})
     # Do not follow redirects: they could expose a bearer token or request body

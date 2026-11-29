@@ -410,6 +410,8 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   `zenodo.org` and `sandbox.zenodo.org` (on port 443) may receive credentials;
   production and sandbox continue to use their respective keyring entries.
   Rejected destinations raise `ValueError` rather than sending a credential.
+  Disabling TLS certificate verification raises `ValueError` before keyring
+  access. Custom CA bundles are supported.
   Authenticated API redirects (3xx) are rejected rather than followed, including
   HTTPS-to-HTTP downgrades.
   [PR #2633](https://github.com/pymedphys/pymedphys/pull/2633)
