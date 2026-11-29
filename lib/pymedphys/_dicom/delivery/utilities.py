@@ -40,12 +40,7 @@ def mlc_dd2dcm(mlc):
 
 
 def angle_dd2dcm(angle):
-    # Take each step the short way round, so that a drift across the
-    # +/-180 degree boundary, such as 179.9 to -179.9, is a 0.2 degree
-    # clockwise step rather than 359.8 degrees counter-clockwise.
-    diff = np.diff(angle)
-    diff = np.where(np.abs(diff) > 180, diff - np.sign(diff) * 360, diff)
-    diff = np.append(diff, 0)
+    diff = np.append(np.diff(angle), 0)
     movement = (np.empty_like(angle)).astype(str)  # pylint: disable = no-member
 
     movement[diff > 0] = "CW"

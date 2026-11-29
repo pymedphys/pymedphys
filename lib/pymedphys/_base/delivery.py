@@ -140,7 +140,7 @@ class DeliveryBase(DeliveryNamedTuple):
         self, gantry_angles, gantry_tol, allow_missing_angles=False
     ):
         masks = [
-            self._gantry_angle_mask(gantry_angle, gantry_tol)
+            self._gantry_angle_mask(gantry_angle, gantry_tol, gantry_angles)
             for gantry_angle in gantry_angles
         ]
 
@@ -181,13 +181,21 @@ class DeliveryBase(DeliveryNamedTuple):
 
         return masks
 
-    def _gantry_angle_mask(self, gantry_angle, gantry_angle_tol):
-        angular_diff = np.abs(np.array(self.gantry) - gantry_angle) % 360
-        angular_diff = np.minimum(angular_diff, 360 - angular_diff)
+    def _gantry_angle_mask(self, gantry_angle, gantry_angle_tol, gantry_angles=()):
+        angular_diff = self._angular_diff(gantry_angle)
         near_angle = angular_diff <= gantry_angle_tol
+        # Each control point goes only to the nearest of the requested
+        # angles, so that beams less than twice the tolerance apart, such
+        # as 179 and 181 degrees, keep separate control points.
+        for other_gantry_angle in gantry_angles:
+            near_angle &= angular_diff <= self._angular_diff(other_gantry_angle)
         assert np.all(np.diff(np.where(near_angle)[0]) == 1)
 
         return near_angle
+
+    def _angular_diff(self, gantry_angle):
+        angular_diff = np.abs(np.array(self.gantry) - gantry_angle) % 360
+        return np.minimum(angular_diff, 360 - angular_diff)
 
     def _apply_mask_to_delivery_data(self: DeliveryGeneric, mask) -> DeliveryGeneric:
         cls = type(self)

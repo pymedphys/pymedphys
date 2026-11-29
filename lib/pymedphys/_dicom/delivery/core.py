@@ -26,6 +26,7 @@ from pymedphys._imports import pydicom
 from pymedphys._base.delivery import DeliveryBase
 from pymedphys._dicom import rtplan as _pmp_rtplan
 from pymedphys._dicom.delivery import utilities
+from pymedphys._utilities.controlpoints import remove_irrelevant_control_points
 from pymedphys._utilities.transforms import convert_IEC_angle_to_bipolar
 
 dicom_path_or_dataset = Union[os.PathLike, "pydicom.Dataset", str]
@@ -290,8 +291,16 @@ class DeliveryDicom(DeliveryBase):
 
         gantry_tol = utilities.gantry_tol_from_gantry_angles(template_gantry_angles)
 
-        all_masked_delivery_data = filtered._mask_by_gantry(  # pylint: disable = protected-access
+        masks = filtered._gantry_angle_masks(  # pylint: disable = protected-access
             template_gantry_angles, gantry_tol
+        )
+
+        # The gantry's path through every recorded sample, each step taken
+        # the short way round. Filtering drops samples, such as those of a
+        # beam-off rewind, so the written rotation directions come from
+        # this path rather than from the control points that remain.
+        _, gantry_path = remove_irrelevant_control_points(
+            self.monitor_units, np.unwrap(self.gantry, period=360)
         )
 
         fraction_index = _pmp_rtplan.get_fraction_group_index(
@@ -299,10 +308,14 @@ class DeliveryDicom(DeliveryBase):
         )
 
         single_beam_dicoms = []
-        for beam_index, masked_delivery_data in enumerate(all_masked_delivery_data):
+        for beam_index, mask in enumerate(masks):
+            masked_delivery_data = filtered._apply_mask_to_delivery_data(mask)  # pylint: disable = protected-access
             single_beam_dicoms.append(
                 masked_delivery_data._to_dicom_beam(  # pylint: disable = protected-access
-                    single_fraction_group_template, beam_index, fraction_index
+                    single_fraction_group_template,
+                    beam_index,
+                    fraction_index,
+                    gantry_path[mask],
                 )
             )
 
@@ -437,9 +450,9 @@ class DeliveryDicom(DeliveryBase):
 
         return cls(mu, gantry_angles, collimator_angles, mlcs, jaw)
 
-    def _to_dicom_beam(self, dicom_template, beam_index, fraction_index):
+    def _to_dicom_beam(self, dicom_template, beam_index, fraction_index, gantry_path):
         created_dicom = deepcopy(dicom_template)
-        data_converted = self._coordinate_convert()
+        data_converted = self._coordinate_convert(gantry_path)
 
         beam = created_dicom.BeamSequence[beam_index]
 
@@ -560,11 +573,12 @@ class DeliveryDicom(DeliveryBase):
 
         return fraction_group_number
 
-    def _coordinate_convert(self):
+    def _coordinate_convert(self, gantry_path):
         monitor_units = self.monitor_units
         mlc = utilities.mlc_dd2dcm(self.mlc)
         jaw = utilities.jaw_dd2dcm(self.jaw)
-        gantry_angle, gantry_movement = utilities.angle_dd2dcm(self.gantry)
+        gantry_angle, _ = utilities.angle_dd2dcm(self.gantry)
+        _, gantry_movement = utilities.angle_dd2dcm(gantry_path)
         collimator_angle, collimator_movement = utilities.angle_dd2dcm(self.collimator)
 
         return {
