@@ -9,7 +9,7 @@ def test_monaco_patient_name_reads_its_own_demographic_file(tmp_path):
     folder = tmp_path / "patient~synthetic"
     folder.mkdir()
     (folder / "demographic.synthetic").write_text(
-        "first line\\nsecond line\\nSURNAME^GIVEN\\n", encoding="utf-8"
+        "first line\nsecond line\nSURNAME^GIVEN\n", encoding="utf-8"
     )
 
     assert patient.read_patient_name(folder) == "SURNAME, Given"
@@ -30,7 +30,7 @@ def test_symlinked_monaco_demographic_file_is_rejected(tmp_path):
     folder = tmp_path / "patient~synthetic"
     folder.mkdir()
     unrelated = tmp_path / "other-patient-demographics"
-    unrelated.write_text("first\\nsecond\\nOTHER^PATIENT\\n", encoding="utf-8")
+    unrelated.write_text("first\nsecond\nOTHER^PATIENT\n", encoding="utf-8")
     link = folder / "demographic.synthetic"
     try:
         link.symlink_to(unrelated)
