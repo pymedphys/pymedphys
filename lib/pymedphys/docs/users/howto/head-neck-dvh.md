@@ -7,8 +7,9 @@ caller supplies are checked. It also provides BED/EQD2 helpers and a
 prescription-level re-irradiation dose estimator.
 
 ```{note}
-The constraint table is the single source of truth and lives in the
-module itself as `HEAD_NECK_CONSTRAINTS`. This page explains how to call
+The constraint table is the single source of truth and lives in
+`pymedphys._constraints.head_neck_constraints` (imported into this
+module; the names remain importable from `head_neck_dvh`). This page explains how to call
 the tool and how to read its output; it does not duplicate the numbers.
 
 The module is documented under its current private import path. The

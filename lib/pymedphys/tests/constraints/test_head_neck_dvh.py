@@ -24,6 +24,7 @@
 
 import pytest
 
+from pymedphys._constraints import head_neck_constraints
 from pymedphys._constraints.head_neck_dvh import (
     REIRRADIATION_REGIMENS,
     HEAD_NECK_CONSTRAINTS,
@@ -583,3 +584,37 @@ class TestRound5Review:
         assert "physical dose or volume" in msg
         assert "fractionation-adjusted" in msg
         assert "eqd2()" in msg
+
+
+class TestFollowUpPrepared:
+    """Follow-up items agreed with the reviewer (to PR after #2033 merges)."""
+
+    def test_pair_skips_negative_gland_means(self):
+        """Round-4 P3: a negative mean must not yield a favourable pair."""
+        for gland, other in (
+            ("parotid_contralateral", "parotid_ipsilateral"),
+            ("parotid_ipsilateral", "parotid_contralateral"),
+        ):
+            r = check_plan(
+                Modality.CONVENTIONAL, {gland: {"dmean": -1.0}, other: {"dmean": 30.0}}
+            )
+            assert r["parotid_pair_quantec"] is None
+        # zero is a valid mean and stays in the assessment
+        r = check_plan(
+            Modality.CONVENTIONAL,
+            {
+                "parotid_contralateral": {"dmean": 0.0},
+                "parotid_ipsilateral": {"dmean": 24.0},
+            },
+        )
+        pair = r["parotid_pair_quantec"]
+        assert pair is not None
+        assert pair["pass"] is True
+        assert pair["contralateral_dmean"] == 0.0
+
+    def test_constraint_data_importable_from_both_modules(self):
+        """The split data module and head_neck_dvh expose the same objects."""
+        assert head_neck_constraints.HEAD_NECK_CONSTRAINTS is HEAD_NECK_CONSTRAINTS
+        assert head_neck_constraints.REIRRADIATION_REGIMENS is REIRRADIATION_REGIMENS
+        assert len(head_neck_constraints.HEAD_NECK_CONSTRAINTS) >= 14
+        assert len(head_neck_constraints.REIRRADIATION_REGIMENS) == 4
