@@ -15,7 +15,9 @@
 """Find what a MIDI benchmark check scores in a data set (D-018).
 
 The checks of a MIDI answer key name a place as a path of attributes and
-sequence items. :func:`find_element` finds the attribute at that place, and
+sequence items, numbered as the test data set's file numbers them.
+:func:`find_element` finds the attribute at that place, in a written file
+where the engine removed items on their own (:func:`written_path`), and
 :func:`element_text` gives its value as the text that the checks compare,
 and :func:`compare_text` compares it with the answer key's.
 :func:`is_engine_replacement` says whether a value is one that the engine
@@ -27,12 +29,17 @@ from __future__ import annotations
 import base64
 import functools
 import re
+from collections.abc import Collection
 
 from pymedphys._imports import pydicom
 
 from .ae_titles import TOKEN_CHARACTERS, TOKEN_PREFIX
+from .dates import NOMINAL_UTC_OFFSET
 from .midi_answer_key import AttributePath, Element
+from .policy import MODIFIED_DATES
 from .pseudonyms import CODE_BYTES, FAMILY_NAME, PATIENT_ID_PREFIX
+from .removed_items import RemovedItems
+from .residual_offsets import takes_nominal_offset
 from .residuals import written_constants
 
 
@@ -48,10 +55,69 @@ def is_bulk_data(element: pydicom.DataElement) -> bool:
     )
 
 
+def written_path(path: AttributePath, removed: RemovedItems) -> AttributePath | None:
+    """Return where a written file holds the attribute at a source's ``path`` (D-063).
+
+    The answer key numbers a sequence's items as the test data set's file
+    does. Under Clean Structured Content, the engine removes an item of a
+    kept Content Sequence on its own, with everything in it (D-047), and
+    the written file numbers the items after it one lower, as ``removed``,
+    the items that the engine removed from the instance, maps them
+    (:meth:`~pymedphys._dicom.deidentify.removed_items.RemovedItems.output_items`).
+
+    Returns
+    -------
+    AttributePath or None
+        ``None`` where ``path`` is in an item that the engine removed;
+        otherwise ``path`` with each item index the written file's. An
+        index inside a private sequence is kept as it is, since the engine
+        removes no item there: it removes only content items that the IOD
+        defines.
+
+    Examples
+    --------
+    >>> from pymedphys._dicom.deidentify.midi_answer_key import parse_path
+    >>> removed = RemovedItems({(("(0040,A730)", 0),)})
+    >>> place = parse_path("<(0040,A730)>[<0002>]<(0040,A124)>")
+    >>> written_path(place, removed).items
+    (1,)
+    >>> written_path(parse_path("<(0040,A730)>[<0000>]<(0040,A124)>"), removed)
+    """
+    if not removed:
+        return path
+    standard = 0
+    while standard < len(path.items) and not path.elements[standard].is_private:
+        standard += 1
+    items = removed.output_items(
+        tuple(
+            (str(element), index)
+            for element, index in zip(path.elements[:standard], path.items)
+        )
+    )
+    if items is None:
+        return None
+    indexes = (*(index for _, index in items), *path.items[standard:])
+    return path if indexes == path.items else AttributePath(path.elements, indexes)
+
+
 def find_element(
-    dataset: pydicom.Dataset, path: AttributePath
+    dataset: pydicom.Dataset,
+    path: AttributePath,
+    *,
+    removed: RemovedItems | None = None,
 ) -> pydicom.DataElement | None:
-    """Return the element at ``path``, or ``None`` if there is none."""
+    """Return the element at ``path``, or ``None`` if there is none.
+
+    ``removed``, for a written file, gives the items that the engine removed
+    on its own from the instance, so that ``path``, in the source's
+    numbering, is read where the written file holds it
+    (:func:`written_path`): an attribute in a removed item is none.
+    """
+    if removed is not None:
+        mapped = written_path(path, removed)
+        if mapped is None:
+            return None
+        path = mapped
     current = dataset
     for depth, wanted in enumerate(path.elements):
         element = _element(current, wanted)
@@ -178,7 +244,9 @@ def _constants() -> frozenset[tuple[str, str]]:
     return frozenset(written_constants())
 
 
-def is_engine_replacement(element: pydicom.DataElement) -> bool:
+def is_engine_replacement(
+    element: pydicom.DataElement, options: Collection[str] = ()
+) -> bool:
     """Whether each value of an element is one the engine writes in a source's place.
 
     That is a constant of the element's VR that the engine writes whatever
@@ -189,7 +257,11 @@ def is_engine_replacement(element: pydicom.DataElement) -> bool:
     ``DEIDENTIFIED^`` as Patient's Name (PN) followed by the patient's code
     of 16 characters, or an application entity's token (AE), ``AE``
     followed by 14 characters, each character an upper-case letter or a
-    digit from 2 to 7. Such a value holds nothing of the source, so a word
+    digit from 2 to 7; or, where the run's ``options`` hold Modified Dates,
+    the nominal UTC offset ``+0000`` in Timezone Offset From UTC, which the
+    option writes there whatever the source held
+    (:func:`~pymedphys._dicom.deidentify.residual_offsets.takes_nominal_offset`;
+    D-039). Such a value holds nothing of the source, so a word
     of the answer key's text that it holds, as :func:`compare_text` finds
     words within a text, is there by chance. An element is not such a value
     where it has no value but padding, or holds a sequence or bytes; an
@@ -203,6 +275,11 @@ def is_engine_replacement(element: pydicom.DataElement) -> bool:
     True
     >>> is_engine_replacement(pydicom.DataElement(0x00100010, "PN", name + "^JO"))
     False
+    >>> offset = pydicom.DataElement(0x00080201, "SH", "+0000")
+    >>> is_engine_replacement(offset, ["retain_longitudinal_modified_dates"])
+    True
+    >>> is_engine_replacement(offset)
+    False
     """
     value = element.value
     if element.VR == "SQ" or value is None or isinstance(value, (bytes, bytearray)):
@@ -215,8 +292,12 @@ def is_engine_replacement(element: pydicom.DataElement) -> bool:
     ]
     values = [each for each in values if each]
     keyed = _KEYED_VALUES.get(element.VR)
+    nominal = MODIFIED_DATES in options and takes_nominal_offset(
+        f"({element.tag.group:04X},{element.tag.element:04X})"
+    )
     return bool(values) and all(
         (element.VR, each) in _constants()
         or (keyed is not None and keyed.fullmatch(each) is not None)
+        or (nominal and each == NOMINAL_UTC_OFFSET)
         for each in values
     )
