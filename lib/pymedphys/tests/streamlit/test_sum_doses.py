@@ -14,9 +14,12 @@
 
 """The sum doses app shows grid-mismatch warnings that Streamlit only logs."""
 
+import hashlib
+import io
 from unittest import mock
 
 from pymedphys._imports import numpy as np
+from pymedphys._imports import pydicom
 from pymedphys._imports import pytest
 
 from pymedphys._dicom.dose import dose_from_dataset
@@ -72,15 +75,88 @@ def test_rejected_grid_mismatch_states_the_limit():
         sum_doses._sum_doses_showing_warnings([reference, shifted])
 
 
+def _file_format(ds):
+    """Make a synthetic RT Dose suitable for normal DICOM file read-back."""
+    ds.preamble = b"\0" * 128
+    ds.SOPClassUID = pydicom.uid.RTDoseStorage
+    ds.SOPInstanceUID = pydicom.uid.generate_uid()
+    ds.file_meta.MediaStorageSOPClassUID = ds.SOPClassUID
+    ds.file_meta.MediaStorageSOPInstanceUID = ds.SOPInstanceUID
+    return ds
+
+
+def _download_kwargs(ds):
+    """Exercise the application's download_button call without a browser."""
+    with (
+        mock.patch.object(sum_doses, "st") as st,
+        mock.patch.object(
+            sum_doses, "_load_and_check_files_valid", return_value=[ds, ds]
+        ),
+        mock.patch.object(sum_doses, "_sum_doses_showing_warnings", return_value=ds),
+        mock.patch.object(sum_doses, "pretty_patient_name", return_value="Synthetic"),
+    ):
+        st.columns.return_value = (mock.MagicMock(), mock.MagicMock())
+        st.file_uploader.return_value = [object(), object()]
+        st.button.return_value = True
+
+        sum_doses.main()
+
+        st.download_button.assert_called_once()
+        return st.download_button.call_args.kwargs
+
+
 @pytest.mark.pydicom
-def test_summed_dicom_download_is_an_in_memory_payload(tmp_path):
-    import io
-
-    from pymedphys._imports import pydicom
-
+def test_summed_dicom_download_is_an_in_memory_payload():
     reference, _ = _datasets(0.0)
-    payload = sum_doses._summed_dicom_bytes(reference)
+    _file_format(reference)
+
+    with mock.patch.object(reference, "save_as", wraps=reference.save_as) as save_as:
+        payload = sum_doses._summed_dicom_bytes(reference)
 
     assert isinstance(payload, bytes)
+    save_as.assert_called_once()
+    assert isinstance(save_as.call_args.args[0], io.BytesIO)
     assert pydicom.dcmread(io.BytesIO(payload)).PatientID == "SYNTHETIC"
-    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.pydicom
+def test_distinct_large_doses_get_distinct_exact_download_payloads():
+    # Streamlit 1.66.1 samples three 64 KiB regions for files above 1 MiB.
+    # Two equally sized RT Dose files can differ outside those regions.
+    shape = (2, 256, 1024)
+    voxels = np.zeros(shape, dtype=np.uint32)
+    voxels[0, 128, 100] = 10_000
+    ds = _file_format(rtdose("HFS", shape=shape, pixel_values=voxels))
+    ds.PatientID = "SYNTHETIC"
+
+    first = _download_kwargs(ds)
+    voxels[0, 128, 100] = 20_000
+    ds.PixelData = voxels.tobytes()
+    second = _download_kwargs(ds)
+
+    first_bytes, second_bytes = first["data"], second["data"]
+    assert len(first_bytes) > 1024 * 1024
+    assert len(first_bytes) == len(second_bytes)
+    assert first_bytes != second_bytes
+
+    sample_size = 64 * 1024
+    for offset in (
+        0,
+        (len(first_bytes) - sample_size) // 2,
+        len(first_bytes) - sample_size,
+    ):
+        assert (
+            first_bytes[offset : offset + sample_size]
+            == second_bytes[offset : offset + sample_size]
+        )
+
+    for download, dose_pixels in ((first, 10_000), (second, 20_000)):
+        payload = download["data"]
+        assert download["mime"] == "application/dicom"
+        assert download["file_name"] == (
+            f"RD.Summed-{hashlib.sha256(payload).hexdigest()}.dcm"
+        )
+        decoded = pydicom.dcmread(io.BytesIO(payload))
+        assert int(decoded.pixel_array[0, 128, 100]) == dose_pixels
+
+    assert first["file_name"] != second["file_name"]
