@@ -285,7 +285,9 @@ def test_data_directory_can_be_overridden(tmp_path: pathlib.Path, monkeypatch):
     assert override.is_dir()
 
 
-def test_new_data_directory_has_private_permissions(tmp_path: pathlib.Path, monkeypatch):
+def test_new_data_directory_has_private_permissions(
+    tmp_path: pathlib.Path, monkeypatch
+):
     # POSIX honours mkdir mode modulo the caller's umask; Windows does not.
     import os
     import stat
