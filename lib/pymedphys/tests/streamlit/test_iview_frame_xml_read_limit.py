@@ -54,7 +54,6 @@ def test_oversized_frame_xml_is_rejected_without_patient_filename(
     marker = "SYNTHETIC-PATIENT-123"
     path = tmp_path / f"{marker}.xml"
     data = b"<a>" + b"x" * 1024 + b"</a>"
-    path.write_bytes(data)
 
     requested_sizes = []
 
