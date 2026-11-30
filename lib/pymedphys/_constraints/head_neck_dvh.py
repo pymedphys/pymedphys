@@ -649,7 +649,7 @@ def compare_reirradiation_eqd2(
       Quad-Shot estimate can be LOW: with an assumed 3-hour repair
       half-time, each same-day pair adds about 2.3 Gy BED
       (2 d^2 / (alpha/beta) x 2^(-6 h / 3 h)), roughly 8.2 Gy EQD2 over the
-      six pairs of the three-cycle course (Dale 1985, PMID 4063711;
+      six pairs of the three-cycle course (Dale 1986, PMID 3756389;
       illustrative sensitivity, not computed here).
     - ``reference_eqd2`` values are departmental references, not
       organ-specific tolerance limits - e.g. spinal cord and brainstem

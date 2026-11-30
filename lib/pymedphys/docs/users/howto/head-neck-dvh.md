@@ -328,8 +328,11 @@ assumption can err is stated so the reader can judge the number:
   biological effect, so that option's estimate can be low: with an
   assumed 3-hour repair half-time, each same-day pair adds about 2.3 Gy
   BED, roughly 8.2 Gy EQD2 over the six pairs of the three-cycle course
-  (Dale RG. Br J Radiol. 1985;58:515-528.
-  [PMID:4063711](https://pubmed.ncbi.nlm.nih.gov/4063711/); illustrative
+  (Dale RG. *The application of the linear-quadratic model to
+  fractionated radiotherapy when there is incomplete normal tissue
+  recovery between fractions, and possible implications for treatments
+  involving multiple fractions per day.* Br J Radiol. 1986;59(705):919-927.
+  [PMID:3756389](https://pubmed.ncbi.nlm.nih.gov/3756389/); illustrative
   sensitivity, not computed by the module).
 * `reference_eqd2` values are departmental references, not
   organ-specific tolerance limits; spinal cord and brainstem
