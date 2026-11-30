@@ -108,6 +108,19 @@ def needs(job: str) -> set[str]:
     return set(re.findall(r"[a-z][a-z0-9-]*", match[1])) if match else set()
 
 
+# Words that GNU awk keeps for itself, none of which a script may use as a
+# variable's name: its keywords, built-in functions, and directives.
+_GAWK_RESERVED = frozenset(
+    """BEGIN END BEGINFILE ENDFILE break case continue default delete do else
+    exit for func function getline if in next nextfile print printf return
+    switch while and asort asorti atan2 bindtextdomain close compl cos
+    dcgettext dcngettext exp fflush gensub gsub index int isarray length log
+    lshift match mktime or patsplit rand rshift sin split sprintf sqrt srand
+    strftime strtonum sub substr system systime tolower toupper typeof xor
+    load include namespace""".split()
+)
+
+
 class WorkflowContractTests(unittest.TestCase):
     def test_merge_groups_run_both_required_workflows(self):
         for filename, summary_id, name in (
@@ -1111,13 +1124,22 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertEqual(step.count("free --mebi | awk"), 1)
                 self.assertEqual(step.count("/proc/loadavg"), 1)
                 self.assertEqual(step.count("watcher=$!"), 1)
-                self.assertEqual(step.count("trap 'kill \"${watcher}\"' EXIT"), 1)
+                # The loop may have ended already, which must not fail the
+                # measurement.
+                trap = "trap 'kill \"${watcher}\" 2> /dev/null || true' EXIT"
+                self.assertEqual(step.count(trap), 1)
                 self.assertRegex(
                     step,
                     r"(?s)\(\n *while sleep 300 .*?free --mebi \| awk.*?\n *\) &\n"
-                    r" *watcher=\$!\n *trap 'kill \"\$\{watcher\}\"' EXIT\n"
+                    r" *watcher=\$!\n *" + re.escape(trap) + r"\n"
                     r".* idc-measure \\\n",
                 )
+                # GNU awk, the runners' awk, refuses a variable named as one
+                # of its builtins or directives, as "load" was, which ended
+                # the loop at its first line and failed every measurement.
+                names = re.findall(r"-v (\w+)=", step)
+                self.assertEqual(sorted(names), ["at", "averages"])
+                self.assertFalse(set(names) & _GAWK_RESERVED)
         # A shard's records are written outside the uploaded results, and
         # only their encrypted copies join them, uploaded only once every
         # record is encrypted.

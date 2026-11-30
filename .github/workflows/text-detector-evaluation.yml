@@ -286,14 +286,14 @@ jobs:
           (
             while sleep 300 >/dev/null 2>&1; do
               free --mebi | awk -v at="$(date -u +%H:%M)" \
-                -v load="$(cut -d ' ' -f 1-3 /proc/loadavg)" '
+                -v averages="$(cut -d ' ' -f 1-3 /proc/loadavg)" '
                 /^Mem:/ { memory = $3 " MiB used, " $7 " MiB available" }
                 /^Swap:/ { swap = $3 " of " $2 " MiB" }
-                END { print at " UTC: memory " memory "; swap used " swap "; load " load }'
+                END { print at " UTC: memory " memory "; swap used " swap "; load " averages }'
             done
           ) &
           watcher=$!
-          trap 'kill "${watcher}"' EXIT
+          trap 'kill "${watcher}" 2> /dev/null || true' EXIT
           uv run --no-sync python .github/scripts/run_redacted.py \
             --private-stdout "${RUNNER_TEMP}/idc/private/measure-stdout.log" \
             pymedphys._dicom.deidentify.text_evaluation_command idc-measure \
@@ -324,14 +324,14 @@ jobs:
           (
             while sleep 300 >/dev/null 2>&1; do
               free --mebi | awk -v at="$(date -u +%H:%M)" \
-                -v load="$(cut -d ' ' -f 1-3 /proc/loadavg)" '
+                -v averages="$(cut -d ' ' -f 1-3 /proc/loadavg)" '
                 /^Mem:/ { memory = $3 " MiB used, " $7 " MiB available" }
                 /^Swap:/ { swap = $3 " of " $2 " MiB" }
-                END { print at " UTC: memory " memory "; swap used " swap "; load " load }'
+                END { print at " UTC: memory " memory "; swap used " swap "; load " averages }'
             done
           ) &
           watcher=$!
-          trap 'kill "${watcher}"' EXIT
+          trap 'kill "${watcher}" 2> /dev/null || true' EXIT
           uv run --no-sync python .github/scripts/run_redacted.py \
             --private-stdout "${RUNNER_TEMP}/idc/private/converted-stdout.log" \
             pymedphys._dicom.deidentify.text_evaluation_command idc-measure \
