@@ -18,6 +18,7 @@ shared among workers, to the same results as one process.
 Detectors here are stand-ins whose boxes are known. Every value is
 invented."""
 
+import concurrent.futures
 import dataclasses
 
 from pymedphys._imports import numpy as np
@@ -229,6 +230,13 @@ def _added(results):
     return whole
 
 
+def _chain(case):
+    tokens = []
+    for item in case.read():
+        tokens.append(parts.stream_token(tokens[-1] if tokens else "", item))
+    return tokens
+
+
 @pytest.mark.parametrize("count", [2, 3, 7])
 def test_a_case_s_parts_add_to_the_case(count):
     case = _many_frames("a")
@@ -243,14 +251,11 @@ def test_a_case_s_parts_add_to_the_case(count):
         (each, count) for each in range(count)
     ]
     assert all(each.part.raised_at is None for each in pieces)
-    # Every part reads the case alike, and records what it read by frame
-    # number or why it was not read: here, seven frames and two skipped items.
+    # Every part reads the case alike, and records a digest for each of the
+    # nine items it read, seven frames and two skipped, each standing for
+    # all the items up to it.
     (stream,) = {each.part.stream for each in pieces}
-    tokens = stream.split(",")
-    assert [each for each in tokens if each.startswith("F:")] == [
-        f"F:{each}" for each in range(7)
-    ]
-    assert len(tokens) == 9
+    assert stream.split(",") == _chain(case)
     # No part counts all the case.
     assert all(each.tally != whole.tally for each in pieces)
     added = _added(pieces)
@@ -331,3 +336,92 @@ def test_a_part_must_be_one_of_its_case_s_parts():
     for part, count in ((2, 2), (-1, 2), (0, 0)):
         with pytest.raises(EvaluationRefused):
             parts.CasePart(_many_frames("a"), part, count)
+
+
+def test_a_stream_token_stands_for_the_images_read_not_only_their_numbers():
+    def frame(value, number):
+        return _frame(np.full(SHAPE, value, np.uint16), case="x", number=number)
+
+    token = parts.stream_token
+    assert token("", frame(1, 0)) == token("", frame(1, 0))
+    # The same number, other stored values or other counting, differ.
+    assert token("", frame(1, 0)) != token("", frame(2, 0))
+    assert token("", frame(1, 0)) != token(
+        "", _frame(np.full(SHAPE, 1, np.uint16), case="x", number=0, modality="MR")
+    )
+    assert token("", frame(1, 0)) != token(
+        "", _frame(np.full(SHAPE, 1, np.uint16), case="x", texts=(_text(1, 1, 4, 4),))
+    )
+    # Each token stands for every item before it.
+    assert token(token("", frame(1, 0)), frame(1, 1)) != token(
+        token("", frame(2, 0)), frame(1, 1)
+    )
+    assert token("", sources.Skipped("a")) != token("", sources.Skipped("b"))
+    assert all(
+        len(each) == 16 and int(each, 16) >= 0
+        for each in (token("", frame(1, 0)), token("", sources.Skipped("a")))
+    )
+
+
+class _Given:
+    """A pool that finishes each task as it is given, noting which cases
+    were given while which others were still held by the schedule."""
+
+    def __init__(self):
+        self.schedule = None
+        self.overlaps = []
+
+    def submit(self, function, source, *arguments):
+        del function, arguments
+        held = [place for place, _ in self.schedule.given.values()]
+        self.overlaps.append((source, held))
+        future = concurrent.futures.Future()
+        future.set_result(source)
+        return future
+
+
+def test_no_two_cases_whose_frames_may_not_be_shared_are_measured_at_once():
+    # Two large cases first, by weight, then four that are not.
+    cases = list(range(6))
+    large = [True, True, False, False, True, False]
+    pool = _Given()
+    # The scheduler is the module's own, tested here without a pool.
+    # pylint: disable-next = protected-access
+    schedule = parts._Schedule(pool, cases, None, None, 4, large)
+    pool.schedule = schedule
+    assert schedule.run(list(range(6)), []) == cases
+    for source, held in pool.overlaps:
+        if large[source]:
+            assert not any(large[place] for place in held)
+    # The second large case waits for the first, while the others go ahead.
+    order = [source for source, _ in pool.overlaps]
+    assert order.index(2) < order.index(1)
+    assert schedule.large_given == 0
+
+
+def test_the_cases_and_parts_whose_frames_may_not_be_shared_are_large(monkeypatch):
+    found = []
+
+    # pylint: disable-next = protected-access
+    class Recorded(parts._Schedule):
+        def __init__(self, *arguments):
+            super().__init__(*arguments)
+            found.append(self.large)
+
+    monkeypatch.setattr(parts, "_Schedule", Recorded)
+    cases = [
+        parts.CasePart(_many_frames("a"), 0, 2),
+        _many_frames("b"),
+        Frames("c", "c", (_frame(case="c"),)),
+    ]
+    one = evaluation.evaluate(cases, box_detector, _settings())
+    run = evaluation.evaluate(
+        cases,
+        box_detector,
+        _settings(),
+        workers=2,
+        weights=(5, 5, 1),
+        shareable=(False, False, True),
+    )
+    assert found == [[True, True, False]]
+    assert run.results == one.results

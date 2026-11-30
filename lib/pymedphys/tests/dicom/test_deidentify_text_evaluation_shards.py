@@ -22,11 +22,13 @@ import types
 
 import pytest
 
+from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
 from pymedphys._dicom.deidentify import text_evaluation as evaluation
 from pymedphys._dicom.deidentify import text_evaluation_command as command
 from pymedphys._dicom.deidentify import text_evaluation_shards as shards
+from pymedphys._dicom.deidentify import text_evaluation_sources as sources
 from pymedphys._dicom.deidentify.text_evaluation_cases import cases_report
 from pymedphys._dicom.deidentify.text_evaluation_criteria import (
     CHOSEN_CRITERIA,
@@ -48,6 +50,7 @@ from pymedphys._dicom.deidentify.text_evaluation_sources import (
 
 from ._text_evaluation_stand_ins import (
     SECRET,
+    SHAPE,
     Raising,
     _frame,
     _settings,
@@ -492,13 +495,9 @@ def test_a_merge_refuses_a_part_missing_repeated_or_of_another_case():
             shards.merged([changed, *others], settings)
 
 
-def test_a_plan_without_parts_is_the_placement_and_parts_go_to_separate_shards():
+def test_a_split_case_s_parts_go_to_separate_shards():
     groups = (0, 1, 2, 3, 4, 0)
     weights = (1, 9, 4, 4, 3, 1)
-    for count in range(1, 6):
-        assert shards.plan(groups, count, weights) == tuple(
-            (each,) for each in shards.placement(groups, count, weights)
-        )
     # The 9 in three parts of 3: the 4s go first, to shards 0 and 1, then
     # the subject of 3 and the parts, each to the lightest, so the parts
     # are on all three shards, and last the subject of 2 to shard 2.
@@ -661,3 +660,102 @@ def test_a_merge_refuses_the_parts_of_a_case_read_differently():
     shards.merged(other, settings)
     with pytest.raises(EvaluationRefused, match="read it differently"):
         shards.merged(mixed, settings)
+
+
+def test_a_merge_refuses_parts_that_read_other_images_in_streams_alike():
+    # Of five slices, one copy cannot read the first and the other the
+    # last; each gives the skip first and numbers the rest from 0, as
+    # conversion does, so their items' kinds and numbers are alike.
+    cases = _split_run_cases()
+    settings = _settings(points=_points())
+    place = next(
+        place for place, each in enumerate(cases) if each.case == f"{SECRET}/long"
+    )
+    long = cases[place]
+    slices = [
+        _frame(np.full(SHAPE, 900 + 50 * n, np.uint16), case=long.case, number=n)
+        for n in range(5)
+    ]
+
+    def without(missing):
+        kept = [each for n, each in enumerate(slices) if n != missing]
+        frames = [dataclasses.replace(each, number=n) for n, each in enumerate(kept)]
+        found = list(cases)
+        found[place] = dataclasses.replace(
+            long, frames=(Skipped("no-pixel-data"), *frames)
+        )
+        return found
+
+    first, last = without(0), without(4)
+    split = _split_parts(cases, settings, 2)
+    one = _split_sharded(first, settings, 2, split)
+    other = _split_sharded(last, settings, 2, split)
+    holder = next(
+        shard
+        for shard, record in enumerate(one)
+        if any(each["place"] == place and each["part"] == 1 for each in record["parts"])
+    )
+    mixed = [other[shard] if shard == holder else one[shard] for shard in range(2)]
+    shards.merged(one, settings)
+    shards.merged(other, settings)
+    with pytest.raises(EvaluationRefused, match="read it differently"):
+        shards.merged(mixed, settings)
+
+
+def _enhanced(path, frames, per_frame, shared=None, *, declared=None):
+    """An enhanced CT header of 512 by 512 frames, without pixels: the
+    per-frame Pixel Spacing of each frame listed, and the shared one."""
+    dataset = pydicom.Dataset()
+    dataset.NumberOfFrames = frames if declared is None else declared
+    dataset.Rows = 512
+    dataset.Columns = 512
+    dataset.SOPClassUID = "1.2.840.10008.5.1.4.1.1.2.1"
+    dataset.SOPInstanceUID = "1.2.826.0.1.3680043.2.1125.99"
+
+    def group(spacing):
+        item = pydicom.Dataset()
+        measures = pydicom.Dataset()
+        measures.PixelSpacing = [spacing, spacing]
+        item.PixelMeasuresSequence = [measures]
+        return item
+
+    dataset.PerFrameFunctionalGroupsSequence = [
+        group(each) if each is not None else pydicom.Dataset() for each in per_frame
+    ]
+    if shared is not None:
+        dataset.SharedFunctionalGroupsSequence = [group(shared)]
+    dataset.file_meta = pydicom.dataset.FileMetaDataset()
+    dataset.file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+    dataset.file_meta.MediaStorageSOPClassUID = dataset.SOPClassUID
+    dataset.file_meta.MediaStorageSOPInstanceUID = dataset.SOPInstanceUID
+    dataset.save_as(path, enforce_file_format=True)
+    return dataset
+
+
+def test_a_cost_reads_each_frames_spacing_as_the_reader_does(tmp_path):
+    by_millimetres = functools.partial(
+        input_shape, variant=VARIANTS["input at 0.5 mm"], fixed=None
+    )
+    path = tmp_path / "enhanced.dcm"
+    # Five frames: two of 2 mm, one listed without Pixel Measures and two
+    # not listed, all three at the shared 1 mm.
+    dataset = _enhanced(path, 5, [2.0, None, 2.0], shared=1.0)
+    listed, rest = sources.frame_spacings(dataset)
+    assert [*listed, rest, rest] == [
+        sources.frame_spacing(dataset, index) for index in range(5)
+    ]
+    assert [*listed, rest] == [2.0, 1.0, 2.0, 1.0]
+    cost = shards.case_cost(DicomCase("c", "case", (str(path),)), by_millimetres)
+    # 2 mm at 0.5 mm is 2048 by 2048; 1 mm, 1024 by 1024.
+    big, small = (2048 / 736) ** 2, (1024 / 736) ** 2
+    assert cost.frames == 5
+    assert cost.units == pytest.approx(2 * big + 3 * small)
+    assert cost.largest == pytest.approx(big)
+
+
+def test_a_cost_counts_no_more_frames_than_the_file_could_hold(tmp_path):
+    path = tmp_path / "declared.dcm"
+    _enhanced(path, 2, [1.0, 1.0], declared=2**31 - 1)
+    cost = shards.case_cost(DicomCase("c", "case", (str(path),)))
+    assert cost.frames == path.stat().st_size
+    assert cost.units == pytest.approx(cost.frames)

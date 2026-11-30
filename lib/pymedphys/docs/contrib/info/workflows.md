@@ -883,7 +883,7 @@ full, with crops.
   `text_evaluation_search`, the part of the split, and the most series or
   folders from one collection and in all for each source; runs of different
   models, variants, and grids run side by side
-- **Steps**: two jobs, each of which installs the project with the `user`
+- **Steps**: two measuring jobs, each of which installs the project with the `user`
   and `text-detection` extras, then pyarrow, OpenCV, and s5cmd from
   `.github/text-evaluation/requirements.txt` with `--require-hashes
   --no-deps`; none is a dependency of PyMedPhys. Each downloads the pinned
@@ -898,6 +898,8 @@ full, with crops.
   OpenCV's resize alone changes. The phantoms' job selects IDC's phantom
   collections alone and runs `phantom-report`, which refuses any other
   collection. Each job can only read the repository and holds no secret
+  but the one below
+- **Shards**: the `shards` input runs the patients' job on up to sixteen runners, no more than four at once, each measuring its share of the cases, with one case too large for one runner split into parts on several; each shard's counts-only record is encrypted with the repository secret `TEXT_EVALUATION_SHARD_KEY` before upload, and a merge job of its own decrypts the run's records and writes what one runner measuring every case writes, refusing records that do not agree. A shard that did not finish leaves the run unmerged until its job and the merge are re-run; after a change to the code or the inputs, dispatch a new run. The [pixel text validation guide](deidentification-pixel-text-validation.md) describes the placement, the split, the records, and the merge's checks
 - **Results**: each job's summary shows its counts-only summary. The
   `text-detector-evaluation-patients` artefact, kept for 90 days, holds it
   with the per-case report of each IDC series by its public identifiers,

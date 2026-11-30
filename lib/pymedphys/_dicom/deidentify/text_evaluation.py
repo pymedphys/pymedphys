@@ -418,7 +418,7 @@ def evaluate(
     if workers == 1:
         results = [_case(each, made, settings) for each in cases]
     else:
-        measures = CaseMeasures(_case, _head, _frame, _crashed)
+        measures = CaseMeasures(_case, case_head, _frame, _crashed)
         results = measured_in_workers(
             cases,
             detector,
@@ -435,9 +435,9 @@ def _case(
     source: CaseSource, detector: MeasuredDetector, settings: EvaluationSettings
 ) -> CaseResult:
     if isinstance(source, CasePart):
-        measures = CaseMeasures(_case, _head, _frame, _crashed)
+        measures = CaseMeasures(_case, case_head, _frame, _crashed)
         return measured_part(source, detector, settings, measures)
-    result = _head(source, settings)
+    result = case_head(source, settings)
     if not result.evaluated:
         return result
     try:
@@ -456,11 +456,6 @@ def _case(
 def case_head(source: CaseSource, settings: EvaluationSettings) -> CaseResult:
     """A case's result before any of its items is counted: its collection,
     its part of the split, and whether that part is measured."""
-    return _head(source, settings)
-
-
-def _head(source: CaseSource, settings: EvaluationSettings) -> CaseResult:
-    """A case's result before any of its items is counted."""
     subject = subject_of(source)
     namespace = namespace_of(source)
     split = split_of(

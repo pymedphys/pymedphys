@@ -1098,9 +1098,10 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(shards.count("\n      - name: Describe the runner\n"), 1)
         self.assertIn('echo "$(nproc) processors: $(lscpu | sed -n', shards)
         # Each measurement logs the runner's memory, swap, and load alone,
-        # from free and /proc/loadavg, in a loop started before it measures,
-        # and kills that loop, by its own process number, when the step's
-        # shell exits.
+        # from free and /proc/loadavg, every 30 samples of ten seconds, with
+        # the most memory used at any sample, in a loop started before it
+        # measures, and kills that loop, by its own process number, when the
+        # step's shell exits.
         measurements = re.findall(
             r"(?ms)^      - name: (Measure the series(?: as converted)?)\n(.*?)(?=^      - |\Z)",
             shards,
@@ -1111,7 +1112,8 @@ class WorkflowContractTests(unittest.TestCase):
         )
         for name, step in measurements:
             with self.subTest(step=name):
-                self.assertEqual(step.count("free --mebi | awk"), 1)
+                self.assertEqual(step.count("free --mebi | awk"), 2)
+                self.assertEqual(step.count("$((samples % 30))"), 1)
                 self.assertEqual(step.count("/proc/loadavg"), 1)
                 self.assertEqual(step.count("watcher=$!"), 1)
                 # The loop may have ended already, which must not fail the
@@ -1120,7 +1122,7 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertEqual(step.count(trap), 1)
                 self.assertRegex(
                     step,
-                    r"(?s)\(\n *while sleep 300 .*?free --mebi \| awk.*?\n *\) &\n"
+                    r"(?s)\(\n *peak=0\n *samples=0\n *while sleep 10 .*?free --mebi \| awk.*?\n *\) &\n"
                     r" *watcher=\$!\n *" + re.escape(trap) + r"\n"
                     r".* idc-measure \\\n",
                 )
@@ -1128,7 +1130,7 @@ class WorkflowContractTests(unittest.TestCase):
                 # of its directives, as "load" was, which ended the loop at
                 # its first line; these names it accepts.
                 names = re.findall(r"-v (\w+)=", step)
-                self.assertEqual(sorted(names), ["at", "averages"])
+                self.assertEqual(sorted(names), ["at", "averages", "peak"])
         # A shard's records are written outside the uploaded results, and
         # only their encrypted copies join them, uploaded only once every
         # record is encrypted.

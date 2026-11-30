@@ -127,6 +127,7 @@ from .text_evaluation_phantoms import phantom_cases
 from .text_evaluation_search import GRIDS, VARIANTS
 from .text_evaluation_parts import CasePart
 from .text_evaluation_shards import (
+    CaseCost,
     Sizing,
     case_cost,
     case_groups,
@@ -413,9 +414,17 @@ def _measure(arguments: argparse.Namespace) -> dict[str, str]:
     # fair share, shares out its frames, unless they are too large to share;
     # and splits across shards a case too large to share that one worker
     # could not measure in its share. A case that is not measured costs
-    # nothing.
-    costs = [case_cost(each, detector_sizing(detector)) for each in cases]
+    # nothing, and its headers are not read; nor are any where one worker
+    # measures every case on one runner, which places nothing.
     heads = [case_head(each, settings) for each in cases]
+    if arguments.shard is None and arguments.workers == 1:
+        run = evaluate(cases, detector, settings)
+        return _written(summarise(run), cases_report(run), arguments)
+    sizing = detector_sizing(detector)
+    costs = [
+        case_cost(each, sizing) if head.evaluated else CaseCost(0.0, 0, 0.0)
+        for each, head in zip(cases, heads)
+    ]
     weights = [
         max(1.0, cost.units) if head.evaluated else 0.0
         for cost, head in zip(costs, heads)

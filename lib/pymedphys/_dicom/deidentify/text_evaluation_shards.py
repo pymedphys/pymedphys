@@ -90,7 +90,7 @@ from .text_evaluation_converted import ConvertedCase
 from .text_evaluation_frames import EvaluationRefused
 from .text_evaluation_idc import IdcSeriesCase
 from .text_evaluation_parts import LARGE_FRAME
-from .text_evaluation_sources import DicomCase, frame_spacing
+from .text_evaluation_sources import DicomCase, frame_spacings
 
 SHARD_FORMAT = "pymedphys-deid-text-detector-shard/3"
 
@@ -299,10 +299,10 @@ def case_cost(case: object, sizing: Sizing = default_sizing) -> CaseCost:
     frames = 0
     largest = 0.0
     for path in _files(case):
-        for each in _frames(path, sizing):
-            units += each
-            frames += 1
-            largest = max(largest, each)
+        cost = _file_cost(path, sizing)
+        units += cost.units
+        frames += cost.frames
+        largest = max(largest, cost.largest)
     return CaseCost(units, frames, largest)
 
 
@@ -319,19 +319,36 @@ def _files(case: object) -> Iterable[pathlib.Path]:
     return []
 
 
-def _frames(path: pathlib.Path, sizing: Sizing) -> list[float]:
-    """Each of a file's frames' units, by its rows, columns, and spacing."""
+def _file_cost(path: pathlib.Path, sizing: Sizing) -> CaseCost:
+    """A file's frames' cost, by its rows, columns, and spacing: a unit for
+    a file that cannot be read, and a unit a frame where its rows or
+    columns are not known.
+
+    The work is bounded by what the file holds, not by what it declares:
+    the per-frame functional groups are traversed once, every frame after
+    them costs alike, and no more frames are counted than the file has
+    bytes, since every frame takes at least one."""
     try:
+        size = path.stat().st_size
         found = pydicom.dcmread(path, stop_before_pixels=True)
-        count = max(1, int(found.get("NumberOfFrames", 1) or 1))
+        count = max(1, min(int(found.get("NumberOfFrames", 1) or 1), size))
         rows = int(found.get("Rows", 0) or 0)
         columns = int(found.get("Columns", 0) or 0)
         if rows < 1 or columns < 1:
-            return [1.0] * count
-        return [
-            math.prod(sizing((rows, columns), frame_spacing(found, index))) / _UNIT
-            for index in range(count)
-        ]
+            return CaseCost(float(count), count, 1.0)
+        listed, rest = frame_spacings(found)
+        sizes: dict[float | None, float] = {}
+
+        def units(spacing: float | None) -> float:
+            if spacing not in sizes:
+                sizes[spacing] = math.prod(sizing((rows, columns), spacing)) / _UNIT
+            return sizes[spacing]
+
+        each = [units(spacing) for spacing in listed[:count]]
+        after = count - len(each)
+        total = sum(each) + (after * units(rest) if after else 0.0)
+        largest = max(each + ([units(rest)] if after else []))
+        return CaseCost(total, count, largest)
     except (
         OSError,
         EOFError,
@@ -341,7 +358,7 @@ def _frames(path: pathlib.Path, sizing: Sizing) -> list[float]:
         struct.error,
         pydicom.errors.InvalidDicomError,
     ):
-        return [1.0]
+        return CaseCost(1.0, 1, 1.0)
 
 
 def shard_record(

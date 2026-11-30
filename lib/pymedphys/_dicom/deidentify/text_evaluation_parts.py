@@ -49,9 +49,12 @@ from __future__ import annotations
 import collections
 import concurrent.futures
 import dataclasses
+import hashlib
 import multiprocessing
 from collections.abc import Callable, Iterator, Sequence
 from typing import TYPE_CHECKING, Any
+
+from pymedphys._imports import numpy as np
 
 from .face_validation import crash_site
 from .text_evaluation_frames import EvaluationFrame, EvaluationRefused
@@ -106,12 +109,48 @@ class PartOf:
     stream: str = ""
 
 
-def stream_token(item: EvaluationFrame | Skipped) -> str:
-    """An item as a part's stream records it: a frame by its number, and an
-    item not read by why. Neither is a value read from a file."""
+def stream_token(previous: str, item: EvaluationFrame | Skipped) -> str:
+    """An item as a part's stream records it: a digest of 64 bits of the
+    token before it and of the item, so that each token stands for every
+    item read up to it. A frame's digest takes its stored values and all
+    that the evaluation counts it by; an item not read, why. Parts that
+    read different images, even in streams of the same length, as where
+    a runner could not decode a slice that another could and conversion
+    renumbered the rest, give different tokens. No value read from a file
+    can be recovered from a token."""
+    digest = hashlib.blake2b(previous.encode("ascii"), digest_size=8)
     if isinstance(item, Skipped):
-        return f"S:{item.reason}"
-    return f"F:{item.number}"
+        digest.update(b"\x00skipped\x00" + item.reason.encode("utf-8"))
+        return digest.hexdigest()
+    stored = np.ascontiguousarray(item.stored)
+    described = repr(
+        (
+            item.number,
+            stored.dtype.str,
+            stored.shape,
+            item.iod,
+            item.modality,
+            item.pixel_spacing,
+            item.slope,
+            item.intercept,
+            item.stored_range,
+            item.photometric,
+            item.background,
+            [
+                (text.top, text.left, text.height, sorted(text.strata.items()))
+                for text in item.texts
+            ],
+            item.known_text,
+            item.tier,
+        )
+    )
+    digest.update(b"\x00frame\x00" + described.encode("utf-8") + b"\x00")
+    digest.update(memoryview(stored).cast("B"))
+    for text in item.texts:
+        coverage = np.ascontiguousarray(text.coverage)
+        digest.update(repr((coverage.dtype.str, coverage.shape)).encode("ascii"))
+        digest.update(memoryview(coverage).cast("B"))
+    return digest.hexdigest()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -194,7 +233,7 @@ def measured_part(
         except Exception as error:  # pylint: disable = broad-exception-caught
             raised = (2 * place, crash_site(error))
             return _part_crashed(result, measures, part, raised, tokens)
-        tokens.append(stream_token(item))
+        tokens.append(stream_token(tokens[-1] if tokens else "", item))
         own = place % source.parts == source.part
         place += 1
         if not own:
@@ -242,6 +281,9 @@ def measured_in_workers(
     check_workers(len(cases), workers, weights, shareable)
     if shareable is None:
         shareable = [True] * len(cases)
+    # A case, or a part, whose frames may not be shared needs much memory
+    # for each frame a worker measures, so no two are measured at once.
+    large = [not each for each in shareable]
     shareable = [
         each and not isinstance(case, CasePart) for each, case in zip(shareable, cases)
     ]
@@ -260,7 +302,9 @@ def measured_in_workers(
         initializer=_start_worker,
         initargs=(detector, measures),
     ) as pool:
-        return _Schedule(pool, cases, settings, measures, workers).run(light, heavy)
+        return _Schedule(pool, cases, settings, measures, workers, large).run(
+            light, heavy
+        )
 
 
 @dataclasses.dataclass
@@ -288,7 +332,9 @@ class _Schedule:
     """Keeps every worker busy and at most as many tasks again waiting:
     a heavy case's frames first, as they are read, and a light case where
     fewer tasks are given than there are workers, so that the workers
-    measure light cases while a heavy case is read."""
+    measure light cases while a heavy case is read. At most one large case
+    or part (``large``) is given at a time; while one is measured, the
+    other workers take the cases after it that are not large."""
 
     def __init__(
         self,
@@ -297,8 +343,11 @@ class _Schedule:
         settings: EvaluationSettings,
         measures: CaseMeasures,
         workers: int,
+        large: Sequence[bool] | None = None,
     ) -> None:
         self.pool = pool
+        self.large = list(large) if large is not None else [False] * len(cases)
+        self.large_given = 0
         self.cases = cases
         self.settings = settings
         self.measures = measures
@@ -312,8 +361,11 @@ class _Schedule:
         reading: _Reading | None = None
         while True:
             while len(self.given) < 2 * self.workers:
-                if waiting and len(self.given) < self.workers:
-                    self._give_whole(waiting.popleft())
+                if (
+                    waiting
+                    and len(self.given) < self.workers
+                    and self._give_next(waiting)
+                ):
                     continue
                 if reading is None and unread:
                     reading = self._start(unread.popleft())
@@ -324,8 +376,7 @@ class _Schedule:
                     self._finish(reading)
                     reading = None
                     continue
-                if waiting:
-                    self._give_whole(waiting.popleft())
+                if waiting and self._give_next(waiting):
                     continue
                 break
             if not self.given:
@@ -340,9 +391,19 @@ class _Schedule:
             raise RuntimeError("A case was left unmeasured.")
         return found
 
+    def _give_next(self, waiting: collections.deque[int]) -> bool:
+        """Give the first case waiting that may be given now, if any."""
+        for index, place in enumerate(waiting):
+            if not (self.large[place] and self.large_given):
+                del waiting[index]
+                self._give_whole(place)
+                return True
+        return False
+
     def _give_whole(self, place: int) -> None:
         future = self.pool.submit(_whole_in_worker, self.cases[place], self.settings)
         self.given[future] = (place, None)
+        self.large_given += self.large[place]
 
     def _start(self, place: int) -> _Reading:
         source = self.cases[place]
@@ -391,6 +452,7 @@ class _Schedule:
     def _done(self, future: concurrent.futures.Future) -> None:
         key, reading = self.given.pop(future)
         if reading is None:
+            self.large_given -= self.large[key]
             self.results[key] = future.result()
             return
         reading.measuring -= 1
