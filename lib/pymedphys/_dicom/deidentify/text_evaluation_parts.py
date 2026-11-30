@@ -58,6 +58,7 @@ from typing import TYPE_CHECKING, Any
 from pymedphys._imports import numpy as np
 
 from .face_validation import crash_site
+from .text_evaluation_converted import ConvertedCase
 from .text_evaluation_frames import EvaluationFrame, EvaluationRefused
 from .text_evaluation_sources import Skipped
 
@@ -186,6 +187,13 @@ def check_workers(
         raise EvaluationRefused("Every case needs to be shareable or not.")
 
 
+def read_as_converted(case: object) -> bool:
+    """Whether a case is read as converted
+    (:class:`~.text_evaluation_converted.ConvertedCase`, or a case that
+    says so)."""
+    return isinstance(case, ConvertedCase) or bool(getattr(case, "converted", False))
+
+
 def heavy_cases(
     weights: Sequence[float],
     workers: int,
@@ -202,6 +210,101 @@ def heavy_cases(
         if 0 < share < weight and (shareable is None or shareable[place])
     ]
     return sorted(heavy, key=lambda place: (-weights[place], place))
+
+
+def scheduled_time(
+    weights: Sequence[float],
+    frames: Sequence[int],
+    shareable: Sequence[bool],
+    parts: Sequence[bool],
+    *,
+    workers: int,
+) -> float:
+    """When the last of a runner's cases is measured, with each case's
+    weight its time, as :func:`measured_in_workers`
+    schedules them, reading taking no time: the same processes, the pool
+    and, where a case may not be shared and there is more than one worker,
+    the lane; the same cases' frames shared (:func:`heavy_cases`, of the
+    cases that may be shared and are not parts), each frame an equal share
+    of its case's weight; and the same order of giving, each process taking
+    its tasks first given first."""
+    if not len(weights) == len(frames) == len(shareable) == len(parts):
+        raise EvaluationRefused("A shard needs each case's weight.")
+    if workers < 1:
+        raise EvaluationRefused("A shard must be one of the run's shards.")
+    lane_needed = workers > 1 and not all(shareable)
+    pooled = workers - 1 if lane_needed else workers
+    # Without the lane, as with one worker, a large case is measured as
+    # any other.
+    large = [lane_needed and not each for each in shareable]
+    may_share = [each and not part for each, part in zip(shareable, parts)]
+    heavy = (
+        [] if pooled == 1 or not weights else heavy_cases(weights, pooled, may_share)
+    )
+    light = sorted(
+        (place for place in range(len(weights)) if place not in set(heavy)),
+        key=lambda place: (-weights[place], place),
+    )
+    waiting = collections.deque(place for place in light if not large[place])
+    held = collections.deque(place for place in light if large[place])
+    unread = collections.deque(heavy)
+    now = 0.0
+    # The pool's processes' ends, and its tasks given but not yet begun,
+    # each as its time and the case whose frame it is, if any.
+    running: list[tuple[float, int | None]] = []
+    queued: collections.deque[tuple[float, int | None]] = collections.deque()
+    lane_end: float | None = None
+    # The heavy case being read: its frames still to give, and those given
+    # but not yet measured.
+    reading: int | None = None
+    to_give = 0
+    measuring = 0
+
+    def give(time: float, case: int | None) -> None:
+        if len(running) < pooled:
+            running.append((now + time, case))
+        else:
+            queued.append((time, case))
+
+    while True:
+        if lane_needed and lane_end is None and (held or waiting):
+            lane_end = now + weights[(held or waiting).popleft()]
+        while len(running) + len(queued) < 2 * pooled:
+            if waiting and len(running) + len(queued) < pooled:
+                give(weights[waiting.popleft()], None)
+                continue
+            if reading is None and unread:
+                reading = unread.popleft()
+                to_give = max(1, frames[reading])
+                measuring = 0
+            if reading is not None and to_give:
+                give(weights[reading] / max(1, frames[reading]), reading)
+                to_give -= 1
+                measuring += 1
+                continue
+            if reading is not None and not measuring:
+                reading = None
+                continue
+            if waiting:
+                give(weights[waiting.popleft()], None)
+                continue
+            break
+        ends = [end for end, _ in running] + (
+            [lane_end] if lane_end is not None else []
+        )
+        if not ends:
+            return now
+        now = min(ends)
+        if lane_end is not None and lane_end <= now:
+            lane_end = None
+        done = [each for each in running if each[0] <= now]
+        running[:] = [each for each in running if each[0] > now]
+        for _, case in done:
+            if case is not None and case == reading:
+                measuring -= 1
+            if queued:
+                time, queued_case = queued.popleft()
+                running.append((now + time, queued_case))
 
 
 def measured_part(
@@ -293,8 +396,13 @@ def measured_in_workers(
     large = [not each for each in shareable]
     lane_needed = workers > 1 and any(large)
     pooled = workers - 1 if lane_needed else workers
+    # Nor are the frames of a part shared, nor of a case read as converted:
+    # its reader holds the series and its converted instance at once, so
+    # reading it here, beside the workers, would hold one more of each than
+    # the workers the run was given.
     shareable = [
-        each and not isinstance(case, CasePart) for each, case in zip(shareable, cases)
+        each and not isinstance(case, CasePart) and not read_as_converted(case)
+        for each, case in zip(shareable, cases)
     ]
     heavy = (
         []

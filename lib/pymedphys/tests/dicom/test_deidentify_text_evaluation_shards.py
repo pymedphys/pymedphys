@@ -47,6 +47,7 @@ from pymedphys._dicom.deidentify.text_evaluation_detector import (
 )
 from pymedphys._dicom.deidentify.text_evaluation_frames import EvaluationRefused
 from pymedphys._dicom.deidentify.text_evaluation_idc import OPEN_COLLECTIONS
+from pymedphys._dicom.deidentify import text_evaluation_parts as evaluation_parts
 from pymedphys._dicom.deidentify.text_evaluation_parts import CasePart
 from pymedphys._dicom.deidentify.text_evaluation_search import VARIANTS
 from pymedphys._dicom.deidentify.text_evaluation_sources import (
@@ -633,7 +634,10 @@ def test_a_case_stays_whole_where_a_subject_s_large_work_is_no_lighter():
     # Whole, the shards' work is 180, 120, 0, and 0; split in two, 180,
     # 75, 75, and 0: no lighter.
     assert (
-        shards.predicted_slowest(groups, 4, weights, (1, 1, 1), large, workers=4) == 180
+        shards.predicted_slowest(
+            groups, 4, weights, (1, 1, 1), large, workers=4, costs=costs
+        )
+        == 180
     )
     assert (
         shards.predicted_slowest(
@@ -719,7 +723,7 @@ def test_a_split_counts_the_workers_left_to_share_frames():
     # one-unit frames on two shards of four workers. Whole, the shards take
     # 32 in one process and 104 over four workers, 26. Split, a part of 20
     # joins the shareable case, whose frames only the three other workers
-    # may take: 104 over three, about 34.7, against 32 whole, so it is
+    # may take: 104 frames over three, 35, against 32 whole, so it is
     # whole, though its shard's weight over four workers is only 31.
     groups = (0, 1)
     weights = (32, 104)
@@ -731,18 +735,83 @@ def test_a_split_counts_the_workers_left_to_share_frames():
         1,
         1,
     )
-    assert shards.predicted_slowest(groups, 2, weights, (1, 1), large, workers=4) == 32
-    assert shards.predicted_slowest(
-        groups, 2, weights, (2, 1), large, workers=4, costs=costs
-    ) == pytest.approx(104 / 3)
-    # A shareable case no heavier than a worker's share is taken by any
-    # process, the large work's one too once its large work is done.
+    assert (
+        shards.predicted_slowest(
+            groups, 2, weights, (1, 1), large, workers=4, costs=costs
+        )
+        == 32
+    )
+    assert (
+        shards.predicted_slowest(
+            groups, 2, weights, (2, 1), large, workers=4, costs=costs
+        )
+        == 35
+    )
+    # Shareable cases no heavier than a share of the three other workers
+    # are measured whole: three at once, and the fourth after the first.
     light = (0, 1, 2, 3, 4)
     assert (
         shards.predicted_slowest(
-            light, 1, (32, 10, 10, 10, 10), (1,) * 5, (True,) + (False,) * 4, workers=4
+            light,
+            1,
+            (32, 10, 10, 10, 10),
+            (1,) * 5,
+            (True,) + (False,) * 4,
+            workers=4,
+            costs=[costs[0]] + [_cost(10, 10, 1.0)] * 4,
         )
         == 32
+    )
+
+
+def test_a_split_is_judged_by_the_runner_s_own_schedule():
+    # A large case of four four-unit frames, and a subject of four shareable
+    # cases of 15, 10, 10, and 9, on two shards of four workers. Whole, the
+    # shards take 16 in one process and 44 over four workers. Split in two
+    # parts of 10 with their reads, one joins the subject: the lane takes
+    # it, and the three other workers, whose share is 54 over three, share
+    # no case, so take the cases of 15, 10, and 10 whole, the 9 queued
+    # behind them, which ends at 19. So the case is whole.
+    groups = (0, 1, 1, 1, 1)
+    weights = (16, 15, 10, 10, 9)
+    costs = [_cost(16, 4, 4.0)] + [_cost(w, w, 1.0) for w in weights[1:]]
+    large = (True,) + (False,) * 4
+    every = [True] * 5
+    assert (
+        shards.parts_of(groups, weights, costs, every, shards=2, workers=4) == (1,) * 5
+    )
+    whole = shards.predicted_slowest(
+        groups, 2, weights, (1,) * 5, large, workers=4, costs=costs
+    )
+    split = shards.predicted_slowest(
+        groups, 2, weights, (2, 1, 1, 1, 1), large, workers=4, costs=costs
+    )
+    assert (whole, split) == (16, 19)
+    assert (
+        evaluation_parts.scheduled_time(
+            (10, 15, 10, 10, 9),
+            (1, 15, 10, 10, 9),
+            (False, True, True, True, True),
+            (True, False, False, False, False),
+            workers=4,
+        )
+        == 19
+    )
+    # Alone on its runner, the cases of 15, 10, 10, and 9 are 44 over four
+    # workers, whose share, 11, the case of 15 exceeds: its frames are
+    # shared, and the runner ends at 11.
+    assert (
+        evaluation_parts.scheduled_time(
+            (15, 10, 10, 9), (15, 10, 10, 9), (True,) * 4, (False,) * 4, workers=4
+        )
+        == 11
+    )
+    # One worker measures every case, one after another.
+    assert (
+        evaluation_parts.scheduled_time(
+            (10, 15), (1, 15), (False, True), (True, False), workers=1
+        )
+        == 25
     )
 
 
@@ -1041,6 +1110,28 @@ def test_a_cost_redacts_what_pydicom_reports_of_a_header(tmp_path, caplog):
     for record in caplog.records:
         assert record.getMessage() == diagnostics.SUMMARY
     assert "VALUE" not in caplog.text and SECRET not in caplog.text
+
+
+def test_a_cost_of_a_header_whose_rows_are_unreadable_quotes_nothing(tmp_path, caplog):
+    # Rows holds an invented value that is no number: pydicom warns as the
+    # value is taken, and the file is costed as unreadable, with the warning
+    # redacted, or, where warnings are raised as errors, unread.
+    path = tmp_path / f"{SECRET}.dcm"
+    _enhanced(path, 2, [1.0, 1.0])
+    stored = path.read_bytes()
+    rows = b"\x28\x00\x10\x00US\x02\x00\x00\x02"
+    assert stored.count(rows) == 1
+    path.write_bytes(stored.replace(rows, b"\x28\x00\x10\x00IS\x02\x00ZQ"))
+    caplog.set_level(logging.DEBUG, logger="pydicom")
+    case = DicomCase("c", "case", (str(path),))
+    with warnings.catch_warnings(record=True) as shown:
+        warnings.simplefilter("always")
+        assert shards.case_cost(case) == shards.CaseCost(1.0, 1, 1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert shards.case_cost(case) == shards.CaseCost(1.0, 1, 1.0)
+    for text in [str(each.message) for each in shown] + [caplog.text]:
+        assert "ZQ" not in text and SECRET not in text
 
 
 def test_a_cost_reads_each_frames_spacing_as_the_reader_does(tmp_path):

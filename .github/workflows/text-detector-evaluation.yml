@@ -32,9 +32,9 @@ name: Text Detector Evaluation
 # for a runner's workers to share, that is its subject's only case and is
 # named by the per-case report, and that is read as stored, never as
 # converted, may be split into parts on different shards, where the plan's
-# estimate of the slowest shard's work, allowing for each part's reading
-# of the whole case and for the workers left to share other cases' frames,
-# is lower than with the case whole. Each part reads the whole case and
+# estimate, which runs each shard's schedule as its run would and allows
+# for each part's reading of the whole case, has the slowest shard end
+# earlier than with the case whole. Each part reads the whole case and
 # measures its own share of the items; the merge adds the parts into the
 # case, one subject for the bootstrap, and refuses the run if the parts
 # read different images, or one failed to read an item that another read.

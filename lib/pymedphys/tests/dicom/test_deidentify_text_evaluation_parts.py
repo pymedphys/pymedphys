@@ -444,3 +444,38 @@ def test_the_cases_and_parts_whose_frames_may_not_be_shared_are_large(monkeypatc
         # With a large case, one of the three processes is its own.
         assert found == [expected]
         assert run.results == one.results
+
+
+@dataclasses.dataclass(frozen=True)
+class _Converted(Frames):
+    """A case read as converted, as the stand-in reader gives it."""
+
+    converted: bool = True
+
+
+def test_a_case_read_as_converted_is_never_read_beside_the_workers(monkeypatch):
+    # Of three shareable cases of 30, 12, and 10 on two workers, the case
+    # of 30 is heavier than a worker's share, so is read here and its
+    # frames shared; read as converted, every case is measured whole by a
+    # worker, so that no more conversions run at once than the workers.
+    found = []
+
+    # pylint: disable-next = protected-access
+    class Recorded(parts._Schedule):
+        def run(self, light, heavy):
+            found.append(list(heavy))
+            return super().run(light, heavy)
+
+    monkeypatch.setattr(parts, "_Schedule", Recorded)
+    plain = [_many_frames(name) for name in ("a", "b", "c")]
+    converted = [_Converted(each.collection, each.case, each.frames) for each in plain]
+    assert parts.read_as_converted(converted[0])
+    assert not parts.read_as_converted(plain[0])
+    for cases, heavy in ((plain, [0]), (converted, [])):
+        found.clear()
+        one = evaluation.evaluate(cases, box_detector, _settings())
+        run = evaluation.evaluate(
+            cases, box_detector, _settings(), workers=2, weights=(30, 12, 10)
+        )
+        assert found == [heavy]
+        assert run.results == one.results

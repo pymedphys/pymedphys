@@ -94,7 +94,7 @@ from .text_evaluation_cases import reported
 from .text_evaluation_converted import ConvertedCase
 from .text_evaluation_frames import EvaluationRefused
 from .text_evaluation_idc import IdcSeriesCase
-from .text_evaluation_parts import LARGE_FRAME
+from .text_evaluation_parts import LARGE_FRAME, read_as_converted, scheduled_time
 from .text_evaluation_sources import DicomCase, frame_spacings
 
 SHARD_FORMAT = "pymedphys-deid-text-detector-shard/3"
@@ -243,45 +243,45 @@ def predicted_slowest(
     large: Sequence[bool],
     *,
     workers: int,
-    costs: Sequence[CaseCost] | None = None,
+    costs: Sequence[CaseCost],
     reread: float = REREAD,
 ) -> float:
-    """The weight of the slowest shard's work, as :func:`plan` places it.
+    """The weight of the slowest shard's work, as :func:`plan` places it
+    and as each shard's run schedules it
+    (:func:`~.text_evaluation_parts.scheduled_time`).
 
-    On each shard, it is the largest of its weight shared by its workers
-    and, where the shard holds large work and more than one worker, which
-    then gives one process to large work alone
-    (:func:`~.text_evaluation_parts.measured_in_workers`), that large work,
-    measured one item after another, and the weight of the frames that only
-    the other processes may take, those of its shareable cases heavier than
-    a worker's share (:func:`~.text_evaluation_parts.heavy_cases`), shared
-    among them.
-    """
+    Each shard's run is given its cases and parts in the order of their
+    places, as the command gives them, a whole case at its weight and its
+    frames at an equal share of it, and a part at :func:`part_weights` and
+    large. A run measured as converted splits nothing, so is never
+    estimated."""
     if workers < 1:
         raise EvaluationRefused("A shard must be one of the run's shards.")
-    placed, loads, serial = _placed(
-        groups, shards, weights, parts, large, costs, reread
-    )
-    # The weights that each shard's run is given, as the command gives them.
-    held: list[list[tuple[float, bool]]] = [[] for _ in range(shards)]
+    if len(costs) != len(groups):
+        raise EvaluationRefused("A shard needs each case's weight.")
+    placed, _, _ = _placed(groups, shards, weights, parts, large, costs, reread)
+    # Each shard's items: weight, frames, large, and whether a part.
+    held: list[list[tuple[float, int, bool, bool]]] = [[] for _ in range(shards)]
     for place, owned in enumerate(placed):
         if len(owned) == 1:
-            held[owned[0]].append((weights[place], large[place]))
-        elif costs is not None:
+            held[owned[0]].append(
+                (weights[place], costs[place].frames, large[place], False)
+            )
+        else:
             for owner, each in zip(
                 owned, part_weights(weights[place], costs[place], len(owned), reread)
             ):
-                held[owner].append((each, True))
-    slowest = 0.0
-    for load, alone, mine in zip(loads, serial, held):
-        found = max(load / workers, alone)
-        if workers > 1 and alone > 0:
-            share = load / workers
-            # As heavy_cases: the shareable cases heavier than a share.
-            only = sum(w for w, big in mine if not big and 0 < share < w)
-            found = max(found, only / (workers - 1))
-        slowest = max(slowest, found)
-    return slowest
+                held[owner].append((each, 1, True, True))
+    return max(
+        scheduled_time(
+            [each[0] for each in mine],
+            [each[1] for each in mine],
+            [not each[2] for each in mine],
+            [each[3] for each in mine],
+            workers=workers,
+        )
+        for mine in held
+    )
 
 
 def _placed(
@@ -469,13 +469,9 @@ def splittable_cases(
         head.evaluated
         and counts[group] == 1
         and reported(head.public) is not None
-        and not _converted(case)
+        and not read_as_converted(case)
         for group, head, case in zip(groups, heads, cases)
     ]
-
-
-def _converted(case: object) -> bool:
-    return isinstance(case, ConvertedCase) or bool(getattr(case, "converted", False))
 
 
 # How a run sizes a frame's network input, from its rows and columns and
@@ -527,7 +523,8 @@ def _file_cost(path: pathlib.Path, sizing: Sizing) -> CaseCost:
     bytes, since every frame takes at least one. pydicom's warnings and log
     records while the header is read and its values are taken are redacted
     (:func:`~.diagnostics.redacted_diagnostics`), as they can quote a file's
-    path or values."""
+    path or values; a warning raised as an error leaves the file costed as
+    unreadable, its message unread."""
     with redacted_diagnostics():
         return _file_cost_of(path, sizing)
 
@@ -562,6 +559,9 @@ def _file_cost_of(path: pathlib.Path, sizing: Sizing) -> CaseCost:
         AttributeError,
         struct.error,
         pydicom.errors.InvalidDicomError,
+        # A warning raised as an error, which redaction cannot reach, and
+        # whose message could quote a value: the file is unreadable here.
+        Warning,
     ):
         return CaseCost(1.0, 1, 1.0)
 
