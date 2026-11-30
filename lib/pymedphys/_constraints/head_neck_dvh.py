@@ -16,7 +16,10 @@
 
 Each limit carries its own source in HEAD_NECK_CONSTRAINTS: published
 values name the publication and table where available; values without a
-published source are labelled as departmental planning targets.
+published source are labelled as departmental planning targets. Each
+organ also records the role its source gives to the checked number
+(``source_role``) separately from the local hard/soft grading, and names
+any departmental grading that departs from that role.
 Clinical source: Shanghai Ninth People's Hospital Head & Neck RT Series
 GitHub: https://github.com/antica1
 """
@@ -27,9 +30,8 @@ from .head_neck_constraints import HEAD_NECK_CONSTRAINTS, REIRRADIATION_REGIMENS
 
 # ── Constants ─────────────────────────────────────────────
 
-ALPHA_BETA_TUMOR = 10  # Gy (HNSCC)
 ALPHA_BETA_LATE = 3  # Gy (default for late endpoints in this module; see
-# screen_reirradiation for the α/β discussion)
+# compare_reirradiation_eqd2 for the alpha/beta discussion)
 
 
 class ViolationLevel(Enum):
@@ -65,8 +67,32 @@ def bed(dose_per_fx: float, n_fractions: int, alpha_beta: float) -> float:
     -------
     float
         BED in Gy.
+
+    Raises
+    ------
+    ValueError
+        If the dose per fraction is negative or not finite, the fraction
+        count is not a positive whole number, or alpha/beta is not a
+        positive finite number.
     """
-    return n_fractions * dose_per_fx * (1 + dose_per_fx / alpha_beta)
+    if not _is_valid_number(dose_per_fx) or dose_per_fx < 0:
+        raise ValueError(
+            f"dose_per_fx must be a finite non-negative number of Gy, got {dose_per_fx!r}"
+        )
+    if (
+        isinstance(n_fractions, bool)
+        or not _is_valid_number(n_fractions)
+        or n_fractions <= 0
+        or n_fractions != int(n_fractions)
+    ):
+        raise ValueError(
+            f"n_fractions must be a positive whole number, got {n_fractions!r}"
+        )
+    if not _is_valid_number(alpha_beta) or alpha_beta <= 0:
+        raise ValueError(
+            f"alpha_beta must be a finite positive number of Gy, got {alpha_beta!r}"
+        )
+    return int(n_fractions) * dose_per_fx * (1 + dose_per_fx / alpha_beta)
 
 
 def eqd2(bed_value: float, alpha_beta: float) -> float:
@@ -83,7 +109,21 @@ def eqd2(bed_value: float, alpha_beta: float) -> float:
     -------
     float
         Equivalent dose in Gy.
+
+    Raises
+    ------
+    ValueError
+        If the BED is negative or not finite, or alpha/beta is not a
+        positive finite number.
     """
+    if not _is_valid_number(bed_value) or bed_value < 0:
+        raise ValueError(
+            f"bed_value must be a finite non-negative number of Gy, got {bed_value!r}"
+        )
+    if not _is_valid_number(alpha_beta) or alpha_beta <= 0:
+        raise ValueError(
+            f"alpha_beta must be a finite positive number of Gy, got {alpha_beta!r}"
+        )
     return bed_value / (1 + 2 / alpha_beta)
 
 
@@ -136,11 +176,12 @@ def cumulative_bed(
     regimens : list of (dose_per_fx, n_fractions, ser) tuples
         The courses to sum. Every regimen passed here is treated as a PRIOR
         course; the gap repair is applied to their combined total. Deliver
-        any new course outside this function (see screen_reirradiation).
-        SER defaults to 1.0; see ser_adjusted_dose for why a non-unit SER is
-        a caller-supplied research assumption.
+        any new course outside this function (see compare_reirradiation_eqd2).
+        Each tuple requires an explicit SER (pass 1.0 for none); see
+        ser_adjusted_dose for why a non-unit SER is a caller-supplied
+        research assumption.
     gap_years : float, optional
-        Time elapsed since the prior course(s).
+        Time elapsed since the prior course(s). Must be finite.
     alpha_beta : float, optional
         Tissue alpha/beta ratio in Gy.
     gap_repair : bool, optional
@@ -151,11 +192,37 @@ def cumulative_bed(
     float
         Cumulative BED in Gy.
 
+    Raises
+    ------
+    ValueError
+        If ``regimens`` is empty or holds tuples of another length than
+        three, a SER is not a positive finite number, the dose per fraction
+        or fraction count is out of domain (see ``bed``), or the gap is
+        negative or not finite.
+
     Notes
     -----
-    Gap-repair estimates for late-responding tissue (departmental heuristic):
+    Gap-repair estimates for late-responding tissue (departmental heuristic,
+    not clinically validated):
     <6 months 0%; 6 to <12 months 30%; 1 to <2 years 50%; >=2 years 70%.
     """
+    if not isinstance(regimens, (list, tuple)) or not regimens:
+        raise ValueError(
+            "regimens must be a non-empty list of (dose_per_fx, n_fractions, ser) tuples"
+        )
+    for item in regimens:
+        if not isinstance(item, (list, tuple)) or len(item) != 3:
+            raise ValueError(
+                "each regimen must be a (dose_per_fx, n_fractions, ser) tuple; "
+                f"the SER is required explicitly (1.0 for none), got {item!r}"
+            )
+        ser = item[2]
+        if not _is_valid_number(ser) or ser <= 0:
+            raise ValueError(f"ser must be a finite positive number, got {ser!r}")
+    if not _is_valid_number(gap_years) or gap_years < 0:
+        raise ValueError(
+            f"gap_years must be a finite non-negative number of years, got {gap_years!r}"
+        )
     total_bed = sum(
         bed(ser_adjusted_dose(d, ser), n, alpha_beta) for d, n, ser in regimens
     )
@@ -213,8 +280,11 @@ def check_constraint(
     Returns
     -------
     dict
-        With keys ``oar``, ``level``, ``violations``, ``overall`` and
-        ``source``; ``structure`` is added when the cited source prescribes
+        With keys ``oar``, ``level``, ``violations``, ``overall``,
+        ``source``, ``source_role`` (the role the cited source gives to the
+        checked number) and ``grading_policy`` (the local hard/soft
+        grading, named as departmental where it departs from that role);
+        ``structure`` is added when the cited source prescribes
         which anatomical structure must be measured (e.g. cord PRV vs
         bony canal); ``missing`` is added when a required metric was absent
         or invalid, and ``reason``/``error`` for not-evaluated/unknown OARs.
@@ -246,6 +316,7 @@ def check_constraint(
                 "conventional limits are not applied to SBRT"
             ),
             "source": constraint["source"],
+            "source_role": constraint.get("source_role", {}).get(modality.value),
         }
 
     limits = constraint[modality.value]
@@ -268,7 +339,10 @@ def check_constraint(
             missing.append(f"{metric_key} (out of range: {measured!r})")
             continue
         if measured > limit_value:
-            excess_pct = (measured - limit_value) / limit_value * 100
+            # The category is decided on the rounded percentage so that it
+            # never disagrees with the reported excess_pct (a raw 9.999...
+            # would otherwise print as 10.0 yet be graded near_limit).
+            excess_pct = round((measured - limit_value) / limit_value * 100, 1)
             if is_hard_oar:
                 # Any exceedance of a hard constraint is a hard fail; the
                 # percentage over the limit is still reported as info.
@@ -286,8 +360,9 @@ def check_constraint(
                     "metric": metric_key,
                     "limit": limit_value,
                     "value": measured,
-                    "excess_pct": round(excess_pct, 1),
+                    "excess_pct": excess_pct,
                     "level": level.value,
+                    "source_criterion": "exceeded",
                 }
             )
 
@@ -311,6 +386,10 @@ def check_constraint(
         "violations": violations,
         "overall": overall,
         "source": constraint["source"],
+        "source_role": constraint.get("source_role", {}).get(modality.value),
+        "grading_policy": constraint.get(
+            "grading_note", f"{constraint['level']}-level (departmental policy)"
+        ),
     }
     structure = constraint.get("required_structure", {}).get(modality.value)
     if structure is not None:
@@ -329,8 +408,10 @@ def _check_parotid_pair_quantec(metrics: dict[str, dict[str, float]]) -> dict | 
 
     At least one parotid gland spared to mean <20 Gy, OR both glands spared
     to mean <25 Gy, usually avoids severe long-term xerostomia. Applied
-    jointly to both glands; the per-gland institutional targets in
-    HEAD_NECK_CONSTRAINTS are separate planning targets.
+    jointly to both glands; the per-gland departmental targets in
+    HEAD_NECK_CONSTRAINTS are separate planning targets. The result names
+    the endpoint neutrally and reports whether the rule is met; it makes
+    no outcome statement when the rule is not.
 
     Returns None unless both glands carry a finite, in-domain dmean
     (negative means are invalid; a mean of zero is valid).
@@ -347,7 +428,11 @@ def _check_parotid_pair_quantec(metrics: dict[str, dict[str, float]]) -> dict | 
     pair_pass = min(contra, ipsi) < 20.0 or max(contra, ipsi) < 25.0
     return {
         "rule": "QUANTEC: at least one parotid gland mean < 20 Gy, or both glands mean < 25 Gy",
-        "outcome": "severe long-term xerostomia usually avoided",
+        "endpoint": (
+            "QUANTEC 2010 salivary glands: severe long-term xerostomia "
+            "(population-level; the favourable observation holds only when "
+            "the rule is met)"
+        ),
         "contralateral_dmean": contra,
         "ipsilateral_dmean": ipsi,
         "pass": pair_pass,
@@ -360,7 +445,7 @@ def check_plan(
     metrics: dict[str, dict[str, float]],
     corrections: dict | None = None,
 ) -> dict:
-    """Full plan check against head & neck constraints.
+    """Check caller-supplied dose-volume measurements against head & neck constraints.
 
     Parameters
     ----------
@@ -391,12 +476,19 @@ def check_plan(
         violations are reported independently of completeness: an organ
         with a known exceedance whose other required measurements are
         missing appears in both the matching violation list and
-        ``incomplete``. ``reason`` is present only for empty input.
+        ``incomplete``. ``reason`` is present only for empty input. Each
+        per-OAR result carries ``source_role`` (the role the cited source
+        gives to the checked number, e.g. mandatory limit, optimal target,
+        departmental selection) and ``grading_policy`` (the local hard/soft
+        grading); every violation carries ``source_criterion`` equal to
+        ``exceeded``, so a soft-graded exceedance is visible as an
+        exceedance of the source number even when the plan still passes.
         ``parotid_pair_quantec`` reports the QUANTEC paired-gland rule when
         both parotids are supplied under CONVENTIONAL fractionation
         (informational; it does not change ``plan_pass``). It is None for
         SBRT modalities - the QUANTEC physical-dose rule is derived from
-        conventional ~1.8-2 Gy/fx - and when both glands are not supplied.
+        conventional ~1.8-2 Gy/fx - and when either gland is missing or
+        out of domain (a negative mean is invalid; zero is valid).
 
     Raises
     ------
@@ -488,13 +580,19 @@ def check_plan(
     }
 
 
-def screen_reirradiation(
+def compare_reirradiation_eqd2(
     prior_dose: float, prior_fractions: int, gap_years: float
 ) -> list[dict]:
-    """Prescription-level re-irradiation dose ESTIMATION (not a safety tool).
+    """Nominal prescription-level comparison of re-irradiation options.
 
-    Computes cumulative EQD2 (alpha/beta = 3 Gy) = prior course (gap-repair
-    adjusted) + each option at the dose and fraction count it actually lists.
+    Returns, for each departmental option whose display gap filter admits
+    ``gap_years``, the cumulative EQD2 (alpha/beta = 3 Gy) of the prior
+    course (gap-repair adjusted) plus the option at the dose and fraction
+    count it lists, compared with a departmental reference value. This is a
+    calculation under the assumptions listed below, not a clinical
+    eligibility or screening decision: it does not assess organ dose,
+    old/new field overlap or tissue recovery, and ``below_reference_eqd2``
+    is not a safety statement.
 
     Parameters
     ----------
@@ -508,11 +606,11 @@ def screen_reirradiation(
     Returns
     -------
     list of dict
-        One entry per eligible regimen, sorted by ``cumulative_eqd2``:
+        One entry per displayed option, sorted by ``cumulative_eqd2``:
         ``regimen``, ``prescription``, ``new_course_total_dose_gy``,
         ``new_course_eqd2``, ``prior_residual_eqd2``, ``cumulative_eqd2``,
-        ``screening_threshold_eqd2``, ``gap_basis``, ``below_screening_threshold`` and
-        ``evidence``.
+        ``reference_eqd2``, ``reference_basis``, ``gap_basis``,
+        ``below_reference_eqd2`` and ``evidence``.
 
     Raises
     ------
@@ -523,28 +621,47 @@ def screen_reirradiation(
 
     Notes
     -----
-    Scope and documented assumptions - the output is an estimate, not a
-    clinical safety determination:
+    Assumptions, and the direction in which each can err:
 
     - The prior course is assumed to deliver its prescription dose to the
-      organs at risk. Actual organ doses and old/new field overlap are NOT
-      known to this function and must be judged separately per organ.
+      organs at risk. A prescription dose is usually higher than most organ
+      doses, so the prior-course term tends to be overestimated; where the
+      new fields overlap only part of a prior field, the true overlap dose
+      can instead be lower than assumed. Actual organ doses and old/new
+      field overlap are not known to this function and must be judged
+      separately per organ.
     - Prior-course gap repair (late tissue) uses cumulative_bed():
       <6 mo 0%, 6 to <12 mo 30%, 1 to <2 yr 50%, >=2 yr 70% - a
-      departmental heuristic.
-    - No intra-course recovery is credited for the new course
-      (conservative).
-    - ``screening_threshold_eqd2`` values are institutional screening
-      references (departmental practice), NOT organ-specific tolerance
-      limits - e.g. spinal cord and bowel re-irradiation tolerances differ
-      and must be checked separately.
-    - alpha/beta = 3 Gy is the default late-tissue value and matches the
-      re-irradiation constraints in the cited Tham review (section 5.3).
-      The choice is debatable: QUANTEC's spinal cord review (Kirkpatrick
-      2010) fitted alpha/beta ~0.87 Gy and Nieder et al. 2006 used 2 Gy for
-      cervical/thoracic cord, and it materially moves cumulative EQD2.
-      Callers computing their own totals can override via
-      cumulative_bed(alpha_beta=...).
+      departmental heuristic without clinical validation. It moves the
+      result materially: a 60 Gy / 30 fx prior course leaves 30 Gy EQD2 at
+      one year and 18 Gy EQD2 at two years, which changes the built-in
+      conventional example from 60.0 to 48.0 Gy EQD2 cumulative. The
+      international consensus on re-irradiation for recurrent head and
+      neck squamous cell carcinoma (Biau et al., Lancet Oncol 2026,
+      PMID 42372755) recommends cumulative assessment from organ doses and
+      additive treatment of high-risk organ doses where recovery evidence
+      is lacking; treat this comparison as a first-order number only.
+    - No recovery is credited within or after the new course, which
+      overestimates the long-term cumulative EQD2.
+    - The LQ calculation assumes complete sublethal damage repair between
+      fractions. For twice-daily options (Quad-Shot: 3.7 Gy BID, >=6 h
+      apart) incomplete repair raises the biological effect, so the
+      Quad-Shot estimate can be LOW: with an assumed 3-hour repair
+      half-time, each same-day pair adds about 2.3 Gy BED
+      (2 d^2 / (alpha/beta) x 2^(-6 h / 3 h)), roughly 8.2 Gy EQD2 over the
+      six pairs of the three-cycle course (Dale 1985, PMID 4063711;
+      illustrative sensitivity, not computed here).
+    - ``reference_eqd2`` values are departmental references, not
+      organ-specific tolerance limits - e.g. spinal cord and brainstem
+      re-irradiation tolerances differ and must be checked separately.
+    - alpha/beta = 3 Gy is fixed here. The choice is debatable: QUANTEC's
+      spinal cord review (Kirkpatrick 2010) fitted alpha/beta ~0.87 Gy and
+      Nieder et al. 2006 used 2 Gy for cervical/thoracic cord, and it
+      materially moves cumulative EQD2. Callers computing their own totals
+      can use cumulative_bed(alpha_beta=...).
+    - ``min_gap_years`` only filters which options are displayed. Those
+      filters are departmental display rules, documented per option in
+      ``gap_basis``, not eligibility criteria.
     """
     if not _is_valid_number(prior_dose) or prior_dose <= 0:
         raise ValueError(
@@ -582,7 +699,7 @@ def screen_reirradiation(
         new_bed = bed(regimen["dose_per_fx"], n_fx, ALPHA_BETA_LATE)
         new_eqd2 = eqd2(new_bed, ALPHA_BETA_LATE)
         cumulative_eqd2 = eqd2(residual_bed + new_bed, ALPHA_BETA_LATE)
-        threshold = regimen["screening_threshold_eqd2"]
+        reference = regimen["reference_eqd2"]
 
         results.append(
             {
@@ -592,9 +709,13 @@ def screen_reirradiation(
                 "new_course_eqd2": round(new_eqd2, 1),
                 "prior_residual_eqd2": round(residual_eqd2, 1),
                 "cumulative_eqd2": round(cumulative_eqd2, 1),
-                "screening_threshold_eqd2": threshold,
+                "reference_eqd2": reference,
+                "reference_basis": (
+                    "departmental reference (not a validated clinical "
+                    "threshold or organ tolerance)"
+                ),
                 "gap_basis": regimen["gap_basis"],
-                "below_screening_threshold": cumulative_eqd2 < threshold,
+                "below_reference_eqd2": cumulative_eqd2 < reference,
                 "evidence": regimen["evidence"],
             }
         )

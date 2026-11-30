@@ -40,8 +40,10 @@ URL delimiters, avoiding connection failures or unintended destinations.
   and SBRT fractionations (QUANTEC 2010, AAPM TG-101, UK SABR 2022),
   BED/EQD2 helpers, plan checking that reports hard, soft, incomplete and
   not-evaluated outcomes (an unevaluated check never passes), the QUANTEC
-  paired-parotid rule, and prescription-level re-irradiation dose
-  estimation. [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033)
+  paired-parotid rule, and a nominal prescription-level re-irradiation
+  EQD2 comparison under stated assumptions. Published source roles
+  (mandatory, optimal, suggested) are reported separately from the local
+  hard/soft grading. [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033)
 
 
 ### Mosaiq treatment sessions follow Mosaiq's rule
