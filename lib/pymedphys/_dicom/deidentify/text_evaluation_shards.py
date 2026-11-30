@@ -68,7 +68,7 @@ import json
 import math
 import pathlib
 import struct
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from pymedphys._imports import pydicom
@@ -90,7 +90,7 @@ from .text_evaluation_converted import ConvertedCase
 from .text_evaluation_frames import EvaluationRefused
 from .text_evaluation_idc import IdcSeriesCase
 from .text_evaluation_parts import LARGE_FRAME
-from .text_evaluation_sources import DicomCase
+from .text_evaluation_sources import DicomCase, frame_spacing
 
 SHARD_FORMAT = "pymedphys-deid-text-detector-shard/3"
 
@@ -187,7 +187,7 @@ def plan(
     weight shared equally among its parts, is taken from the heaviest down,
     subjects before parts among equals and then the lowest numbered, and
     goes to the shard of least weight so far, the lowest numbered first
-    among equals.
+    among equals, but never to a shard that holds another part of its case.
     """
     if shards < 1:
         raise EvaluationRefused("A shard must be one of the run's shards.")
@@ -206,12 +206,22 @@ def plan(
         else:
             for part in range(count):
                 items[(1, place, part)] = weight / count
+    if any(count > shards for count in parts):
+        raise EvaluationRefused("A case has no more parts than shards.")
     loads: list[float] = [0] * shards
     owners: dict[tuple[int, int, int], int] = {}
+    # The shards that hold a part of each split case, which no other part of
+    # it may join, so that its parts never share a runner.
+    holding: dict[int, set[int]] = {}
     for key in sorted(items, key=lambda each: (-items[each], each)):
-        lightest = min(range(shards), key=lambda each: (loads[each], each))
+        taken = holding.setdefault(key[1], set()) if key[0] == 1 else set()
+        lightest = min(
+            (each for each in range(shards) if each not in taken),
+            key=lambda each: (loads[each], each),
+        )
         owners[key] = lightest
         loads[lightest] += items[key]
+        taken.add(lightest)
     return tuple(
         (
             (owners[(0, group, 0)],)
@@ -230,24 +240,25 @@ def parts_of(
     shards: int,
     workers: int,
 ) -> tuple[int, ...]:
-    """Each case's parts: one, or, for a case that may be split and that is
-    heavier than one runner can measure in its share of the run, as many as
-    bring each part within it, at most one a shard and one a frame.
+    """Each case's parts: one, or, for a case that may be split, whose
+    frames a runner's workers may not share (:func:`shareable`), and that
+    is heavier than one worker can measure in its runner's share of the
+    run, as many as bring each part within it, at most one a shard and one
+    a frame.
 
-    A runner's share is the run's weight over the shards. A case whose
-    frames its workers may share (:func:`shareable`) takes about its weight
-    over the workers; any other, measured by one worker, its whole weight,
-    so that it must fit in a share over the workers.
+    A runner's share is the run's weight over the shards, which its workers
+    measure together, so one worker's is that over the workers. A case whose
+    frames the workers may share is never split: on one runner all its
+    workers measure it, where each of its parts would have one.
     """
     if not len(weights) == len(costs) == len(splittable):
         raise EvaluationRefused("A shard needs each case's weight.")
     if shards < 1 or workers < 1:
         raise EvaluationRefused("A shard must be one of the run's shards.")
-    share = sum(weights) / shards
+    limit = sum(weights) / shards / workers
     found = []
     for weight, cost, split in zip(weights, costs, splittable):
-        limit = share if shareable(cost) else share / workers
-        if split and 0 < limit < weight and cost.frames > 1:
+        if split and not shareable(cost) and 0 < limit < weight and cost.frames > 1:
             found.append(min(shards, cost.frames, math.ceil(weight / limit)))
         else:
             found.append(1)
@@ -270,22 +281,28 @@ def splittable_cases(groups: Sequence[int], heads: Sequence[CaseResult]) -> list
     ]
 
 
-def case_weight(case: object) -> int:
-    """About how long a case takes to measure: its units
-    (:func:`case_cost`), rounded, and at least one."""
-    return max(1, round(case_cost(case).units))
+# How a run sizes a frame's network input, from its rows and columns and
+# its pixel spacing in millimetres, if known.
+Sizing = Callable[[tuple[int, int], float | None], tuple[int, int]]
 
 
-def case_cost(case: object) -> CaseCost:
-    """A case's cost, from its files' headers alone."""
+def default_sizing(shape: tuple[int, int], spacing: float | None) -> tuple[int, int]:
+    """Today's detector's network input for a frame of this shape."""
+    del spacing
+    return network_shape(shape, DetectionParameters())
+
+
+def case_cost(case: object, sizing: Sizing = default_sizing) -> CaseCost:
+    """A case's cost, from its files' headers alone, its frames sized as the
+    run sizes them (:func:`~.text_evaluation_detector.input_shape`)."""
     units = 0.0
     frames = 0
     largest = 0.0
     for path in _files(case):
-        count, each = _frames(path)
-        units += count * each
-        frames += count
-        largest = max(largest, each)
+        for each in _frames(path, sizing):
+            units += each
+            frames += 1
+            largest = max(largest, each)
     return CaseCost(units, frames, largest)
 
 
@@ -302,30 +319,29 @@ def _files(case: object) -> Iterable[pathlib.Path]:
     return []
 
 
-def _frames(path: pathlib.Path) -> tuple[int, float]:
-    """A file's frames, and each one's units."""
+def _frames(path: pathlib.Path, sizing: Sizing) -> list[float]:
+    """Each of a file's frames' units, by its rows, columns, and spacing."""
     try:
-        found = pydicom.dcmread(
-            path,
-            stop_before_pixels=True,
-            specific_tags=["NumberOfFrames", "Rows", "Columns"],
-        )
+        found = pydicom.dcmread(path, stop_before_pixels=True)
         count = max(1, int(found.get("NumberOfFrames", 1) or 1))
         rows = int(found.get("Rows", 0) or 0)
         columns = int(found.get("Columns", 0) or 0)
+        if rows < 1 or columns < 1:
+            return [1.0] * count
+        return [
+            math.prod(sizing((rows, columns), frame_spacing(found, index))) / _UNIT
+            for index in range(count)
+        ]
     except (
         OSError,
         EOFError,
         ValueError,
         TypeError,
+        AttributeError,
         struct.error,
         pydicom.errors.InvalidDicomError,
     ):
-        return 1, 1.0
-    if rows < 1 or columns < 1:
-        return count, 1.0
-    shape = network_shape((rows, columns), DetectionParameters())
-    return count, math.prod(shape) / _UNIT
+        return [1.0]
 
 
 def shard_record(
@@ -483,6 +499,7 @@ def _split_cases(entries: Sequence[Mapping[str, Any]]) -> dict[int, CaseResult]:
             for each in parts
         ):
             raise EvaluationRefused("The records must be of one run.")
+        _check_streams(parts)
         head = parts[0]
         # A part of its own subject, as the case is its subject's only one,
         # whose name no record gives.
@@ -510,6 +527,29 @@ def _split_cases(entries: Sequence[Mapping[str, Any]]) -> dict[int, CaseResult]:
                         mine[position] += value
         found[place] = result
     return found
+
+
+def _check_streams(parts: Sequence[Mapping[str, Any]]) -> None:
+    """Refuse the parts of a split case unless each read the case alike:
+    every part that finished read the same items, in the same order, and
+    every part that raised read the same items up to where it stopped. Each
+    part takes its own items by their places in what it read, so parts that
+    read differently, as where a runner could not decode an instance that
+    another could, would count some frames twice and others not at all."""
+    streams = [
+        (each["raised_at"] is None, _tokens(str(each["stream"]))) for each in parts
+    ]
+    longest = max((stream for _, stream in streams), key=len)
+    for finished, stream in streams:
+        if stream != longest[: len(stream)] or (finished and stream != longest):
+            raise EvaluationRefused(
+                "The parts of a split case read it differently, so the run "
+                "was not merged."
+            )
+
+
+def _tokens(stream: str) -> list[str]:
+    return stream.split(",") if stream else []
 
 
 # What every part of a split case gives alike.
@@ -600,6 +640,7 @@ def _part_out(result: CaseResult, place: int) -> dict[str, Any]:
         "part": part.part,
         "parts": part.parts,
         "raised_at": part.raised_at,
+        "stream": part.stream,
         "clusters": _table_out(result.clusters),
     }
 

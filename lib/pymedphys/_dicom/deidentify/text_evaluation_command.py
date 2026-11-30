@@ -95,6 +95,7 @@ from .text_evaluation_criteria import CHOSEN_CRITERIA, HELD_OUT_COLLECTIONS, ass
 from .text_evaluation_detector import (
     EvaluationDetector,
     PostProcessing,
+    input_shape,
     published_point,
     published_variant,
 )
@@ -126,6 +127,7 @@ from .text_evaluation_phantoms import phantom_cases
 from .text_evaluation_search import GRIDS, VARIANTS
 from .text_evaluation_parts import CasePart
 from .text_evaluation_shards import (
+    Sizing,
     case_cost,
     case_groups,
     merged,
@@ -372,6 +374,13 @@ def _detector(
     return detector, _settings(points, arguments.evaluated)
 
 
+def detector_sizing(detector: functools.partial[EvaluationDetector]) -> Sizing:
+    """How the run's detector sizes a frame's network input."""
+    variant, model = detector.args
+    fixed = getattr(getattr(model, "network_input", None), "fixed_shape", None)
+    return functools.partial(input_shape, variant=variant, fixed=fixed)
+
+
 def todays_detector(arguments: argparse.Namespace) -> bool:
     """Whether the arguments name today's detector, today's model at the
     settings that D-037 describes, whose point of today's post-processing
@@ -399,12 +408,13 @@ _RUN = ("model", "settings", "variant", "grid", "evaluated", "converted")
 def _measure(arguments: argparse.Namespace) -> dict[str, str]:
     detector, settings = _detector(arguments)
     cases = _cases(arguments)
-    # A case's frames' network input, as its headers give it, places it in a
-    # shard, splits it across shards where one runner could not measure it
-    # in its share, and, where it is heavier than the workers' fair share,
-    # shares out its frames, unless they are too large to share. A case that
-    # is not measured costs nothing.
-    costs = [case_cost(each) for each in cases]
+    # A case's frames' network input, as the run's variant sizes it from the
+    # headers, places it in a shard; where it is heavier than the workers'
+    # fair share, shares out its frames, unless they are too large to share;
+    # and splits across shards a case too large to share that one worker
+    # could not measure in its share. A case that is not measured costs
+    # nothing.
+    costs = [case_cost(each, detector_sizing(detector)) for each in cases]
     heads = [case_head(each, settings) for each in cases]
     weights = [
         max(1.0, cost.units) if head.evaluated else 0.0

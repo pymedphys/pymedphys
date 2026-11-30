@@ -108,19 +108,6 @@ def needs(job: str) -> set[str]:
     return set(re.findall(r"[a-z][a-z0-9-]*", match[1])) if match else set()
 
 
-# Words that GNU awk keeps for itself, none of which a script may use as a
-# variable's name: its keywords, built-in functions, and directives.
-_GAWK_RESERVED = frozenset(
-    """BEGIN END BEGINFILE ENDFILE break case continue default delete do else
-    exit for func function getline if in next nextfile print printf return
-    switch while and asort asorti atan2 bindtextdomain close compl cos
-    dcgettext dcngettext exp fflush gensub gsub index int isarray length log
-    lshift match mktime or patsplit rand rshift sin split sprintf sqrt srand
-    strftime strtonum sub substr system systime tolower toupper typeof xor
-    load include namespace""".split()
-)
-
-
 class WorkflowContractTests(unittest.TestCase):
     def test_merge_groups_run_both_required_workflows(self):
         for filename, summary_id, name in (
@@ -1101,7 +1088,10 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("options: ['1', '2', '3', '4', '6', '8', '12', '16']", text)
         for count in (2, 3, 4, 6, 8, 12, 16):
             listed = ", ".join(str(each) for each in range(count))
-            self.assertIn(f"'[{listed}]'", shards)
+            self.assertRegex(
+                shards,
+                rf"inputs\.shards == '{count}'\s*&& '\[{re.escape(listed)}\]'",
+            )
         self.assertEqual(shards.count(" idc-measure \\\n"), 2)
         self.assertEqual(shards.count('--shard "${SHARD}/${SHARDS}"'), 2)
         # The runner's processors are described before it measures.
@@ -1135,11 +1125,10 @@ class WorkflowContractTests(unittest.TestCase):
                     r".* idc-measure \\\n",
                 )
                 # GNU awk, the runners' awk, refuses a variable named as one
-                # of its builtins or directives, as "load" was, which ended
-                # the loop at its first line and failed every measurement.
+                # of its directives, as "load" was, which ended the loop at
+                # its first line; these names it accepts.
                 names = re.findall(r"-v (\w+)=", step)
                 self.assertEqual(sorted(names), ["at", "averages"])
-                self.assertFalse(set(names) & _GAWK_RESERVED)
         # A shard's records are written outside the uploaded results, and
         # only their encrypted copies join them, uploaded only once every
         # record is encrypted.

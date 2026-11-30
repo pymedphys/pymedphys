@@ -78,6 +78,18 @@ class RaisingAfter:
         raise ValueError(SECRET)
 
 
+@dataclasses.dataclass(frozen=True)
+class RaisingAtOnce:
+    """A case whose reading raises before it gives an item, as a reader
+    that is not a generator would."""
+
+    collection: str
+    case: str
+
+    def read(self):
+        raise ValueError(SECRET)
+
+
 # Each read of a counted case, in this process.
 READS = []
 
@@ -150,7 +162,14 @@ def test_a_shared_case_raises_where_one_process_would_first_meet_it():
     wide_then_tall = RaisingAfter("c", "x", (wide, good[0], tall))
     light = Frames("c", "y", (_frame(case="y"),))
     sites = []
-    for case in (measured_first, read_first, skipped_then_wide, wide_then_tall):
+    at_once = RaisingAtOnce("c", "x")
+    for case in (
+        measured_first,
+        read_first,
+        skipped_then_wide,
+        wide_then_tall,
+        at_once,
+    ):
         cases = [case, light]
         one = evaluation.evaluate(cases, picky_detector, _settings())
         shared = evaluation.evaluate(
@@ -164,6 +183,7 @@ def test_a_shared_case_raises_where_one_process_would_first_meet_it():
     assert "probabilities" in sites[0] and "read" in sites[1]
     assert sites[2] == sites[0]
     assert sites[3] == sites[0]
+    assert "read" in sites[4]
 
 
 def test_a_shared_case_is_read_once():
@@ -219,9 +239,18 @@ def test_a_case_s_parts_add_to_the_case(count):
         box_detector,
         settings,
     ).results
-    assert [each.part for each in pieces] == [
-        parts.PartOf(each, count) for each in range(count)
+    assert [(each.part.part, each.part.parts) for each in pieces] == [
+        (each, count) for each in range(count)
     ]
+    assert all(each.part.raised_at is None for each in pieces)
+    # Every part reads the case alike, and records what it read by frame
+    # number or why it was not read: here, seven frames and two skipped items.
+    (stream,) = {each.part.stream for each in pieces}
+    tokens = stream.split(",")
+    assert [each for each in tokens if each.startswith("F:")] == [
+        f"F:{each}" for each in range(7)
+    ]
+    assert len(tokens) == 9
     # No part counts all the case.
     assert all(each.tally != whole.tally for each in pieces)
     added = _added(pieces)
@@ -280,8 +309,10 @@ def _earliest(pieces):
                 _frame(np.full(TALL, 1024, np.uint16), case="both", number=1),
             ),
         ),
+        # Reading raises before it gives an item.
+        RaisingAtOnce("c", "at-once"),
     ],
-    ids=["reading", "measuring", "measuring-first"],
+    ids=["reading", "measuring", "measuring-first", "reading-at-once"],
 )
 def test_a_case_s_parts_raise_where_one_process_first_meets_it(case, count):
     settings = _settings()

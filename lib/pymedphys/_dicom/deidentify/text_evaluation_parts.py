@@ -18,22 +18,24 @@ case's frames shared among them.
 Each worker measures one task at a time. A case is one task, so a case much
 larger than the rest would keep one worker busy long after the others had
 finished. Given each case's weight, about how long it takes to measure
-(:func:`~.text_evaluation_shards.case_weight`), a case heavier than the
+(:func:`~.text_evaluation_shards.case_cost`), a case heavier than the
 workers' fair share of the whole (:func:`heavy_cases`) is instead read
 once, here, and each of its frames is a task of its own; every other case is
 one task, measured whole by a worker. Reading a case's frames again in each
 worker would decode each of its files once for each worker; reading it once
 decodes each file once.
 
-A case whose frames are each large (:data:`LARGE_FRAME`) is never shared
+A case any of whose frames is large (:data:`LARGE_FRAME`) is never shared
 this way, since each worker measuring one of its frames would need as much
 memory as the network's input for it takes, which on a hosted runner four
 such workers at once may not have; it is measured whole, by one worker.
 
-A case too heavy for one runner is instead split across runners
-(:mod:`~.text_evaluation_shards`): each of its parts (:class:`CasePart`) reads
-the whole case and measures only every ``parts``-th item from its own
-(:func:`measured_part`), and the shards' merge adds the parts.
+Such a case too heavy for one worker in its runner's share of the run is
+instead split across runners (:mod:`~.text_evaluation_shards`): each of
+its parts (:class:`CasePart`) reads the whole case and measures only every
+``parts``-th item from its own (:func:`measured_part`), recording the items
+it read, and the shards' merge adds the parts once it has checked that
+every part read the same items.
 
 A frame's measure depends on its case and number alone, not on the frames
 measured before it (:func:`~.text_evaluation_injection.frame_rng`), and
@@ -92,14 +94,24 @@ class CaseMeasures:
 
 @dataclasses.dataclass(frozen=True)
 class PartOf:
-    """Which part of a split case a result counts, and where, if anywhere,
-    the part first raised, by the order of one measure of the whole case:
+    """Which part of a split case a result counts; where, if anywhere, the
+    part first raised, by the order of one measure of the whole case:
     ``2 * i`` reading the item at place ``i``, and that plus one measuring
-    it."""
+    it; and the items it read, in order (:func:`stream_token`), by which the
+    merge checks that every part read the case alike."""
 
     part: int
     parts: int
     raised_at: int | None = None
+    stream: str = ""
+
+
+def stream_token(item: EvaluationFrame | Skipped) -> str:
+    """An item as a part's stream records it: a frame by its number, and an
+    item not read by why. Neither is a value read from a file."""
+    if isinstance(item, Skipped):
+        return f"S:{item.reason}"
+    return f"F:{item.number}"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -165,17 +177,24 @@ def measured_part(
     result = dataclasses.replace(head, part=part)
     if not head.evaluated:
         return result
-    items = iter(source.source.read())
+    tokens: list[str] = []
     place = 0
+    # Where it raised is kept, never the message, which could quote a value.
+    try:
+        items = iter(source.source.read())
+    except Exception as error:  # pylint: disable = broad-exception-caught
+        return _part_crashed(result, measures, part, (0, crash_site(error)), tokens)
     while True:
-        # Where it raised is kept, never the message, which could quote a
-        # value.
         try:
             item = next(items)
         except StopIteration:
-            return result
+            return dataclasses.replace(
+                result, part=dataclasses.replace(part, stream=",".join(tokens))
+            )
         except Exception as error:  # pylint: disable = broad-exception-caught
-            return _part_crashed(result, measures, part, 2 * place, crash_site(error))
+            raised = (2 * place, crash_site(error))
+            return _part_crashed(result, measures, part, raised, tokens)
+        tokens.append(stream_token(item))
         own = place % source.parts == source.part
         place += 1
         if not own:
@@ -186,19 +205,23 @@ def measured_part(
         try:
             measures.frame(item, detector, settings, result)
         except Exception as error:  # pylint: disable = broad-exception-caught
-            return _part_crashed(
-                result, measures, part, 2 * place - 1, crash_site(error)
-            )
+            raised = (2 * place - 1, crash_site(error))
+            return _part_crashed(result, measures, part, raised, tokens)
 
 
 def _part_crashed(
-    result: CaseResult, measures: CaseMeasures, part: PartOf, at: int, site: str
+    result: CaseResult,
+    measures: CaseMeasures,
+    part: PartOf,
+    raised: tuple[int, str],
+    tokens: Sequence[str],
 ) -> CaseResult:
+    at, site = raised
     crashed = measures.crashed(result, site)
     return dataclasses.replace(
         crashed,
         namespace=result.namespace,
-        part=dataclasses.replace(part, raised_at=at),
+        part=dataclasses.replace(part, raised_at=at, stream=",".join(tokens)),
     )
 
 
@@ -324,7 +347,15 @@ class _Schedule:
     def _start(self, place: int) -> _Reading:
         source = self.cases[place]
         head = self.measures.head(source, self.settings)
-        return _Reading(place, head, iter(source.read()) if head.evaluated else None)
+        reading = _Reading(place, head, None)
+        if head.evaluated:
+            # Where it raised is kept, never the message, which could quote
+            # a value.
+            try:
+                reading.items = iter(source.read())
+            except Exception as error:  # pylint: disable = broad-exception-caught
+                reading.raise_at(0, crash_site(error))
+        return reading
 
     def _read_one(self, reading: _Reading) -> None:
         if reading.items is None:

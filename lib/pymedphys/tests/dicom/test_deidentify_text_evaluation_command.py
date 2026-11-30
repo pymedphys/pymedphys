@@ -31,6 +31,7 @@ from pymedphys._dicom.deidentify import text_evaluation_detector as detector
 from pymedphys._dicom.deidentify import text_evaluation_idc as idc
 from pymedphys._dicom.deidentify import text_evaluation_phantoms as phantoms
 from pymedphys._dicom.deidentify import text_evaluation_search as search
+from pymedphys._dicom.deidentify import text_evaluation_shards as shards
 
 from . import _classic_images as classic
 from .test_deidentify_text_evaluation_idc import UUID, _row, _series_folder
@@ -436,6 +437,10 @@ def test_a_run_measured_in_shards_merges_to_the_run_measured_whole(
             (folder / f"{index}.dcm").write_bytes(classic.encoded(dataset))
     extra = ["--converted"] if converted else []
     whole = _measured(tmp_path, selected, downloads, "whole", *extra)
+    # These frames, about 1.35 units each, are counted too large for a
+    # runner's workers to share, as a tomosynthesis case's are, so that a
+    # case heavier than a worker's share is split.
+    monkeypatch.setattr(shards, "LARGE_FRAME", 1.0)
     records = [
         _measured(
             tmp_path, selected, downloads, f"shard-{k}", *extra, "--shard", f"{k}/3"
@@ -457,8 +462,8 @@ def test_a_run_measured_in_shards_merges_to_the_run_measured_whole(
         split.append([(each["part"], each["parts"]) for each in found["parts"]])
     # Four subjects in three shards, by their frames' network input: the
     # fourth series, of nine frames and its subject's only case, is more than
-    # one shard's share, so it is split in two, each part to a shard of its
-    # own; the patient's two series, of six frames, stay together in the
+    # one shard's share for its one worker, so it is split in two, each part
+    # to a shard of its own; the patient's two series, of six frames, stay together in the
     # first; and the two subjects of three frames each fill the others.
     assert len(set(subjects)) == 4
     assert held == [2, 1, 1]

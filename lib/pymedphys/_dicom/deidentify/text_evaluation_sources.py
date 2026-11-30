@@ -281,6 +281,12 @@ def _functional_group(
     return None
 
 
+def frame_spacing(dataset: pydicom.Dataset, index: int) -> float | None:
+    """A frame's pixel spacing as the evaluation reads it (:func:`_spacing`),
+    for planning from headers alone."""
+    return _spacing(dataset, index)
+
+
 def _spacing(dataset: pydicom.Dataset, index: int) -> float | None:
     """The larger spacing between a frame's pixels in millimetres: Pixel
     Spacing, from the Pixel Measures functional group for an enhanced

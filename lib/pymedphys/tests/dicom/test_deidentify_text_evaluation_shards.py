@@ -16,25 +16,33 @@
 that one runner measures. Every value is invented."""
 
 import dataclasses
+import functools
 import json
+import types
 
 import pytest
 
 from pymedphys._imports import pydicom
 
 from pymedphys._dicom.deidentify import text_evaluation as evaluation
+from pymedphys._dicom.deidentify import text_evaluation_command as command
 from pymedphys._dicom.deidentify import text_evaluation_shards as shards
 from pymedphys._dicom.deidentify.text_evaluation_cases import cases_report
 from pymedphys._dicom.deidentify.text_evaluation_criteria import (
     CHOSEN_CRITERIA,
     assess,
 )
-from pymedphys._dicom.deidentify.text_evaluation_detector import PostProcessing
+from pymedphys._dicom.deidentify.text_evaluation_detector import (
+    PostProcessing,
+    input_shape,
+)
 from pymedphys._dicom.deidentify.text_evaluation_frames import EvaluationRefused
 from pymedphys._dicom.deidentify.text_evaluation_idc import OPEN_COLLECTIONS
 from pymedphys._dicom.deidentify.text_evaluation_parts import CasePart
+from pymedphys._dicom.deidentify.text_evaluation_search import VARIANTS
 from pymedphys._dicom.deidentify.text_evaluation_sources import (
     DicomCase,
+    Skipped,
     SkippedFiles,
 )
 
@@ -231,7 +239,7 @@ def test_a_shard_needs_each_cases_weight():
         shards.shard_positions((0, 1), 0, 2, (1,))
 
 
-def test_a_cases_weight_is_its_files_frames(tmp_path):
+def test_a_case_without_sizes_costs_a_unit_a_frame(tmp_path):
     multiframe = tmp_path / "multiframe.dcm"
     dataset = pydicom.Dataset()
     dataset.NumberOfFrames = 7
@@ -245,10 +253,13 @@ def test_a_cases_weight_is_its_files_frames(tmp_path):
     other = tmp_path / "other.dcm"
     other.write_bytes(b"not DICOM")
     case = DicomCase("c", "case", (str(multiframe), str(other), str(tmp_path / "gone")))
-    # Seven frames, one for the file that is not DICOM, and one for the
-    # file that is missing.
-    assert shards.case_weight(case) == 9
-    assert shards.case_weight(SkippedFiles("c", "s", "not-asked-for", 3)) == 1
+    # Seven frames without rows or columns, one for the file that is not
+    # DICOM, and one for the file that is missing, each a unit.
+    assert shards.case_cost(case) == shards.CaseCost(9.0, 9, 1.0)
+    # A case of no files to read costs nothing.
+    assert shards.case_cost(
+        SkippedFiles("c", "s", "not-asked-for", 3)
+    ) == shards.CaseCost(0.0, 0, 0.0)
 
 
 @pytest.mark.parametrize("shard, count", [(-1, 2), (2, 2), (0, 0)])
@@ -505,38 +516,50 @@ def _cost(units, frames, largest):
 def test_a_case_is_split_only_where_one_runner_cannot_measure_it_in_its_share():
     weights = (40, 10, 10, 10, 10)
     costs = [_cost(w, w, 1.0) for w in weights]
-    # The share over 4 shards is 20: the case of 40, shareable, takes two.
-    assert shards.parts_of(weights, costs, [True] * 5, shards=4, workers=4) == (
-        2,
-        1,
-        1,
-        1,
-        1,
-    )
-    # Not splittable, it is whole.
-    assert (
-        shards.parts_of(
-            weights, costs, [False, True, True, True, True], shards=4, workers=4
-        )
-        == (1,) * 5
-    )
-    # Its frames too large to share, one worker takes it, so it must fit in
-    # 20 over 4 workers: eight parts, but no more than the shards.
     large = [_cost(40, 40, 9.0), *costs[1:]]
-    assert shards.parts_of(weights, large, [True] * 5, shards=4, workers=4) == (
+    every = [True] * 5
+    # A case whose frames a runner's workers may share is never split,
+    # however heavy: all of one runner's workers measure it.
+    assert shards.parts_of(weights, costs, every, shards=4, workers=4) == (1,) * 5
+    # Its frames too large to share, one worker takes it, so it must fit in
+    # a worker's share, 80 over 4 shards and 4 workers, 5: eight parts, but
+    # no more than the shards.
+    assert shards.parts_of(weights, large, every, shards=4, workers=4) == (
         4,
         1,
         1,
         1,
         1,
     )
-    assert shards.parts_of(weights, large, [True] * 5, shards=16, workers=4)[0] == 16
-    # No more parts than frames.
+    assert shards.parts_of(weights, large, every, shards=16, workers=4)[0] == 16
+    # With one worker a shard, its share is 20: two parts.
+    assert shards.parts_of(weights, large, every, shards=4, workers=1)[0] == 2
+    # A case no heavier than a worker's share is whole: here 40 of 80 on
+    # two shards and one worker.
+    assert shards.parts_of(weights, large, every, shards=2, workers=1)[0] == 1
+    # Not splittable, it is whole.
+    assert (
+        shards.parts_of(weights, large, [False, *every[1:]], shards=4, workers=4)
+        == (1,) * 5
+    )
+    # No more parts than frames, and none of a case of one frame.
     few = [_cost(40, 3, 9.0), *costs[1:]]
-    assert shards.parts_of(weights, few, [True] * 5, shards=16, workers=4)[0] == 3
+    assert shards.parts_of(weights, few, every, shards=16, workers=4)[0] == 3
+    one = [_cost(40, 1, 40.0), *costs[1:]]
+    assert shards.parts_of(weights, one, every, shards=16, workers=4)[0] == 1
     # Each case needs its weight, its cost, and whether it may be split.
     with pytest.raises(EvaluationRefused):
-        shards.parts_of(weights, costs[:2], [True] * 5, shards=4, workers=4)
+        shards.parts_of(weights, costs[:2], every, shards=4, workers=4)
+
+
+def test_a_split_case_s_parts_go_to_separate_shards_whatever_the_loads():
+    # Three subjects of 39 take three shards; the four parts of 10 would
+    # each go to the fourth, the lightest, if they could share it.
+    found = shards.plan((0, 1, 2, 3), 4, (40, 39, 39, 39), (4, 1, 1, 1))
+    assert sorted(found[0]) == [0, 1, 2, 3]
+    assert found[1:] == ((0,), (1,), (2,))
+    with pytest.raises(EvaluationRefused, match="parts than shards"):
+        shards.plan((0, 1, 2, 3), 3, (40, 39, 39, 39), (4, 1, 1, 1))
 
 
 def test_a_cases_cost_is_its_frames_network_input(tmp_path):
@@ -545,6 +568,7 @@ def test_a_cases_cost_is_its_frames_network_input(tmp_path):
         dataset.NumberOfFrames = frames
         dataset.Rows = rows
         dataset.Columns = columns
+        dataset.PixelSpacing = [2.0, 2.0]
         dataset.SOPClassUID = "1.2.840.10008.5.1.4.1.1.7"
         dataset.SOPInstanceUID = f"1.2.826.0.1.3680043.2.1125.{rows}"
         dataset.file_meta = pydicom.dataset.FileMetaDataset()
@@ -567,7 +591,25 @@ def test_a_cases_cost_is_its_frames_network_input(tmp_path):
     assert cost.largest == pytest.approx(each)
     assert not shards.shareable(cost)
     assert shards.shareable(shards.case_cost(DicomCase("c", "case", (slices,))))
-    assert shards.case_weight(DicomCase("c", "case", (slices, large))) == 18
+    # Under a variant that scales by millimetres, a 512 by 512 frame of 2 mm
+    # pixels is measured at 0.5 mm, 2048 by 2048, so may not be shared.
+    by_millimetres = functools.partial(
+        input_shape, variant=VARIANTS["input at 0.5 mm"], fixed=None
+    )
+    scaled = shards.case_cost(DicomCase("c", "case", (slices,)), by_millimetres)
+    assert scaled.units == pytest.approx(3 * each)
+    assert not shards.shareable(scaled)
+    # The command sizes as the run's detector does, a model's fixed input
+    # shape before any variant's.
+    variant = VARIANTS["input at 0.5 mm"]
+    model = types.SimpleNamespace(network_input=types.SimpleNamespace(fixed_shape=None))
+    sizing = command.detector_sizing(functools.partial(object, variant, model))
+    assert sizing((512, 512), 2.0) == (2048, 2048)
+    assert sizing((512, 512), None) == (736, 736)
+    model.network_input.fixed_shape = (960, 960)
+    assert command.detector_sizing(functools.partial(object, variant, model))(
+        (512, 512), 2.0
+    ) == (960, 960)
 
 
 def test_a_split_case_raises_where_its_earliest_part_raised():
@@ -589,3 +631,33 @@ def test_a_split_case_raises_where_its_earliest_part_raised():
     assert result.crashed == "EarlierError at b"
     assert not result.tally.texts
     assert merged.totals.collections["first"]["crashed"]["EarlierError at b"] == 1
+
+
+def test_a_merge_refuses_the_parts_of_a_case_read_differently():
+    # One shard's copy of the long case cannot read its second and third
+    # frames, a two-frame instance, which it skips; the other's reads all.
+    cases = _split_run_cases()
+    settings = _settings(points=_points())
+    place = next(
+        place for place, each in enumerate(cases) if each.case == f"{SECRET}/long"
+    )
+    long = cases[place]
+    damaged = list(cases)
+    damaged[place] = dataclasses.replace(
+        long,
+        frames=(long.frames[0], Skipped("unreadable"), *long.frames[3:]),
+    )
+    split = _split_parts(cases, settings, 2)
+    whole = _split_sharded(cases, settings, 2, split)
+    other = _split_sharded(damaged, settings, 2, split)
+    holder = next(
+        shard
+        for shard, record in enumerate(whole)
+        if any(each["place"] == place and each["part"] == 1 for each in record["parts"])
+    )
+    mixed = [other[shard] if shard == holder else whole[shard] for shard in range(2)]
+    # Each copy alone merges; the two together do not.
+    shards.merged(whole, settings)
+    shards.merged(other, settings)
+    with pytest.raises(EvaluationRefused, match="read it differently"):
+        shards.merged(mixed, settings)
