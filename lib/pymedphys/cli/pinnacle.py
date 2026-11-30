@@ -115,7 +115,10 @@ def export_pinnacle(pinnacle_subparsers):
         help=(
             "Regular expression defining which ROIs to skip. "
             "Note that you will probably need to enclose your regular expression in single-quotes. "
-            "For example 'Skin|.*_obj|RadCalc' ."
+            "For example 'Skin|.*_obj|RadCalc' . "
+            "It is matched against the name of each ROI in plan.roi as exported: "
+            "plan.roi is read as ISO 8859-1 (Latin-1), and each byte from 0x80 to "
+            "0x9F becomes '?', which the expression matches as '[?]'."
         ),
     )
 

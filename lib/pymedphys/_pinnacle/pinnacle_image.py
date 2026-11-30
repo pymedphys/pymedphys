@@ -140,6 +140,11 @@ class PinnacleImage:
     def image_header(self):
         """Gets the image header from the '.header' file.
 
+        The file is read as ISO 8859-1 (Latin-1), as PyMedPhys reads
+        Pinnacle's other text files, whatever the computer's default
+        encoding. Text written in another encoding reads differently: for
+        example, UTF-8 ``é`` reads as ``Ã©``.
+
         Returns
         -------
         image_header : dict

@@ -207,8 +207,14 @@ class PinnacleExport:
                 The file system path where the DICOM object should be
                 exported to.
             skip_pattern : str, optional
-                A regular expression specifying which ROIs to skip
-                For example: RadCalc|normal_tissue
+                A regular expression specifying which ROIs to skip.
+                For example: RadCalc|normal_tissue. It is matched, with
+                ``re.match``, against the name of each ROI in ``plan.roi`` as
+                exported: ``plan.roi`` is read as ISO 8859-1 (Latin-1), and
+                each byte from 0x80 to 0x9F, which ISO 8859-1 reads as a
+                control code, becomes ``?``. Match such a ``?`` with ``\\?``
+                or ``[?]``, as in ``Cord[?]s``. Points of interest are not
+                matched.
         """
 
         # Export Structures for plan

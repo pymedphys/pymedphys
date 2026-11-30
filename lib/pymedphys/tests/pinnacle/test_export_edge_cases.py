@@ -352,7 +352,8 @@ def test_struct_export_replaces_control_codes_in_roi_names(
 def test_struct_export_logs_roi_positions_instead_of_names(tmp_path, caplog):
     """Identify each ROI in the export's log by its position in plan.roi.
 
-    The log must not contain ROI names, other values from plan.roi or the
+    The log must not contain the names of the ROIs in plan.roi, other
+    values from plan.roi, the skip pattern, which names an ROI here, or the
     source path, whether an ROI is exported or skipped. A point of interest
     comes first, so an ROI's position and its ROI Number differ. The skip
     pattern sees the name as exported, with ``?`` for byte 0x92, and the
@@ -365,7 +366,7 @@ def test_struct_export_logs_roi_positions_instead_of_names(tmp_path, caplog):
     structure_set = _export_struct(
         tmp_path,
         roi_names,
-        skip_pattern=r"^(Skipped|Cord\?)",
+        skip_pattern=r"^(Skipped Zoë|Cord\?)",
         points=[point],
         color="unlisted",
     )
