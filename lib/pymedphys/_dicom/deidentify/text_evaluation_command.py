@@ -416,8 +416,9 @@ def _measure(arguments: argparse.Namespace) -> dict[str, str]:
     # and splits across shards a case too large to share that one worker
     # could not measure in its share, where that lightens the slowest
     # shard (:func:`parts_of`). A case that is not measured costs
-    # nothing, and its headers are not read; nor are any where one worker
-    # measures every case on one runner, which places nothing.
+    # nothing, and its headers are not read; nor are any in an unsharded
+    # run of one worker, which places nothing. A run given ``--shard 0/1``
+    # costs its cases and writes a record as any shard does.
     heads = [case_head(each, settings) for each in cases]
     if arguments.shard is None and arguments.workers == 1:
         run = evaluate(cases, detector, settings)

@@ -586,6 +586,76 @@ def test_a_case_is_split_only_where_one_runner_cannot_measure_it_in_its_share():
         shards.parts_of(GROUPS5, weights, costs[:2], every, shards=4, workers=4)
 
 
+def test_a_plan_is_simulated_only_once_there_is_a_split_to_try(monkeypatch):
+    weights = (40, 10, 10, 10, 10)
+    costs = [_cost(w, w, 1.0) for w in weights]
+    large = [_cost(40, 16, 2.5), *costs[1:]]
+    every = [True] * 5
+    calls = []
+    simulated = shards.predicted_slowest
+
+    def counted(*args, **kwargs):
+        calls.append(tuple(args[3]))
+        return simulated(*args, **kwargs)
+
+    monkeypatch.setattr(shards, "predicted_slowest", counted)
+    # No case large, none large and splittable, or none heavier than the
+    # target: nothing is simulated.
+    assert shards.parts_of(GROUPS5, weights, costs, every, shards=4, workers=4) == (
+        (1,) * 5
+    )
+    assert (
+        shards.parts_of(GROUPS5, weights, large, [False] * 5, shards=4, workers=4)
+        == (1,) * 5
+    )
+    assert shards.parts_of(GROUPS5, weights, large, every, shards=2, workers=1)[0] == 1
+    assert not calls
+    # A split to try: the plan whole, then the split.
+    assert shards.parts_of(GROUPS5, weights, large, every, shards=4, workers=4)[0] == 4
+    assert calls == [(1,) * 5, (4, 1, 1, 1, 1)]
+
+
+@pytest.mark.timeout(60)
+def test_a_split_is_judged_in_bounded_time_whatever_a_header_s_frame_count(
+    monkeypatch,
+):
+    # A header's frame count is not checked against its file before the
+    # plan: a shared case's frames are simulated in at most a fixed number
+    # of equal tasks, so the estimate is that of so many frames.
+    many = 10**12
+    weights = (64.0, 8.0, 8.0, 8.0)
+    alone = (True,) * 4
+    not_parts = (False,) * 4
+    cap = evaluation_parts.SCHEDULED_FRAMES
+    assert evaluation_parts.scheduled_time(
+        weights, (many, 1, 1, 1), alone, not_parts, workers=4
+    ) == evaluation_parts.scheduled_time(
+        weights, (cap, 1, 1, 1), alone, not_parts, workers=4
+    )
+    # Fewer frames than that are given one a task, as before.
+    monkeypatch.setattr(evaluation_parts, "SCHEDULED_FRAMES", 2)
+    assert evaluation_parts.scheduled_time(
+        weights, (many, 1, 1, 1), alone, not_parts, workers=4
+    ) == evaluation_parts.scheduled_time(
+        weights, (2, 1, 1, 1), alone, not_parts, workers=4
+    )
+    monkeypatch.undo()
+    # And a split trial, beside a shared case whose header claims as many
+    # frames, is judged as promptly.
+    plan_weights = (40, 30, 10, 10, 10)
+    costs = [
+        _cost(40, 16, 2.5),
+        _cost(30, many, 1.0),
+        *(_cost(w, w, 1.0) for w in plan_weights[2:]),
+    ]
+    assert (
+        shards.parts_of(GROUPS5, plan_weights, costs, [True] * 5, shards=4, workers=4)[
+            0
+        ]
+        == 4
+    )
+
+
 def test_no_case_is_split_where_splitting_would_shorten_no_runner():
     # Four large cases alike on four shards of four workers: each runner
     # measures its large work in one process, so one case a shard is as

@@ -67,6 +67,13 @@ from .text_evaluation_sources import Skipped
 # being one), a case is measured by one worker alone.
 LARGE_FRAME = 2.0
 
+# The most tasks :func:`scheduled_time` gives for one shared case's frames.
+# A header's frame count is not checked against the file until it is read,
+# so beyond this the frames are given in this many equal groups, which
+# bounds planning's work without changing the estimate for any case of
+# fewer frames.
+SCHEDULED_FRAMES = 4096
+
 if TYPE_CHECKING:
     from .text_evaluation import CaseResult, EvaluationSettings, MeasuredDetector
     from .text_evaluation_sources import CaseSource
@@ -227,7 +234,8 @@ def scheduled_time(
     the lane; the same cases' frames shared (:func:`heavy_cases`, of the
     cases that may be shared and are not parts), each frame an equal share
     of its case's weight; and the same order of giving, each process taking
-    its tasks first given first."""
+    its tasks first given first. A case of more than
+    :data:`SCHEDULED_FRAMES` frames is given as that many equal tasks."""
     if not len(weights) == len(frames) == len(shareable) == len(parts):
         raise EvaluationRefused("A shard needs each case's weight.")
     if workers < 1:
@@ -260,6 +268,9 @@ def scheduled_time(
     to_give = 0
     measuring = 0
 
+    def tasks(case: int) -> int:
+        return min(SCHEDULED_FRAMES, max(1, frames[case]))
+
     def give(time: float, case: int | None) -> None:
         if len(running) < pooled:
             running.append((now + time, case))
@@ -275,10 +286,10 @@ def scheduled_time(
                 continue
             if reading is None and unread:
                 reading = unread.popleft()
-                to_give = max(1, frames[reading])
+                to_give = tasks(reading)
                 measuring = 0
             if reading is not None and to_give:
-                give(weights[reading] / max(1, frames[reading]), reading)
+                give(weights[reading] / tasks(reading), reading)
                 to_give -= 1
                 measuring += 1
                 continue

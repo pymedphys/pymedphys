@@ -33,8 +33,10 @@ are never merged.
 
 A case whose frames a runner's workers may not share may be split into
 parts on different shards (:class:`~.text_evaluation_parts.CasePart`),
-each measuring every ``parts``-th of its items, where the plan estimates
-that the slowest shard then has less work (:func:`parts_of`); but only a
+each measuring every ``parts``-th of the items its reader yields, where
+the plan estimates that the slowest shard then finishes earlier
+(:func:`parts_of`), with the headers' frame counts standing in for those
+items; but only a
 case that the per-case report names, that is its subject's only case, and
 that is read as stored (:func:`splittable_cases`), so that its parts'
 clusters are its subject's. A record gives each part's counts by its
@@ -371,9 +373,10 @@ def parts_of(
 ) -> tuple[int, ...]:
     """Each case's parts: one, or, for a case that may be split, whose
     frames a runner's workers may not share (:func:`shareable`), and that
-    is heavier than the target, as many as bring each part's share within
-    it, at most one a shard and one a frame, where that makes the slowest
-    shard lighter.
+    is heavier than the target, the number of parts the target suggests
+    (its weight over the target, rounded up, at most one a shard and one a
+    frame by its header), where the estimate of the slowest runner's finish
+    is then earlier.
 
     Every case whose frames may not be shared, a large case, is measured on
     its runner by one process, one after another, so a runner takes at
@@ -383,10 +386,14 @@ def parts_of(
     workers), the large cases' weight over the shards, and the large work
     of the heaviest subject that stays whole, which a case that shares its
     subject always does. A case no heavier is whole.
-    A heavier one, taken from the heaviest down, is split only where the
-    shard :func:`predicted_slowest` names, with each part weighed by the
-    frames it measures and reads (:func:`part_weights`), is lighter than
-    with the case whole: four large
+    A heavier one, taken from the heaviest down, is split only where
+    :func:`predicted_slowest`, each runner's own schedule of its cases and
+    parts, each part weighed by the frames it measures and reads
+    (:func:`part_weights`), has the slowest runner finish earlier than
+    with the case whole; that estimate is first made only once there is
+    such a split to try. The header's frame count stands in for the items
+    the reader yields: the reader gives each part every ``parts``-th item,
+    skipped or not. Four large
     cases alike on four shards stay one a shard, and so does a case whose
     parts would join a subject's large work no lighter than it. A case
     whose frames the workers may share is never split: on one runner all
@@ -430,7 +437,9 @@ def parts_of(
             reread=reread,
         )
 
-    best = slowest(found)
+    # The whole plan is only simulated once there is a split to compare it
+    # with, so a run that splits nothing plans as before.
+    best: float | None = None
     for place in sorted(candidates, key=lambda each: (-weights[each], each)):
         weight = weights[place]
         if not 0 < target < weight:
@@ -439,6 +448,8 @@ def parts_of(
         trial[place] = min(shards, costs[place].frames, math.ceil(weight / target))
         if trial[place] == 1:
             continue
+        if best is None:
+            best = slowest(found)
         predicted = slowest(trial)
         if predicted < best:
             found, best = trial, predicted
