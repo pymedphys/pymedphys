@@ -12,6 +12,18 @@ This project adheres to
 
 ## Unreleased
 
+### Bound experimental iView frame XML reads
+
+When `FRAME.DBF` is unavailable, the experimental iView/iCOM frame loader
+now reads at most 16 MiB plus one byte from each selected `_Frame.xml`
+document before parsing. The 16 MiB per-document ceiling is a conservative
+PyMedPhys resource policy, not an established Elekta export-size limit.
+Documents exactly at the ceiling proceed to parsing; larger documents raise
+a `ValueError` whose message omits the filename and XML content, and stop
+loading the entire selected frame table. The limit bounds each raw XML
+read, not the memory used by parsed content or multiple selected series.
+[PR #2783](https://github.com/pymedphys/pymedphys/pull/2783)
+
 ### iCOM listeners stop reading closed connections
 
 A remote closure of an iCOM connection raises `ConnectionError` and closes

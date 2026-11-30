@@ -144,7 +144,17 @@ to a user that had the appropriately scoped permissions.
 
 ## iView database
 
-Not yet documented.
+The experimental iView/iCOM frame loader uses each selected image series'
+`_Frame.xml` metadata when an iView database lacks `FRAME.DBF`. PyMedPhys
+limits each raw `_Frame.xml` input to **16 MiB per document** to prevent
+unbounded reads before parsing. A document exactly 16 MiB in size is passed
+to the XML parser; a larger document raises `ValueError` and stops loading
+the entire selected frame table, including other series. The error text
+does not disclose the filename or XML contents.
+
+This is a conservative PyMedPhys resource limit, **not** a verified
+maximum size for native Elekta iView exports. It does not change the
+`FRAME.DBF` loader or the separate iView Database Explorer.
 
 ## TRF indexing
 
