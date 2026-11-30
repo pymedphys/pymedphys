@@ -403,9 +403,10 @@ def measured_in_workers(
     # A case, or a part, whose frames may not be shared needs much memory
     # for each frame a worker measures: in its detector's session, which
     # keeps what it took. Such cases and parts are all measured, one at a
-    # time, by one process of their own, the lane, so that no other process
-    # grows to their size; the lane measures other cases whole once none is
-    # left.
+    # time, by the lane, a process of their own, so that no other process
+    # grows to their size, and each in a fresh one, so that none grows by
+    # more than one of them; the lane measures other cases whole once none
+    # is left.
     large = [not each for each in shareable]
     lane_needed = workers > 1 and any(large)
     pooled = workers - 1 if lane_needed else workers
@@ -427,17 +428,23 @@ def measured_in_workers(
     if weights is not None:
         light.sort(key=lambda place: (-weights[place], place))
 
-    def executor(count: int) -> concurrent.futures.ProcessPoolExecutor:
+    def executor(
+        count: int, tasks: int | None = None
+    ) -> concurrent.futures.ProcessPoolExecutor:
         return concurrent.futures.ProcessPoolExecutor(
             max_workers=count,
             mp_context=multiprocessing.get_context("spawn"),
             initializer=_start_worker,
             initargs=(detector, measures),
+            max_tasks_per_child=tasks,
         )
 
     with contextlib.ExitStack() as stack:
         pool = stack.enter_context(executor(pooled))
-        lane = stack.enter_context(executor(1)) if lane_needed else None
+        # The lane's process ends after each task, so that the memory that
+        # one large case's detector session took, which ONNX Runtime keeps,
+        # is not carried into the next, whose frames may be of another shape.
+        lane = stack.enter_context(executor(1, 1)) if lane_needed else None
         schedule = _Schedule(
             pool, cases, settings, measures, pooled, large=large, lane=lane
         )
@@ -470,9 +477,9 @@ class _Schedule:
     waiting: a heavy case's frames first, as they are read, and a light
     case where fewer tasks are given than there are workers, so that the
     workers measure light cases while a heavy case is read. Every large
-    case or part (``large``) goes to the lane, a pool of one process, one
-    at a time, and never to the pool; the lane takes light cases whole once
-    no large one is left."""
+    case or part (``large``) goes to the lane, a pool of one process, which
+    the caller makes anew for each task, one at a time, and never to the
+    pool; the lane takes light cases whole once no large one is left."""
 
     def __init__(
         self,

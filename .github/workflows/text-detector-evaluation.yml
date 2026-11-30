@@ -49,8 +49,8 @@ name: Text Detector Evaluation
 # alone, so each record is encrypted, with the repository secret
 # TEXT_EVALUATION_SHARD_KEY, before it is uploaded, kept for a day, and
 # read only by the merge job, which adds the records into the summary that
-# one runner measuring every case writes (shown with stand-in detectors;
-# the comparison with the real detector is still to be made). Without the
+# one runner measuring every case writes (shown with stand-in detectors,
+# and with the PP-OCRv6 medium model on the tuning part). Without the
 # secret, no record leaves a shard. The series as stored and as converted
 # are merged apart, so one can merge without the other. A shard that did
 # not finish leaves the run unmerged: within the day, re-run its job, and

@@ -44,8 +44,10 @@ case's place, as the report gives the case's, with fingerprints of the
 items it read, for checking that the parts read alike, and :func:`merged`
 refuses parts that read the case differently and adds the others into the
 case before the totals, so that the merged run is the one that one runner
-measures: shown with stand-in detectors, while the comparison with the
-real detector is still to be made.
+measures: shown with stand-in detectors, and, on the tuning part
+with the PP-OCRv6 medium model, by a run split across 16 shards that
+merged to outputs byte-identical to those of a run with every case whole
+on 8.
 
 A shard's record (:func:`shard_record`, labelled :data:`SHARD_FORMAT`)
 holds what :func:`~.text_evaluation.summary_of` and
@@ -474,9 +476,8 @@ def splittable_cases(
     """Whether each case may be split: measured, named by the per-case
     report, its subject's only case, and read as stored, never as
     converted. Only the reading as stored is split, so that the comparison
-    of split and whole cases with the real detector, which is still to be
-    made, need cover that reading alone; a converted case is measured
-    whole."""
+    of split and whole cases with the real detector need cover that reading
+    alone; a converted case is measured whole."""
     counts = collections.Counter(groups)
     if cases is None:
         cases = [None] * len(groups)

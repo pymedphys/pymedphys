@@ -35,6 +35,7 @@ from ._text_evaluation_stand_ins import (
     SECRET,
     SHAPE,
     BoxDetector,
+    ProcessNotingDetector,
     box_detector,
     Frames,
     Raising,
@@ -410,6 +411,28 @@ def test_every_case_whose_frames_may_not_be_shared_goes_to_its_own_process():
     with pytest.raises(EvaluationRefused):
         # pylint: disable-next = protected-access
         parts._Schedule(pool, cases, None, None, 3, large=large)
+
+
+def test_each_large_case_is_measured_by_a_process_of_its_own(tmp_path):
+    # The lane's process ends after each case it measures, so that the
+    # memory one large case's detector session took is not carried into
+    # the next, whose frames may be of another shape.
+    noted = tmp_path / "processes.txt"
+    cases = [_many_frames("a"), _many_frames("b")]
+    run = evaluation.evaluate(
+        cases,
+        ProcessNotingDetector(str(noted)),
+        _settings(),
+        workers=2,
+        weights=(7.0, 7.0),
+        shareable=(False, False),
+    )
+    assert [result.evaluated for result in run.results] == [True, True]
+    processes = noted.read_text(encoding="utf-8").split()
+    # Seven frames of each case, and two processes, one a case.
+    assert len(processes) == 14
+    assert len(set(processes)) == 2
+    assert len(set(processes[:7])) == len(set(processes[7:])) == 1
 
 
 def test_the_cases_and_parts_whose_frames_may_not_be_shared_are_large(monkeypatch):
