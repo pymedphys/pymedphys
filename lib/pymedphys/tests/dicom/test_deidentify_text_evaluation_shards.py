@@ -375,7 +375,9 @@ def _split_run_cases():
 
 
 def _split_sharded(cases, settings, count, parts):
-    owners = shards.plan(shards.case_groups(cases), count, None, parts)
+    # Each case weighs one, over at least as many frames as it has parts.
+    costs = [shards.CaseCost(1.0, 16, 1.0)] * len(cases)
+    owners = shards.plan(shards.case_groups(cases), count, None, parts, costs=costs)
     records = []
     for shard in range(count):
         mine = [
@@ -502,18 +504,23 @@ def test_a_split_case_s_parts_go_to_separate_shards():
     # shards 0 and 1, then the subject of 3 and the parts, each to the
     # lightest, so the parts are on all three shards, and last the subject
     # of 2 to shard 2.
-    found = shards.plan(groups, 3, weights, (1, 3, 1, 1, 1, 1), reread=0)
+    costs = [_cost(w, w, 1.0) for w in weights]
+    split = (1, 3, 1, 1, 1, 1)
+    found = shards.plan(groups, 3, weights, split, costs=costs, reread=0)
     assert sorted(found[1]) == [0, 1, 2]
     assert found == ((2,), (2, 0, 1), (0,), (1,), (2,), (2,))
     # Each part also reads the other parts' 6, at a quarter of measuring
     # them: 4.5 a part, so the parts go first, one a shard, then the 4s to
     # shards 0 and 1, the subject of 3 to shard 2, and the subject of 2 to
     # shard 2.
-    assert shards.part_weight(9, 3) == 4.5
-    found = shards.plan(groups, 3, weights, (1, 3, 1, 1, 1, 1))
+    assert shards.part_weights(9, costs[1], 3) == (4.5, 4.5, 4.5)
+    found = shards.plan(groups, 3, weights, split, costs=costs)
     assert found == ((2,), (0, 1, 2), (0,), (1,), (2,), (2,))
     with pytest.raises(EvaluationRefused, match="part"):
-        shards.plan(groups, 3, weights, (1, 0, 1, 1, 1, 1))
+        shards.plan(groups, 3, weights, (1, 0, 1, 1, 1, 1), costs=costs)
+    # A split case's parts are weighed by its cost.
+    with pytest.raises(EvaluationRefused, match="cost"):
+        shards.plan(groups, 3, weights, split)
 
 
 def _cost(units, frames, largest):
@@ -526,7 +533,8 @@ GROUPS5 = tuple(range(5))
 def test_a_case_is_split_only_where_one_runner_cannot_measure_it_in_its_share():
     weights = (40, 10, 10, 10, 10)
     costs = [_cost(w, w, 1.0) for w in weights]
-    large = [_cost(40, 40, 9.0), *costs[1:]]
+    # Sixteen frames of 2.5 units each, too large to share.
+    large = [_cost(40, 16, 2.5), *costs[1:]]
     every = [True] * 5
     # A case whose frames a runner's workers may share is never split,
     # however heavy: all of one runner's workers measure it.
@@ -561,7 +569,7 @@ def test_a_case_is_split_only_where_one_runner_cannot_measure_it_in_its_share():
         == (1,) * 5
     )
     # No more parts than frames, and none of a case of one frame.
-    few = [_cost(40, 3, 9.0), *costs[1:]]
+    few = [_cost(40, 3, 40 / 3), *costs[1:]]
     assert shards.parts_of(GROUPS5, weights, few, every, shards=16, workers=4)[0] == 3
     one = [_cost(40, 1, 40.0), *costs[1:]]
     assert shards.parts_of(GROUPS5, weights, one, every, shards=16, workers=4)[0] == 1
@@ -582,7 +590,7 @@ def test_no_case_is_split_where_splitting_would_shorten_no_runner():
     )
     # A large case that may not be split, heavier than one that may, leaves
     # that one whole: its runner is the slowest however the other is split.
-    costs = [_cost(40, 40, 9.0), _cost(50, 50, 9.0)]
+    costs = [_cost(40, 16, 2.5), _cost(50, 20, 2.5)]
     assert shards.parts_of(
         (0, 1), (40, 50), costs, [True, False], shards=4, workers=4
     ) == (
@@ -593,7 +601,7 @@ def test_no_case_is_split_where_splitting_would_shorten_no_runner():
     assert shards.parts_of(
         (0, 1),
         (40, 15),
-        [costs[0], _cost(15, 15, 9.0)],
+        [costs[0], _cost(15, 6, 2.5)],
         [True, False],
         shards=4,
         workers=4,
@@ -621,7 +629,10 @@ def test_a_case_stays_whole_where_a_subject_s_large_work_is_no_lighter():
         shards.predicted_slowest(groups, 4, weights, (1, 1, 1), large, workers=4) == 180
     )
     assert (
-        shards.predicted_slowest(groups, 4, weights, (1, 1, 2), large, workers=4) == 180
+        shards.predicted_slowest(
+            groups, 4, weights, (1, 1, 2), large, workers=4, costs=costs
+        )
+        == 180
     )
     # The subject's cases as two subjects, the floor falls to 90, and the
     # singleton is split in two, of 75 each with its reads: the slowest
@@ -650,7 +661,49 @@ def test_a_case_stays_whole_where_its_parts_would_join_a_heavier_shard():
         1,
     )
     assert (
-        shards.predicted_slowest(groups, 2, weights, (2, 1, 1), large, workers=4) == 60
+        shards.predicted_slowest(
+            groups, 2, weights, (2, 1, 1), large, workers=4, costs=costs
+        )
+        == 60
+    )
+
+
+def test_a_part_is_weighed_by_the_frames_it_measures():
+    # A case of three frames of four units in two parts: part 0 measures
+    # frames 0 and 2 and reads frame 1, 8 and 1; part 1 measures frame 1
+    # and reads the others, 4 and 2. A frame weighs no more than the
+    # largest, nor a part's frames more than the case.
+    three = _cost(12, 3, 4.0)
+    assert shards.part_weights(12, three, 2) == (9.0, 6.0)
+    assert shards.part_weights(12, _cost(12, 3, 10.0), 2) == (14.5, 13.0)
+    with pytest.raises(EvaluationRefused, match="frames"):
+        shards.part_weights(12, three, 4)
+    # With one large case of one frame beside it on two shards, it is split:
+    # the single frame joins part 1, giving 10 against 12 whole.
+    one = _cost(4, 1, 4.0)
+    assert shards.parts_of(
+        (0, 1), (12, 4), [three, one], [True, True], shards=2, workers=4
+    ) == (2, 1)
+    assert shards.plan(
+        (0, 1), 2, (12, 4), (2, 1), (True, True), costs=[three, one]
+    ) == ((0, 1), (1,))
+    # With two such cases, one joins part 0, giving 13 against 12 whole, so
+    # it is whole; an even share, 7.5 a part, would have put both parts at
+    # 11.5 and split it.
+    groups = (0, 1, 2)
+    weights = (12, 4, 4)
+    costs = [three, one, one]
+    large = (True,) * 3
+    assert shards.parts_of(groups, weights, costs, [True] * 3, shards=2, workers=4) == (
+        1,
+        1,
+        1,
+    )
+    assert (
+        shards.predicted_slowest(
+            groups, 2, weights, (2, 1, 1), large, workers=4, costs=costs
+        )
+        == 13
     )
 
 
@@ -666,7 +719,7 @@ def test_a_split_allows_for_its_parts_reads():
         assert shards.parts_of(
             (0, 1), weights, costs, splittable, shards=3, workers=1, reread=reread
         ) == (2, 1)
-    assert shards.part_weight(40, 2, 1.0) == 40
+    assert shards.part_weights(40, costs[0], 2, 1.0) == (40, 40)
     assert shards.parts_of(
         (0, 1), weights, costs, splittable, shards=3, workers=1, reread=1.0
     ) == (1, 1)
@@ -697,11 +750,13 @@ def test_a_case_read_as_converted_is_never_split():
 def test_a_split_case_s_parts_go_to_separate_shards_whatever_the_loads():
     # Three subjects of 39 take three shards; the four parts of 10 would
     # each go to the fourth, the lightest, if they could share it.
-    found = shards.plan((0, 1, 2, 3), 4, (40, 39, 39, 39), (4, 1, 1, 1))
+    weights = (40, 39, 39, 39)
+    costs = [_cost(w, 4, w / 4) for w in weights]
+    found = shards.plan((0, 1, 2, 3), 4, weights, (4, 1, 1, 1), costs=costs)
     assert sorted(found[0]) == [0, 1, 2, 3]
     assert found[1:] == ((0,), (1,), (2,))
     with pytest.raises(EvaluationRefused, match="parts than shards"):
-        shards.plan((0, 1, 2, 3), 3, (40, 39, 39, 39), (4, 1, 1, 1))
+        shards.plan((0, 1, 2, 3), 3, weights, (4, 1, 1, 1), costs=costs)
 
 
 def test_a_cases_cost_is_its_frames_network_input(tmp_path):

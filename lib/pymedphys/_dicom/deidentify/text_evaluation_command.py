@@ -132,6 +132,7 @@ from .text_evaluation_shards import (
     case_cost,
     case_groups,
     merged,
+    part_weights,
     parts_of,
     plan,
     shard_record,
@@ -442,7 +443,9 @@ def _measure(arguments: argparse.Namespace) -> dict[str, str]:
             shards=shards,
             workers=arguments.workers,
         )
-        owners = plan(groups, shards, weights, parts, [not each for each in shared])
+        owners = plan(
+            groups, shards, weights, parts, [not each for each in shared], costs=costs
+        )
         mine = [
             (place, part)
             for place, owned in enumerate(owners)
@@ -460,7 +463,12 @@ def _measure(arguments: argparse.Namespace) -> dict[str, str]:
             detector,
             settings,
             workers=arguments.workers,
-            weights=[weights[place] / parts[place] for place, _ in mine],
+            weights=[
+                weights[place]
+                if parts[place] == 1
+                else part_weights(weights[place], costs[place], parts[place])[part]
+                for place, part in mine
+            ],
             shareable=[shared[place] for place, _ in mine],
         )
         named = {key: getattr(arguments, key) for key in _RUN}

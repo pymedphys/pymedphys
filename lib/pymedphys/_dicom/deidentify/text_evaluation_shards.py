@@ -188,31 +188,46 @@ def plan(
     parts: Sequence[int] | None = None,
     large: Sequence[bool] | None = None,
     *,
+    costs: Sequence[CaseCost] | None = None,
     reread: float = REREAD,
 ) -> tuple[tuple[int, ...], ...]:
     """Each case's shards, one for each of its parts (one part a case where
-    ``parts`` is None).
+    ``parts`` is None); a split case needs its cost (``costs``).
 
     Each subject, with the weights of its unsplit cases summed (one a case
     where ``weights`` is None), and each part of a split case, is taken
     from the heaviest down, subjects before parts among equals and then the
     lowest numbered, and goes to the shard of least weight so far, the
     lowest numbered first among equals, but never to a shard that holds
-    another part of its case. A part weighs its share of its case's weight
-    and ``reread`` of the weight of the frames it reads but does not count
-    (:func:`part_weight`). A part of a large case, or a subject that holds
+    another part of its case. A part weighs the frames it measures and
+    ``reread`` of those it reads but does not count (:func:`part_weights`).
+    A part of a large case, or a subject that holds
     one (``large``), whose large work a runner measures one after another,
     goes first to the shard of least such work so far, and then of least
     weight.
     """
-    return _placed(groups, shards, weights, parts, large, reread)[0]
+    return _placed(groups, shards, weights, parts, large, costs, reread)[0]
 
 
-def part_weight(weight: float, parts: int, reread: float = REREAD) -> float:
-    """What one of ``parts`` parts of a case of ``weight`` costs its runner:
-    its share of the case's weight, and ``reread`` of the rest, which it
-    reads but does not count."""
-    return weight / parts + reread * weight * (parts - 1) / parts
+def part_weights(
+    weight: float, cost: CaseCost, parts: int, reread: float = REREAD
+) -> tuple[float, ...]:
+    """What each of ``parts`` parts of a case of ``weight`` and ``cost``
+    costs its runner, at most: part ``k`` measures the case's items
+    ``k``, ``k + parts``, and so on, and reads the rest, each at ``reread``
+    of measuring it. A part's frames weigh no more than the case's largest
+    frame each, nor more than the case together, so a part of a case whose
+    frames are alike weighs its frames exactly, and one of unlike frames
+    no less than its frames could."""
+    if parts < 1 or cost.frames < parts:
+        raise EvaluationRefused("A case has no more parts than frames.")
+    found = []
+    for part in range(parts):
+        own = len(range(part, cost.frames, parts))
+        measured = min(weight, own * cost.largest)
+        rest = min(weight, (cost.frames - own) * cost.largest)
+        found.append(measured + reread * rest)
+    return tuple(found)
 
 
 def predicted_slowest(
@@ -223,6 +238,7 @@ def predicted_slowest(
     large: Sequence[bool],
     *,
     workers: int,
+    costs: Sequence[CaseCost] | None = None,
     reread: float = REREAD,
 ) -> float:
     """The weight of the slowest shard's work, as :func:`plan` places it:
@@ -230,7 +246,7 @@ def predicted_slowest(
     large work, which one process measures one item after another."""
     if workers < 1:
         raise EvaluationRefused("A shard must be one of the run's shards.")
-    _, loads, serial = _placed(groups, shards, weights, parts, large, reread)
+    _, loads, serial = _placed(groups, shards, weights, parts, large, costs, reread)
     return max(max(load / workers, alone) for load, alone in zip(loads, serial))
 
 
@@ -240,6 +256,7 @@ def _placed(
     weights: Sequence[float] | None,
     parts: Sequence[int] | None,
     large: Sequence[bool] | None,
+    costs: Sequence[CaseCost] | None,
     reread: float,
 ) -> tuple[tuple[tuple[int, ...], ...], list[float], list[float]]:
     if shards < 1:
@@ -266,8 +283,11 @@ def _placed(
             items[(0, group, 0)] = items.get((0, group, 0), 0) + weight
             heavy[(0, group, 0)] = heavy.get((0, group, 0), 0) + (weight if big else 0)
         else:
-            each = part_weight(weight, count, reread)
-            for part in range(count):
+            if costs is None or len(costs) != len(groups):
+                raise EvaluationRefused("A split case needs its cost.")
+            for part, each in enumerate(
+                part_weights(weight, costs[place], count, reread)
+            ):
                 items[(1, place, part)] = each
                 heavy[(1, place, part)] = each if big else 0
     if any(count > shards for count in parts):
@@ -330,8 +350,9 @@ def parts_of(
     of the heaviest subject that stays whole, which a case that shares its
     subject always does. A case no heavier is whole.
     A heavier one, taken from the heaviest down, is split only where the
-    shard :func:`predicted_slowest` names, with each part's reads
-    (:func:`part_weight`), is lighter than with the case whole: four large
+    shard :func:`predicted_slowest` names, with each part weighed by the
+    frames it measures and reads (:func:`part_weights`), is lighter than
+    with the case whole: four large
     cases alike on four shards stay one a shard, and so does a case whose
     parts would join a subject's large work no lighter than it. A case
     whose frames the workers may share is never split: on one runner all
@@ -365,7 +386,14 @@ def parts_of(
 
     def slowest(parts: Sequence[int]) -> float:
         return predicted_slowest(
-            groups, shards, weights, parts, large, workers=workers, reread=reread
+            groups,
+            shards,
+            weights,
+            parts,
+            large,
+            workers=workers,
+            costs=costs,
+            reread=reread,
         )
 
     best = slowest(found)
@@ -395,9 +423,11 @@ def splittable_cases(
     cases: Sequence[object] | None = None,
 ) -> list[bool]:
     """Whether each case may be split: measured, named by the per-case
-    report, its subject's only case, and not read as converted: a split
-    has been checked against the whole case with the real detector only on
-    cases read as stored, so a converted case is measured whole."""
+    report, its subject's only case, and read as stored, never as
+    converted. Only the reading as stored is split, so that the comparison
+    of split and whole cases with the real detector, which is still to be
+    made, need cover that reading alone; a converted case is measured
+    whole."""
     counts = collections.Counter(groups)
     if cases is None:
         cases = [None] * len(groups)

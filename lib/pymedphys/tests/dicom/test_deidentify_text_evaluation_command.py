@@ -476,10 +476,10 @@ def test_a_run_measured_in_shards_merges_to_the_run_measured_whole(
     downloads = tmp_path / "downloads"
     for number in range(1, 6):
         # Classic CT images that convert, three slices of each series but the
-        # fourth, which has nine.
+        # fourth, which has twelve.
         folder = downloads / UUID.format(number)
         folder.mkdir(parents=True)
-        slices = 9 if number == 4 else 3
+        slices = 12 if number == 4 else 3
         series = classic.classic_series("CT", slices, series=number)
         for index, dataset in enumerate(series):
             dataset.SeriesInstanceUID = f"2.25.{number}"
@@ -510,19 +510,22 @@ def test_a_run_measured_in_shards_merges_to_the_run_measured_whole(
         held.append(len(found["named"]) + found["withheld"])
         split.append([(each["part"], each["parts"]) for each in found["parts"]])
     # Four subjects in three shards, by their frames' network input: the
-    # fourth series, of nine frames and its subject's only case, is more than
-    # one shard's share for its one worker, so it is split in two, each part
-    # to a shard of its own; the patient's two series, of six frames, stay together in the
-    # first; and the two subjects of three frames each fill the others.
-    # Read as converted, no case is split: the series of nine is alone in
+    # fourth series, of twelve frames and its subject's only case, is more
+    # than a shard's share for the one process that measures such frames,
+    # so it is split in two, each part, of six frames measured and six
+    # read, to a shard of its own; the patient's two series, of six frames,
+    # stay together in the third; and the two subjects of three frames go
+    # to the third and the first, the least such work, which leaves the
+    # slowest shard lighter than the series whole.
+    # Read as converted, no case is split: the series of twelve is alone in
     # the first shard, and the patient's and the others fill the rest.
     assert len(set(subjects)) == 4
     if converted:
         assert held == [1, 2, 2]
         assert split == [[], [], []]
     else:
-        assert held == [2, 1, 1]
-        assert split == [[], [(0, 2)], [(1, 2)]]
+        assert held == [1, 0, 3]
+        assert split == [[(0, 2)], [(1, 2)], []]
     out = tmp_path / "merged"
     assert command.main(["idc-merge", *map(str, records), "--out", str(out)]) == 0
     names = sorted(each.name for each in whole.iterdir())
@@ -530,13 +533,13 @@ def test_a_run_measured_in_shards_merges_to_the_run_measured_whole(
     for name in names:
         assert (out / name).read_text() == (whole / name).read_text()
     summary = json.loads((out / "summary.json").read_text())
-    assert sum(summary["frames"].values()) == 21
+    assert sum(summary["frames"].values()) == 24
     assert not summary["skipped"]
 
 
 def test_a_split_refuses_shards_that_read_other_slices(tmp_path, monkeypatch, stand_in):
     # The run of the test above, but each shard holding a part of the
-    # nine-slice series downloads a copy missing a different end slice's
+    # twelve-slice series downloads a copy missing a different end slice's
     # Pixel Data, which it skips, so the two parts read as many items, of
     # different slices; or a copy missing the same slice, whose fifth slice
     # holds one pixel changed, so the parts read the same items and skips,
@@ -552,7 +555,7 @@ def test_a_split_refuses_shards_that_read_other_slices(tmp_path, monkeypatch, st
     copies = {}
     for name, missing, changed in (
         ("first", 0, None),
-        ("last", 8, None),
+        ("last", 11, None),
         ("pixel", 0, 4),
     ):
         downloads = tmp_path / f"downloads-{name}"
@@ -560,7 +563,7 @@ def test_a_split_refuses_shards_that_read_other_slices(tmp_path, monkeypatch, st
         for number in range(1, 6):
             folder = downloads / UUID.format(number)
             folder.mkdir(parents=True)
-            slices = 9 if number == 4 else 3
+            slices = 12 if number == 4 else 3
             series = classic.classic_series("CT", slices, series=number)
             for index, dataset in enumerate(series):
                 dataset.SeriesInstanceUID = f"2.25.{number}"
@@ -590,17 +593,17 @@ def test_a_split_refuses_shards_that_read_other_slices(tmp_path, monkeypatch, st
     first = records("alike", [copies["first"]] * 3)
     split = [json.loads(each.read_text())["parts"] for each in first]
     assert [[(each["part"], each["parts"]) for each in found] for found in split] == [
-        [],
         [(0, 2)],
         [(1, 2)],
+        [],
     ]
-    streams = [found[0]["stream"].split(",") for found in split[1:]]
+    streams = [found[0]["stream"].split(",") for found in split[:2]]
     assert (
         command.main(["idc-merge", *map(str, first), "--out", str(tmp_path / "a")]) == 0
     )
     for name in ("last", "pixel"):
-        mixed = records(name, [copies["first"], copies["first"], copies[name]])
-        other = json.loads(mixed[2].read_text())["parts"][0]["stream"].split(",")
+        mixed = records(name, [copies["first"], copies[name], copies["first"]])
+        other = json.loads(mixed[1].read_text())["parts"][0]["stream"].split(",")
         # The streams are of one length, yet not alike.
         assert len(other) == len(streams[1]) and other != streams[1]
         if name == "pixel":
