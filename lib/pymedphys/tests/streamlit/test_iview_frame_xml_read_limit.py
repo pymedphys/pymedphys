@@ -66,11 +66,12 @@ def test_oversized_frame_xml_is_rejected_without_patient_filename(
     reader = CheckedReader(data)
     original_open = builtins.open
 
-    def checked_open(file, mode="r", *args, **kwargs):
+    def checked_open(file, *args, **kwargs):
+        mode = args[0] if args else kwargs.get("mode", "r")
         if str(file) == str(path):
             assert mode == "rb"
             return reader
-        return original_open(file, mode, *args, **kwargs)
+        return original_open(file, *args, **kwargs)
 
     def reject_parse(*_args, **_kwargs):
         pytest.fail("Oversized frame XML must not reach the parser")
