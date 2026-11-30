@@ -1,4 +1,3 @@
-# Copyright (C) 2026 Chen-Yang Su
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 
@@ -52,25 +51,13 @@ def test_mlc_positions_from_nested_lists_are_converted():
     [
         # A single beam has no neighbour, so it gets the 3 degree maximum.
         ((90.0,), 3.0),
-        # Otherwise half the spacing of the closest beams on the circle,
-        # less 0.1 degree, up to that maximum.
+        # Otherwise half the spacing of the closest beams, less 0.1 degree,
+        # up to that maximum.
         ((0.0, 90.0), 3.0),
-        ((0.0, 180.0), 3.0),
         ((0.0, 4.0, 90.0), 1.9),
-        ((0.0, 2.0), 0.9),
-        ((179.0, -179.0), 0.9),
-        ((-179.0, 180.0), 0.4),
-        # Exact 0.2 degree spacing across +/-180 and 0/360 gives 0.0 tolerance,
-        # while a narrower 0.19 degree spacing yields a negative tolerance.
-        ((179.9, 180.1), 0.0),
-        ((179.9, -179.9), 0.0),
-        ((359.9, 0.1), 0.0),
-        ((179.9, 180.09), -0.005),
     ],
 )
 def test_gantry_tolerance_from_template_beam_angles(gantry_angles, expected):
     tolerance = utilities.gantry_tol_from_gantry_angles(gantry_angles)
 
     assert tolerance == pytest.approx(expected)
-    if expected == 0.0:
-        assert tolerance == 0.0

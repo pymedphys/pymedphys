@@ -1,4 +1,3 @@
-# Copyright (C) 2026 Chen-Yang Su
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,10 +23,6 @@ from pymedphys._utilities.controlpoints import (
     remove_irrelevant_control_points,
     to_tuple,
 )
-
-# Round-off allowance (degrees) for circular angle comparisons on [0, 360],
-# where a double-precision ULP is up to ~5.7e-14 degrees.
-_ANGLE_ROUNDOFF_TOL = 1e-12
 
 # https://stackoverflow.com/a/44644576/3912576
 # Create a generic variable that can be 'Parent', or any subclass.
@@ -120,9 +115,9 @@ class DeliveryBase(DeliveryNamedTuple):
         return all_masked_delivery_data
 
     @functools.lru_cache()
-    def _metersets(self, gantry_angles, gantry_tolerance, allow_missing_angles=True):
+    def _metersets(self, gantry_angles, gantry_tolerance):
         all_masked_delivery_data = self._mask_by_gantry(
-            gantry_angles, gantry_tolerance, allow_missing_angles=allow_missing_angles
+            gantry_angles, gantry_tolerance, allow_missing_angles=True
         )
 
         metersets = []
@@ -144,57 +139,10 @@ class DeliveryBase(DeliveryNamedTuple):
     def _gantry_angle_masks(
         self, gantry_angles, gantry_tol, allow_missing_angles=False
     ):
-        gantry_angles = tuple(gantry_angles)
-        n_points = len(self.gantry)
-        n_angles = len(gantry_angles)
-        masks = [np.zeros(n_points, dtype=bool) for _ in range(n_angles)]
-
-        if n_points > 0 and n_angles > 0 and gantry_tol >= 0:
-            angular_diffs = np.vstack(
-                [self._angular_diff(angle) for angle in gantry_angles]
-            )
-            # Keep both endpoints of every irradiated interval (where MU
-            # changes) together in one field so no delivered MU can be lost
-            # across mask boundaries.
-            mu = np.asarray(self.monitor_units)
-            split_indices = np.where(np.diff(mu) == 0)[0] + 1
-            runs = np.split(np.arange(n_points), split_indices)
-            tol_limit = gantry_tol + _ANGLE_ROUNDOFF_TOL
-
-            for run in runs:
-                run_diffs = angular_diffs[:, run]
-                eligible = np.where(np.all(run_diffs <= tol_limit, axis=1))[0]
-
-                if len(eligible) == 0:
-                    continue
-
-                if len(eligible) == 1:
-                    chosen = int(eligible[0])
-                else:
-                    # Multiple requested angles cover the whole run within
-                    # tolerance: require one angle to be strictly closer to
-                    # every sample in the run.
-                    eligible_diffs = run_diffs[eligible]
-                    nearest = np.argmin(eligible_diffs, axis=0)
-                    candidate = int(nearest[0])
-                    if not np.all(nearest == candidate):
-                        raise ValueError(
-                            "Gantry angle assignment is ambiguous: samples in "
-                            "an irradiated interval are closer to different "
-                            "requested gantry angles."
-                        )
-                    other_diffs = np.delete(eligible_diffs, candidate, axis=0)
-                    if not np.all(
-                        eligible_diffs[candidate] + _ANGLE_ROUNDOFF_TOL < other_diffs
-                    ):
-                        raise ValueError(
-                            "Gantry angle assignment is ambiguous: a control "
-                            "point is equidistant from multiple requested "
-                            "gantry angles."
-                        )
-                    chosen = int(eligible[candidate])
-
-                masks[chosen][run] = True
+        masks = [
+            self._gantry_angle_mask(gantry_angle, gantry_tol)
+            for gantry_angle in gantry_angles
+        ]
 
         for mask in masks:
             if np.all(mask == 0):
@@ -210,44 +158,34 @@ class DeliveryBase(DeliveryNamedTuple):
             if is_duplicate_gantry_angles:
                 raise ValueError("Duplicate gantry angles not yet supported")
 
-        if not allow_missing_angles:
-            covered = np.sum(masks, axis=0) if masks else np.zeros(n_points, dtype=int)
-            if not np.all(covered == 1):
+        try:
+            assert np.all(np.sum(masks, axis=0) == 1), (
+                "Not all beams were captured by the gantry tolerance of  {}".format(
+                    gantry_tol
+                )
+            )
+        except AssertionError:
+            if not allow_missing_angles:
+                print("Allowable gantry angles = {}".format(gantry_angles))
                 gantry = np.asarray(self.gantry)
-                out_of_tolerance = np.unique(gantry[covered == 0]).tolist()
-                raise ValueError(
-                    f"Not all beams were captured by the gantry tolerance of {gantry_tol}. "
-                    f"Allowable gantry angles = {gantry_angles}; "
-                    f"gantry angles out of tolerance = {out_of_tolerance}"
+                out_of_tolerance = np.unique(
+                    gantry[np.sum(masks, axis=0) == 0]
+                ).tolist()
+                print(
+                    "The gantry angles out of tolerance were {}".format(
+                        out_of_tolerance
+                    )
                 )
 
-            empty_angles = [
-                angle for angle, mask in zip(gantry_angles, masks) if not np.any(mask)
-            ]
-            if empty_angles:
-                raise ValueError(
-                    f"No control points were captured for gantry angle(s) {empty_angles} "
-                    f"within the gantry tolerance of {gantry_tol}."
-                )
+                raise
 
         return masks
 
     def _gantry_angle_mask(self, gantry_angle, gantry_angle_tol):
-        if gantry_angle_tol < 0 or np.isnan(gantry_angle_tol):
-            near_angle = np.zeros(len(self.gantry), dtype=bool)
-        else:
-            near_angle = (
-                self._angular_diff(gantry_angle)
-                <= gantry_angle_tol + _ANGLE_ROUNDOFF_TOL
-            )
-        if not np.all(np.diff(np.where(near_angle)[0]) == 1):
-            raise ValueError("Duplicate gantry angles not yet supported")
+        near_angle = np.abs(np.array(self.gantry) - gantry_angle) <= gantry_angle_tol
+        assert np.all(np.diff(np.where(near_angle)[0]) == 1)
 
         return near_angle
-
-    def _angular_diff(self, gantry_angle):
-        angular_diff = np.abs(np.array(self.gantry) - gantry_angle) % 360
-        return np.minimum(angular_diff, 360 - angular_diff)
 
     def _apply_mask_to_delivery_data(self: DeliveryGeneric, mask) -> DeliveryGeneric:
         cls = type(self)

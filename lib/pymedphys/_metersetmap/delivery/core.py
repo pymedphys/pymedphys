@@ -14,10 +14,95 @@
 # limitations under the License.
 
 
+from pymedphys._imports import numpy as np
+
 from pymedphys._base.delivery import DeliveryBase
 from pymedphys._vendor.deprecated import deprecated as _deprecated
 
 from ..metersetmap import calc_metersetmap
+
+# Round-off allowance (degrees) for circular angle comparisons on [0, 360],
+# where a double-precision ULP is up to ~5.7e-14 degrees.
+_ANGLE_ROUNDOFF_TOL = 1e-12
+
+
+def _circular_distance(gantry, angle):
+    distance = np.abs(gantry - angle) % 360
+    return np.minimum(distance, 360 - distance)
+
+
+def _irradiated_run_masks(monitor_units, gantry, gantry_angles, gantry_tolerance):
+    """Assign each irradiated run of control points to one requested angle.
+
+    An irradiated run is a stretch of consecutive control points between
+    which the monitor units change. Assigning runs whole keeps the monitor
+    units delivered between two control points in a single map.
+    """
+    gantry = np.asarray(gantry, dtype=float)
+    n_points = len(gantry)
+    masks = [np.zeros(n_points, dtype=bool) for _ in gantry_angles]
+
+    if n_points > 0 and masks and gantry_tolerance >= 0:
+        distances = np.vstack(
+            [_circular_distance(gantry, angle) for angle in gantry_angles]
+        )
+        split_indices = np.where(np.diff(monitor_units) == 0)[0] + 1
+        runs = np.split(np.arange(n_points), split_indices)
+        tolerance = gantry_tolerance + _ANGLE_ROUNDOFF_TOL
+
+        for run in runs:
+            run_distances = distances[:, run]
+            eligible = np.where(np.all(run_distances <= tolerance, axis=1))[0]
+            if len(eligible) == 0:
+                continue
+
+            if len(eligible) > 1:
+                eligible_distances = run_distances[eligible]
+                nearest = np.argmin(eligible_distances, axis=0)
+                candidate = int(nearest[0])
+                others = np.delete(eligible_distances, candidate, axis=0)
+                if not (
+                    np.all(nearest == candidate)
+                    and np.all(
+                        eligible_distances[candidate] + _ANGLE_ROUNDOFF_TOL < others
+                    )
+                ):
+                    raise ValueError(
+                        "Gantry angle assignment is ambiguous: the tolerances "
+                        "of more than one requested gantry angle cover an "
+                        "irradiated run, and no one of those angles is "
+                        "strictly closest to every control point in the run."
+                    )
+                eligible = eligible[[candidate]]
+
+            masks[int(eligible[0])][run] = True
+
+    for mask in masks:
+        if (
+            np.any(mask)
+            and np.sum(np.abs(np.diff(np.concatenate([[0], mask, [0]])))) != 2
+        ):
+            raise ValueError("Duplicate gantry angles not yet supported")
+
+    assigned = np.any(masks, axis=0) if masks else np.zeros(n_points, dtype=bool)
+    if not np.all(assigned):
+        out_of_tolerance = np.unique(gantry[~assigned]).tolist()
+        raise ValueError(
+            f"Not all beams were captured by the gantry tolerance of {gantry_tolerance}. "
+            f"Requested gantry angles = {gantry_angles}; "
+            f"gantry angles out of tolerance = {out_of_tolerance}"
+        )
+
+    empty_angles = [
+        angle for angle, mask in zip(gantry_angles, masks) if not np.any(mask)
+    ]
+    if empty_angles:
+        raise ValueError(
+            f"No control points were captured for gantry angle(s) {empty_angles} "
+            f"within the gantry tolerance of {gantry_tolerance}."
+        )
+
+    return masks
 
 
 class DeliveryMetersetMap(DeliveryBase):
@@ -36,13 +121,16 @@ class DeliveryMetersetMap(DeliveryBase):
         Parameters
         ----------
         gantry_angles : sequence of float, optional
-            Requested gantry angles in degrees (compared modulo 360 degrees,
-            so +/-180 degrees wrap cleanly). When ``None``, all control
+            Requested gantry angles in degrees. Distances to them are
+            measured round the circle, so 181 and -179 request the same
+            angle, and a control point at -179.9 degrees is 0.1 degree
+            from a request at 180 degrees. When ``None``, all control
             points are combined into a single MetersetMap.
         gantry_tolerance : float, optional
-            Maximum circular angular distance in degrees between a kept
-            control point and a requested gantry angle. Defaults to 3
-            degrees. Ignored when ``gantry_angles`` is ``None``.
+            The largest distance round the circle, in degrees, between a
+            control point and a requested gantry angle it can be assigned
+            to. Defaults to 3 degrees. Ignored when ``gantry_angles`` is
+            ``None``.
         grid_resolution : float, optional
             Calculation grid resolution in mm. Defaults to 1 mm.
         max_leaf_gap : float, optional
@@ -69,40 +157,53 @@ class DeliveryMetersetMap(DeliveryBase):
         Raises
         ------
         ValueError
-            If a gantry angle matches non-contiguous control points (such as
-            revisiting the same angle during a full rotation), if any kept
-            control point or irradiated interval does not fall within
-            ``gantry_tolerance`` degrees of a requested gantry angle, if a
-            requested gantry angle captures no control points, or if multiple
-            requested gantry angles cover an irradiated interval within
-            ``gantry_tolerance`` and either a control point is equidistant
-            from them or samples within the interval are closer to different
-            requested angles.
+            If ``gantry_angles`` is given and an irradiated run is not
+            within ``gantry_tolerance`` of any one requested angle at all
+            of its control points, if a requested angle receives no
+            control points, if an irradiated run is ambiguous as described
+            under Notes, or if a requested angle's control points are not
+            consecutive, as when the same angle is reached at the start
+            and end of a full rotation.
 
         Notes
         -----
-        Control points with no monitor-unit change on either side are
-        filtered out before angle matching. Both endpoints of every
-        irradiated interval (consecutive kept control points with changing
-        monitor units) are assigned together to a single requested gantry
-        angle so no delivered monitor units are lost across field
-        boundaries. Distance comparisons include a small floating-point
-        round-off allowance at inclusive tolerance boundaries. When multiple
-        requested angles cover an entire irradiated interval within
-        ``gantry_tolerance``, the interval is assigned only if one angle is
-        strictly closer to every sample in the interval.
+        Control points with no change in monitor units on either side are
+        left out first. With ``gantry_angles`` given, the remaining
+        control points are split into irradiated runs: consecutive control
+        points between which the monitor units change, so a run ends where
+        the monitor units stay the same from one control point to the
+        next. Each run goes whole to one requested angle, so the monitor
+        units delivered between two control points are never divided
+        between maps. A run goes to the requested angle whose tolerance
+        covers all of its control points, even if some of them are closer
+        to another requested angle: with requests at 177 and 181 degrees
+        and the default tolerance, a run from 177 to 179.5 degrees goes to
+        177 degrees, because 179.5 is within 3 degrees of 177 but 177 is
+        not within 3 degrees of 181. Where the tolerances of two or more
+        requested angles each cover the whole run, it goes to the angle
+        that is strictly closest to every one of its control points; if
+        there is no such angle, because of a tie or because different
+        control points are closest to different angles, the run is
+        ambiguous. Tolerance comparisons allow 1e-12 degree for
+        floating-point round-off.
         """
-        if gantry_angles is None:
-            gantry_angles = 0
-            gantry_tolerance = 500
-        else:
-            gantry_angles = tuple(gantry_angles)
-
         filtered_delivery = self._filter_cps()
 
-        masked_by_gantry = filtered_delivery._mask_by_gantry(  # pylint: disable = protected-access
-            gantry_angles, gantry_tolerance
-        )
+        if gantry_angles is None:
+            masked_by_gantry = filtered_delivery._mask_by_gantry(  # pylint: disable = protected-access
+                0, 500
+            )
+        else:
+            masks = _irradiated_run_masks(
+                filtered_delivery.monitor_units,
+                filtered_delivery.gantry,
+                tuple(gantry_angles),
+                gantry_tolerance,
+            )
+            masked_by_gantry = [
+                filtered_delivery._apply_mask_to_delivery_data(mask)  # pylint: disable = protected-access
+                for mask in masks
+            ]
 
         metersetmaps = []
         for delivery_data in masked_by_gantry:

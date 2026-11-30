@@ -1,4 +1,3 @@
-# Copyright (C) 2026 Chen-Yang Su
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Cancer Care Associates and Simon Biggs
 
@@ -231,22 +230,19 @@ class DeliveryDicom(DeliveryBase):
         ----------
         dicom_template : pydicom.Dataset
             An RT Plan whose beams each have a single gantry angle, with
-            no two beams of a fraction group less than 0.2 degree apart
-            round the circle. The delivery's control points are assigned
-            by gantry angle to the beams of the fraction group written,
-            each to the nearest beam within a tolerance of its own angle:
-            half the smallest spacing between that fraction group's beam
-            angles, less 0.1 degree, and at most 3 degrees, which is the
-            tolerance for a fraction group with one beam. Control points
-            with no change in monitor units on either side are left out.
-            Each beam must define one ASYMY jaw pair and one MLCX beam
-            limiting device.
+            no two beams of a fraction group less than 0.2 degree apart.
+            The delivery's control points are assigned by gantry angle to
+            the beams of the fraction group written, each to the beam
+            within a tolerance of its own angle: half the smallest spacing
+            between that fraction group's beam angles, less 0.1 degree,
+            and at most 3 degrees, which is the tolerance for a fraction
+            group with one beam. Control points with no change in monitor
+            units on either side are left out. Each beam must define one
+            ASYMY jaw pair and one MLCX beam limiting device.
         fraction_group_number : int, optional
             The fraction group to write. By default, the template's only
             fraction group, or the one whose Beam Metersets and gantry
-            angles match the delivery's, with every control point
-            assigned to one of its beams at that fraction group's
-            tolerance.
+            angles match the delivery's.
 
         Returns
         -------
@@ -262,11 +258,8 @@ class DeliveryDicom(DeliveryBase):
             MLCX beam limiting device, if its Final Cumulative Meterset
             Weight is not a positive, finite number or is below
             ``sys.float_info.min``, where a float no longer has full
-            precision, if no single fraction group matches the
-            delivery, if a control point is outside the tolerance of
-            every beam, if a beam receives no control points, if a
-            control point's assignment is ambiguous, or if a beam's
-            control points cross 180 degrees.
+            precision, or if no single fraction group matches the
+            delivery.
 
         Notes
         -----
@@ -289,18 +282,11 @@ class DeliveryDicom(DeliveryBase):
         the template's first control point for the first, and from its
         last control point for the rest.
 
-        Gantry angles, and the spacing between beams, are measured round
-        the circle, so beams at 179 and 181 degrees are 2 degrees apart,
-        with a tolerance of 0.9 degree, and a lone beam at 180 degrees
-        takes control points at 179.5 degrees or at -179.5 degrees.
-        Consecutive control points between which the monitor units
-        change go to the same beam, the one within tolerance of all of
-        them; where more than one beam is, to the beam strictly closest
-        to each of them, and otherwise ``ValueError`` is raised. A beam
-        whose control points cross 180 degrees, such as 179.9 then
-        -179.9 degrees, raises ``ValueError``, because Gantry Rotation
-        Direction is written from the change in gantry angle between
-        -180 and 180 degrees.
+        Gantry angles, and the spacing between beams, are taken from
+        -180 to 180 degrees without wrapping round at 180 degrees, so
+        beams at 179 and 181 degrees count as 358 degrees apart, and a
+        lone beam at 180 degrees takes control points at 179.5 degrees
+        but not at 180.5 degrees.
         """
         filtered = self._filter_cps()
         if fraction_group_number is None:
@@ -326,12 +312,6 @@ class DeliveryDicom(DeliveryBase):
 
         single_beam_dicoms = []
         for beam_index, masked_delivery_data in enumerate(all_masked_delivery_data):
-            if np.any(np.abs(np.diff(masked_delivery_data.gantry)) > 180):
-                raise ValueError(
-                    "Delivery.to_dicom does not write a beam whose gantry "
-                    "angle crosses 180 degrees between control points, such "
-                    "as 179.9 then -179.9 degrees."
-                )
             single_beam_dicoms.append(
                 masked_delivery_data._to_dicom_beam(  # pylint: disable = protected-access
                     single_fraction_group_template, beam_index, fraction_index
@@ -539,14 +519,11 @@ class DeliveryDicom(DeliveryBase):
             rtplan_with_single_fraction_group
         )
 
-        effective_gantry_tol = min(
-            gantry_tol, utilities.gantry_tol_from_gantry_angles(gantry_angles)
+        delivery_metersets = filtered._metersets(  # pylint: disable = protected-access
+            gantry_angles, gantry_tol
         )
 
         try:
-            delivery_metersets = filtered._metersets(  # pylint: disable = protected-access
-                gantry_angles, effective_gantry_tol, allow_missing_angles=False
-            )
             maximmum_diff = np.max(
                 np.abs(np.array(dicom_metersets) - np.array(delivery_metersets))
             )
