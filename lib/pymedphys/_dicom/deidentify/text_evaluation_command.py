@@ -413,7 +413,8 @@ def _measure(arguments: argparse.Namespace) -> dict[str, str]:
     # headers, places it in a shard; where it is heavier than the workers'
     # fair share, shares out its frames, unless they are too large to share;
     # and splits across shards a case too large to share that one worker
-    # could not measure in its share. A case that is not measured costs
+    # could not measure in its share, where that lightens the slowest
+    # shard (:func:`parts_of`). A case that is not measured costs
     # nothing, and its headers are not read; nor are any where one worker
     # measures every case on one runner, which places nothing.
     heads = [case_head(each, settings) for each in cases]
@@ -434,6 +435,7 @@ def _measure(arguments: argparse.Namespace) -> dict[str, str]:
         shard, shards = arguments.shard
         groups = case_groups(cases)
         parts = parts_of(
+            groups,
             weights,
             costs,
             splittable_cases(groups, heads, cases),

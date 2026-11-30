@@ -538,7 +538,9 @@ def test_a_split_refuses_shards_that_read_other_slices(tmp_path, monkeypatch, st
     # The run of the test above, but each shard holding a part of the
     # nine-slice series downloads a copy missing a different end slice's
     # Pixel Data, which it skips, so the two parts read as many items, of
-    # different slices.
+    # different slices; or a copy missing the same slice, whose fifth slice
+    # holds one pixel changed, so the parts read the same items and skips,
+    # of different images.
     del stand_in
     rows = [_row(number) for number in range(1, 6)]
     rows[2]["PatientID"] = rows[0]["PatientID"]
@@ -548,9 +550,13 @@ def test_a_split_refuses_shards_that_read_other_slices(tmp_path, monkeypatch, st
         ["idc-select", "unused.whl", "--per-collection", "9", "--out", str(selected)]
     )
     copies = {}
-    for missing in (0, 8):
-        downloads = tmp_path / f"downloads-{missing}"
-        copies[missing] = downloads
+    for name, missing, changed in (
+        ("first", 0, None),
+        ("last", 8, None),
+        ("pixel", 0, 4),
+    ):
+        downloads = tmp_path / f"downloads-{name}"
+        copies[name] = downloads
         for number in range(1, 6):
             folder = downloads / UUID.format(number)
             folder.mkdir(parents=True)
@@ -560,6 +566,10 @@ def test_a_split_refuses_shards_that_read_other_slices(tmp_path, monkeypatch, st
                 dataset.SeriesInstanceUID = f"2.25.{number}"
                 if number == 4 and index == missing:
                     del dataset.PixelData
+                if number == 4 and index == changed:
+                    stored = bytearray(dataset.PixelData)
+                    stored[0] ^= 1
+                    dataset.PixelData = bytes(stored)
                 (folder / f"{index}.dcm").write_bytes(classic.encoded(dataset))
     monkeypatch.setattr(shards, "LARGE_FRAME", 1.0)
 
@@ -577,7 +587,7 @@ def test_a_split_refuses_shards_that_read_other_slices(tmp_path, monkeypatch, st
             for k in range(3)
         ]
 
-    first = records("alike", [copies[0]] * 3)
+    first = records("alike", [copies["first"]] * 3)
     split = [json.loads(each.read_text())["parts"] for each in first]
     assert [[(each["part"], each["parts"]) for each in found] for found in split] == [
         [],
@@ -585,15 +595,21 @@ def test_a_split_refuses_shards_that_read_other_slices(tmp_path, monkeypatch, st
         [(1, 2)],
     ]
     streams = [found[0]["stream"].split(",") for found in split[1:]]
-    mixed = records("mixed", [copies[0], copies[0], copies[8]])
-    other = json.loads(mixed[2].read_text())["parts"][0]["stream"].split(",")
-    # The streams are of one length, yet not alike.
-    assert len(other) == len(streams[1]) and other != streams[1]
     assert (
         command.main(["idc-merge", *map(str, first), "--out", str(tmp_path / "a")]) == 0
     )
-    with pytest.raises(SystemExit, match="read it differently"):
-        command.main(["idc-merge", *map(str, mixed), "--out", str(tmp_path / "b")])
+    for name in ("last", "pixel"):
+        mixed = records(name, [copies["first"], copies["first"], copies[name]])
+        other = json.loads(mixed[2].read_text())["parts"][0]["stream"].split(",")
+        # The streams are of one length, yet not alike.
+        assert len(other) == len(streams[1]) and other != streams[1]
+        if name == "pixel":
+            # Alike up to the changed slice, the fifth item, and not after.
+            assert other[:4] == streams[1][:4] and other[4] != streams[1][4]
+        with pytest.raises(SystemExit, match="read it differently"):
+            command.main(
+                ["idc-merge", *map(str, mixed), "--out", str(tmp_path / f"m-{name}")]
+            )
 
 
 def test_a_merge_refuses_records_not_of_idc_measure(tmp_path):

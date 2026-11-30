@@ -30,8 +30,10 @@ name: Text Detector Evaluation
 # in the run's fixed list of cases, and measures the cases of its own
 # subjects alone, but for one exception: a case whose frames are too large
 # for a runner's workers to share, that is its subject's only case and is
-# named by the per-case report, and that one worker could not measure in
-# its runner's share, is split into parts on different shards. Each part
+# named by the per-case report, and that is read as stored, never as
+# converted, may be split into parts on different shards, where the plan's
+# estimate of the slowest shard's work, allowing for each part's reading
+# of the whole case, is lower than with the case whole. Each part
 # reads the whole case and measures its own share of the items; the merge
 # adds the parts into the case, one subject for the bootstrap, and refuses
 # the run if the parts read different images. Each shard's record holds no
@@ -293,11 +295,11 @@ jobs:
         timeout-minutes: 240
         run: |
           # The runner's memory, swap, and load alone, every five minutes,
-          # with the most memory used at any ten-second sample since the step
-          # began, and that most once more when the step ends, so that a slow
-          # shard shows whether it was swapping, or measuring on fewer
-          # processes than it has, and how near its memory came to the
-          # runner's. Nothing of the data.
+          # with the highest memory usage of the ten-second samples since the
+          # step began (a peak between samples can be higher), and that once
+          # more when the step ends, so that a slow shard shows whether it
+          # was swapping, or measuring on fewer processes than it has, and how
+          # near its memory came to the runner's. Nothing of the data.
           (
             peak=0
             samples=0
@@ -315,11 +317,11 @@ jobs:
                 -v averages="$(cut -d ' ' -f 1-3 /proc/loadavg)" '
                 /^Mem:/ { memory = $3 " MiB used, " $7 " MiB available" }
                 /^Swap:/ { swap = $3 " of " $2 " MiB" }
-                END { print at " UTC: memory " memory ", at most " peak " MiB used; swap used " swap "; load " averages }'
+                END { print at " UTC: memory " memory "; highest sampled memory usage " peak " MiB; swap used " swap "; load " averages }'
             done
           ) &
           watcher=$!
-          trap 'kill "${watcher}" 2> /dev/null || true; echo "At most $(cat "${RUNNER_TEMP}/memory-peak-$$" 2> /dev/null || echo "an unknown number of") MiB of memory used"' EXIT
+          trap 'kill "${watcher}" 2> /dev/null || true; echo "Highest sampled memory usage: $(cat "${RUNNER_TEMP}/memory-peak-$$" 2> /dev/null || echo "an unknown number of") MiB"' EXIT
           uv run --no-sync python .github/scripts/run_redacted.py \
             --private-stdout "${RUNNER_TEMP}/idc/private/measure-stdout.log" \
             pymedphys._dicom.deidentify.text_evaluation_command idc-measure \
@@ -345,11 +347,11 @@ jobs:
         timeout-minutes: 120
         run: |
           # The runner's memory, swap, and load alone, every five minutes,
-          # with the most memory used at any ten-second sample since the step
-          # began, and that most once more when the step ends, so that a slow
-          # shard shows whether it was swapping, or measuring on fewer
-          # processes than it has, and how near its memory came to the
-          # runner's. Nothing of the data.
+          # with the highest memory usage of the ten-second samples since the
+          # step began (a peak between samples can be higher), and that once
+          # more when the step ends, so that a slow shard shows whether it
+          # was swapping, or measuring on fewer processes than it has, and how
+          # near its memory came to the runner's. Nothing of the data.
           (
             peak=0
             samples=0
@@ -367,11 +369,11 @@ jobs:
                 -v averages="$(cut -d ' ' -f 1-3 /proc/loadavg)" '
                 /^Mem:/ { memory = $3 " MiB used, " $7 " MiB available" }
                 /^Swap:/ { swap = $3 " of " $2 " MiB" }
-                END { print at " UTC: memory " memory ", at most " peak " MiB used; swap used " swap "; load " averages }'
+                END { print at " UTC: memory " memory "; highest sampled memory usage " peak " MiB; swap used " swap "; load " averages }'
             done
           ) &
           watcher=$!
-          trap 'kill "${watcher}" 2> /dev/null || true; echo "At most $(cat "${RUNNER_TEMP}/memory-peak-$$" 2> /dev/null || echo "an unknown number of") MiB of memory used"' EXIT
+          trap 'kill "${watcher}" 2> /dev/null || true; echo "Highest sampled memory usage: $(cat "${RUNNER_TEMP}/memory-peak-$$" 2> /dev/null || echo "an unknown number of") MiB"' EXIT
           uv run --no-sync python .github/scripts/run_redacted.py \
             --private-stdout "${RUNNER_TEMP}/idc/private/converted-stdout.log" \
             pymedphys._dicom.deidentify.text_evaluation_command idc-measure \

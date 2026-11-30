@@ -1114,14 +1114,17 @@ class WorkflowContractTests(unittest.TestCase):
             with self.subTest(step=name):
                 self.assertEqual(step.count("free --mebi | awk"), 2)
                 self.assertEqual(step.count("$((samples % 30))"), 1)
+                # A sample's peak, not a bound: a peak between samples can be
+                # higher.
+                self.assertEqual(step.count("highest sampled memory usage"), 1)
                 self.assertEqual(step.count("/proc/loadavg"), 1)
                 self.assertEqual(step.count("watcher=$!"), 1)
                 # The loop may have ended already, which must not fail the
                 # measurement.
                 trap = (
-                    'trap \'kill "${watcher}" 2> /dev/null || true; echo "At most '
-                    '$(cat "${RUNNER_TEMP}/memory-peak-$$" 2> /dev/null || echo '
-                    '"an unknown number of") MiB of memory used"\' EXIT'
+                    'trap \'kill "${watcher}" 2> /dev/null || true; echo "Highest '
+                    'sampled memory usage: $(cat "${RUNNER_TEMP}/memory-peak-$$" '
+                    '2> /dev/null || echo "an unknown number of") MiB"\' EXIT'
                 )
                 self.assertEqual(
                     step.count('echo "${peak}" > "${RUNNER_TEMP}/memory-peak-$$"'), 1

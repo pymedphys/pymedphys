@@ -173,26 +173,75 @@ def placement(
     return tuple(owned[0] for owned in plan(groups, shards, weights))
 
 
+# The share of measuring a frame that a part of a split case is allowed for
+# reading each frame it does not count. Reading decodes and fingerprints a
+# frame but runs no network, which measuring it runs once or twice at the
+# frame's network input, so this is an assumed upper allowance, not a
+# measurement.
+REREAD = 0.25
+
+
 def plan(
     groups: Sequence[int],
     shards: int,
     weights: Sequence[float] | None = None,
     parts: Sequence[int] | None = None,
     large: Sequence[bool] | None = None,
+    *,
+    reread: float = REREAD,
 ) -> tuple[tuple[int, ...], ...]:
     """Each case's shards, one for each of its parts (one part a case where
     ``parts`` is None).
 
     Each subject, with the weights of its unsplit cases summed (one a case
-    where ``weights`` is None), and each part of a split case, its case's
-    weight shared equally among its parts, is taken from the heaviest down,
-    subjects before parts among equals and then the lowest numbered, and
-    goes to the shard of least weight so far, the lowest numbered first
-    among equals, but never to a shard that holds another part of its case.
-    A part of a large case, or a subject that holds one (``large``), whose
-    large work a runner measures one after another, goes first to the shard
-    of least such work so far, and then of least weight.
+    where ``weights`` is None), and each part of a split case, is taken
+    from the heaviest down, subjects before parts among equals and then the
+    lowest numbered, and goes to the shard of least weight so far, the
+    lowest numbered first among equals, but never to a shard that holds
+    another part of its case. A part weighs its share of its case's weight
+    and ``reread`` of the weight of the frames it reads but does not count
+    (:func:`part_weight`). A part of a large case, or a subject that holds
+    one (``large``), whose large work a runner measures one after another,
+    goes first to the shard of least such work so far, and then of least
+    weight.
     """
+    return _placed(groups, shards, weights, parts, large, reread)[0]
+
+
+def part_weight(weight: float, parts: int, reread: float = REREAD) -> float:
+    """What one of ``parts`` parts of a case of ``weight`` costs its runner:
+    its share of the case's weight, and ``reread`` of the rest, which it
+    reads but does not count."""
+    return weight / parts + reread * weight * (parts - 1) / parts
+
+
+def predicted_slowest(
+    groups: Sequence[int],
+    shards: int,
+    weights: Sequence[float],
+    parts: Sequence[int],
+    large: Sequence[bool],
+    *,
+    workers: int,
+    reread: float = REREAD,
+) -> float:
+    """The weight of the slowest shard's work, as :func:`plan` places it:
+    on each shard, the larger of its weight shared by its workers and its
+    large work, which one process measures one item after another."""
+    if workers < 1:
+        raise EvaluationRefused("A shard must be one of the run's shards.")
+    _, loads, serial = _placed(groups, shards, weights, parts, large, reread)
+    return max(max(load / workers, alone) for load, alone in zip(loads, serial))
+
+
+def _placed(
+    groups: Sequence[int],
+    shards: int,
+    weights: Sequence[float] | None,
+    parts: Sequence[int] | None,
+    large: Sequence[bool] | None,
+    reread: float,
+) -> tuple[tuple[tuple[int, ...], ...], list[float], list[float]]:
     if shards < 1:
         raise EvaluationRefused("A shard must be one of the run's shards.")
     if weights is None:
@@ -205,6 +254,8 @@ def plan(
         raise EvaluationRefused("A shard needs each case's weight.")
     if any(each < 1 for each in parts):
         raise EvaluationRefused("A case has at least one part.")
+    if not 0 <= reread <= 1:
+        raise EvaluationRefused("A reread costs no more than measuring.")
     items: dict[tuple[int, int, int], float] = {}
     # The large work of each item: its large cases' weight.
     heavy: dict[tuple[int, int, int], float] = {}
@@ -215,9 +266,10 @@ def plan(
             items[(0, group, 0)] = items.get((0, group, 0), 0) + weight
             heavy[(0, group, 0)] = heavy.get((0, group, 0), 0) + (weight if big else 0)
         else:
+            each = part_weight(weight, count, reread)
             for part in range(count):
-                items[(1, place, part)] = weight / count
-                heavy[(1, place, part)] = weight / count if big else 0
+                items[(1, place, part)] = each
+                heavy[(1, place, part)] = each if big else 0
     if any(count > shards for count in parts):
         raise EvaluationRefused("A case has no more parts than shards.")
     loads: list[float] = [0] * shards
@@ -242,7 +294,7 @@ def plan(
         loads[lightest] += items[key]
         serial[lightest] += heavy[key]
         taken.add(lightest)
-    return tuple(
+    placed = tuple(
         (
             (owners[(0, group, 0)],)
             if count == 1
@@ -250,56 +302,84 @@ def plan(
         )
         for place, (group, count) in enumerate(zip(groups, parts))
     )
+    return placed, loads, serial
 
 
 def parts_of(
+    groups: Sequence[int],
     weights: Sequence[float],
     costs: Sequence[CaseCost],
     splittable: Sequence[bool],
     *,
     shards: int,
     workers: int,
+    reread: float = REREAD,
 ) -> tuple[int, ...]:
     """Each case's parts: one, or, for a case that may be split, whose
     frames a runner's workers may not share (:func:`shareable`), and that
-    is heavier than the target, as many as bring each part within it, at
-    most one a shard and one a frame.
+    is heavier than the target, as many as bring each part's share within
+    it, at most one a shard and one a frame, where that makes the slowest
+    shard lighter.
 
     Every case whose frames may not be shared, a large case, is measured on
     its runner by one process, one after another, so a runner takes at
-    least its large cases' weight together. The target is the most that
-    splitting could bring the slowest runner to: the larger of one
+    least the large work of each subject it holds. The target is the most
+    that splitting could bring the slowest runner to: the larger of one
     worker's share of the run (the run's weight over the shards and the
-    workers), the large cases' weight over the shards, and the heaviest
-    large case that may not be split. A case no heavier is whole, since
-    its parts would add reads without shortening any runner: four large
-    cases alike on four shards stay one a shard. A case whose frames the
-    workers may share is never split: on one runner all its workers
-    measure it, where each of its parts would have one.
+    workers), the large cases' weight over the shards, and the large work
+    of the heaviest subject that stays whole, which a case that shares its
+    subject always does. A case no heavier is whole.
+    A heavier one, taken from the heaviest down, is split only where the
+    shard :func:`predicted_slowest` names, with each part's reads
+    (:func:`part_weight`), is lighter than with the case whole: four large
+    cases alike on four shards stay one a shard, and so does a case whose
+    parts would join a subject's large work no lighter than it. A case
+    whose frames the workers may share is never split: on one runner all
+    its workers measure it, where each of its parts would have one.
     """
-    if not len(weights) == len(costs) == len(splittable):
+    if not len(groups) == len(weights) == len(costs) == len(splittable):
         raise EvaluationRefused("A shard needs each case's weight.")
     if shards < 1 or workers < 1:
         raise EvaluationRefused("A shard must be one of the run's shards.")
     large = [not shareable(cost) for cost in costs]
+    # A case that shares its subject is never split, whatever ``splittable``
+    # says: its subject's cases are measured together.
+    counts = collections.Counter(groups)
+    candidates = {
+        place
+        for place, (group, big, split, cost) in enumerate(
+            zip(groups, large, splittable, costs)
+        )
+        if big and split and cost.frames > 1 and counts[group] == 1
+    }
+    whole: dict[int, float] = collections.defaultdict(float)
+    for place, (group, weight, big) in enumerate(zip(groups, weights, large)):
+        if big and place not in candidates:
+            whole[group] += weight
     target = max(
         sum(weights) / shards / workers,
         sum(w for w, big in zip(weights, large) if big) / shards,
-        max(
-            (
-                w
-                for w, big, split, cost in zip(weights, large, splittable, costs)
-                if big and not (split and cost.frames > 1)
-            ),
-            default=0.0,
-        ),
+        max(whole.values(), default=0.0),
     )
-    found = []
-    for weight, cost, big, split in zip(weights, costs, large, splittable):
-        if split and big and 0 < target < weight and cost.frames > 1:
-            found.append(min(shards, cost.frames, math.ceil(weight / target)))
-        else:
-            found.append(1)
+    found = [1] * len(groups)
+
+    def slowest(parts: Sequence[int]) -> float:
+        return predicted_slowest(
+            groups, shards, weights, parts, large, workers=workers, reread=reread
+        )
+
+    best = slowest(found)
+    for place in sorted(candidates, key=lambda each: (-weights[each], each)):
+        weight = weights[place]
+        if not 0 < target < weight:
+            continue
+        trial = list(found)
+        trial[place] = min(shards, costs[place].frames, math.ceil(weight / target))
+        if trial[place] == 1:
+            continue
+        predicted = slowest(trial)
+        if predicted < best:
+            found, best = trial, predicted
     return tuple(found)
 
 
