@@ -537,6 +537,58 @@ def test_a_run_measured_in_shards_merges_to_the_run_measured_whole(
     assert not summary["skipped"]
 
 
+def test_a_sharded_run_skips_a_file_whose_rows_are_not_finite(
+    tmp_path, monkeypatch, stand_in
+):
+    # One slice's Rows is an invented value, not finite, which no image can
+    # have: costing it must not stop the shards, which cost every measured
+    # case before placing any, and the reader skips it while its series'
+    # other slices, and the other series, are measured as in a run whole.
+    del stand_in
+    rows = [_row(number) for number in range(1, 3)]
+    monkeypatch.setattr(command, "index_rows", lambda wheel: rows)
+    selected = tmp_path / "selected"
+    command.main(
+        ["idc-select", "unused.whl", "--per-collection", "9", "--out", str(selected)]
+    )
+    downloads = tmp_path / "downloads"
+    for number in range(1, 3):
+        folder = downloads / UUID.format(number)
+        folder.mkdir(parents=True)
+        for index, dataset in enumerate(classic.classic_series("CT", 3, series=number)):
+            dataset.SeriesInstanceUID = f"2.25.{number}"
+            (folder / f"{index}.dcm").write_bytes(classic.encoded(dataset))
+    path = downloads / UUID.format(1) / "0.dcm"
+    stored = path.read_bytes()
+    found = [
+        each
+        for each in (b"\x28\x00\x10\x00US\x02\x00", b"\x28\x00\x10\x00\x02\x00\x00\x00")
+        if stored.count(each) == 1
+    ]
+    assert len(found) == 1
+    start = stored.index(found[0])
+    explicit = found[0][4:6] == b"US"
+    replacement = (
+        b"\x28\x00\x10\x00DS\x04\x00inf "
+        if explicit
+        else b"\x28\x00\x10\x00\x04\x00\x00\x00inf "
+    )
+    path.write_bytes(stored[:start] + replacement + stored[start + len(found[0]) + 2 :])
+    whole = _measured(tmp_path, selected, downloads, "whole")
+    records = [
+        _measured(tmp_path, selected, downloads, f"shard-{k}", "--shard", f"{k}/2")
+        / "shard.json"
+        for k in range(2)
+    ]
+    out = tmp_path / "merged"
+    assert command.main(["idc-merge", *map(str, records), "--out", str(out)]) == 0
+    for name in sorted(each.name for each in whole.iterdir()):
+        assert (out / name).read_text() == (whole / name).read_text()
+    summary = json.loads((out / "summary.json").read_text())
+    assert sum(summary["frames"].values()) == 5
+    assert sum(summary["skipped"].values()) == 1
+
+
 def test_a_split_refuses_shards_that_read_other_slices(tmp_path, monkeypatch, stand_in):
     # The run of the test above, but each shard holding a part of the
     # twelve-slice series downloads a copy missing a different end slice's

@@ -127,8 +127,10 @@ def stream_token(previous: str, item: EvaluationFrame | Skipped) -> str:
     that the evaluation counts it by; an item not read, why. Parts that
     read different images, even in streams of the same length, as where
     a runner could not decode a slice that another could and conversion
-    renumbered the rest, give different tokens. No value read from a file
-    can be recovered from a token."""
+    renumbered the rest, give different tokens. A token is for that check
+    alone: it cannot be reversed, but, being deterministic, it could
+    confirm a guess at an item whose other inputs are known, so a record
+    holding tokens stays on its runner until the workflow encrypts it."""
     digest = hashlib.blake2b(previous.encode("ascii"), digest_size=8)
     if isinstance(item, Skipped):
         digest.update(b"\x00skipped\x00" + item.reason.encode("utf-8"))

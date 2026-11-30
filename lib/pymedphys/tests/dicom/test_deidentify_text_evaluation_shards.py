@@ -1204,6 +1204,24 @@ def test_a_cost_of_a_header_whose_rows_are_unreadable_quotes_nothing(tmp_path, c
         assert "ZQ" not in text and SECRET not in text
 
 
+@pytest.mark.parametrize(
+    "element",
+    [b"\x28\x00\x10\x00US\x02\x00\x00\x02", b"\x28\x00\x08\x00IS\x02\x002 "],
+)
+def test_a_cost_of_a_header_whose_dimension_is_not_finite_is_one_unit(
+    tmp_path, element
+):
+    # Rows, or Number of Frames, holds an invented value that is not
+    # finite: the file is costed as unreadable, for the reader to skip.
+    path = tmp_path / "enhanced.dcm"
+    _enhanced(path, 2, [1.0, 1.0])
+    stored = path.read_bytes()
+    assert stored.count(element) == 1
+    path.write_bytes(stored.replace(element, element[:4] + b"DS\x04\x00inf "))
+    case = DicomCase("c", "case", (str(path),))
+    assert shards.case_cost(case) == shards.CaseCost(1.0, 1, 1.0)
+
+
 def test_a_cost_reads_each_frames_spacing_as_the_reader_does(tmp_path):
     by_millimetres = functools.partial(
         input_shape, variant=VARIANTS["input at 0.5 mm"], fixed=None

@@ -41,7 +41,7 @@ case that the per-case report names, that is its subject's only case, and
 that is read as stored (:func:`splittable_cases`), so that its parts'
 clusters are its subject's. A record gives each part's counts by its
 case's place, as the report gives the case's, with fingerprints of the
-items it read, which hold no value read from a file, and :func:`merged`
+items it read, for checking that the parts read alike, and :func:`merged`
 refuses parts that read the case differently and adds the others into the
 case before the totals, so that the merged run is the one that one runner
 measures: shown with stand-in detectors, while the comparison with the
@@ -49,10 +49,14 @@ real detector is still to be made.
 
 A shard's record (:func:`shard_record`, labelled :data:`SHARD_FORMAT`)
 holds what :func:`~.text_evaluation.summary_of` and
-:func:`~.text_evaluation_cases.cases_report` read, and no subject, name,
-path, or value read from a file. Of the cases that the per-case report
-names (:func:`~.text_evaluation_cases.reported`), it gives each one's
-place in the list and its counts, as the report does. Of every other
+:func:`~.text_evaluation_cases.cases_report` read, and no subject or
+path. Of the cases that the per-case report names
+(:func:`~.text_evaluation_cases.reported`), it gives each one's place in
+the list, its counts, and the public identifiers the report gives it, and
+of a part, the fingerprints of the items it read, which only check that
+the parts read alike; since a fingerprint could confirm a guessed item,
+a record stays in plain text only on its runner, and the workflow
+encrypts it before upload. Of every other
 case, which the report only counts as withheld, it gives nothing case by
 case: only the shard's totals (:class:`~.text_evaluation.Totals`), its
 subjects' clusters among them, each table in the order of its own keys and
@@ -568,6 +572,8 @@ def _file_cost_of(path: pathlib.Path, sizing: Sizing) -> CaseCost:
         ValueError,
         TypeError,
         AttributeError,
+        # A dimension or frame count that is not finite.
+        OverflowError,
         struct.error,
         pydicom.errors.InvalidDicomError,
         # A warning raised as an error, which redaction cannot reach, and

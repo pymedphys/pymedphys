@@ -38,12 +38,13 @@ name: Text Detector Evaluation
 # measures its own share of the items; the merge adds the parts into the
 # case, one subject for the bootstrap, and refuses the run if the parts
 # read different images, or one failed to read an item that another read.
-# Each shard's record holds no identifier, name, path, or value read from
-# a file: the counts of each case that the per-case report names, by its
-# place in the list, and of a part of a split case also fingerprints of the
-# items it read, which check that the parts read alike and hold no pixel
-# or attribute value, and of every other case only the shard's totals,
-# among them its subjects' counts for the bootstrap. Those counts must not
+# Each shard's record holds no subject or path: the counts of each case
+# that the per-case report names, by its place in the list and the public
+# identifiers that the report gives it, and of a part of a split case also
+# fingerprints of the items it read, which only check that the parts read
+# alike (deterministic, so able to confirm a guessed item, and so kept in
+# plain text on this runner alone), and of every other case only the
+# shard's totals, among them its subjects' counts for the bootstrap. Those counts must not
 # leave the runners, which D-056 allows the bootstrap's interval ends
 # alone, so each record is encrypted, with the repository secret
 # TEXT_EVALUATION_SHARD_KEY, before it is uploaded, kept for a day, and
