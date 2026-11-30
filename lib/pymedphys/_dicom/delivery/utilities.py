@@ -58,11 +58,15 @@ def angle_dd2dcm(angle):
 
 
 def gantry_tol_from_gantry_angles(gantry_angles):
-    min_diff = np.min(np.diff(sorted(gantry_angles)))
-    # The beams lie on a circle, so the gap from the largest angle round to
-    # the smallest, across the +/-180 degree boundary, is a spacing too.
-    closing_gap = np.min(gantry_angles) + 360 - np.max(gantry_angles)
-    min_diff = np.min([min_diff, closing_gap])
+    # The tolerance stays below half the spacing of neighbouring beams on
+    # the circle, including across the +/-180 degree boundary, so that each
+    # control point matches only one beam. A single beam has no neighbour,
+    # so it gets the 3 degree maximum.
+    sorted_angles = np.sort(np.asarray(gantry_angles, dtype=float) % 360)
+    min_diff = np.min(np.diff(sorted_angles), initial=np.inf)
+    if len(sorted_angles) >= 2:
+        closing_gap = sorted_angles[0] + 360 - sorted_angles[-1]
+        min_diff = np.min([min_diff, closing_gap])
     gantry_tol = np.min([min_diff / 2 - 0.1, 3])
 
     return gantry_tol

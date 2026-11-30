@@ -12,6 +12,11 @@ This project adheres to
 
 ## Unreleased
 
+### Executed-test coverage evidence
+
+Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.
+[PR #2714](https://github.com/pymedphys/pymedphys/pull/2714)
+
 ### iCOM listeners stop reading closed connections
 
 A remote closure of an iCOM connection raises `ConnectionError` and closes
@@ -380,6 +385,8 @@ Given lists of dose and distance criteria, `pymedphys.gamma` returns gamma for e
   raise `ValueError` with the check's own message instead of a NumPy broadcast
   error or `IndexError`.
   [PR #2111](https://github.com/pymedphys/pymedphys/pull/2111)
+
+- `Delivery.to_dicom` now works when the fraction group it writes has only one beam, at a single gantry angle, so a delivery of a single-field plan can be written to DICOM. It raised `ValueError: zero-size array to reduction operation minimum which has no identity` for every such fraction group, even when the template was the plan that the delivery was read from with `Delivery.from_dicom`, because it sets the gantry angle tolerance that assigns control points to template beams from the spacing between that fraction group's beams. A single beam now gets the 3 degree maximum tolerance, as beams at least 6.2 degrees apart already do, so the delivery's control points must lie within 3 degrees of the beam's gantry angle, measured from -180 to 180 degrees without wrapping round at 180 degrees. Fraction groups with two or more beams give the same results as before. [PR #2615](https://github.com/pymedphys/pymedphys/pull/2615)
 
 - **[Privacy]** `get_file_within_data_zip()` no longer prints matching archive
   paths when it finds zero or multiple files. Those paths can include patient
