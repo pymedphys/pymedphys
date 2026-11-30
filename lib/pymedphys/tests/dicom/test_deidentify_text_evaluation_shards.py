@@ -15,16 +15,23 @@
 """The text detector's evaluation measured in shards merges to the run
 that one runner measures. Every value is invented."""
 
+# The planning, record, and merge tests share the stand-in run's fixtures.
+# pylint: disable = too-many-lines
+
+import copy
 import dataclasses
 import functools
 import json
+import logging
 import types
+import warnings
 
 import pytest
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
+from pymedphys._dicom.deidentify import diagnostics
 from pymedphys._dicom.deidentify import text_evaluation as evaluation
 from pymedphys._dicom.deidentify import text_evaluation_command as command
 from pymedphys._dicom.deidentify import text_evaluation_shards as shards
@@ -707,6 +714,38 @@ def test_a_part_is_weighed_by_the_frames_it_measures():
     )
 
 
+def test_a_split_counts_the_workers_left_to_share_frames():
+    # A large case of eight four-unit frames and a shareable case of 104
+    # one-unit frames on two shards of four workers. Whole, the shards take
+    # 32 in one process and 104 over four workers, 26. Split, a part of 20
+    # joins the shareable case, whose frames only the three other workers
+    # may take: 104 over three, about 34.7, against 32 whole, so it is
+    # whole, though its shard's weight over four workers is only 31.
+    groups = (0, 1)
+    weights = (32, 104)
+    costs = [_cost(32, 8, 4.0), _cost(104, 104, 1.0)]
+    large = (True, False)
+    assert shards.parts_of(
+        groups, weights, costs, [True, True], shards=2, workers=4
+    ) == (
+        1,
+        1,
+    )
+    assert shards.predicted_slowest(groups, 2, weights, (1, 1), large, workers=4) == 32
+    assert shards.predicted_slowest(
+        groups, 2, weights, (2, 1), large, workers=4, costs=costs
+    ) == pytest.approx(104 / 3)
+    # A shareable case no heavier than a worker's share is taken by any
+    # process, the large work's one too once its large work is done.
+    light = (0, 1, 2, 3, 4)
+    assert (
+        shards.predicted_slowest(
+            light, 1, (32, 10, 10, 10, 10), (1,) * 5, (True,) + (False,) * 4, workers=4
+        )
+        == 32
+    )
+
+
 def test_a_split_allows_for_its_parts_reads():
     # A large case of 40 and one of 22 on three shards of one worker: in
     # two parts of 25, with reads at a quarter, or of 20 with reads free,
@@ -816,11 +855,15 @@ def test_a_split_case_raises_where_its_earliest_part_raised():
     place = next(
         place for place, each in enumerate(cases) if each.case == f"{SECRET}/long"
     )
-    sites = {0: (7, "LaterError at a"), 1: (4, "EarlierError at b")}
+    # Each raised measuring an item, part 0 the fourth and part 1 the
+    # third, so each read up to and including it.
+    sites = {0: (7, "LaterError at a"), 1: (5, "EarlierError at b")}
     for record in records:
         for each in record["parts"]:
             if each["place"] == place:
                 each["raised_at"], each["crashed"] = sites[each["part"]]
+                read = each["raised_at"] // 2 + 1
+                each["stream"] = ",".join(each["stream"].split(",")[:read])
     merged = shards.merged(records, settings)
     found = merged.named.results
     named = [p for p, each in enumerate(cases) if getattr(each, "public", None)]
@@ -828,6 +871,53 @@ def test_a_split_case_raises_where_its_earliest_part_raised():
     assert result.crashed == "EarlierError at b"
     assert not result.tally.texts
     assert merged.totals.collections["first"]["crashed"]["EarlierError at b"] == 1
+
+
+def test_a_merge_refuses_parts_that_disagree_on_a_read_that_raised():
+    cases = _split_run_cases()
+    settings = _settings(points=_points())
+    place = next(
+        place for place, each in enumerate(cases) if each.case == f"{SECRET}/long"
+    )
+    records = _split_sharded(cases, settings, 2, _split_parts(cases, settings, 2))
+    entries = {
+        each["part"]: each
+        for record in records
+        for each in record["parts"]
+        if each["place"] == place
+    }
+    tokens = entries[0]["stream"].split(",")
+    assert len(tokens) >= 3
+
+    def merged(*outcomes):
+        found = copy.deepcopy(records)
+        for record in found:
+            for each in record["parts"]:
+                if each["place"] == place:
+                    raised, read = outcomes[each["part"]]
+                    each["raised_at"] = raised
+                    each["crashed"] = None if raised is None else "MemoryError at a"
+                    each["stream"] = ",".join(tokens[:read])
+        return shards.merged(found, settings)
+
+    def crashed(merge):
+        named = [p for p, each in enumerate(cases) if getattr(each, "public", None)]
+        return merge.named.results[named.index(place)].crashed
+
+    # Part 0 raised reading the second item, at 2, having read one; part 1
+    # read every item, or found the case ended after the first, or raised
+    # reading the third, having read the second: each is refused.
+    for other in ((None, len(tokens)), (None, 1), (4, 2)):
+        with pytest.raises(EvaluationRefused, match="read it differently"):
+            merged((2, 1), other)
+    # Both raised reading the second item: the case raised there.
+    assert crashed(merged((2, 1), (2, 1))) == "MemoryError at a"
+    # Part 0 raised measuring the first item, at 1, having read it, so
+    # stopped reading; part 1 read on: the case raised there.
+    assert crashed(merged((1, 1), (None, len(tokens)))) == "MemoryError at a"
+    # A part that raised reading an item must have read those before alone.
+    with pytest.raises(EvaluationRefused, match="read it differently"):
+        merged((2, 2), (None, len(tokens)))
 
 
 def test_a_merge_refuses_the_parts_of_a_case_read_differently():
@@ -928,6 +1018,29 @@ def _enhanced(path, frames, per_frame, shared=None, *, declared=None):
     dataset.file_meta.MediaStorageSOPInstanceUID = dataset.SOPInstanceUID
     dataset.save_as(path, enforce_file_format=True)
     return dataset
+
+
+def test_a_cost_redacts_what_pydicom_reports_of_a_header(tmp_path, caplog):
+    # A frame's Pixel Spacing holds an invented value that is no number,
+    # which pydicom reports as it reads the header; the report never
+    # gives the value or the path, and the frame is costed at the default
+    # sizing, as the reader would size it.
+    path = tmp_path / f"{SECRET}.dcm"
+    _enhanced(path, 2, [1.0, 1.0])
+    stored = path.read_bytes()
+    assert stored.count(b"DS\x08\x001.0\\1.0 ") == 2
+    path.write_bytes(
+        stored.replace(b"DS\x08\x001.0\\1.0 ", b"DS\x08\x00" + b"VALUE\\9 ", 1)
+    )
+    caplog.set_level(logging.DEBUG, logger="pydicom")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cost = shards.case_cost(DicomCase("c", "case", (str(path),)))
+    assert cost == shards.CaseCost(2.0, 2, 1.0)
+    assert caplog.records
+    for record in caplog.records:
+        assert record.getMessage() == diagnostics.SUMMARY
+    assert "VALUE" not in caplog.text and SECRET not in caplog.text
 
 
 def test_a_cost_reads_each_frames_spacing_as_the_reader_does(tmp_path):

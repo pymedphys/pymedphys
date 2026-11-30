@@ -31,15 +31,19 @@ checks is the same in every record, so that shards that placed the cases
 differently, and might have measured a case twice and another not at all,
 are never merged.
 
-A case too heavy for one runner to measure in its share of the run
-(:func:`parts_of`) is split into parts on different shards
-(:class:`~.text_evaluation_parts.CasePart`), each measuring every
-``parts``-th of its items; but only a case that the per-case report names
-and that is its subject's only case (:func:`splittable_cases`), so that
-its parts' clusters are its subject's. A record gives each part's counts
-by its case's place, as the report gives the case's, and :func:`merged`
-adds a case's parts into the case's before the totals, so that the merged
-run is still the one that one runner measures.
+A case whose frames a runner's workers may not share may be split into
+parts on different shards (:class:`~.text_evaluation_parts.CasePart`),
+each measuring every ``parts``-th of its items, where the plan estimates
+that the slowest shard then has less work (:func:`parts_of`); but only a
+case that the per-case report names, that is its subject's only case, and
+that is read as stored (:func:`splittable_cases`), so that its parts'
+clusters are its subject's. A record gives each part's counts by its
+case's place, as the report gives the case's, with fingerprints of the
+items it read, which hold no value read from a file, and :func:`merged`
+refuses parts that read the case differently and adds the others into the
+case before the totals, so that the merged run is the one that one runner
+measures: shown with stand-in detectors, while the comparison with the
+real detector is still to be made.
 
 A shard's record (:func:`shard_record`, labelled :data:`SHARD_FORMAT`)
 holds what :func:`~.text_evaluation.summary_of` and
@@ -84,6 +88,7 @@ from .text_evaluation import (
     subject_of,
     totals,
 )
+from .diagnostics import redacted_diagnostics
 from .text_detection import DetectionParameters, network_shape
 from .text_evaluation_cases import reported
 from .text_evaluation_converted import ConvertedCase
@@ -241,13 +246,42 @@ def predicted_slowest(
     costs: Sequence[CaseCost] | None = None,
     reread: float = REREAD,
 ) -> float:
-    """The weight of the slowest shard's work, as :func:`plan` places it:
-    on each shard, the larger of its weight shared by its workers and its
-    large work, which one process measures one item after another."""
+    """The weight of the slowest shard's work, as :func:`plan` places it.
+
+    On each shard, it is the largest of its weight shared by its workers
+    and, where the shard holds large work and more than one worker, which
+    then gives one process to large work alone
+    (:func:`~.text_evaluation_parts.measured_in_workers`), that large work,
+    measured one item after another, and the weight of the frames that only
+    the other processes may take, those of its shareable cases heavier than
+    a worker's share (:func:`~.text_evaluation_parts.heavy_cases`), shared
+    among them.
+    """
     if workers < 1:
         raise EvaluationRefused("A shard must be one of the run's shards.")
-    _, loads, serial = _placed(groups, shards, weights, parts, large, costs, reread)
-    return max(max(load / workers, alone) for load, alone in zip(loads, serial))
+    placed, loads, serial = _placed(
+        groups, shards, weights, parts, large, costs, reread
+    )
+    # The weights that each shard's run is given, as the command gives them.
+    held: list[list[tuple[float, bool]]] = [[] for _ in range(shards)]
+    for place, owned in enumerate(placed):
+        if len(owned) == 1:
+            held[owned[0]].append((weights[place], large[place]))
+        elif costs is not None:
+            for owner, each in zip(
+                owned, part_weights(weights[place], costs[place], len(owned), reread)
+            ):
+                held[owner].append((each, True))
+    slowest = 0.0
+    for load, alone, mine in zip(loads, serial, held):
+        found = max(load / workers, alone)
+        if workers > 1 and alone > 0:
+            share = load / workers
+            # As heavy_cases: the shareable cases heavier than a share.
+            only = sum(w for w, big in mine if not big and 0 < share < w)
+            found = max(found, only / (workers - 1))
+        slowest = max(slowest, found)
+    return slowest
 
 
 def _placed(
@@ -490,7 +524,15 @@ def _file_cost(path: pathlib.Path, sizing: Sizing) -> CaseCost:
     The work is bounded by what the file holds, not by what it declares:
     the per-frame functional groups are traversed once, every frame after
     them costs alike, and no more frames are counted than the file has
-    bytes, since every frame takes at least one."""
+    bytes, since every frame takes at least one. pydicom's warnings and log
+    records while the header is read and its values are taken are redacted
+    (:func:`~.diagnostics.redacted_diagnostics`), as they can quote a file's
+    path or values."""
+    with redacted_diagnostics():
+        return _file_cost_of(path, sizing)
+
+
+def _file_cost_of(path: pathlib.Path, sizing: Sizing) -> CaseCost:
     try:
         size = path.stat().st_size
         found = pydicom.dcmread(path, stop_before_pixels=True)
@@ -712,20 +754,40 @@ def _split_cases(entries: Sequence[Mapping[str, Any]]) -> dict[int, CaseResult]:
 def _check_streams(parts: Sequence[Mapping[str, Any]]) -> None:
     """Refuse the parts of a split case unless each read the case alike:
     every part that finished read the same items, in the same order, and
-    every part that raised read the same items up to where it stopped. Each
-    part takes its own items by their places in what it read, so parts that
-    read differently, as where a runner could not decode an instance that
-    another could, would count some frames twice and others not at all."""
+    every part that raised read the same items up to where it stopped; and
+    a part that raised reading an item (at an even place in one process's
+    order, :func:`~.text_evaluation_parts.measured_part`) has no other part
+    that read that item or found the case ended before it, since a reader
+    that fails where another does not, as for want of memory, would drop
+    the case's counts that the other could give. A part that raised
+    measuring an item stopped reading there, so the others may read on.
+    Each part takes its own items by their places in what it read, so parts
+    that read differently, as where a runner could not decode an instance
+    that another could, would count some frames twice and others not at
+    all."""
     streams = [
-        (each["raised_at"] is None, _tokens(str(each["stream"]))) for each in parts
+        (
+            None if each["raised_at"] is None else int(each["raised_at"]),
+            _tokens(str(each["stream"])),
+        )
+        for each in parts
     ]
     longest = max((stream for _, stream in streams), key=len)
-    for finished, stream in streams:
-        if stream != longest[: len(stream)] or (finished and stream != longest):
-            raise EvaluationRefused(
-                "The parts of a split case read it differently, so the run "
-                "was not merged."
-            )
+    differently = EvaluationRefused(
+        "The parts of a split case read it differently, so the run was not merged."
+    )
+    for raised, stream in streams:
+        if stream != longest[: len(stream)] or (raised is None and stream != longest):
+            raise differently
+        if raised is None or raised % 2:
+            continue
+        # Raised reading item ``raised // 2``, after reading those before.
+        failed = raised // 2
+        if len(stream) != failed or any(
+            len(other) > failed or (len(other) == failed and finished is None)
+            for finished, other in streams
+        ):
+            raise differently
 
 
 def _tokens(stream: str) -> list[str]:

@@ -33,24 +33,29 @@ name: Text Detector Evaluation
 # named by the per-case report, and that is read as stored, never as
 # converted, may be split into parts on different shards, where the plan's
 # estimate of the slowest shard's work, allowing for each part's reading
-# of the whole case, is lower than with the case whole. Each part
-# reads the whole case and measures its own share of the items; the merge
-# adds the parts into the case, one subject for the bootstrap, and refuses
-# the run if the parts read different images. Each shard's record holds no
-# identifier, name, path, or value read from a file: the counts of each
-# case that the per-case report names, by its place in the list, and of a
-# part of a split case also digests of the items it read, and of every
-# other case only the shard's totals, among them its subjects' counts for
-# the bootstrap. Those counts
-# must not leave the runners, which D-056 allows the bootstrap's interval
-# ends alone, so each record is encrypted, with the repository secret
-# TEXT_EVALUATION_SHARD_KEY, before it is uploaded, and read only by the
-# merge job, which adds the records into the summary that one runner
-# measuring every case writes. Without the secret, no record leaves a
-# shard. A shard that did not finish leaves the run unmerged: re-run its
-# job, and then the merge. The merge reads only its own run's records, all
-# of one commit and plan; after a change to the code or the inputs,
-# dispatch a new run of every shard. The pixel text validation guide
+# of the whole case and for the workers left to share other cases' frames,
+# is lower than with the case whole. Each part reads the whole case and
+# measures its own share of the items; the merge adds the parts into the
+# case, one subject for the bootstrap, and refuses the run if the parts
+# read different images, or one failed to read an item that another read.
+# Each shard's record holds no identifier, name, path, or value read from
+# a file: the counts of each case that the per-case report names, by its
+# place in the list, and of a part of a split case also fingerprints of the
+# items it read, which check that the parts read alike and hold no pixel
+# or attribute value, and of every other case only the shard's totals,
+# among them its subjects' counts for the bootstrap. Those counts must not
+# leave the runners, which D-056 allows the bootstrap's interval ends
+# alone, so each record is encrypted, with the repository secret
+# TEXT_EVALUATION_SHARD_KEY, before it is uploaded, kept for a day, and
+# read only by the merge job, which adds the records into the summary that
+# one runner measuring every case writes (shown with stand-in detectors;
+# the comparison with the real detector is still to be made). Without the
+# secret, no record leaves a shard. The series as stored and as converted
+# are merged apart, so one can merge without the other. A shard that did
+# not finish leaves the run unmerged: within the day, re-run its job, and
+# then the merge. The merge reads only its own run's records, all of one
+# commit and plan; after a change to the code or the inputs, dispatch a
+# new run of every shard. The pixel text validation guide
 # (lib/pymedphys/docs/contrib/info/deidentification-pixel-text-validation.md)
 # describes the placement, the split, and the merge's checks.
 #
