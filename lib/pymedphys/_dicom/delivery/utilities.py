@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Chen-Yang Su
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -12,6 +13,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+
+import math
+from decimal import Decimal
 
 from pymedphys._imports import numpy as np
 
@@ -61,12 +65,24 @@ def gantry_tol_from_gantry_angles(gantry_angles):
     # The tolerance stays below half the spacing of neighbouring beams on
     # the circle, including across the +/-180 degree boundary, so that each
     # control point matches only one beam. A single beam has no neighbour,
-    # so it gets the 3 degree maximum.
-    sorted_angles = np.sort(np.asarray(gantry_angles, dtype=float) % 360)
-    min_diff = np.min(np.diff(sorted_angles), initial=np.inf)
-    if len(sorted_angles) >= 2:
-        closing_gap = sorted_angles[0] + 360 - sorted_angles[-1]
-        min_diff = np.min([min_diff, closing_gap])
-    gantry_tol = np.min([min_diff / 2 - 0.1, 3])
+    # so it gets the 3 degree maximum. Decimal arithmetic avoids binary
+    # round-off turning an exact 0.2-degree spacing into a negative tolerance.
+    angles = [float(angle) for angle in gantry_angles]
+    if len(angles) < 2:
+        return 3.0
 
-    return gantry_tol
+    if not all(math.isfinite(angle) for angle in angles):
+        return float("nan")
+
+    circle = Decimal("360")
+    sorted_angles = sorted(
+        (Decimal(str(angle)) % circle + circle) % circle for angle in angles
+    )
+    gaps = [
+        upper - lower for lower, upper in zip(sorted_angles[:-1], sorted_angles[1:])
+    ]
+    gaps.append(sorted_angles[0] + circle - sorted_angles[-1])
+    min_diff = min(gaps)
+    gantry_tol = min(min_diff / Decimal("2") - Decimal("0.1"), Decimal("3"))
+
+    return float(gantry_tol)

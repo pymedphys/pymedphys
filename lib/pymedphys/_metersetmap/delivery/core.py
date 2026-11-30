@@ -70,14 +70,14 @@ class DeliveryMetersetMap(DeliveryBase):
         ------
         ValueError
             If a gantry angle matches non-contiguous control points (such as
-            revisiting the same angle during a full rotation), or if
-            multiple requested gantry angles cover an irradiated interval
-            within ``gantry_tolerance`` and either a control point is
-            equidistant from them or samples within the interval are closer
-            to different requested angles.
-        AssertionError
-            If any kept control point or irradiated interval does not fall
-            within ``gantry_tolerance`` degrees of a requested gantry angle.
+            revisiting the same angle during a full rotation), if any kept
+            control point or irradiated interval does not fall within
+            ``gantry_tolerance`` degrees of a requested gantry angle, if a
+            requested gantry angle captures no control points, or if multiple
+            requested gantry angles cover an irradiated interval within
+            ``gantry_tolerance`` and either a control point is equidistant
+            from them or samples within the interval are closer to different
+            requested angles.
 
         Notes
         -----
@@ -86,10 +86,11 @@ class DeliveryMetersetMap(DeliveryBase):
         irradiated interval (consecutive kept control points with changing
         monitor units) are assigned together to a single requested gantry
         angle so no delivered monitor units are lost across field
-        boundaries. When multiple requested angles cover an entire
-        irradiated interval within ``gantry_tolerance``, the interval is
-        assigned only if one angle is strictly closer to every sample in
-        the interval.
+        boundaries. Distance comparisons include a small floating-point
+        round-off allowance at inclusive tolerance boundaries. When multiple
+        requested angles cover an entire irradiated interval within
+        ``gantry_tolerance``, the interval is assigned only if one angle is
+        strictly closer to every sample in the interval.
         """
         if gantry_angles is None:
             gantry_angles = 0

@@ -86,6 +86,34 @@ class DeliveryIcom(
 ):
     @classmethod
     def from_icom(cls, icom_stream):
+        """Create a ``pymedphys.Delivery`` object from an Elekta iCom byte stream.
+
+        Parameters
+        ----------
+        icom_stream : bytes
+            Raw Elekta iCom Vx stream bytes containing one or more timestamped
+            machine state packets.
+
+        Returns
+        -------
+        delivery : pymedphys.Delivery
+            Filtered delivery with constant-MU samples removed.
+
+        Notes
+        -----
+        Samples with no monitor-unit change on either side are removed, while
+        the net circular gantry rotation across each dropped span is recorded
+        by summing consecutive recorded steps the short way round modulo 360
+        degrees. ``Delivery.to_dicom`` uses this recorded trajectory (also
+        retained through ``Delivery.combine`` and ``Delivery.merge``) to write
+        ``GantryRotationDirection`` for beam-off rewinds and to reject
+        unrepresentable segments of 360 degrees or more (PS3.3 C.8.8.14.8).
+        Because each consecutive recorded step is unwrapped the short way
+        round, steps of exactly 180 degrees or non-finite samples within a
+        beam segment mark that segment indeterminate (raising ``ValueError``
+        on export), and recorded steps larger than 180 degrees between
+        adjacent iCom packets are not disambiguated.
+        """
         raw = cls(*delivery_from_icom_stream(icom_stream))
         relevant = find_relevant_control_points(raw.monitor_units)
         filtered = cls(*remove_irrelevant_control_points(*raw))

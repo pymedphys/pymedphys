@@ -21,9 +21,14 @@ from typing import Dict, List, Optional, Tuple, Type, TypeVar, Union
 from pymedphys._imports import numpy as np
 
 from pymedphys._utilities.controlpoints import (
+    find_relevant_control_points,
     remove_irrelevant_control_points,
     to_tuple,
 )
+
+# Round-off allowance (degrees) for circular angle comparisons on [0, 360],
+# where a double-precision ULP is up to ~5.7e-14 degrees.
+_ANGLE_ROUNDOFF_TOL = 1e-12
 
 # https://stackoverflow.com/a/44644576/3912576
 # Create a generic variable that can be 'Parent', or any subclass.
@@ -35,7 +40,18 @@ DeliveryNamedTuple = namedtuple(
 )
 
 
-def _segment_gantry_deltas(gantry, relevant_indices):
+def _snap_delta_to_endpoints(start_angle, end_angle, approx_net):
+    endpoint_diff = float(end_angle - start_angle)
+    if endpoint_diff % 360.0 == 0.0:
+        direct_delta = 0.0
+    else:
+        direct_delta = float((endpoint_diff + 180.0) % 360.0 - 180.0)
+
+    n_turns = round((approx_net - direct_delta) / 360.0)
+    return direct_delta + 360.0 * n_turns
+
+
+def _segment_gantry_deltas(gantry, relevant_indices) -> Tuple[float, ...]:
     """Return net gantry rotation (degrees) between consecutive kept samples.
 
     Each entry corresponds to the recorded trajectory from
@@ -61,16 +77,9 @@ def _segment_gantry_deltas(gantry, relevant_indices):
             continue
 
         steps = np.remainder(raw_diffs + 180.0, 360.0) - 180.0
-        approx_net = float(np.sum(steps))
-
-        endpoint_diff = float(segment[-1] - segment[0])
-        if endpoint_diff % 360.0 == 0.0:
-            direct_delta = 0.0
-        else:
-            direct_delta = float((endpoint_diff + 180.0) % 360.0 - 180.0)
-
-        n_turns = round((approx_net - direct_delta) / 360.0)
-        deltas.append(direct_delta + 360.0 * n_turns)
+        deltas.append(
+            _snap_delta_to_endpoints(segment[0], segment[-1], float(np.sum(steps)))
+        )
 
     return tuple(deltas)
 
@@ -84,7 +93,34 @@ class DeliveryBase(DeliveryNamedTuple):
 
     @classmethod
     def combine(cls, *args):
+        """Combine one or more delivery objects sequentially.
+
+        Parameters
+        ----------
+        *args : DeliveryBase
+            One or more delivery objects to concatenate in order.
+
+        Returns
+        -------
+        DeliveryBase
+            A new delivery instance containing the combined control points,
+            with monotonically accumulated monitor units and any recorded
+            gantry step trajectories (such as those preserved by
+            ``Delivery.from_icom``) retained across all inputs.
+
+        Notes
+        -----
+        When multiple deliveries are combined, the gantry step across the
+        junction between the last sample of one delivery and the first sample
+        of the next is inferred along the shorter circular arc modulo 360
+        degrees (yielding an indeterminate step for that inter-delivery
+        segment if either boundary angle is non-finite or the jump is exactly
+        180 degrees).
+        """
         first = cls(*args[0])
+        recorded = getattr(args[0], "_recorded_gantry_step_deltas", None)
+        if recorded is not None:
+            first._set_recorded_gantry_step_deltas(recorded)  # pylint: disable=protected-access
 
         if len(args) == 1:
             return first
@@ -92,6 +128,29 @@ class DeliveryBase(DeliveryNamedTuple):
         return first.merge(*args[1::])
 
     def merge(self: DeliveryGeneric, *args: DeliveryGeneric) -> DeliveryGeneric:
+        """Append one or more deliveries onto this delivery.
+
+        Parameters
+        ----------
+        *args : DeliveryBase
+            Deliveries to append after ``self``.
+
+        Returns
+        -------
+        DeliveryBase
+            A new delivery instance whose monitor units accumulate across the
+            concatenated inputs.
+
+        Notes
+        -----
+        If any input carries recorded gantry step deltas (such as from
+        ``Delivery.from_icom``), the merged delivery retains them so
+        ``Delivery.to_dicom`` preserves intra-beam gantry direction and
+        travel checks. For inputs without recorded deltas and for junctions
+        between consecutive deliveries, each step is inferred along the
+        shorter circular arc modulo 360 degrees; a non-finite boundary angle
+        or an exact 180-degree step marks only that segment indeterminate.
+        """
         cls = type(self)
         separate: List[DeliveryGeneric] = [self] + [*args]
         collection: Dict[str, Union[Tuple, np.ndarray]] = {}
@@ -112,7 +171,7 @@ class DeliveryBase(DeliveryNamedTuple):
         merged = cls(**collection)
 
         if any(
-            delivery_data._recorded_gantry_step_deltas is not None  # pylint: disable=protected-access
+            getattr(delivery_data, "_recorded_gantry_step_deltas", None) is not None
             for delivery_data in separate
         ):
             combined_deltas: List[float] = []
@@ -127,7 +186,7 @@ class DeliveryBase(DeliveryNamedTuple):
                             [prev_last_angle, delivery_data.gantry[0]], [0, 1]
                         )
                     )
-                recorded = delivery_data._recorded_gantry_step_deltas  # pylint: disable=protected-access
+                recorded = getattr(delivery_data, "_recorded_gantry_step_deltas", None)
                 if recorded is not None and len(recorded) == n_pts - 1:
                     combined_deltas.extend(recorded)
                 else:
@@ -141,6 +200,31 @@ class DeliveryBase(DeliveryNamedTuple):
 
     def _set_recorded_gantry_step_deltas(self, deltas: Tuple[float, ...]) -> None:
         self._recorded_gantry_step_deltas = deltas
+
+    def _resolved_segment_gantry_deltas(self, relevant_indices) -> Tuple[float, ...]:
+        recorded = self._recorded_gantry_step_deltas
+        if recorded is not None and len(recorded) == len(self.gantry) - 1:
+            gantry_array = np.asarray(self.gantry, dtype=float)
+            deltas = []
+            for start, end in zip(relevant_indices[:-1], relevant_indices[1:]):
+                seg_slice = recorded[start:end]
+                if not np.all(np.isfinite(seg_slice)) or not (
+                    np.isfinite(gantry_array[start]) and np.isfinite(gantry_array[end])
+                ):
+                    deltas.append(float("nan"))
+                elif len(seg_slice) == 1:
+                    deltas.append(float(seg_slice[0]))
+                else:
+                    deltas.append(
+                        _snap_delta_to_endpoints(
+                            gantry_array[start],
+                            gantry_array[end],
+                            float(np.sum(seg_slice)),
+                        )
+                    )
+            return tuple(deltas)
+
+        return _segment_gantry_deltas(self.gantry, relevant_indices)
 
     def __new__(cls, *args, **kwargs):
         new_args = (to_tuple(arg) for arg in args)
@@ -160,7 +244,14 @@ class DeliveryBase(DeliveryNamedTuple):
     @functools.lru_cache()
     def _filter_cps(self):
         cls = type(self)
-        return cls(*remove_irrelevant_control_points(*self))
+        relevant = find_relevant_control_points(self.monitor_units)
+        filtered = cls(*remove_irrelevant_control_points(*self))
+        if self._recorded_gantry_step_deltas is not None or not np.all(relevant):
+            relevant_indices = np.where(relevant)[0]
+            filtered._set_recorded_gantry_step_deltas(  # pylint: disable=protected-access
+                self._resolved_segment_gantry_deltas(relevant_indices)
+            )
+        return filtered
 
     @functools.lru_cache()
     def _mask_by_gantry(
@@ -187,9 +278,9 @@ class DeliveryBase(DeliveryNamedTuple):
         return all_masked_delivery_data
 
     @functools.lru_cache()
-    def _metersets(self, gantry_angles, gantry_tolerance):
+    def _metersets(self, gantry_angles, gantry_tolerance, allow_missing_angles=True):
         all_masked_delivery_data = self._mask_by_gantry(
-            gantry_angles, gantry_tolerance, allow_missing_angles=True
+            gantry_angles, gantry_tolerance, allow_missing_angles=allow_missing_angles
         )
 
         metersets = []
@@ -216,7 +307,7 @@ class DeliveryBase(DeliveryNamedTuple):
         n_angles = len(gantry_angles)
         masks = [np.zeros(n_points, dtype=bool) for _ in range(n_angles)]
 
-        if n_points > 0 and n_angles > 0:
+        if n_points > 0 and n_angles > 0 and gantry_tol >= 0:
             angular_diffs = np.vstack(
                 [self._angular_diff(angle) for angle in gantry_angles]
             )
@@ -226,10 +317,11 @@ class DeliveryBase(DeliveryNamedTuple):
             mu = np.asarray(self.monitor_units)
             split_indices = np.where(np.diff(mu) == 0)[0] + 1
             runs = np.split(np.arange(n_points), split_indices)
+            tol_limit = gantry_tol + _ANGLE_ROUNDOFF_TOL
 
             for run in runs:
                 run_diffs = angular_diffs[:, run]
-                eligible = np.where(np.all(run_diffs <= gantry_tol, axis=1))[0]
+                eligible = np.where(np.all(run_diffs <= tol_limit, axis=1))[0]
 
                 if len(eligible) == 0:
                     continue
@@ -250,7 +342,9 @@ class DeliveryBase(DeliveryNamedTuple):
                             "requested gantry angles."
                         )
                     other_diffs = np.delete(eligible_diffs, candidate, axis=0)
-                    if not np.all(eligible_diffs[candidate] < other_diffs):
+                    if not np.all(
+                        eligible_diffs[candidate] + _ANGLE_ROUNDOFF_TOL < other_diffs
+                    ):
                         raise ValueError(
                             "Gantry angle assignment is ambiguous: a control "
                             "point is equidistant from multiple requested "
@@ -274,32 +368,38 @@ class DeliveryBase(DeliveryNamedTuple):
             if is_duplicate_gantry_angles:
                 raise ValueError("Duplicate gantry angles not yet supported")
 
-        try:
-            assert np.all(np.sum(masks, axis=0) == 1), (
-                "Not all beams were captured by the gantry tolerance of  {}".format(
-                    gantry_tol
-                )
-            )
-        except AssertionError:
-            if not allow_missing_angles:
-                print("Allowable gantry angles = {}".format(gantry_angles))
+        if not allow_missing_angles:
+            covered = np.sum(masks, axis=0) if masks else np.zeros(n_points, dtype=int)
+            if not np.all(covered == 1):
                 gantry = np.asarray(self.gantry)
-                out_of_tolerance = np.unique(
-                    gantry[np.sum(masks, axis=0) == 0]
-                ).tolist()
-                print(
-                    "The gantry angles out of tolerance were {}".format(
-                        out_of_tolerance
-                    )
+                out_of_tolerance = np.unique(gantry[covered == 0]).tolist()
+                raise ValueError(
+                    f"Not all beams were captured by the gantry tolerance of {gantry_tol}. "
+                    f"Allowable gantry angles = {gantry_angles}; "
+                    f"gantry angles out of tolerance = {out_of_tolerance}"
                 )
 
-                raise
+            empty_angles = [
+                angle for angle, mask in zip(gantry_angles, masks) if not np.any(mask)
+            ]
+            if empty_angles:
+                raise ValueError(
+                    f"No control points were captured for gantry angle(s) {empty_angles} "
+                    f"within the gantry tolerance of {gantry_tol}."
+                )
 
         return masks
 
     def _gantry_angle_mask(self, gantry_angle, gantry_angle_tol):
-        near_angle = self._angular_diff(gantry_angle) <= gantry_angle_tol
-        assert np.all(np.diff(np.where(near_angle)[0]) == 1)
+        if gantry_angle_tol < 0 or np.isnan(gantry_angle_tol):
+            near_angle = np.zeros(len(self.gantry), dtype=bool)
+        else:
+            near_angle = (
+                self._angular_diff(gantry_angle)
+                <= gantry_angle_tol + _ANGLE_ROUNDOFF_TOL
+            )
+        if not np.all(np.diff(np.where(near_angle)[0]) == 1):
+            raise ValueError("Duplicate gantry angles not yet supported")
 
         return near_angle
 

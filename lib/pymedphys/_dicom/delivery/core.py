@@ -19,12 +19,13 @@ import os
 import sys
 import textwrap
 from copy import deepcopy
+from decimal import Decimal
 from typing import Union, cast
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
-from pymedphys._base.delivery import DeliveryBase, _segment_gantry_deltas
+from pymedphys._base.delivery import DeliveryBase
 from pymedphys._dicom import rtplan as _pmp_rtplan
 from pymedphys._dicom.delivery import utilities
 from pymedphys._utilities.controlpoints import find_relevant_control_points
@@ -173,11 +174,57 @@ def _gantry_movement_from_deltas(deltas, n_points):
             "180-degree step."
         )
 
+    if any(abs(delta) >= 360.0 for delta in deltas):
+        raise ValueError(
+            "Cannot represent an intra-beam gantry rotation of 360 degrees or "
+            "more between consecutive kept control points in DICOM without "
+            "intermediate control points (PS3.3 C.8.8.14.8)."
+        )
+
     movement = [
         "CW" if delta > 0 else "CC" if delta < 0 else "NONE" for delta in deltas
     ]
     movement.append("NONE")
     return movement
+
+
+def _device_positions_by_type(control_point):
+    return {
+        item.RTBeamLimitingDeviceType: [
+            Decimal(str(value)) for value in item.LeafJawPositions
+        ]
+        for item in control_point.get("BeamLimitingDevicePositionSequence", [])
+    }
+
+
+def _has_dynamic_control_point_change(control_points):
+    """Return True if any written beam parameter changes across changing weight.
+
+    Per DICOM PS3.3 Table C.8-50 (Beam Type), C.8.8.14.1, and C.8.8.14.5,
+    a STATIC beam has no beam parameter changes while dose is delivered
+    (between control points with different CumulativeMetersetWeight); changes
+    between equal-weight control points stay STATIC.
+    """
+    for current_cp, next_cp in zip(control_points[:-1], control_points[1:]):
+        if Decimal(str(next_cp.CumulativeMetersetWeight)) == Decimal(
+            str(current_cp.CumulativeMetersetWeight)
+        ):
+            continue
+
+        if current_cp.GantryRotationDirection != "NONE":
+            return True
+        if Decimal(str(next_cp.GantryAngle)) != Decimal(str(current_cp.GantryAngle)):
+            return True
+        if current_cp.BeamLimitingDeviceRotationDirection != "NONE":
+            return True
+        if Decimal(str(next_cp.BeamLimitingDeviceAngle)) != Decimal(
+            str(current_cp.BeamLimitingDeviceAngle)
+        ):
+            return True
+        if _device_positions_by_type(next_cp) != _device_positions_by_type(current_cp):
+            return True
+
+    return False
 
 
 class DeliveryDicom(DeliveryBase):
@@ -280,15 +327,17 @@ class DeliveryDicom(DeliveryBase):
             MLCX beam limiting device, if its Final Cumulative Meterset
             Weight is not a positive, finite number or is below
             ``sys.float_info.min``, where a float no longer has full
-            precision, if no single fraction group matches the delivery, if
-            gantry angle assignment is ambiguous (an exact tie or an
-            irradiated interval whose samples favour different beams) or
-            matches a beam non-contiguously, or if a beam segment's gantry
-            rotation direction cannot be determined because of a non-finite
-            gantry sample or an exact 180-degree step.
-        AssertionError
-            If any kept control point or irradiated interval does not fall
-            within the gantry angle tolerance of a single template beam.
+            precision, if no single fraction group matches the entire
+            delivery, if any kept control point or irradiated interval does
+            not fall within the gantry angle tolerance of a template beam or
+            leaves a template beam empty, if gantry angle assignment is
+            ambiguous (an exact tie or an irradiated interval whose samples
+            favour different beams) or matches a beam non-contiguously, if a
+            beam segment's gantry rotation direction cannot be determined
+            because of a non-finite gantry sample or an exact 180-degree
+            step, or if an intra-beam segment records a net gantry rotation
+            of 360 degrees or more that cannot be represented between two
+            consecutive control points (PS3.3 C.8.8.14.8).
 
         Notes
         -----
@@ -312,31 +361,42 @@ class DeliveryDicom(DeliveryBase):
         last control point for the rest.
 
         Gantry angles and template-beam spacing wrap modulo 360 degrees
-        across the +/-180 degree boundary, so beams at 179 and 181 degrees
-        are 2 degrees apart (giving a 0.9 degree tolerance) and a 180
-        degree beam accepts control points at both 179.9 and -179.9
-        degrees. Both endpoints of every irradiated interval (consecutive
-        control points with changing monitor units) are kept together in
-        one beam; when multiple template beams cover an interval within
-        tolerance, one beam must be strictly closer to every sample in the
-        interval.
+        across the +/-180 degree boundary, with decimal spacing and
+        floating-point round-off handling at inclusive boundaries, so
+        beams at 179.9 and 180.1 degrees have a 0-degree tolerance and
+        beams at 179 and 181 degrees have a 0.9-degree tolerance that
+        includes samples at 179.9 and 180.1 degrees. Both endpoints of
+        every irradiated interval (consecutive control points with
+        changing monitor units) are kept together in one beam; when
+        multiple template beams cover an interval within tolerance, one
+        beam must be strictly closer to every sample in the interval.
+        Every kept irradiated run must be assigned and every template
+        beam in the selected fraction group must receive control points;
+        both automatic fraction-group selection and export enforce this
+        complete-coverage check.
 
         ``GantryRotationDirection`` (PS3.3 Table C.8-50, C.8.8.14.8) is
         inferred per beam segment by summing each recorded gantry step
         between consecutive kept control points the short way round modulo
         360 degrees, including constant-MU samples dropped by filtering
-        and trajectories preserved by ``Delivery.from_icom``. When
-        intermediate samples were discarded before ``Delivery``
-        construction, direction is inferred by the shorter circular arc
-        between the remaining endpoints. Non-finite samples between
-        separate beams are ignored; non-finite samples or exact 180-degree
-        steps within a beam segment raise ``ValueError``.
+        and trajectories preserved by ``Delivery.from_icom``,
+        ``Delivery.combine``, and ``Delivery.merge``. When intermediate
+        samples were discarded before ``Delivery`` construction, direction
+        is inferred by the shorter circular arc between the remaining
+        endpoints. Non-finite samples between separate beams are ignored;
+        within a beam segment, non-finite samples, exact 180-degree single
+        steps, or net rotations of 360 degrees or more (which cannot be
+        encoded by two control-point endpoints and one direction) raise
+        ``ValueError``.
 
-        When a template beam has ``BeamType`` set to ``STATIC`` and the
-        written gantry angle changes during an irradiated segment (where
-        monitor units increase), ``BeamType`` is updated to ``DYNAMIC``;
-        gantry moves between equal-weight control points keep ``STATIC``
-        (PS3.3 Table C.8-50 and C.8.8.14.1).
+        When a template beam has ``BeamType`` set to ``STATIC`` and any
+        written beam parameter (gantry angle or rotation direction,
+        collimator angle or rotation direction, ``ASYMY`` jaw positions,
+        or ``MLCX`` leaf positions) changes across consecutive control
+        points with different ``CumulativeMetersetWeight``, ``BeamType``
+        is updated to ``DYNAMIC``; parameter changes between equal-weight
+        control points keep ``STATIC`` (PS3.3 Table C.8-50, C.8.8.14.1,
+        and C.8.8.14.5).
         """
         filtered = self._filter_cps()
         if fraction_group_number is None:
@@ -359,19 +419,9 @@ class DeliveryDicom(DeliveryBase):
         # Compute each kept segment's net gantry rotation independently so
         # inter-field gaps (such as missing beam-off angles between beams)
         # cannot affect later beams, while preserving beam-off rewinds from
-        # unfiltered deliveries and from Delivery.from_icom.
+        # unfiltered deliveries and from Delivery.from_icom / combine / merge.
         relevant_indices = np.where(find_relevant_control_points(self.monitor_units))[0]
-        recorded_deltas = self._recorded_gantry_step_deltas
-        if recorded_deltas is not None and len(recorded_deltas) == len(self.gantry) - 1:
-            segment_deltas = []
-            for start, end in zip(relevant_indices[:-1], relevant_indices[1:]):
-                seg_slice = recorded_deltas[start:end]
-                if not np.all(np.isfinite(seg_slice)):
-                    segment_deltas.append(float("nan"))
-                else:
-                    segment_deltas.append(float(np.sum(seg_slice)))
-        else:
-            segment_deltas = _segment_gantry_deltas(self.gantry, relevant_indices)
+        segment_deltas = self._resolved_segment_gantry_deltas(relevant_indices)
 
         fraction_index = _pmp_rtplan.get_fraction_group_index(
             single_fraction_group_template, fraction_group_number
@@ -573,19 +623,14 @@ class DeliveryDicom(DeliveryBase):
             final_cumulative_meterset_weight,
         )
 
-        # PS3.3 Table C.8-50 and C.8.8.14.1: gantry motion during an
-        # irradiated segment (changing meterset) makes the beam DYNAMIC;
-        # motion between equal-weight control points can stay STATIC.
-        if beam.get("BeamType") == "STATIC":
-            has_beam_on_gantry_motion = any(
-                mu_diff != 0 and direction != "NONE"
-                for mu_diff, direction in zip(
-                    np.diff(data_converted["monitor_units"]),
-                    data_converted["gantry_movement"],
-                )
-            )
-            if has_beam_on_gantry_motion:
-                beam.BeamType = "DYNAMIC"
+        # PS3.3 Table C.8-50, C.8.8.14.1, and C.8.8.14.5: any beam parameter
+        # change (gantry, collimator, jaws, or MLC) across changing
+        # CumulativeMetersetWeight makes the beam DYNAMIC; changes between
+        # equal-weight control points can stay STATIC.
+        if beam.get("BeamType") == "STATIC" and _has_dynamic_control_point_change(
+            all_control_points
+        ):
+            beam.BeamType = "DYNAMIC"
 
         beam_meterset = "{:.6f}".format(data_converted["monitor_units"][-1])
         _pmp_rtplan.replace_fraction_group(
@@ -616,7 +661,7 @@ class DeliveryDicom(DeliveryBase):
 
         try:
             delivery_metersets = filtered._metersets(  # pylint: disable = protected-access
-                gantry_angles, effective_gantry_tol
+                gantry_angles, effective_gantry_tol, allow_missing_angles=False
             )
             if len(delivery_metersets) != len(dicom_metersets):
                 return False
