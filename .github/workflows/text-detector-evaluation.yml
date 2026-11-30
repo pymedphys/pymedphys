@@ -49,8 +49,9 @@ name: Text Detector Evaluation
 # alone, so each record is encrypted, with the repository secret
 # TEXT_EVALUATION_SHARD_KEY, before it is uploaded, kept for a day, and
 # read only by the merge job, which adds the records into the summary that
-# one runner measuring every case writes (shown with stand-in detectors,
-# and with the PP-OCRv6 medium model on the tuning part). Without the
+# one runner measuring every case writes (shown with stand-in detectors;
+# with the PP-OCRv6 medium model, split run 46351143062 at f431b8e9 merged
+# byte-identical to whole-case run 46149123271 at dee1f262). Without the
 # secret, no record leaves a shard. The series as stored and as converted
 # are merged apart, so one can merge without the other. A shard that did
 # not finish leaves the run unmerged: within the day, re-run its job, and
@@ -449,8 +450,9 @@ jobs:
           retention-days: 1
 
   # The patients' shards' records, merged. This job reads only the shards'
-  # artefacts, which hold counts alone, and no series, and decrypts the
-  # records on its runner alone.
+  # artefacts, which hold encrypted records of counts and, for each part
+  # of a split case, fingerprints of the items it read, and no series, and
+  # decrypts the records on its runner alone.
   merge:
     name: Text detector evaluation on patients' series, merged
     needs: patients

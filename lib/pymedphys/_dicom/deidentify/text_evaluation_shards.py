@@ -44,10 +44,11 @@ case's place, as the report gives the case's, with fingerprints of the
 items it read, for checking that the parts read alike, and :func:`merged`
 refuses parts that read the case differently and adds the others into the
 case before the totals, so that the merged run is the one that one runner
-measures: shown with stand-in detectors, and, on the tuning part
-with the PP-OCRv6 medium model, by a run split across 16 shards that
-merged to outputs byte-identical to those of a run with every case whole
-on 8.
+measures: shown with stand-in detectors. With the PP-OCRv6 medium model
+on the tuning part, a run split across 16 shards (46351143062, at
+f431b8e9) merged to result files byte-identical to those of a run of
+whole cases on 8 shards (46149123271, at dee1f262), each case on one
+runner: a comparison of split with whole cases, not with one process.
 
 A shard's record (:func:`shard_record`, labelled :data:`SHARD_FORMAT`)
 holds what :func:`~.text_evaluation.summary_of` and
