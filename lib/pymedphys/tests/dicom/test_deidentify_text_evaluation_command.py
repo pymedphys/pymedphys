@@ -514,9 +514,15 @@ def test_a_run_measured_in_shards_merges_to_the_run_measured_whole(
     # one shard's share for its one worker, so it is split in two, each part
     # to a shard of its own; the patient's two series, of six frames, stay together in the
     # first; and the two subjects of three frames each fill the others.
+    # Read as converted, no case is split: the series of nine is alone in
+    # the first shard, and the patient's and the others fill the rest.
     assert len(set(subjects)) == 4
-    assert held == [2, 1, 1]
-    assert split == [[], [(0, 2)], [(1, 2)]]
+    if converted:
+        assert held == [1, 2, 2]
+        assert split == [[], [], []]
+    else:
+        assert held == [2, 1, 1]
+        assert split == [[], [(0, 2)], [(1, 2)]]
     out = tmp_path / "merged"
     assert command.main(["idc-merge", *map(str, records), "--out", str(out)]) == 0
     names = sorted(each.name for each in whole.iterdir())
@@ -528,14 +534,11 @@ def test_a_run_measured_in_shards_merges_to_the_run_measured_whole(
     assert not summary["skipped"]
 
 
-def test_a_converted_split_refuses_shards_that_read_other_slices(
-    tmp_path, monkeypatch, stand_in
-):
-    # The run of the test above, converted, but each shard holding a part of
-    # the nine-slice series downloads a copy missing a different end slice's
-    # Pixel Data. Each copy skips it before converting the rest, which it
-    # numbers from 0, so the two parts read items of the same kinds and
-    # numbers, of different slices.
+def test_a_split_refuses_shards_that_read_other_slices(tmp_path, monkeypatch, stand_in):
+    # The run of the test above, but each shard holding a part of the
+    # nine-slice series downloads a copy missing a different end slice's
+    # Pixel Data, which it skips, so the two parts read as many items, of
+    # different slices.
     del stand_in
     rows = [_row(number) for number in range(1, 6)]
     rows[2]["PatientID"] = rows[0]["PatientID"]
@@ -567,7 +570,6 @@ def test_a_converted_split_refuses_shards_that_read_other_slices(
                 selected,
                 shard_copies[k],
                 f"{tag}-{k}",
-                "--converted",
                 "--shard",
                 f"{k}/3",
             )
@@ -585,7 +587,7 @@ def test_a_converted_split_refuses_shards_that_read_other_slices(
     streams = [found[0]["stream"].split(",") for found in split[1:]]
     mixed = records("mixed", [copies[0], copies[0], copies[8]])
     other = json.loads(mixed[2].read_text())["parts"][0]["stream"].split(",")
-    # The streams are of one length, the skip first, yet not alike.
+    # The streams are of one length, yet not alike.
     assert len(other) == len(streams[1]) and other != streams[1]
     assert (
         command.main(["idc-merge", *map(str, first), "--out", str(tmp_path / "a")]) == 0

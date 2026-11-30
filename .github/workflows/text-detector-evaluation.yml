@@ -294,9 +294,10 @@ jobs:
         run: |
           # The runner's memory, swap, and load alone, every five minutes,
           # with the most memory used at any ten-second sample since the step
-          # began, so that a slow shard shows whether it was swapping, or
-          # measuring on fewer processes than it has, and how near its memory
-          # came to the runner's. Nothing of the data.
+          # began, and that most once more when the step ends, so that a slow
+          # shard shows whether it was swapping, or measuring on fewer
+          # processes than it has, and how near its memory came to the
+          # runner's. Nothing of the data.
           (
             peak=0
             samples=0
@@ -304,6 +305,7 @@ jobs:
               used="$(free --mebi | awk '/^Mem:/ { print $3 }')"
               if [ "${used:-0}" -gt "${peak}" ]; then
                 peak="${used}"
+                echo "${peak}" > "${RUNNER_TEMP}/memory-peak-$$"
               fi
               samples=$((samples + 1))
               if [ $((samples % 30)) -ne 0 ]; then
@@ -317,7 +319,7 @@ jobs:
             done
           ) &
           watcher=$!
-          trap 'kill "${watcher}" 2> /dev/null || true' EXIT
+          trap 'kill "${watcher}" 2> /dev/null || true; echo "At most $(cat "${RUNNER_TEMP}/memory-peak-$$" 2> /dev/null || echo "an unknown number of") MiB of memory used"' EXIT
           uv run --no-sync python .github/scripts/run_redacted.py \
             --private-stdout "${RUNNER_TEMP}/idc/private/measure-stdout.log" \
             pymedphys._dicom.deidentify.text_evaluation_command idc-measure \
@@ -344,9 +346,10 @@ jobs:
         run: |
           # The runner's memory, swap, and load alone, every five minutes,
           # with the most memory used at any ten-second sample since the step
-          # began, so that a slow shard shows whether it was swapping, or
-          # measuring on fewer processes than it has, and how near its memory
-          # came to the runner's. Nothing of the data.
+          # began, and that most once more when the step ends, so that a slow
+          # shard shows whether it was swapping, or measuring on fewer
+          # processes than it has, and how near its memory came to the
+          # runner's. Nothing of the data.
           (
             peak=0
             samples=0
@@ -354,6 +357,7 @@ jobs:
               used="$(free --mebi | awk '/^Mem:/ { print $3 }')"
               if [ "${used:-0}" -gt "${peak}" ]; then
                 peak="${used}"
+                echo "${peak}" > "${RUNNER_TEMP}/memory-peak-$$"
               fi
               samples=$((samples + 1))
               if [ $((samples % 30)) -ne 0 ]; then
@@ -367,7 +371,7 @@ jobs:
             done
           ) &
           watcher=$!
-          trap 'kill "${watcher}" 2> /dev/null || true' EXIT
+          trap 'kill "${watcher}" 2> /dev/null || true; echo "At most $(cat "${RUNNER_TEMP}/memory-peak-$$" 2> /dev/null || echo "an unknown number of") MiB of memory used"' EXIT
           uv run --no-sync python .github/scripts/run_redacted.py \
             --private-stdout "${RUNNER_TEMP}/idc/private/converted-stdout.log" \
             pymedphys._dicom.deidentify.text_evaluation_command idc-measure \

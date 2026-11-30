@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import collections
 import concurrent.futures
+import contextlib
 import dataclasses
 import hashlib
 import multiprocessing
@@ -87,7 +88,9 @@ class CaseMeasures:
         The result of a case, from its head, that raised at a site.
     """
 
-    whole: Callable[[CaseSource, MeasuredDetector, EvaluationSettings], CaseResult]
+    whole: Callable[
+        [CaseSource | CasePart, MeasuredDetector, EvaluationSettings], CaseResult
+    ]
     head: Callable[[CaseSource, EvaluationSettings], CaseResult]
     frame: Callable[
         [EvaluationFrame, MeasuredDetector, EvaluationSettings, CaseResult], None
@@ -265,7 +268,7 @@ def _part_crashed(
 
 
 def measured_in_workers(
-    cases: Sequence[CaseSource],
+    cases: Sequence[CaseSource | CasePart],
     detector: Callable[[], MeasuredDetector],
     settings: EvaluationSettings,
     measures: CaseMeasures,
@@ -282,29 +285,42 @@ def measured_in_workers(
     if shareable is None:
         shareable = [True] * len(cases)
     # A case, or a part, whose frames may not be shared needs much memory
-    # for each frame a worker measures, so no two are measured at once.
+    # for each frame a worker measures: in its detector's session, which
+    # keeps what it took. Such cases and parts are all measured, one at a
+    # time, by one process of their own, the lane, so that no other process
+    # grows to their size; the lane measures other cases whole once none is
+    # left.
     large = [not each for each in shareable]
+    lane_needed = workers > 1 and any(large)
+    pooled = workers - 1 if lane_needed else workers
     shareable = [
         each and not isinstance(case, CasePart) for each, case in zip(shareable, cases)
     ]
     heavy = (
         []
-        if weights is None or workers == 1
-        else heavy_cases(weights, workers, shareable)
+        if weights is None or pooled == 1
+        else heavy_cases(weights, pooled, shareable)
     )
     shared = set(heavy)
     light = [place for place in range(len(cases)) if place not in shared]
     if weights is not None:
         light.sort(key=lambda place: (-weights[place], place))
-    with concurrent.futures.ProcessPoolExecutor(
-        max_workers=workers,
-        mp_context=multiprocessing.get_context("spawn"),
-        initializer=_start_worker,
-        initargs=(detector, measures),
-    ) as pool:
-        return _Schedule(pool, cases, settings, measures, workers, large).run(
-            light, heavy
+
+    def executor(count: int) -> concurrent.futures.ProcessPoolExecutor:
+        return concurrent.futures.ProcessPoolExecutor(
+            max_workers=count,
+            mp_context=multiprocessing.get_context("spawn"),
+            initializer=_start_worker,
+            initargs=(detector, measures),
         )
+
+    with contextlib.ExitStack() as stack:
+        pool = stack.enter_context(executor(pooled))
+        lane = stack.enter_context(executor(1)) if lane_needed else None
+        schedule = _Schedule(
+            pool, cases, settings, measures, pooled, large=large, lane=lane
+        )
+        return schedule.run(light, heavy)
 
 
 @dataclasses.dataclass
@@ -329,25 +345,31 @@ class _Reading:
 
 
 class _Schedule:
-    """Keeps every worker busy and at most as many tasks again waiting:
-    a heavy case's frames first, as they are read, and a light case where
-    fewer tasks are given than there are workers, so that the workers
-    measure light cases while a heavy case is read. At most one large case
-    or part (``large``) is given at a time; while one is measured, the
-    other workers take the cases after it that are not large."""
+    """Keeps every worker of the pool busy and at most as many tasks again
+    waiting: a heavy case's frames first, as they are read, and a light
+    case where fewer tasks are given than there are workers, so that the
+    workers measure light cases while a heavy case is read. Every large
+    case or part (``large``) goes to the lane, a pool of one process, one
+    at a time, and never to the pool; the lane takes light cases whole once
+    no large one is left."""
 
     def __init__(
         self,
         pool: concurrent.futures.Executor,
-        cases: Sequence[CaseSource],
+        cases: Sequence[CaseSource | CasePart],
         settings: EvaluationSettings,
         measures: CaseMeasures,
         workers: int,
+        *,
         large: Sequence[bool] | None = None,
+        lane: concurrent.futures.Executor | None = None,
     ) -> None:
         self.pool = pool
+        self.lane = lane
         self.large = list(large) if large is not None else [False] * len(cases)
-        self.large_given = 0
+        if any(self.large) and lane is None:
+            raise EvaluationRefused("A large case needs a process of its own.")
+        self.lane_future: concurrent.futures.Future | None = None
         self.cases = cases
         self.settings = settings
         self.measures = measures
@@ -356,16 +378,16 @@ class _Schedule:
         self.given: dict[concurrent.futures.Future, tuple[int, _Reading | None]] = {}
 
     def run(self, light: list[int], heavy: list[int]) -> list[CaseResult]:
-        waiting = collections.deque(light)
+        waiting = collections.deque(place for place in light if not self.large[place])
+        held = collections.deque(place for place in light if self.large[place])
         unread = collections.deque(heavy)
         reading: _Reading | None = None
         while True:
-            while len(self.given) < 2 * self.workers:
-                if (
-                    waiting
-                    and len(self.given) < self.workers
-                    and self._give_next(waiting)
-                ):
+            if self.lane is not None and self.lane_future is None and (held or waiting):
+                self._give_whole((held or waiting).popleft(), lane=True)
+            while self._pooled() < 2 * self.workers:
+                if waiting and self._pooled() < self.workers:
+                    self._give_whole(waiting.popleft())
                     continue
                 if reading is None and unread:
                     reading = self._start(unread.popleft())
@@ -376,7 +398,8 @@ class _Schedule:
                     self._finish(reading)
                     reading = None
                     continue
-                if waiting and self._give_next(waiting):
+                if waiting:
+                    self._give_whole(waiting.popleft())
                     continue
                 break
             if not self.given:
@@ -391,22 +414,22 @@ class _Schedule:
             raise RuntimeError("A case was left unmeasured.")
         return found
 
-    def _give_next(self, waiting: collections.deque[int]) -> bool:
-        """Give the first case waiting that may be given now, if any."""
-        for index, place in enumerate(waiting):
-            if not (self.large[place] and self.large_given):
-                del waiting[index]
-                self._give_whole(place)
-                return True
-        return False
+    def _pooled(self) -> int:
+        """The tasks given to the pool, not the lane."""
+        return len(self.given) - (self.lane_future is not None)
 
-    def _give_whole(self, place: int) -> None:
-        future = self.pool.submit(_whole_in_worker, self.cases[place], self.settings)
+    def _give_whole(self, place: int, lane: bool = False) -> None:
+        executor = self.lane if lane else self.pool
+        assert executor is not None
+        future = executor.submit(_whole_in_worker, self.cases[place], self.settings)
         self.given[future] = (place, None)
-        self.large_given += self.large[place]
+        if lane:
+            self.lane_future = future
 
     def _start(self, place: int) -> _Reading:
         source = self.cases[place]
+        # A part is never shared (measured_in_workers), so is never read here.
+        assert not isinstance(source, CasePart)
         head = self.measures.head(source, self.settings)
         reading = _Reading(place, head, None)
         if head.evaluated:
@@ -452,7 +475,8 @@ class _Schedule:
     def _done(self, future: concurrent.futures.Future) -> None:
         key, reading = self.given.pop(future)
         if reading is None:
-            self.large_given -= self.large[key]
+            if future is self.lane_future:
+                self.lane_future = None
             self.results[key] = future.result()
             return
         reading.measuring -= 1
@@ -485,8 +509,11 @@ def _start_worker(
     _WORKER["measures"] = measures
 
 
-def _whole_in_worker(source: CaseSource, settings: EvaluationSettings) -> CaseResult:
-    return _WORKER["measures"].whole(source, _WORKER["detector"], settings)
+def _whole_in_worker(
+    source: CaseSource | CasePart, settings: EvaluationSettings
+) -> CaseResult:
+    measures: CaseMeasures = _WORKER["measures"]
+    return measures.whole(source, _WORKER["detector"], settings)
 
 
 def _frame_in_worker(

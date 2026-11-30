@@ -551,6 +551,48 @@ def test_a_case_is_split_only_where_one_runner_cannot_measure_it_in_its_share():
         shards.parts_of(weights, costs[:2], every, shards=4, workers=4)
 
 
+def test_no_case_is_split_where_splitting_would_shorten_no_runner():
+    # Four large cases alike on four shards of four workers: each runner
+    # measures its large work in one process, so one case a shard is as
+    # quick as any split, which would only add reads.
+    big = _cost(60 * 7.74, 60, 7.74)
+    weights = (big.units,) * 4
+    assert (
+        shards.parts_of(weights, [big] * 4, [True] * 4, shards=4, workers=4) == (1,) * 4
+    )
+    # A large case that may not be split, heavier than one that may, leaves
+    # that one whole: its runner is the slowest however the other is split.
+    costs = [_cost(40, 40, 9.0), _cost(50, 50, 9.0)]
+    assert shards.parts_of((40, 50), costs, [True, False], shards=4, workers=4) == (
+        1,
+        1,
+    )
+    # Lighter than that, it is split.
+    assert shards.parts_of(
+        (40, 15), [costs[0], _cost(15, 15, 9.0)], [True, False], shards=4, workers=4
+    ) == (3, 1)
+
+
+def test_a_runner_s_large_work_is_spread_before_its_weight():
+    # The subject of 55 takes shard 0; the large case of 50 then takes
+    # shard 1, the lighter; and the large case of 40 goes to shard 0,
+    # though heavier, since shard 1 already holds large work.
+    found = shards.plan((0, 1, 2), 2, (50, 40, 55), None, (True, True, False))
+    assert found == ((1,), (0,), (0,))
+    assert shards.plan((0, 1, 2), 2, (50, 40, 55)) == ((1,), (1,), (0,))
+
+
+def test_a_case_read_as_converted_is_never_split():
+    cases = _split_run_cases()
+    settings = _settings(points=_points())
+    heads = [evaluation.case_head(each, settings) for each in cases]
+    groups = shards.case_groups(cases)
+    plain = shards.splittable_cases(groups, heads, cases)
+    assert any(plain)
+    converted = [types.SimpleNamespace(converted=True) for _ in cases]
+    assert not any(shards.splittable_cases(groups, heads, converted))
+
+
 def test_a_split_case_s_parts_go_to_separate_shards_whatever_the_loads():
     # Three subjects of 39 take three shards; the four parts of 10 would
     # each go to the fourth, the lightest, if they could share it.

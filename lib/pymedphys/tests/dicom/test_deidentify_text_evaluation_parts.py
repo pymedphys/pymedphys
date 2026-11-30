@@ -92,7 +92,7 @@ class RaisingAtOnce:
 
 
 # Each read of a counted case, in this process.
-READS = []
+READS: list[str] = []
 
 
 @dataclasses.dataclass(frozen=True)
@@ -365,38 +365,51 @@ def test_a_stream_token_stands_for_the_images_read_not_only_their_numbers():
 
 class _Given:
     """A pool that finishes each task as it is given, noting which cases
-    were given while which others were still held by the schedule."""
+    were given to it, and which others the schedule still held."""
 
-    def __init__(self):
+    def __init__(self, log, name):
         self.schedule = None
-        self.overlaps = []
+        self.log = log
+        self.name = name
 
     def submit(self, function, source, *arguments):
         del function, arguments
         held = [place for place, _ in self.schedule.given.values()]
-        self.overlaps.append((source, held))
+        self.log.append((self.name, source, held))
         future = concurrent.futures.Future()
         future.set_result(source)
         return future
 
 
-def test_no_two_cases_whose_frames_may_not_be_shared_are_measured_at_once():
-    # Two large cases first, by weight, then four that are not.
+def test_every_case_whose_frames_may_not_be_shared_goes_to_its_own_process():
+    # Large cases among the heaviest and at the end, by weight.
     cases = list(range(6))
     large = [True, True, False, False, True, False]
-    pool = _Given()
-    # The scheduler is the module's own, tested here without a pool.
+    log = []
+    pool, lane = _Given(log, "pool"), _Given(log, "lane")
+    # The scheduler is the module's own, tested here without processes.
     # pylint: disable-next = protected-access
-    schedule = parts._Schedule(pool, cases, None, None, 4, large)
-    pool.schedule = schedule
+    schedule = parts._Schedule(pool, cases, None, None, 3, large=large, lane=lane)
+    pool.schedule = lane.schedule = schedule
     assert schedule.run(list(range(6)), []) == cases
-    for source, held in pool.overlaps:
+    # Every large case goes to the lane, in order, never with another large
+    # case held; the pool takes only the others; and the lane takes the rest
+    # once no large case is left.
+    given = {
+        name: [source for each, source, _ in log if each == name]
+        for name in ("pool", "lane")
+    }
+    assert [each for each in given["lane"] if large[each]] == [0, 1, 4]
+    assert not any(large[each] for each in given["pool"])
+    for name, source, held in log:
         if large[source]:
             assert not any(large[place] for place in held)
-    # The second large case waits for the first, while the others go ahead.
-    order = [source for source, _ in pool.overlaps]
-    assert order.index(2) < order.index(1)
-    assert schedule.large_given == 0
+    assert sorted(given["pool"] + given["lane"]) == cases
+    assert schedule.lane_future is None
+    # A large case needs the lane.
+    with pytest.raises(EvaluationRefused):
+        # pylint: disable-next = protected-access
+        parts._Schedule(pool, cases, None, None, 3, large=large)
 
 
 def test_the_cases_and_parts_whose_frames_may_not_be_shared_are_large(monkeypatch):
@@ -404,9 +417,9 @@ def test_the_cases_and_parts_whose_frames_may_not_be_shared_are_large(monkeypatc
 
     # pylint: disable-next = protected-access
     class Recorded(parts._Schedule):
-        def __init__(self, *arguments):
-            super().__init__(*arguments)
-            found.append(self.large)
+        def __init__(self, *arguments, **options):
+            super().__init__(*arguments, **options)
+            found.append((self.large, self.workers, self.lane is not None))
 
     monkeypatch.setattr(parts, "_Schedule", Recorded)
     cases = [
@@ -415,13 +428,19 @@ def test_the_cases_and_parts_whose_frames_may_not_be_shared_are_large(monkeypatc
         Frames("c", "c", (_frame(case="c"),)),
     ]
     one = evaluation.evaluate(cases, box_detector, _settings())
-    run = evaluation.evaluate(
-        cases,
-        box_detector,
-        _settings(),
-        workers=2,
-        weights=(5, 5, 1),
-        shareable=(False, False, True),
-    )
-    assert found == [[True, True, False]]
-    assert run.results == one.results
+    for shareable, expected in (
+        ((False, False, True), ([True, True, False], 2, True)),
+        ((True, True, True), ([False, False, False], 3, False)),
+    ):
+        found.clear()
+        run = evaluation.evaluate(
+            cases,
+            box_detector,
+            _settings(),
+            workers=3,
+            weights=(5, 5, 1),
+            shareable=shareable,
+        )
+        # With a large case, one of the three processes is its own.
+        assert found == [expected]
+        assert run.results == one.results

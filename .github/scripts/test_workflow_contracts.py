@@ -1118,7 +1118,14 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertEqual(step.count("watcher=$!"), 1)
                 # The loop may have ended already, which must not fail the
                 # measurement.
-                trap = "trap 'kill \"${watcher}\" 2> /dev/null || true' EXIT"
+                trap = (
+                    'trap \'kill "${watcher}" 2> /dev/null || true; echo "At most '
+                    '$(cat "${RUNNER_TEMP}/memory-peak-$$" 2> /dev/null || echo '
+                    '"an unknown number of") MiB of memory used"\' EXIT'
+                )
+                self.assertEqual(
+                    step.count('echo "${peak}" > "${RUNNER_TEMP}/memory-peak-$$"'), 1
+                )
                 self.assertEqual(step.count(trap), 1)
                 self.assertRegex(
                     step,

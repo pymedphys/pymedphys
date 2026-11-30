@@ -385,7 +385,7 @@ class Evaluation:
 
 
 def evaluate(
-    cases: Sequence[CaseSource],
+    cases: Sequence[CaseSource | CasePart],
     detector: Callable[[], MeasuredDetector],
     settings: EvaluationSettings,
     *,
@@ -432,7 +432,9 @@ def evaluate(
 
 
 def _case(
-    source: CaseSource, detector: MeasuredDetector, settings: EvaluationSettings
+    source: CaseSource | CasePart,
+    detector: MeasuredDetector,
+    settings: EvaluationSettings,
 ) -> CaseResult:
     if isinstance(source, CasePart):
         measures = CaseMeasures(_case, case_head, _frame, _crashed)

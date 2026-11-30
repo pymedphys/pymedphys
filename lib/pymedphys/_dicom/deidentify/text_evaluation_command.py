@@ -436,11 +436,11 @@ def _measure(arguments: argparse.Namespace) -> dict[str, str]:
         parts = parts_of(
             weights,
             costs,
-            splittable_cases(groups, heads),
+            splittable_cases(groups, heads, cases),
             shards=shards,
             workers=arguments.workers,
         )
-        owners = plan(groups, shards, weights, parts)
+        owners = plan(groups, shards, weights, parts, [not each for each in shared])
         mine = [
             (place, part)
             for place, owned in enumerate(owners)

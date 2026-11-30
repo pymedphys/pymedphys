@@ -178,6 +178,7 @@ def plan(
     shards: int,
     weights: Sequence[float] | None = None,
     parts: Sequence[int] | None = None,
+    large: Sequence[bool] | None = None,
 ) -> tuple[tuple[int, ...], ...]:
     """Each case's shards, one for each of its parts (one part a case where
     ``parts`` is None).
@@ -188,6 +189,9 @@ def plan(
     subjects before parts among equals and then the lowest numbered, and
     goes to the shard of least weight so far, the lowest numbered first
     among equals, but never to a shard that holds another part of its case.
+    A part of a large case, or a subject that holds one (``large``), whose
+    large work a runner measures one after another, goes first to the shard
+    of least such work so far, and then of least weight.
     """
     if shards < 1:
         raise EvaluationRefused("A shard must be one of the run's shards.")
@@ -195,32 +199,48 @@ def plan(
         weights = [1] * len(groups)
     if parts is None:
         parts = [1] * len(groups)
-    if len(weights) != len(groups) or len(parts) != len(groups):
+    if large is None:
+        large = [False] * len(groups)
+    if not len(weights) == len(parts) == len(large) == len(groups):
         raise EvaluationRefused("A shard needs each case's weight.")
     if any(each < 1 for each in parts):
         raise EvaluationRefused("A case has at least one part.")
     items: dict[tuple[int, int, int], float] = {}
-    for place, (group, weight, count) in enumerate(zip(groups, weights, parts)):
+    # The large work of each item: its large cases' weight.
+    heavy: dict[tuple[int, int, int], float] = {}
+    for place, (group, weight, count, big) in enumerate(
+        zip(groups, weights, parts, large)
+    ):
         if count == 1:
             items[(0, group, 0)] = items.get((0, group, 0), 0) + weight
+            heavy[(0, group, 0)] = heavy.get((0, group, 0), 0) + (weight if big else 0)
         else:
             for part in range(count):
                 items[(1, place, part)] = weight / count
+                heavy[(1, place, part)] = weight / count if big else 0
     if any(count > shards for count in parts):
         raise EvaluationRefused("A case has no more parts than shards.")
     loads: list[float] = [0] * shards
+    serial: list[float] = [0] * shards
     owners: dict[tuple[int, int, int], int] = {}
     # The shards that hold a part of each split case, which no other part of
     # it may join, so that its parts never share a runner.
     holding: dict[int, set[int]] = {}
     for key in sorted(items, key=lambda each: (-items[each], each)):
         taken = holding.setdefault(key[1], set()) if key[0] == 1 else set()
-        lightest = min(
-            (each for each in range(shards) if each not in taken),
-            key=lambda each: (loads[each], each),
-        )
+        if heavy[key]:
+            lightest = min(
+                (each for each in range(shards) if each not in taken),
+                key=lambda each: (serial[each], loads[each], each),
+            )
+        else:
+            lightest = min(
+                (each for each in range(shards) if each not in taken),
+                key=lambda each: (loads[each], each),
+            )
         owners[key] = lightest
         loads[lightest] += items[key]
+        serial[lightest] += heavy[key]
         taken.add(lightest)
     return tuple(
         (
@@ -242,24 +262,42 @@ def parts_of(
 ) -> tuple[int, ...]:
     """Each case's parts: one, or, for a case that may be split, whose
     frames a runner's workers may not share (:func:`shareable`), and that
-    is heavier than one worker can measure in its runner's share of the
-    run, as many as bring each part within it, at most one a shard and one
-    a frame.
+    is heavier than the target, as many as bring each part within it, at
+    most one a shard and one a frame.
 
-    A runner's share is the run's weight over the shards, which its workers
-    measure together, so one worker's is that over the workers. A case whose
-    frames the workers may share is never split: on one runner all its
-    workers measure it, where each of its parts would have one.
+    Every case whose frames may not be shared, a large case, is measured on
+    its runner by one process, one after another, so a runner takes at
+    least its large cases' weight together. The target is the most that
+    splitting could bring the slowest runner to: the larger of one
+    worker's share of the run (the run's weight over the shards and the
+    workers), the large cases' weight over the shards, and the heaviest
+    large case that may not be split. A case no heavier is whole, since
+    its parts would add reads without shortening any runner: four large
+    cases alike on four shards stay one a shard. A case whose frames the
+    workers may share is never split: on one runner all its workers
+    measure it, where each of its parts would have one.
     """
     if not len(weights) == len(costs) == len(splittable):
         raise EvaluationRefused("A shard needs each case's weight.")
     if shards < 1 or workers < 1:
         raise EvaluationRefused("A shard must be one of the run's shards.")
-    limit = sum(weights) / shards / workers
+    large = [not shareable(cost) for cost in costs]
+    target = max(
+        sum(weights) / shards / workers,
+        sum(w for w, big in zip(weights, large) if big) / shards,
+        max(
+            (
+                w
+                for w, big, split, cost in zip(weights, large, splittable, costs)
+                if big and not (split and cost.frames > 1)
+            ),
+            default=0.0,
+        ),
+    )
     found = []
-    for weight, cost, split in zip(weights, costs, splittable):
-        if split and not shareable(cost) and 0 < limit < weight and cost.frames > 1:
-            found.append(min(shards, cost.frames, math.ceil(weight / limit)))
+    for weight, cost, big, split in zip(weights, costs, large, splittable):
+        if split and big and 0 < target < weight and cost.frames > 1:
+            found.append(min(shards, cost.frames, math.ceil(weight / target)))
         else:
             found.append(1)
     return tuple(found)
@@ -271,14 +309,29 @@ def shareable(cost: CaseCost) -> bool:
     return cost.largest <= LARGE_FRAME
 
 
-def splittable_cases(groups: Sequence[int], heads: Sequence[CaseResult]) -> list[bool]:
+def splittable_cases(
+    groups: Sequence[int],
+    heads: Sequence[CaseResult],
+    cases: Sequence[object] | None = None,
+) -> list[bool]:
     """Whether each case may be split: measured, named by the per-case
-    report, and its subject's only case."""
+    report, its subject's only case, and not read as converted: a split
+    has been checked against the whole case with the real detector only on
+    cases read as stored, so a converted case is measured whole."""
     counts = collections.Counter(groups)
+    if cases is None:
+        cases = [None] * len(groups)
     return [
-        head.evaluated and counts[group] == 1 and reported(head.public) is not None
-        for group, head in zip(groups, heads)
+        head.evaluated
+        and counts[group] == 1
+        and reported(head.public) is not None
+        and not _converted(case)
+        for group, head, case in zip(groups, heads, cases)
     ]
+
+
+def _converted(case: object) -> bool:
+    return isinstance(case, ConvertedCase) or bool(getattr(case, "converted", False))
 
 
 # How a run sizes a frame's network input, from its rows and columns and
