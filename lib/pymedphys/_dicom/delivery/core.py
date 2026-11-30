@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Chen-Yang Su
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Cancer Care Associates and Simon Biggs
 
@@ -23,10 +24,10 @@ from typing import Union, cast
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
-from pymedphys._base.delivery import DeliveryBase
+from pymedphys._base.delivery import DeliveryBase, _segment_gantry_deltas
 from pymedphys._dicom import rtplan as _pmp_rtplan
 from pymedphys._dicom.delivery import utilities
-from pymedphys._utilities.controlpoints import remove_irrelevant_control_points
+from pymedphys._utilities.controlpoints import find_relevant_control_points
 from pymedphys._utilities.transforms import convert_IEC_angle_to_bipolar
 
 dicom_path_or_dataset = Union[os.PathLike, "pydicom.Dataset", str]
@@ -161,6 +162,24 @@ def _check_control_points_that_leave_out_a_device(
             )
 
 
+def _gantry_movement_from_deltas(deltas, n_points):
+    if n_points == 0:
+        return []
+
+    if not np.all(np.isfinite(deltas)):
+        raise ValueError(
+            "Cannot determine GantryRotationDirection for a beam segment "
+            "with missing or non-finite gantry angle samples or an ambiguous "
+            "180-degree step."
+        )
+
+    movement = [
+        "CW" if delta > 0 else "CC" if delta < 0 else "NONE" for delta in deltas
+    ]
+    movement.append("NONE")
+    return movement
+
+
 class DeliveryDicom(DeliveryBase):
     @classmethod
     def from_dicom(cls, rtplan: dicom_path_or_dataset, fraction_group_number=None):
@@ -231,19 +250,21 @@ class DeliveryDicom(DeliveryBase):
         ----------
         dicom_template : pydicom.Dataset
             An RT Plan whose beams each have a single gantry angle, with
-            no two beams of a fraction group less than 0.2 degree apart.
-            The delivery's control points are assigned by gantry angle to
-            the beams of the fraction group written, each to the beam
-            within a tolerance of its own angle: half the smallest spacing
-            between that fraction group's beam angles, less 0.1 degree,
-            and at most 3 degrees, which is the tolerance for a fraction
-            group with one beam. Control points with no change in monitor
-            units on either side are left out. Each beam must define one
-            ASYMY jaw pair and one MLCX beam limiting device.
+            no two beams of a fraction group less than 0.2 degree apart on
+            the circle. The delivery's control points are assigned by
+            circular gantry angle (modulo 360 degrees) to the beams of the
+            fraction group written, each to the beam within a tolerance of
+            its own angle: half the smallest circular spacing between that
+            fraction group's beam angles, less 0.1 degree, and at most
+            3 degrees, which is the tolerance for a fraction group with one
+            beam. Control points with no change in monitor units on either
+            side are left out. Each beam must define one ASYMY jaw pair and
+            one MLCX beam limiting device.
         fraction_group_number : int, optional
             The fraction group to write. By default, the template's only
             fraction group, or the one whose Beam Metersets and gantry
-            angles match the delivery's.
+            angles match the delivery's (using each candidate fraction
+            group's circular beam tolerance, capped at 3 degrees).
 
         Returns
         -------
@@ -259,8 +280,15 @@ class DeliveryDicom(DeliveryBase):
             MLCX beam limiting device, if its Final Cumulative Meterset
             Weight is not a positive, finite number or is below
             ``sys.float_info.min``, where a float no longer has full
-            precision, or if no single fraction group matches the
-            delivery.
+            precision, if no single fraction group matches the delivery, if
+            gantry angle assignment is ambiguous (an exact tie or an
+            irradiated interval whose samples favour different beams) or
+            matches a beam non-contiguously, or if a beam segment's gantry
+            rotation direction cannot be determined because of a non-finite
+            gantry sample or an exact 180-degree step.
+        AssertionError
+            If any kept control point or irradiated interval does not fall
+            within the gantry angle tolerance of a single template beam.
 
         Notes
         -----
@@ -283,11 +311,32 @@ class DeliveryDicom(DeliveryBase):
         the template's first control point for the first, and from its
         last control point for the rest.
 
-        Gantry angles, and the spacing between beams, are taken from
-        -180 to 180 degrees without wrapping round at 180 degrees, so
-        beams at 179 and 181 degrees count as 358 degrees apart, and a
-        lone beam at 180 degrees takes control points at 179.5 degrees
-        but not at 180.5 degrees.
+        Gantry angles and template-beam spacing wrap modulo 360 degrees
+        across the +/-180 degree boundary, so beams at 179 and 181 degrees
+        are 2 degrees apart (giving a 0.9 degree tolerance) and a 180
+        degree beam accepts control points at both 179.9 and -179.9
+        degrees. Both endpoints of every irradiated interval (consecutive
+        control points with changing monitor units) are kept together in
+        one beam; when multiple template beams cover an interval within
+        tolerance, one beam must be strictly closer to every sample in the
+        interval.
+
+        ``GantryRotationDirection`` (PS3.3 Table C.8-50, C.8.8.14.8) is
+        inferred per beam segment by summing each recorded gantry step
+        between consecutive kept control points the short way round modulo
+        360 degrees, including constant-MU samples dropped by filtering
+        and trajectories preserved by ``Delivery.from_icom``. When
+        intermediate samples were discarded before ``Delivery``
+        construction, direction is inferred by the shorter circular arc
+        between the remaining endpoints. Non-finite samples between
+        separate beams are ignored; non-finite samples or exact 180-degree
+        steps within a beam segment raise ``ValueError``.
+
+        When a template beam has ``BeamType`` set to ``STATIC`` and the
+        written gantry angle changes during an irradiated segment (where
+        monitor units increase), ``BeamType`` is updated to ``DYNAMIC``;
+        gantry moves between equal-weight control points keep ``STATIC``
+        (PS3.3 Table C.8-50 and C.8.8.14.1).
         """
         filtered = self._filter_cps()
         if fraction_group_number is None:
@@ -307,13 +356,22 @@ class DeliveryDicom(DeliveryBase):
             template_gantry_angles, gantry_tol
         )
 
-        # The gantry's path through every recorded sample, each step taken
-        # the short way round. Filtering drops samples, such as those of a
-        # beam-off rewind, so the written rotation directions come from
-        # this path rather than from the control points that remain.
-        _, gantry_path = remove_irrelevant_control_points(
-            self.monitor_units, np.unwrap(self.gantry, period=360)
-        )
+        # Compute each kept segment's net gantry rotation independently so
+        # inter-field gaps (such as missing beam-off angles between beams)
+        # cannot affect later beams, while preserving beam-off rewinds from
+        # unfiltered deliveries and from Delivery.from_icom.
+        relevant_indices = np.where(find_relevant_control_points(self.monitor_units))[0]
+        recorded_deltas = self._recorded_gantry_step_deltas
+        if recorded_deltas is not None and len(recorded_deltas) == len(self.gantry) - 1:
+            segment_deltas = []
+            for start, end in zip(relevant_indices[:-1], relevant_indices[1:]):
+                seg_slice = recorded_deltas[start:end]
+                if not np.all(np.isfinite(seg_slice)):
+                    segment_deltas.append(float("nan"))
+                else:
+                    segment_deltas.append(float(np.sum(seg_slice)))
+        else:
+            segment_deltas = _segment_gantry_deltas(self.gantry, relevant_indices)
 
         fraction_index = _pmp_rtplan.get_fraction_group_index(
             single_fraction_group_template, fraction_group_number
@@ -322,12 +380,17 @@ class DeliveryDicom(DeliveryBase):
         single_beam_dicoms = []
         for beam_index, mask in enumerate(masks):
             masked_delivery_data = filtered._apply_mask_to_delivery_data(mask)  # pylint: disable = protected-access
+            mask_indices = np.where(mask)[0]
+            if len(mask_indices) >= 2:
+                beam_deltas = segment_deltas[mask_indices[0] : mask_indices[-1]]
+            else:
+                beam_deltas = ()
             single_beam_dicoms.append(
                 masked_delivery_data._to_dicom_beam(  # pylint: disable = protected-access
                     single_fraction_group_template,
                     beam_index,
                     fraction_index,
-                    gantry_path[mask],
+                    beam_deltas,
                 )
             )
 
@@ -462,9 +525,11 @@ class DeliveryDicom(DeliveryBase):
 
         return cls(mu, gantry_angles, collimator_angles, mlcs, jaw)
 
-    def _to_dicom_beam(self, dicom_template, beam_index, fraction_index, gantry_path):
+    def _to_dicom_beam(
+        self, dicom_template, beam_index, fraction_index, gantry_step_deltas
+    ):
         created_dicom = deepcopy(dicom_template)
-        data_converted = self._coordinate_convert(gantry_path)
+        data_converted = self._coordinate_convert(gantry_step_deltas)
 
         beam = created_dicom.BeamSequence[beam_index]
 
@@ -508,6 +573,20 @@ class DeliveryDicom(DeliveryBase):
             final_cumulative_meterset_weight,
         )
 
+        # PS3.3 Table C.8-50 and C.8.8.14.1: gantry motion during an
+        # irradiated segment (changing meterset) makes the beam DYNAMIC;
+        # motion between equal-weight control points can stay STATIC.
+        if beam.get("BeamType") == "STATIC":
+            has_beam_on_gantry_motion = any(
+                mu_diff != 0 and direction != "NONE"
+                for mu_diff, direction in zip(
+                    np.diff(data_converted["monitor_units"]),
+                    data_converted["gantry_movement"],
+                )
+            )
+            if has_beam_on_gantry_motion:
+                beam.BeamType = "DYNAMIC"
+
         beam_meterset = "{:.6f}".format(data_converted["monitor_units"][-1])
         _pmp_rtplan.replace_fraction_group(
             created_dicom, beam_meterset, beam_index, fraction_index
@@ -531,12 +610,16 @@ class DeliveryDicom(DeliveryBase):
         gantry_angles = _pmp_rtplan.get_gantry_angles_from_dicom(
             rtplan_with_single_fraction_group
         )
-
-        delivery_metersets = filtered._metersets(  # pylint: disable = protected-access
-            gantry_angles, gantry_tol
+        effective_gantry_tol = min(
+            gantry_tol, utilities.gantry_tol_from_gantry_angles(gantry_angles)
         )
 
         try:
+            delivery_metersets = filtered._metersets(  # pylint: disable = protected-access
+                gantry_angles, effective_gantry_tol
+            )
+            if len(delivery_metersets) != len(dicom_metersets):
+                return False
             maximmum_diff = np.max(
                 np.abs(np.array(dicom_metersets) - np.array(delivery_metersets))
             )
@@ -585,12 +668,14 @@ class DeliveryDicom(DeliveryBase):
 
         return fraction_group_number
 
-    def _coordinate_convert(self, gantry_path):
+    def _coordinate_convert(self, gantry_step_deltas):
         monitor_units = self.monitor_units
         mlc = utilities.mlc_dd2dcm(self.mlc)
         jaw = utilities.jaw_dd2dcm(self.jaw)
         gantry_angle, _ = utilities.angle_dd2dcm(self.gantry)
-        _, gantry_movement = utilities.angle_dd2dcm(gantry_path)
+        gantry_movement = _gantry_movement_from_deltas(
+            gantry_step_deltas, len(self.gantry)
+        )
         collimator_angle, collimator_movement = utilities.angle_dd2dcm(self.collimator)
 
         return {

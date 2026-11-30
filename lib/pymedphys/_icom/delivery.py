@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Chen-Yang Su
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,6 +16,10 @@
 from pymedphys._imports import numpy as np
 
 import pymedphys._base.delivery
+from pymedphys._utilities.controlpoints import (
+    find_relevant_control_points,
+    remove_irrelevant_control_points,
+)
 
 from . import extract
 
@@ -81,9 +86,18 @@ class DeliveryIcom(
 ):
     @classmethod
     def from_icom(cls, icom_stream):
-        return cls(  # pylint: disable = protected-access
-            *delivery_from_icom_stream(icom_stream)
-        )._filter_cps()
+        raw = cls(*delivery_from_icom_stream(icom_stream))
+        relevant = find_relevant_control_points(raw.monitor_units)
+        filtered = cls(*remove_irrelevant_control_points(*raw))
+        # Preserve net gantry rotation across constant-MU samples dropped by
+        # filtering (such as a beam-off rewind) so Delivery.to_dicom writes
+        # GantryRotationDirection along the recorded trajectory.
+        filtered._set_recorded_gantry_step_deltas(  # pylint: disable = protected-access
+            pymedphys._base.delivery._segment_gantry_deltas(  # pylint: disable = protected-access
+                raw.gantry, np.where(relevant)[0]
+            )
+        )
+        return filtered
 
 
 def _convert_icom_mlc_to_delivery_coords(raw_mlc):

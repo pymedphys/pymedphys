@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Chen-Yang Su
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,7 +16,7 @@
 
 import functools
 from collections import namedtuple
-from typing import Dict, List, Tuple, Type, TypeVar, Union
+from typing import Dict, List, Optional, Tuple, Type, TypeVar, Union
 
 from pymedphys._imports import numpy as np
 
@@ -34,7 +35,49 @@ DeliveryNamedTuple = namedtuple(
 )
 
 
+def _segment_gantry_deltas(gantry, relevant_indices):
+    """Return net gantry rotation (degrees) between consecutive kept samples.
+
+    Each entry corresponds to the recorded trajectory from
+    ``relevant_indices[k]`` to ``relevant_indices[k + 1]``, summing each
+    recorded step the short way round modulo 360 degrees. Non-finite samples
+    or an ambiguous 180-degree single step within a segment yield ``nan`` for
+    that segment only, leaving other segments unaffected.
+    """
+    if len(relevant_indices) < 2:
+        return ()
+
+    gantry_array = np.asarray(gantry, dtype=float)
+    deltas = []
+    for start, end in zip(relevant_indices[:-1], relevant_indices[1:]):
+        segment = gantry_array[start : end + 1]
+        if not np.all(np.isfinite(segment)):
+            deltas.append(float("nan"))
+            continue
+
+        raw_diffs = np.diff(segment)
+        if np.any(np.mod(raw_diffs, 360.0) == 180.0):
+            deltas.append(float("nan"))
+            continue
+
+        steps = np.remainder(raw_diffs + 180.0, 360.0) - 180.0
+        approx_net = float(np.sum(steps))
+
+        endpoint_diff = float(segment[-1] - segment[0])
+        if endpoint_diff % 360.0 == 0.0:
+            direct_delta = 0.0
+        else:
+            direct_delta = float((endpoint_diff + 180.0) % 360.0 - 180.0)
+
+        n_turns = round((approx_net - direct_delta) / 360.0)
+        deltas.append(direct_delta + 360.0 * n_turns)
+
+    return tuple(deltas)
+
+
 class DeliveryBase(DeliveryNamedTuple):
+    _recorded_gantry_step_deltas: Optional[Tuple[float, ...]] = None
+
     @property
     def mu(self):
         return self.monitor_units
@@ -68,7 +111,36 @@ class DeliveryBase(DeliveryNamedTuple):
 
         merged = cls(**collection)
 
+        if any(
+            delivery_data._recorded_gantry_step_deltas is not None  # pylint: disable=protected-access
+            for delivery_data in separate
+        ):
+            combined_deltas: List[float] = []
+            prev_last_angle = None
+            for delivery_data in separate:
+                n_pts = len(delivery_data.gantry)
+                if n_pts == 0:
+                    continue
+                if prev_last_angle is not None:
+                    combined_deltas.extend(
+                        _segment_gantry_deltas(
+                            [prev_last_angle, delivery_data.gantry[0]], [0, 1]
+                        )
+                    )
+                recorded = delivery_data._recorded_gantry_step_deltas  # pylint: disable=protected-access
+                if recorded is not None and len(recorded) == n_pts - 1:
+                    combined_deltas.extend(recorded)
+                else:
+                    combined_deltas.extend(
+                        _segment_gantry_deltas(delivery_data.gantry, np.arange(n_pts))
+                    )
+                prev_last_angle = delivery_data.gantry[-1]
+            merged._set_recorded_gantry_step_deltas(tuple(combined_deltas))  # pylint: disable=protected-access
+
         return merged
+
+    def _set_recorded_gantry_step_deltas(self, deltas: Tuple[float, ...]) -> None:
+        self._recorded_gantry_step_deltas = deltas
 
     def __new__(cls, *args, **kwargs):
         new_args = (to_tuple(arg) for arg in args)
@@ -139,10 +211,54 @@ class DeliveryBase(DeliveryNamedTuple):
     def _gantry_angle_masks(
         self, gantry_angles, gantry_tol, allow_missing_angles=False
     ):
-        masks = [
-            self._gantry_angle_mask(gantry_angle, gantry_tol, gantry_angles)
-            for gantry_angle in gantry_angles
-        ]
+        gantry_angles = tuple(gantry_angles)
+        n_points = len(self.gantry)
+        n_angles = len(gantry_angles)
+        masks = [np.zeros(n_points, dtype=bool) for _ in range(n_angles)]
+
+        if n_points > 0 and n_angles > 0:
+            angular_diffs = np.vstack(
+                [self._angular_diff(angle) for angle in gantry_angles]
+            )
+            # Keep both endpoints of every irradiated interval (where MU
+            # changes) together in one field so no delivered MU can be lost
+            # across mask boundaries.
+            mu = np.asarray(self.monitor_units)
+            split_indices = np.where(np.diff(mu) == 0)[0] + 1
+            runs = np.split(np.arange(n_points), split_indices)
+
+            for run in runs:
+                run_diffs = angular_diffs[:, run]
+                eligible = np.where(np.all(run_diffs <= gantry_tol, axis=1))[0]
+
+                if len(eligible) == 0:
+                    continue
+
+                if len(eligible) == 1:
+                    chosen = int(eligible[0])
+                else:
+                    # Multiple requested angles cover the whole run within
+                    # tolerance: require one angle to be strictly closer to
+                    # every sample in the run.
+                    eligible_diffs = run_diffs[eligible]
+                    nearest = np.argmin(eligible_diffs, axis=0)
+                    candidate = int(nearest[0])
+                    if not np.all(nearest == candidate):
+                        raise ValueError(
+                            "Gantry angle assignment is ambiguous: samples in "
+                            "an irradiated interval are closer to different "
+                            "requested gantry angles."
+                        )
+                    other_diffs = np.delete(eligible_diffs, candidate, axis=0)
+                    if not np.all(eligible_diffs[candidate] < other_diffs):
+                        raise ValueError(
+                            "Gantry angle assignment is ambiguous: a control "
+                            "point is equidistant from multiple requested "
+                            "gantry angles."
+                        )
+                    chosen = int(eligible[candidate])
+
+                masks[chosen][run] = True
 
         for mask in masks:
             if np.all(mask == 0):
@@ -181,14 +297,8 @@ class DeliveryBase(DeliveryNamedTuple):
 
         return masks
 
-    def _gantry_angle_mask(self, gantry_angle, gantry_angle_tol, gantry_angles=()):
-        angular_diff = self._angular_diff(gantry_angle)
-        near_angle = angular_diff <= gantry_angle_tol
-        # Each control point goes only to the nearest of the requested
-        # angles, so that beams less than twice the tolerance apart, such
-        # as 179 and 181 degrees, keep separate control points.
-        for other_gantry_angle in gantry_angles:
-            near_angle &= angular_diff <= self._angular_diff(other_gantry_angle)
+    def _gantry_angle_mask(self, gantry_angle, gantry_angle_tol):
+        near_angle = self._angular_diff(gantry_angle) <= gantry_angle_tol
         assert np.all(np.diff(np.where(near_angle)[0]) == 1)
 
         return near_angle

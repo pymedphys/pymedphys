@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Chen-Yang Su
 # Copyright (C) 2019 Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -30,6 +31,66 @@ class DeliveryMetersetMap(DeliveryBase):
         min_step_per_pixel=None,
         output_always_list=False,
     ):
+        """Calculate MetersetMaps for the whole delivery or per gantry angle.
+
+        Parameters
+        ----------
+        gantry_angles : sequence of float, optional
+            Requested gantry angles in degrees (compared modulo 360 degrees,
+            so +/-180 degrees wrap cleanly). When ``None``, all control
+            points are combined into a single MetersetMap.
+        gantry_tolerance : float, optional
+            Maximum circular angular distance in degrees between a kept
+            control point and a requested gantry angle. Defaults to 3
+            degrees. Ignored when ``gantry_angles`` is ``None``.
+        grid_resolution : float, optional
+            Calculation grid resolution in mm. Defaults to 1 mm.
+        max_leaf_gap : float, optional
+            Maximum distance between opposing leaves in mm. Defaults to
+            400 mm.
+        leaf_pair_widths : tuple of float, optional
+            Widths of each MLC leaf pair in mm. Defaults to 80 pairs of
+            5 mm.
+        min_step_per_pixel : int, optional
+            Minimum number of time steps used per pixel for each control
+            point. Defaults to 10.
+        output_always_list : bool, optional
+            When ``True``, always return a list of 2-D arrays even if only
+            one gantry angle (or ``gantry_angles=None``) is computed.
+            Defaults to ``False``.
+
+        Returns
+        -------
+        numpy.ndarray or list of numpy.ndarray
+            A single 2-D MetersetMap array when one map is computed and
+            ``output_always_list`` is ``False``; otherwise a list of 2-D
+            arrays in the order of ``gantry_angles``.
+
+        Raises
+        ------
+        ValueError
+            If a gantry angle matches non-contiguous control points (such as
+            revisiting the same angle during a full rotation), or if
+            multiple requested gantry angles cover an irradiated interval
+            within ``gantry_tolerance`` and either a control point is
+            equidistant from them or samples within the interval are closer
+            to different requested angles.
+        AssertionError
+            If any kept control point or irradiated interval does not fall
+            within ``gantry_tolerance`` degrees of a requested gantry angle.
+
+        Notes
+        -----
+        Control points with no monitor-unit change on either side are
+        filtered out before angle matching. Both endpoints of every
+        irradiated interval (consecutive kept control points with changing
+        monitor units) are assigned together to a single requested gantry
+        angle so no delivered monitor units are lost across field
+        boundaries. When multiple requested angles cover an entire
+        irradiated interval within ``gantry_tolerance``, the interval is
+        assigned only if one angle is strictly closer to every sample in
+        the interval.
+        """
         if gantry_angles is None:
             gantry_angles = 0
             gantry_tolerance = 500
