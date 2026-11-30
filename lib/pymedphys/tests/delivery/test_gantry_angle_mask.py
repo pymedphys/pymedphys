@@ -17,7 +17,6 @@
 import subprocess
 import sys
 import textwrap
-import warnings
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
@@ -48,7 +47,6 @@ def _plan_for_beams(
     gantry_angles=(0.0, 180.0),
     beam_numbers=None,
     fraction_group_number=1,
-    beam_type="STATIC",
     n_leaf_pairs=4,
 ):
     """Return a step-and-shoot RT Plan with matching leaf-pair geometry."""
@@ -93,7 +91,6 @@ def _plan_for_beams(
         beams.append(
             _item(
                 BeamNumber=beam_number,
-                BeamType=beam_type,
                 FinalCumulativeMetersetWeight=1.0,
                 NumberOfControlPoints=len(control_points),
                 ControlPointSequence=control_points,
@@ -151,72 +148,6 @@ def _multi_group_plan(groups, n_leaf_pairs=4):
     return _item(BeamSequence=beam_sequence, FractionGroupSequence=fraction_groups)
 
 
-def _encoded_segment_travels(beam):
-    """Return signed DICOM gantry travel (degrees) per segment of a written beam."""
-    cps = beam.ControlPointSequence
-    travels = []
-    for current_cp, next_cp in zip(cps[:-1], cps[1:]):
-        start = float(current_cp.GantryAngle)
-        end = float(next_cp.GantryAngle)
-        direction = current_cp.GantryRotationDirection
-        if direction == "NONE":
-            travels.append(0.0)
-        elif direction == "CW":
-            travels.append((end - start) % 360.0)
-        elif direction == "CC":
-            travels.append(-((start - end) % 360.0))
-        else:
-            raise AssertionError(f"Unexpected direction: {direction}")
-    return travels
-
-
-def _build_icom_stream(mu_values, gantry_values, collimator_values=None):
-    """Build a synthetic iCom byte stream for Delivery.from_icom."""
-    if collimator_values is None:
-        collimator_values = np.zeros(len(mu_values))
-
-    mlc_items = b"\n".join(
-        b"0\x1c\x01DS\x00R\x00\x00\x00\x00" + (b"-2.0" if i % 2 == 0 else b"2.0")
-        for i in range(160)
-    )
-    jaw_items = b"\n".join(
-        [
-            b"0\x1c\x01DS\x00R\x00\x00\x00\x00-5.0",
-            b"0\x1c\x01DS\x00R\x00\x00\x00\x005.0",
-        ]
-    )
-    packets = []
-    for index, (mu, gantry, coll) in enumerate(
-        zip(mu_values, gantry_values, collimator_values, strict=True)
-    ):
-        minutes, seconds = divmod(index // 4, 60)
-        timestamp = f"2026-11-2912:{minutes:02d}:{seconds:02d}".encode("ascii")
-        packet = b"".join(
-            [
-                b"\x00" * 8,
-                timestamp,
-                b"\n",
-                b"02\x00DS\x00R\x00\x00\x00\x00",
-                f"{mu:.4f}".encode("ascii"),
-                b"\n",
-                b"0\x1e\x01DS\x00R\x00\x00\x00\x00",
-                f"{gantry:.4f}".encode("ascii"),
-                b"\n",
-                b"0 \x01DS\x00R\x00\x00\x00\x00",
-                f"{coll:.4f}".encode("ascii"),
-                b"\n",
-                b"0\xb8\x00DS\x00R\x00\x00\x00\x00MLCX\n",
-                mlc_items,
-                b"\n",
-                b"0\xb8\x00DS\x00R\x00\x00\x00\x00ASYMY\n",
-                jaw_items,
-                b"\n",
-            ]
-        )
-        packets.append(packet)
-    return b"".join(packets)
-
-
 @pytest.mark.parametrize("pa_target", [180.0, -180.0])
 @pytest.mark.parametrize(
     "pa_measured",
@@ -242,43 +173,28 @@ def test_metersetmap_handles_gantry_crossing_180_boundary(pa_target, pa_measured
 
 
 @pytest.mark.parametrize(
-    ("pa_gantry", "expected_angles", "expected_directions", "expected_beam_type"),
+    ("pa_gantry", "expected_angles", "expected_directions"),
     [
-        # Clockwise drift (DICOM 179.9 to 180.1 degrees) between equal-weight
-        # control points keeps STATIC; during irradiation (0 -> 20 MU) becomes DYNAMIC.
+        # Recorded as -179.9 degrees, written as IEC 180.1 degrees.
         (
-            [179.9, 179.9, -179.9, -179.9],
-            [179.9, 179.9, 180.1, 180.1],
+            [-179.9, -179.9, -179.9, -179.9],
+            [180.1, 180.1, 180.1, 180.1],
+            ["NONE", "NONE", "NONE", "NONE"],
+        ),
+        # Moving clockwise from IEC 180.1 to 180.5 degrees without crossing 180.
+        (
+            [-179.9, -179.9, -179.5, -179.5],
+            [180.1, 180.1, 180.5, 180.5],
             ["NONE", "CW", "NONE", "NONE"],
-            "STATIC",
-        ),
-        (
-            [179.9, -179.9, -179.9, -179.9],
-            [179.9, 180.1, 180.1, 180.1],
-            ["CW", "NONE", "NONE", "NONE"],
-            "DYNAMIC",
-        ),
-        # Counter-clockwise drift (DICOM 180.1 to 179.9 degrees), likewise.
-        (
-            [-179.9, -179.9, 179.9, 179.9],
-            [180.1, 180.1, 179.9, 179.9],
-            ["NONE", "CC", "NONE", "NONE"],
-            "STATIC",
-        ),
-        (
-            [-179.9, -179.9, -179.9, 179.9],
-            [180.1, 180.1, 180.1, 179.9],
-            ["NONE", "NONE", "CC", "NONE"],
-            "DYNAMIC",
         ),
     ],
 )
-def test_to_dicom_writes_short_way_rotation_and_beam_type_across_180_boundary(
-    pa_gantry, expected_angles, expected_directions, expected_beam_type
+def test_to_dicom_writes_beam_recorded_past_180_degrees(
+    pa_gantry, expected_angles, expected_directions
 ):
-    template = _plan_for_beams(metersets=[100.0, 50.0], beam_type="STATIC")
+    template = _plan_for_beams(metersets=[100.0, 50.0])
     delivered = pymedphys.Delivery.from_dicom(_plan_for_beams(metersets=[80.0, 40.0]))
-    drifted_delivery = pymedphys.Delivery(
+    pa_delivery = pymedphys.Delivery(
         delivered.monitor_units,
         np.concatenate(([0.0, 0.0, 0.1, 0.1], pa_gantry)),
         delivered.collimator,
@@ -286,328 +202,52 @@ def test_to_dicom_writes_short_way_rotation_and_beam_type_across_180_boundary(
         delivered.jaw,
     )
 
-    written = drifted_delivery.to_dicom(template)
+    written = pa_delivery.to_dicom(template)
 
     referenced = written.FractionGroupSequence[0].ReferencedBeamSequence
     assert [float(beam.BeamMeterset) for beam in referenced] == [80.0, 40.0]
-
-    ap_beam, pa_beam = written.BeamSequence
-    ap_directions = [cp.GantryRotationDirection for cp in ap_beam.ControlPointSequence]
-    pa_angles = [float(cp.GantryAngle) for cp in pa_beam.ControlPointSequence]
-    pa_directions = [cp.GantryRotationDirection for cp in pa_beam.ControlPointSequence]
-
-    assert ap_directions == ["NONE", "CW", "NONE", "NONE"]
-    assert ap_beam.BeamType == "STATIC"
-    np.testing.assert_allclose(pa_angles, expected_angles)
-    assert pa_directions == expected_directions
-    assert pa_beam.BeamType == expected_beam_type
-
-
-@pytest.mark.parametrize(
-    ("moving_part", "expected_beam_type"),
-    [
-        ("none", "STATIC"),
-        ("mlc", "DYNAMIC"),
-        ("jaw", "DYNAMIC"),
-        ("collimator", "DYNAMIC"),
-    ],
-)
-def test_to_dicom_classifies_moving_aperture_on_stationary_180_gantry(
-    moving_part, expected_beam_type
-):
-    # Bipolar +180 and -180 represent a stationary gantry at IEC 180 degrees.
-    # Moving MLC leaves, jaws, or collimator across weights 0 -> 1 makes the
-    # exported beam DYNAMIC under PS3.3 Table C.8-50 and C.8.8.14.5.
-    template = _plan_for_beams(
-        metersets=[50.0],
-        gantry_angles=(180.0,),
-        beam_type="STATIC",
-        n_leaf_pairs=80,
-    )
-    mlc = np.zeros((2, 80, 2))
-    mlc[:, 35:45, 0] = 12.5
-    mlc[:, 35:45, 1] = 20.0
-    jaw = np.full((2, 2), 50.0)
-    collimator = np.array([0.0, 0.0])
-
-    if moving_part == "mlc":
-        mlc[1, 35:45, 0] = 17.5
-    elif moving_part == "jaw":
-        jaw[1, 0] = 55.0
-    elif moving_part == "collimator":
-        collimator[1] = 5.0
-
-    delivery = pymedphys.Delivery(
-        np.array([0.0, 40.0]),
-        np.array([180.0, -180.0]),
-        collimator,
-        mlc,
-        jaw,
-    )
-
-    written = delivery.to_dicom(template)
-
-    (beam,) = written.BeamSequence
-    cps = beam.ControlPointSequence
-    np.testing.assert_allclose([float(cp.GantryAngle) for cp in cps], [180.0, 180.0])
-    assert [cp.GantryRotationDirection for cp in cps] == ["NONE", "NONE"]
-    assert [float(cp.CumulativeMetersetWeight) for cp in cps] == [0.0, 1.0]
-    assert beam.BeamType == expected_beam_type
-
-
-@pytest.mark.parametrize(
-    ("pa_gantry", "expected_angles", "expected_directions", "expected_travels"),
-    [
-        # Beam off, the gantry rewinds 354.4 degrees counter-clockwise from
-        # IEC 177.2 degrees via 90, 0 and 270 degrees to 182.8 degrees.
-        (
-            [177.2, 177.2, 90.0, 0.0, -90.0, -177.2, -177.2],
-            [177.2, 177.2, 182.8, 182.8],
-            ["NONE", "CC", "NONE", "NONE"],
-            [0.0, -354.4, 0.0],
-        ),
-        # The same rewind clockwise, from 182.8 degrees via 270, 0 and 90.
-        (
-            [-177.2, -177.2, -90.0, 0.0, 90.0, 177.2, 177.2],
-            [182.8, 182.8, 177.2, 177.2],
-            ["NONE", "CW", "NONE", "NONE"],
-            [0.0, 354.4, 0.0],
-        ),
-    ],
-)
-def test_to_dicom_follows_the_recorded_gantry_path_of_a_beam_off_rewind(
-    pa_gantry, expected_angles, expected_directions, expected_travels
-):
-    template = _plan_for_beams(metersets=[100.0, 50.0], beam_type="STATIC")
-    delivered = pymedphys.Delivery.from_dicom(_plan_for_beams(metersets=[80.0, 40.0]))
-    # The rewind's three samples repeat the PA beam's second control point,
-    # so the meterset does not change and the filter drops them.
-    index = [0, 1, 2, 3, 4, 5, 5, 5, 5, 6, 7]
-    rewound_delivery = pymedphys.Delivery(
-        np.array(delivered.monitor_units)[index],
-        np.concatenate(([0.0, 0.0, 0.0, 0.0], pa_gantry)),
-        np.array(delivered.collimator)[index],
-        np.array(delivered.mlc)[index],
-        np.array(delivered.jaw)[index],
-    )
-
-    written = rewound_delivery.to_dicom(template)
 
     pa_beam = written.BeamSequence[1]
     pa_angles = [float(cp.GantryAngle) for cp in pa_beam.ControlPointSequence]
     pa_directions = [cp.GantryRotationDirection for cp in pa_beam.ControlPointSequence]
     np.testing.assert_allclose(pa_angles, expected_angles)
     assert pa_directions == expected_directions
-    np.testing.assert_allclose(_encoded_segment_travels(pa_beam), expected_travels)
-    assert pa_beam.BeamType == "STATIC"
+
+    read_back = pymedphys.Delivery.from_dicom(written)
+    np.testing.assert_allclose(read_back.gantry[4:], pa_gantry)
+    np.testing.assert_allclose(read_back.monitor_units, delivered.monitor_units)
 
 
 @pytest.mark.parametrize(
-    ("rewind_spec", "expected_angles", "expected_directions", "expected_travels"),
+    ("gantry", "mu"),
     [
-        # 354.4 degree CC rewind from 177.2 via 90, 0, -90 to -177.2 in <= 1 deg steps.
+        # Clockwise across 180 degrees between equal-MU control points.
+        ([179.9, 179.9, -179.9, -179.9], [0.0, 20.0, 20.0, 40.0]),
+        # Clockwise across 180 degrees while irradiating.
+        ([179.9, -179.9, -179.9, -179.9], [0.0, 20.0, 20.0, 40.0]),
+        # Counter-clockwise across 180 degrees.
+        ([-179.9, -179.9, 179.9, 179.9], [0.0, 20.0, 20.0, 40.0]),
+        # Through exactly 180 degrees.
+        ([179.9, 180.0, -179.9], [0.0, 20.0, 40.0]),
+        # Stationary at IEC 180 degrees, recorded as +180 then -180.
+        ([180.0, 180.0, -180.0, -180.0], [0.0, 20.0, 20.0, 40.0]),
+        # Beam-off reversal whose middle sample the filter drops.
+        ([180.0, 180.0, 178.0, -180.0, -180.0], [0.0, 20.0, 20.0, 20.0, 40.0]),
+        # Beam-off rewind from IEC 177.2 via 90, 0 and 270 to 182.8 degrees.
         (
-            (177.2, -177.2, 356),
-            [177.2, 177.2, 182.8, 182.8],
-            ["NONE", "CC", "NONE", "NONE"],
-            [0.0, -354.4, 0.0],
-        ),
-        # 354.4 degree CW rewind from -177.2 via -90, 0, 90 to 177.2 in <= 1 deg steps.
-        (
-            (-177.2, 177.2, 356),
-            [182.8, 182.8, 177.2, 177.2],
-            ["NONE", "CW", "NONE", "NONE"],
-            [0.0, 354.4, 0.0],
+            [177.2, 177.2, 90.0, 0.0, -90.0, -177.2, -177.2],
+            [0.0, 20.0, 20.0, 20.0, 20.0, 20.0, 40.0],
         ),
     ],
 )
-@pytest.mark.parametrize(
-    "combine_mode", ["direct", "combine_single", "combine_first", "combine_second"]
-)
-def test_from_icom_and_combine_preserve_beam_off_rewind_direction(
-    rewind_spec, expected_angles, expected_directions, expected_travels, combine_mode
-):
-    rewind_path = np.linspace(*rewind_spec)
-    start_angle = float(rewind_path[0])
-    end_angle = float(rewind_path[-1])
-    pa_mu = np.concatenate(
-        ([0.0, 20.0], np.full(len(rewind_path) - 2, 20.0), [20.0, 40.0])
-    )
-    pa_gantry = np.concatenate(([start_angle], rewind_path, [end_angle]))
-
-    pa_icom = pymedphys.Delivery.from_icom(_build_icom_stream(pa_mu, pa_gantry))
-    assert len(pa_icom.mu) == 4
-
-    ap_delivery = _simple_beam_delivery(
-        np.array([0.0, 0.0, 0.0, 0.0]), np.array([0.0, 40.0, 40.0, 80.0])
-    )
-
-    if combine_mode == "direct":
-        delivery = pa_icom
-        template = _plan_for_beams(
-            metersets=[50.0],
-            gantry_angles=(180.0,),
-            beam_type="STATIC",
-            n_leaf_pairs=80,
-        )
-        pa_beam_index = 0
-        expected_metersets = [40.0]
-    elif combine_mode == "combine_single":
-        delivery = pymedphys.Delivery.combine(pa_icom)
-        template = _plan_for_beams(
-            metersets=[50.0],
-            gantry_angles=(180.0,),
-            beam_type="STATIC",
-            n_leaf_pairs=80,
-        )
-        pa_beam_index = 0
-        expected_metersets = [40.0]
-    elif combine_mode == "combine_first":
-        delivery = pymedphys.Delivery.combine(pa_icom, ap_delivery)
-        template = _plan_for_beams(
-            metersets=[50.0, 100.0],
-            gantry_angles=(180.0, 0.0),
-            beam_type="STATIC",
-            n_leaf_pairs=80,
-        )
-        pa_beam_index = 0
-        expected_metersets = [40.0, 80.0]
-    else:
-        delivery = pymedphys.Delivery.combine(ap_delivery, pa_icom)
-        template = _plan_for_beams(
-            metersets=[100.0, 50.0],
-            gantry_angles=(0.0, 180.0),
-            beam_type="STATIC",
-            n_leaf_pairs=80,
-        )
-        pa_beam_index = 1
-        expected_metersets = [80.0, 40.0]
-
-    written = delivery.to_dicom(template)
-
-    referenced = written.FractionGroupSequence[0].ReferencedBeamSequence
-    assert [float(beam.BeamMeterset) for beam in referenced] == expected_metersets
-
-    pa_beam = written.BeamSequence[pa_beam_index]
-    pa_angles = [float(cp.GantryAngle) for cp in pa_beam.ControlPointSequence]
-    pa_directions = [cp.GantryRotationDirection for cp in pa_beam.ControlPointSequence]
-    np.testing.assert_allclose(pa_angles, expected_angles)
-    assert pa_directions == expected_directions
-    np.testing.assert_allclose(_encoded_segment_travels(pa_beam), expected_travels)
-    assert pa_beam.BeamType == "STATIC"
-
-
-@pytest.mark.parametrize(
-    "rewind_spec",
-    [
-        # 364-degree CC rewind from physical +182 through 0 to -182 (IEC 182 -> 178).
-        (182.0, -182.0, 365),
-        # 364-degree CW rewind from physical -182 through 0 to +182 (IEC 178 -> 182).
-        (-182.0, 182.0, 365),
-        # Full 360-degree CC rotation from +180 through 0 to -180.
-        (180.0, -180.0, 361),
-    ],
-)
-@pytest.mark.parametrize("via_icom", [False, True])
-def test_to_dicom_rejects_unrepresentable_long_gantry_rewind(rewind_spec, via_icom):
-    rewind_path = np.linspace(*rewind_spec)
-    start_angle = float(rewind_path[0])
-    end_angle = float(rewind_path[-1])
-    mu_samples = np.concatenate(
-        ([0.0, 20.0], np.full(len(rewind_path) - 2, 20.0), [20.0, 40.0])
-    )
-    gantry_samples = np.concatenate(([start_angle], rewind_path, [end_angle]))
-
-    if via_icom:
-        delivery = pymedphys.Delivery.from_icom(
-            _build_icom_stream(mu_samples, gantry_samples)
-        )
-    else:
-        delivery = _simple_beam_delivery(gantry_samples, mu_samples)
-
+def test_to_dicom_rejects_beam_crossing_180_degrees(gantry, mu):
     template = _plan_for_beams(
-        metersets=[50.0],
-        gantry_angles=(180.0,),
-        beam_type="STATIC",
-        n_leaf_pairs=80,
+        metersets=[40.0], gantry_angles=(180.0,), n_leaf_pairs=80
     )
+    delivery = _simple_beam_delivery(np.array(gantry), np.array(mu))
 
-    with pytest.raises(ValueError, match="360 degrees or more"):
+    with pytest.raises(ValueError, match="crosses 180 degrees"):
         delivery.to_dicom(template)
-
-
-def test_to_dicom_isolates_missing_inter_field_gantry_angle():
-    template = _plan_for_beams(
-        metersets=[80.0, 40.0],
-        gantry_angles=(0.0, 90.0),
-        beam_type="STATIC",
-        n_leaf_pairs=80,
-    )
-    delivery = _simple_beam_delivery(
-        np.array([0.0, 0.0, np.nan, 90.0, 90.0]),
-        np.array([0.0, 80.0, 80.0, 80.0, 120.0]),
-    )
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        written = delivery.to_dicom(template)
-
-    assert not caught
-    referenced = written.FractionGroupSequence[0].ReferencedBeamSequence
-    assert [float(beam.BeamMeterset) for beam in referenced] == [80.0, 40.0]
-    for beam, expected_angle in zip(written.BeamSequence, [0.0, 90.0], strict=True):
-        angles = [float(cp.GantryAngle) for cp in beam.ControlPointSequence]
-        directions = [cp.GantryRotationDirection for cp in beam.ControlPointSequence]
-        np.testing.assert_allclose(angles, [expected_angle, expected_angle])
-        assert directions == ["NONE", "NONE"]
-        assert beam.BeamType == "STATIC"
-
-
-@pytest.mark.parametrize(
-    "pa_gantry",
-    [
-        # Missing beam-off angle between control points of the same beam.
-        [179.9, 179.9, float("nan"), -179.9, -179.9],
-        # Exact 180-degree single step inside a beam segment has indeterminate CW/CC.
-        [179.9, 179.9, -0.1, -179.9, -179.9],
-    ],
-)
-def test_to_dicom_rejects_indeterminate_intra_beam_gantry_direction(pa_gantry):
-    template = _plan_for_beams(metersets=[100.0, 50.0], beam_type="STATIC")
-    delivered = pymedphys.Delivery.from_dicom(_plan_for_beams(metersets=[80.0, 40.0]))
-    index = [0, 1, 2, 3, 4, 5, 5, 6, 7]
-    delivery = pymedphys.Delivery(
-        np.array(delivered.monitor_units)[index],
-        np.concatenate(([0.0, 0.0, 0.0, 0.0], pa_gantry)),
-        np.array(delivered.collimator)[index],
-        np.array(delivered.mlc)[index],
-        np.array(delivered.jaw)[index],
-    )
-
-    with pytest.raises(ValueError, match="GantryRotationDirection"):
-        delivery.to_dicom(template)
-
-
-def test_to_dicom_keeps_the_collimator_direction_of_a_move_via_0_degrees():
-    template = _plan_for_beams(metersets=[100.0, 50.0])
-    delivered = pymedphys.Delivery.from_dicom(_plan_for_beams(metersets=[80.0, 40.0]))
-    # Between the AP beam's segments, the collimator turns 200 degrees
-    # clockwise from IEC 260 degrees via 0 to 100 degrees.
-    rotated_delivery = pymedphys.Delivery(
-        delivered.monitor_units,
-        delivered.gantry,
-        [-100.0, -100.0, 100.0, 100.0, 0.0, 0.0, 0.0, 0.0],
-        delivered.mlc,
-        delivered.jaw,
-    )
-
-    written = rotated_delivery.to_dicom(template)
-
-    ap_control_points = written.BeamSequence[0].ControlPointSequence
-    ap_angles = [float(cp.BeamLimitingDeviceAngle) for cp in ap_control_points]
-    ap_directions = [cp.BeamLimitingDeviceRotationDirection for cp in ap_control_points]
-    assert ap_angles == [260.0, 260.0, 100.0, 100.0]
-    assert ap_directions == ["NONE", "CW", "NONE", "NONE"]
 
 
 def test_to_dicom_selects_and_exports_neighbouring_beams_across_180_boundary():
@@ -699,7 +339,9 @@ def test_reassignment_of_separate_irradiated_run_across_180_boundary():
     # Consecutive 40 MU open-aperture runs at 177, 179.5, and 181 degrees
     # separated by equal-MU pauses: the 179.5-degree run is 1.5 degrees from
     # 181 degrees across +/-180 (versus 2.5 degrees from 177 degrees), so it
-    # assigns to 181 degrees, giving 40/80 MU in metersetmap and to_dicom.
+    # assigns to 181 degrees, giving 40/80 MU in metersetmap. to_dicom selects
+    # the 40/80 MU fraction group, then rejects the 181 degree beam because
+    # its control points cross 180 degrees.
     delivery = _simple_beam_delivery(
         np.array([177.0, 177.0, 179.5, 179.5, -179.0, -179.0]),
         np.array([0.0, 40.0, 40.0, 80.0, 80.0, 120.0]),
@@ -716,12 +358,8 @@ def test_reassignment_of_separate_irradiated_run_across_180_boundary():
         ],
         n_leaf_pairs=80,
     )
-    written = delivery.to_dicom(template)
-
-    (fraction_group,) = written.FractionGroupSequence
-    assert fraction_group.FractionGroupNumber == 2
-    referenced = fraction_group.ReferencedBeamSequence
-    assert [float(beam.BeamMeterset) for beam in referenced] == [40.0, 80.0]
+    with pytest.raises(ValueError, match="crosses 180 degrees"):
+        delivery.to_dicom(template)
 
 
 def test_to_dicom_rejects_unassigned_run_even_when_beam_has_another_run():
@@ -855,8 +493,6 @@ def test_to_dicom_selects_fraction_group_for_off_centre_sample_within_tolerance(
     metersets = [float(beam.BeamMeterset) for beam in referenced]
     assert metersets == [80.0, 40.0]
     assert sum(metersets) == pytest.approx(120.0)
-    assert written.BeamSequence[0].BeamType == "DYNAMIC"
-    assert written.BeamSequence[1].BeamType == "STATIC"
 
 
 def test_to_dicom_accepts_documented_inclusive_decimal_angle_boundaries():

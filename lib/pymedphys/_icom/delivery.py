@@ -1,4 +1,3 @@
-# Copyright (C) 2026 Chen-Yang Su
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,10 +15,6 @@
 from pymedphys._imports import numpy as np
 
 import pymedphys._base.delivery
-from pymedphys._utilities.controlpoints import (
-    find_relevant_control_points,
-    remove_irrelevant_control_points,
-)
 
 from . import extract
 
@@ -86,46 +81,9 @@ class DeliveryIcom(
 ):
     @classmethod
     def from_icom(cls, icom_stream):
-        """Create a ``pymedphys.Delivery`` object from an Elekta iCom byte stream.
-
-        Parameters
-        ----------
-        icom_stream : bytes
-            Raw Elekta iCom Vx stream bytes containing one or more timestamped
-            machine state packets.
-
-        Returns
-        -------
-        delivery : pymedphys.Delivery
-            Filtered delivery with constant-MU samples removed.
-
-        Notes
-        -----
-        Samples with no monitor-unit change on either side are removed, while
-        the net circular gantry rotation across each dropped span is recorded
-        by summing consecutive recorded steps the short way round modulo 360
-        degrees. ``Delivery.to_dicom`` uses this recorded trajectory (also
-        retained through ``Delivery.combine`` and ``Delivery.merge``) to write
-        ``GantryRotationDirection`` for beam-off rewinds and to reject
-        unrepresentable segments of 360 degrees or more (PS3.3 C.8.8.14.8).
-        Because each consecutive recorded step is unwrapped the short way
-        round, steps of exactly 180 degrees or non-finite samples within a
-        beam segment mark that segment indeterminate (raising ``ValueError``
-        on export), and recorded steps larger than 180 degrees between
-        adjacent iCom packets are not disambiguated.
-        """
-        raw = cls(*delivery_from_icom_stream(icom_stream))
-        relevant = find_relevant_control_points(raw.monitor_units)
-        filtered = cls(*remove_irrelevant_control_points(*raw))
-        # Preserve net gantry rotation across constant-MU samples dropped by
-        # filtering (such as a beam-off rewind) so Delivery.to_dicom writes
-        # GantryRotationDirection along the recorded trajectory.
-        filtered._set_recorded_gantry_step_deltas(  # pylint: disable = protected-access
-            pymedphys._base.delivery._segment_gantry_deltas(  # pylint: disable = protected-access
-                raw.gantry, np.where(relevant)[0]
-            )
-        )
-        return filtered
+        return cls(  # pylint: disable = protected-access
+            *delivery_from_icom_stream(icom_stream)
+        )._filter_cps()
 
 
 def _convert_icom_mlc_to_delivery_coords(raw_mlc):

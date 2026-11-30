@@ -16,12 +16,11 @@
 
 import functools
 from collections import namedtuple
-from typing import Dict, List, Optional, Tuple, Type, TypeVar, Union
+from typing import Dict, List, Tuple, Type, TypeVar, Union
 
 from pymedphys._imports import numpy as np
 
 from pymedphys._utilities.controlpoints import (
-    find_relevant_control_points,
     remove_irrelevant_control_points,
     to_tuple,
 )
@@ -40,87 +39,14 @@ DeliveryNamedTuple = namedtuple(
 )
 
 
-def _snap_delta_to_endpoints(start_angle, end_angle, approx_net):
-    endpoint_diff = float(end_angle - start_angle)
-    if endpoint_diff % 360.0 == 0.0:
-        direct_delta = 0.0
-    else:
-        direct_delta = float((endpoint_diff + 180.0) % 360.0 - 180.0)
-
-    n_turns = round((approx_net - direct_delta) / 360.0)
-    return direct_delta + 360.0 * n_turns
-
-
-def _segment_gantry_deltas(gantry, relevant_indices) -> Tuple[float, ...]:
-    """Return net gantry rotation (degrees) between consecutive kept samples.
-
-    Each entry corresponds to the recorded trajectory from
-    ``relevant_indices[k]`` to ``relevant_indices[k + 1]``, summing each
-    recorded step the short way round modulo 360 degrees. Non-finite samples
-    or an ambiguous 180-degree single step within a segment yield ``nan`` for
-    that segment only, leaving other segments unaffected.
-    """
-    if len(relevant_indices) < 2:
-        return ()
-
-    gantry_array = np.asarray(gantry, dtype=float)
-    deltas = []
-    for start, end in zip(relevant_indices[:-1], relevant_indices[1:]):
-        segment = gantry_array[start : end + 1]
-        if not np.all(np.isfinite(segment)):
-            deltas.append(float("nan"))
-            continue
-
-        raw_diffs = np.diff(segment)
-        if np.any(np.mod(raw_diffs, 360.0) == 180.0):
-            deltas.append(float("nan"))
-            continue
-
-        steps = np.remainder(raw_diffs + 180.0, 360.0) - 180.0
-        deltas.append(
-            _snap_delta_to_endpoints(segment[0], segment[-1], float(np.sum(steps)))
-        )
-
-    return tuple(deltas)
-
-
 class DeliveryBase(DeliveryNamedTuple):
-    _recorded_gantry_step_deltas: Optional[Tuple[float, ...]] = None
-
     @property
     def mu(self):
         return self.monitor_units
 
     @classmethod
     def combine(cls, *args):
-        """Combine one or more delivery objects sequentially.
-
-        Parameters
-        ----------
-        *args : DeliveryBase
-            One or more delivery objects to concatenate in order.
-
-        Returns
-        -------
-        DeliveryBase
-            A new delivery instance containing the combined control points,
-            with monotonically accumulated monitor units and any recorded
-            gantry step trajectories (such as those preserved by
-            ``Delivery.from_icom``) retained across all inputs.
-
-        Notes
-        -----
-        When multiple deliveries are combined, the gantry step across the
-        junction between the last sample of one delivery and the first sample
-        of the next is inferred along the shorter circular arc modulo 360
-        degrees (yielding an indeterminate step for that inter-delivery
-        segment if either boundary angle is non-finite or the jump is exactly
-        180 degrees).
-        """
         first = cls(*args[0])
-        recorded = getattr(args[0], "_recorded_gantry_step_deltas", None)
-        if recorded is not None:
-            first._set_recorded_gantry_step_deltas(recorded)  # pylint: disable=protected-access
 
         if len(args) == 1:
             return first
@@ -128,29 +54,6 @@ class DeliveryBase(DeliveryNamedTuple):
         return first.merge(*args[1::])
 
     def merge(self: DeliveryGeneric, *args: DeliveryGeneric) -> DeliveryGeneric:
-        """Append one or more deliveries onto this delivery.
-
-        Parameters
-        ----------
-        *args : DeliveryBase
-            Deliveries to append after ``self``.
-
-        Returns
-        -------
-        DeliveryBase
-            A new delivery instance whose monitor units accumulate across the
-            concatenated inputs.
-
-        Notes
-        -----
-        If any input carries recorded gantry step deltas (such as from
-        ``Delivery.from_icom``), the merged delivery retains them so
-        ``Delivery.to_dicom`` preserves intra-beam gantry direction and
-        travel checks. For inputs without recorded deltas and for junctions
-        between consecutive deliveries, each step is inferred along the
-        shorter circular arc modulo 360 degrees; a non-finite boundary angle
-        or an exact 180-degree step marks only that segment indeterminate.
-        """
         cls = type(self)
         separate: List[DeliveryGeneric] = [self] + [*args]
         collection: Dict[str, Union[Tuple, np.ndarray]] = {}
@@ -170,61 +73,7 @@ class DeliveryBase(DeliveryNamedTuple):
 
         merged = cls(**collection)
 
-        if any(
-            getattr(delivery_data, "_recorded_gantry_step_deltas", None) is not None
-            for delivery_data in separate
-        ):
-            combined_deltas: List[float] = []
-            prev_last_angle = None
-            for delivery_data in separate:
-                n_pts = len(delivery_data.gantry)
-                if n_pts == 0:
-                    continue
-                if prev_last_angle is not None:
-                    combined_deltas.extend(
-                        _segment_gantry_deltas(
-                            [prev_last_angle, delivery_data.gantry[0]], [0, 1]
-                        )
-                    )
-                recorded = getattr(delivery_data, "_recorded_gantry_step_deltas", None)
-                if recorded is not None and len(recorded) == n_pts - 1:
-                    combined_deltas.extend(recorded)
-                else:
-                    combined_deltas.extend(
-                        _segment_gantry_deltas(delivery_data.gantry, np.arange(n_pts))
-                    )
-                prev_last_angle = delivery_data.gantry[-1]
-            merged._set_recorded_gantry_step_deltas(tuple(combined_deltas))  # pylint: disable=protected-access
-
         return merged
-
-    def _set_recorded_gantry_step_deltas(self, deltas: Tuple[float, ...]) -> None:
-        self._recorded_gantry_step_deltas = deltas
-
-    def _resolved_segment_gantry_deltas(self, relevant_indices) -> Tuple[float, ...]:
-        recorded = self._recorded_gantry_step_deltas
-        if recorded is not None and len(recorded) == len(self.gantry) - 1:
-            gantry_array = np.asarray(self.gantry, dtype=float)
-            deltas = []
-            for start, end in zip(relevant_indices[:-1], relevant_indices[1:]):
-                seg_slice = recorded[start:end]
-                if not np.all(np.isfinite(seg_slice)) or not (
-                    np.isfinite(gantry_array[start]) and np.isfinite(gantry_array[end])
-                ):
-                    deltas.append(float("nan"))
-                elif len(seg_slice) == 1:
-                    deltas.append(float(seg_slice[0]))
-                else:
-                    deltas.append(
-                        _snap_delta_to_endpoints(
-                            gantry_array[start],
-                            gantry_array[end],
-                            float(np.sum(seg_slice)),
-                        )
-                    )
-            return tuple(deltas)
-
-        return _segment_gantry_deltas(self.gantry, relevant_indices)
 
     def __new__(cls, *args, **kwargs):
         new_args = (to_tuple(arg) for arg in args)
@@ -244,14 +93,7 @@ class DeliveryBase(DeliveryNamedTuple):
     @functools.lru_cache()
     def _filter_cps(self):
         cls = type(self)
-        relevant = find_relevant_control_points(self.monitor_units)
-        filtered = cls(*remove_irrelevant_control_points(*self))
-        if self._recorded_gantry_step_deltas is not None or not np.all(relevant):
-            relevant_indices = np.where(relevant)[0]
-            filtered._set_recorded_gantry_step_deltas(  # pylint: disable=protected-access
-                self._resolved_segment_gantry_deltas(relevant_indices)
-            )
-        return filtered
+        return cls(*remove_irrelevant_control_points(*self))
 
     @functools.lru_cache()
     def _mask_by_gantry(
