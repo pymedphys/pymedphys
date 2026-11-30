@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeff
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -241,8 +242,6 @@ def _final_frame_column_adjustment(table):
     ]
 
 
-# PyMedPhys policy: cap each raw frame XML read at 16 MiB to bound allocation.
-# This conservative resource limit is not a measured Elekta export maximum.
 MAX_IVIEW_FRAME_XML_BYTES = 16 * 1024 * 1024
 
 
@@ -261,6 +260,7 @@ def _load_xml(filepath):
         the filename and XML content.
     """
     with open(filepath, "rb") as fd:
+        # One extra byte distinguishes oversize input from an exact-limit file.
         raw = fd.read(MAX_IVIEW_FRAME_XML_BYTES + 1)
     if len(raw) > MAX_IVIEW_FRAME_XML_BYTES:
         # Do not echo the patient-bearing filename or XML content.
