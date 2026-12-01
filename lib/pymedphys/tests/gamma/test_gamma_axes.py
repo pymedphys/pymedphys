@@ -140,9 +140,14 @@ def _gamma_with_passes_and_failures(axes, reference, evaluation):
     return gamma
 
 
+def _read_only_id(read_only):
+    return "-".join("readonly" if flag else "writable" for flag in read_only)
+
+
 @pytest.mark.parametrize(
     "read_only",
     [(True, False), (False, True), (True, False, True), (False, True, False)],
+    ids=_read_only_id,
 )
 def test_evaluation_axes_may_mix_read_only_and_writable_arrays(read_only):
     axes, reference, evaluation = _asymmetric_case(len(read_only))
@@ -154,8 +159,11 @@ def test_evaluation_axes_may_mix_read_only_and_writable_arrays(read_only):
     result = pymedphys.gamma(axes, reference, evaluation_axes, evaluation, 2, 1).gamma
 
     # Whether an array can be written to says nothing about the doses or
-    # where they are, so the values must be identical, not merely close.
-    np.testing.assert_array_equal(result, expected)
+    # where they are, so gamma must not change. Numba compiles the kernel
+    # separately for each mixture of array types, and with fastmath two such
+    # versions need not agree to the last bit, hence a tolerance in place of
+    # exact equality. It is far below the change that a wrong axis makes.
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
 
 
 @pytest.mark.parametrize("dimensions, descending", [(2, 0), (2, 1), (3, 1)])
@@ -174,7 +182,7 @@ def test_read_only_evaluation_grid_with_a_descending_axis(dimensions, descending
         axes, reference, evaluation_axes, stored_evaluation, 2, 1
     ).gamma
 
-    np.testing.assert_array_equal(result, expected)
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
 
 
 @pytest.mark.filterwarnings("error::UserWarning")
