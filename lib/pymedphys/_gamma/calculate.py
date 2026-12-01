@@ -247,9 +247,11 @@ def gamma(
         Defaults to no cap.
     skip_once_passed : bool, optional
         Stop searching for a reference point as soon as its gamma is below 1.
-        This is faster and does not change which points pass, but the gamma
-        values of passing points are then upper bounds, not minima, so do not
-        use it where the values themselves are reported. Defaults to False.
+        This is faster and does not change which points pass, compared with
+        the same search with early stopping disabled, but the gamma values of
+        passing points are then upper bounds on what that search would
+        return, not its minima, so do not use it where the values themselves
+        are reported. Defaults to False.
     random_subset : int, optional
         Analyse only this many reference points, chosen at random from those
         at or above the lower dose cutoff. It is a number of points, not a
