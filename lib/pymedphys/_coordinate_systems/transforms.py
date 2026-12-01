@@ -17,9 +17,8 @@
 """Conversions of points between "DICOM patient", "IEC patient", and "IEC fixed".
 
 Each conversion is a rigid transformation, built from DICOM PS3.3 (2026e).
-Where the meaning of a value comes from IEC 61217, which was not available
-when this was written, the reference page of
-:mod:`pymedphys.coordinate_systems` says so.
+Where the meaning of a value comes from IEC 61217, the reference page of
+:mod:`pymedphys.coordinate_systems` says so, and how far it was checked.
 """
 
 from __future__ import annotations

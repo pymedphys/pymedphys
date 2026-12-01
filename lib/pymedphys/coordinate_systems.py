@@ -41,8 +41,8 @@ a NumPy array of floats first, such as a pandas DataFrame with
 ``.to_numpy(dtype=float)``.
 
 The reference page states each system's definition and its source, the
-points that DICOM's text does not settle and that are not yet verified
-against IEC 61217, and what is not covered.
+points that DICOM's text does not settle and how far each was checked
+against IEC 61217:2011, and what is not covered.
 """
 
 from ._coordinate_systems.setup import PatientPosition, PatientSetup

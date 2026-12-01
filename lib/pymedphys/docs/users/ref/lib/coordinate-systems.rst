@@ -57,9 +57,10 @@ patient frame, and the setup must be that of the beam and control point the
 points are wanted for. `Origins`_ says how to meet both.
 
 The definitions on this page come from DICOM PS3.3 (2026e) where it states
-them. IEC 61217, which defines the IEC systems, was not available when the
-module was written. The points that DICOM's text does not settle are listed
-under `Not yet verified against IEC 61217`_.
+them. The points that DICOM's text does not settle were checked against
+IEC 61217:2011, which defines the IEC systems, as far as the copies available
+allowed. `Checks against IEC 61217`_ says what each point rests on, and which
+are not verified.
 
 *****************
 The three systems
@@ -89,14 +90,14 @@ The three systems
       - The patient's head
       - The patient's anterior
       - That of "DICOM patient", by the module's convention (see `Origins`_)
-      - PS3.3 C.8.8, note; the current IEC definition not verified (item 5)
+      - PS3.3 C.8.8, note; IEC 61217:2011 3.11 and Annex B, read in its Russian adoption (item 5)
     * - "IEC fixed"
       - The treatment room
       - The right of an observer who faces the gantry
       - The gantry
       - Up
-      - The isocentre
-      - PS3.3 C.8.8.25.6.1 for y and z; the rest not verified
+      - The isocentre, for isocentric equipment
+      - IEC 61217:2011 3.2 a) and 3.3 (item 1); PS3.3 C.8.8.25.6.1
 
 The patient axes are those of DICOM's biped convention, which PS3.3
 C.7.6.2.1.1 gives for an Anatomical Orientation Type (0010,2210) that is
@@ -115,12 +116,16 @@ The note to PS3.3 C.8.8 relates the two patient systems by a rotation alone:
 (1999) by 90 degrees counter-clockwise (in the negative direction) about the
 x-axis yields the DICOM Patient-Based Coordinate System", with
 :math:`(X, Y, Z)_{\mathrm{DICOM}} = (X, -Z, Y)_{\mathrm{IEC}}` and no offset.
-That places the IEC PATIENT origin of the 1999 draft at the DICOM origin, and
-the module takes it as its convention: its "IEC patient" has the origin of
+Read literally, that equation makes the two origins coincide, and the module
+takes that as its convention: its "IEC patient" has the origin of
 "DICOM patient", and a conversion between the two turns the axes and moves no
-point. Whether the current IEC 61217 definition places the origin there, or
-lets it be chosen, is among the points `Not yet verified against IEC 61217`_.
-The convention holds either way, through the offset below.
+point. IEC 61217:2011, read in its Russian adoption, leaves the origin to be
+chosen: clause 3.11 makes it a point of the patient's anatomy chosen for
+convenience, which need not lie in or on the patient, and Annex B notes that
+translations are needed where the IEC and DICOM origins differ (item 5 of
+`Checks against IEC 61217`_). The module's convention takes the DICOM origin
+as that point, which the standard does not rule out, and the offset below
+handles any other.
 
 Coordinates in an IEC patient frame whose origin is elsewhere, such as a
 point chosen when the data were exported, are not in the module's
@@ -146,8 +151,8 @@ another (PS3.3 C.7.4.1.1.1). "DICOM patient" points from a different frame of
 reference than the isocentre's must first be registered to it.
 
 The module assumes isocentric equipment in the nominal pose that the setup
-describes. "IEC fixed" has its origin at the isocentre (item 1 of
-`Not yet verified against IEC 61217`_), and a conversion between it and either
+describes. For isocentric equipment, "IEC fixed" has its origin at the
+isocentre (IEC 61217:2011 3.3), and a conversion between it and either
 patient system takes the setup's isocentre to that origin. So:
 
 - the points and the isocentre must be in the same patient frame: the same
@@ -179,8 +184,8 @@ in the room depends on:
 - the Patient Support Angle (300A,0122), Table Top Pitch Angle (300A,0140),
   and Table Top Roll Angle (300A,0144), which turn the table top in the room;
 - the Table Top Eccentric Angle (300A,0125), whose supported domain is zero
-  or a whole number of turns. Other values are refused (see
-  `Not yet verified against IEC 61217`_).
+  or a whole number of turns. Other values are refused (see item 4 of
+  `Checks against IEC 61217`_).
 
 In an RT Plan, the Patient Position is in an item of the Patient Setup
 Sequence (300A,0180). It is Type 1C there: an item may give only Patient
@@ -280,13 +285,16 @@ The senses of the angles:
   counter-clockwise turn increases the angle; the rotation direction of the
   Patient Support Angle is seen from above (300A,0123). The example names a
   "Table Angle", not the Patient Support Angle, and refers the direction of
-  increase to IEC 61217 (see `Not yet verified against IEC 61217`_).
+  increase to IEC 61217, whose clause 3.8, read in its Russian adoption,
+  gives the same sense, though the adoption's clause 7.6 gives the opposite
+  (item 3 of `Checks against IEC 61217`_).
 - The Table Top Pitch Angle increases clockwise as seen from the table top's
   origin looking along its +x axis, which raises the table top's +y end, the
   end toward the gantry when the Patient Support Angle is 0. The Table Top Roll
   Angle increases clockwise as seen from the origin looking along +y, which
-  lowers the table top's +x side (PS3.3 C.8.8.14.12). Both are therefore
-  right-handed rotations.
+  lowers the table top's +x side (PS3.3 C.8.8.14.12). Clause 3.10 of
+  IEC 61217:2011, read in its Russian adoption, defines both senses as DICOM
+  does. Both are therefore right-handed rotations.
 - Pitch and roll turn the table top about its own axes, which turn with the
   patient support (PS3.3 C.8.8.14.12).
 - Pitch is applied before roll, and roll turns about the table top's y axis
@@ -294,68 +302,111 @@ The senses of the angles:
   rotation is applied before the Roll Angle rotation". The rationale of DICOM
   correction proposal CP-1966, which added that sentence, says that in its
   figure of the roll angle "the roll is applied to the Y’ axis where Y’
-  already contains the pitch applied to X axis".
+  already contains the pitch applied to X axis". IEC 61217:2011 agrees: its
+  clause 3.2 g) applies rotations in "the sequence in which these rotations
+  are described in Clause 3 of this standard", each "about one particular
+  axis of its own system" (clause 3.2 f) 2)), and clause 3.10, read in the
+  Russian adoption, describes pitch about Xt before roll about Yt.
 
 DICOM places no limit on the range of these angles (PS3.3 C.8.8.14.13), so any
 finite angle is accepted. Rotations by whole quarter turns are exact: for the
 eight positions with every angle a multiple of 90 degrees, the conversion
 takes axes to axes with no round-off.
 
-**********************************
-Not yet verified against IEC 61217
-**********************************
+************************
+Checks against IEC 61217
+************************
 
-These points rest on DICOM's text, are inferred from it, or take IEC 61217's
-definitions without its text, and have not been checked against the text of
-IEC 61217. Items 1 and 2 bear on every conversion to or from "IEC fixed",
-item 3 on each such conversion with a Patient Support Angle that is not a
-multiple of 180 degrees, and item 5 on every conversion to or from
-"IEC patient". Check them against IEC 61217, or against the equipment, before
-relying on such a conversion. Item 4 bears on no conversion that the module
-performs, because conversions between "IEC fixed" and either patient system
-support a Table Top Eccentric Angle of zero or a whole number of turns only.
+These are the points that DICOM's text does not settle. They were checked
+against IEC 61217:2011 (edition 2.0) as far as two copies allowed: a free
+preview of the English text, which ends within clause 3.6, and
+GOST R IEC 61217-2013, the Russian national standard that adopts
+IEC 61217:2011 as identical (IDT), for the later clauses and the annexes.
+Where the two copies overlap, the adoption is not word for word: it omits the
+last sentence of clause 3.3, which item 1 quotes, and departs in places from
+clauses 3.2 and 3.6. Quotations of IEC 61217 are of its English text. What is
+given from the Russian adoption is translated for this page, and is not a
+reading of the English text.
 
-1. **The handedness and origin of "IEC fixed".** PS3.3 C.8.8.25.6.1 gives its
-   y axis toward the gantry and its z axis upwards, and says that "With Y and
-   Z-axes defined, the X-axis of IEC FIXED is also given". That x points to
-   the right of an observer who faces the gantry assumes a right-handed
-   system. That the origin is the isocentre is IEC 61217's definition, not
-   stated in the text read. Two sources agree, without settling it: DICOM's
-   Figure C.8.8.25-2b, a view from above, draws +x to the right of an
-   observer who faces the gantry, as read from the drawing; and the report of
-   AAPM Task Group 11, `Information transfer from beam data acquisition
-   systems <https://www.aapm.org/pubs/reports/or_01.pdf>`__, summarising
-   IEC 1217 (1996), says that all its coordinate systems "are right-handed
-   Cartesian systems", with Xf "directed to the viewer’s right when facing
-   the gantry", Yf "from the isocenter toward the gantry", and Zf "upwards
-   from the isocenter".
-2. **Head first means the head toward the gantry.** DICOM defines head first
-   as "the patient's head being positioned toward the front of the imaging
-   equipment".
-3. **The sense of the Patient Support Angle.** It is read from example c of
-   PS3.3 C.8.8.14.8, which names a "Table Angle" and refers the direction of
-   increase to IEC 61217. It matters for every Patient Support Angle that is
-   not a multiple of 180 degrees. Two sources agree, without settling it:
-   DICOM's Figure C.8.8.25-2b draws the angle from the fixed y axis to the
-   patient support's, with the patient support's x axis turned toward the
-   fixed y axis, which is counter-clockwise seen from above; and the AAPM
-   Task Group 11 report cited in item 1 says that the patient support
-   rotation "increases from 0° to 359° with counter-clockwise rotation as
-   viewed from above".
-4. **The sense of the Table Top Eccentric Angle.** DICOM states that its
-   rotation direction, like the Patient Support Angle's, is seen from above,
-   and no example or definition says in which sense it increases. The
-   supported domain is therefore zero or a whole number of turns, which is
-   the same orientation whatever the sense. A conversion between
+Items 1 and 2 bear on every conversion to or from "IEC fixed", item 3 on
+each such conversion with a Patient Support Angle that is not a multiple of
+180 degrees, and item 5 on every conversion to or from "IEC patient". Item 4
+bears on no conversion that the module performs. Item 1 is checked against
+the English text; items 3, 4, and 5 against the Russian adoption only, which
+contradicts itself on item 3; and neither copy of IEC 61217 settles item 2.
+Check items 2 and 3 against the equipment, or item 3 against the English
+text, before relying on a conversion that they bear on.
+
+1. **The handedness and origin of "IEC fixed": checked against the English
+   text.** Clause 3.2 a) states that "All coordinate systems are Cartesian
+   right-handed". Clause 3.3 defines "a horizontal coordinate axis Yf
+   directed from the ISOCENTRE toward the GANTRY", "a coordinate axis Zf
+   directed vertically upward", and "a coordinate axis Xf, normal to Yf and
+   Zf and directed to the viewer's right when facing the GANTRY", and states
+   that "For ISOCENTRIC EQUIPMENT the origin If is the ISOCENTRE Io". These
+   are the axes and the origin of the module's "IEC fixed", and the module's
+   assumption of isocentric equipment is the condition of that sentence.
+2. **Head first means the head toward the gantry: not settled by either
+   copy of IEC 61217.** DICOM defines head first as "the patient's head being
+   positioned toward the front of the imaging equipment"
+   (PS3.3 C.7.3.1.1.2). Neither copy of IEC 61217 defines head first or
+   feet first. The reading agrees with clauses 3.10 and 3.11 of the Russian
+   adoption, by which, with every angle zero, the axes of IEC's patient
+   system are parallel to those of "IEC fixed", with Yp toward the patient's
+   head and so toward the gantry. Those clauses describe IEC's patient
+   system, though, not DICOM's terms.
+3. **The sense of the Patient Support Angle: checked against the Russian
+   adoption, which contradicts itself.** Clause 3.8 of the adoption states
+   that θs increases with a counter-clockwise rotation of the patient support
+   seen from above, and its Figure 9, which draws θs = 345°, agrees. That is
+   the right-handed sense about the upward axis Zs, which the English text's
+   general rules lead one to expect: clause 3.2 a) refers the positive
+   directions of angular movements to Figure 2, a right-handed system, and
+   clause 3.1 says that in the figures an arrow around an axis "always shows
+   clockwise rotation of that coordinate system about that axis when viewed
+   from its origin and in the positive direction", noting that
+   counter-clockwise rotations are "sometimes described in which the axis of
+   rotation is not viewed from the origin". Clause 3.9 of the adoption agrees
+   too: a rotation θs of the patient support with an eccentric rotation of
+   360° − θs moves the table top parallel to itself, which holds only if θs
+   increases in the same sense as θe, counter-clockwise seen from above (item
+   4); and its Annex A (informative) combines the two rotations into one by
+   θe + θs (A.3.2). But the adoption's clause 7.6, on the scale of the patient
+   support's isocentric rotation, says that the reading increases with
+   clockwise rotation seen from above. Its clause 7.4 likewise gives the wedge
+   filter's scale the sense opposite to that of clause 3.6, which in both
+   copies has the angle increase counter-clockwise as viewed from the
+   radiation source. The English clauses 3.8 and 7.6 were not available. The
+   module follows clause 3.8, as do example c of PS3.3 C.8.8.14.8 and the
+   report of AAPM Task Group 11, `Information transfer from beam data
+   acquisition systems <https://www.aapm.org/pubs/reports/or_01.pdf>`__,
+   which, summarising IEC 1217 (1996), says that the patient support rotation
+   "increases from 0° to 359° with counter-clockwise rotation as viewed from
+   above".
+4. **The sense of the Table Top Eccentric Angle: checked against the Russian
+   adoption.** Clause 3.9 states that θe increases with a counter-clockwise
+   rotation of the table top about the eccentric axis Ze, seen from above, and
+   clause 7.7 gives its scale the same sense, which is also that of clause 3.8
+   for the Patient Support Angle; Annex A combines the two rotations by θe +
+   θs (A.3.2). DICOM states only that the rotation direction is seen from
+   above. The module's supported domain remains zero or a whole number of
+   turns, the same orientation whatever the sense, and a conversion between
    "IEC fixed" and either patient system refuses other values as outside it.
-5. **The current definition of "IEC patient".** The note to PS3.3 C.8.8
-   relates DICOM's system to the IEC PATIENT system of a 1999 draft amendment
-   to IEC 61217 (IEC 62C/269/CDV), and adds "Refer to the latest IEC
-   documentation for the current definition of the IEC PATIENT Coordinate
-   System". The module's axes are those of the 1999 draft. Whether the
-   current definition keeps them is not settled by the text read here. Nor
-   is where it places the origin, which the module's convention leaves to
-   the caller's offset (see `Origins`_).
+5. **The definition of "IEC patient": checked against the Russian
+   adoption.** The note to PS3.3 C.8.8 relates DICOM's system to the
+   IEC PATIENT system of a 1999 draft amendment to IEC 61217
+   (IEC 62C/269/CDV), and adds "Refer to the latest IEC documentation for
+   the current definition of the IEC PATIENT Coordinate System". Clause 3.11
+   of the adoption defines the patient system "p", whose mother system is
+   the table top's, with Xp positive toward the patient's left, Yp toward
+   the head, and Zp toward the anterior: the axes of the 1999 draft, and of
+   the module. Its origin Ip is a point of the patient's anatomy chosen for
+   convenience, which need not lie in or on the patient. Annex B
+   (informative) converts the IEC patient system to DICOM's by a rotation of
+   90 degrees in the negative direction about the x axis, the relation of
+   the note to PS3.3 C.8.8, and notes that if the origins of the two systems
+   differ, translations are also needed. The module's convention, with the
+   offset in `Origins`_, follows that.
 
 The Patient Position is nominal. DICOM says of it: "This Attribute is intended
 for annotation purposes only. It does not provide an exact mathematical

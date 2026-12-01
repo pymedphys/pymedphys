@@ -15,24 +15,27 @@
 """Conversions of points between "DICOM patient", "IEC patient", and "IEC fixed".
 
 Every expected value is written from the definitions in DICOM PS3.3 (2026e),
-never from the module's output:
+and where stated from IEC 61217:2011, never from the module's output. The
+reference page says how far each IEC 61217 point was checked.
 
 - C.7.6.2.1.1: DICOM patient x increases toward the patient's left, y toward
   the posterior, and z toward the head. The system is right-handed.
 - C.8.8, note: (X, Y, Z) of DICOM patient equals (X, -Z, Y) of IEC patient.
-- C.8.8.25.6.1: IEC fixed y points toward the gantry and z upwards. That x
-  then points to the right of an observer facing the gantry assumes IEC fixed
-  is right-handed, which is IEC 61217's and not verified here.
+  IEC 61217:2011 Annex B gives the same rotation as matrices.
+- C.8.8.25.6.1: IEC fixed y points toward the gantry and z upwards.
+  IEC 61217:2011 3.2 a) makes every system right-handed, and 3.3 directs x
+  to the right of a viewer facing the gantry.
 - C.7.3.1.1.2: the Patient Position terms. Head first is read as the head
   toward the gantry, where DICOM's words are "toward the front of the imaging
-  equipment" (not verified against IEC 61217).
+  equipment" (IEC 61217 does not define the terms).
 - C.8.8.14.8 and the Patient Support Rotation Direction (300A,0123): the
   table angle increases counter-clockwise, seen from above.
 - C.8.8.14.12: pitch and roll each increase clockwise as seen from the table
   top's origin looking along its positive x and y axes, and pitch is applied
   before roll.
 - Isocenter Position (300A,012C) is in DICOM patient coordinates, and the
-  isocentre is the origin of IEC fixed (IEC 61217's, not verified here).
+  isocentre is the origin of IEC fixed for isocentric equipment
+  (IEC 61217:2011 3.3).
 """
 
 import itertools
@@ -63,7 +66,7 @@ HEAD = np.array([0.0, 0.0, 1.0])
 # Directions in the treatment room, as IEC fixed (x, y, z) vectors.
 TOWARD_GANTRY = np.array([0.0, 1.0, 0.0])
 UP = np.array([0.0, 0.0, 1.0])
-# Right of an observer who faces the gantry, if IEC fixed is right-handed.
+# To the right of an observer who faces the gantry (IEC 61217:2011 3.3).
 OBSERVER_RIGHT = np.cross(TOWARD_GANTRY, UP)
 
 # Off-centre, with a different value along every axis.
@@ -216,6 +219,20 @@ class TestDicomPatientAndIecPatient:
     def test_the_relation_has_no_offset(self):
         np.testing.assert_array_equal(
             transform(DICOM_PATIENT, IEC_PATIENT)[:3, 3], np.zeros(3)
+        )
+
+    def test_the_matrices_of_iec_61217_annex_b(self):
+        # IEC 61217:2011 Annex B (informative), read in GOST R IEC 61217-2013,
+        # its identical Russian adoption: from IEC patient to DICOM patient
+        # is a rotation of 90 degrees in the negative direction about x, and
+        # its inverse goes back. Each matrix acts on a column vector.
+        iec_to_dicom = [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]]
+        dicom_to_iec = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]]
+        np.testing.assert_array_equal(
+            _rotation_of(transform(IEC_PATIENT, DICOM_PATIENT)), iec_to_dicom
+        )
+        np.testing.assert_array_equal(
+            _rotation_of(transform(DICOM_PATIENT, IEC_PATIENT)), dicom_to_iec
         )
 
 
