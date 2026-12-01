@@ -214,8 +214,18 @@ def gamma(
         it. Both doses are calculated in float64 whatever their dtype, so a
         result is the one for the same values cast to float64. That cast is
         exact for bool, float16, float32, and integers up to ``2**53`` in
-        magnitude. It rounds extended precision, and a value beyond the range
-        of float64 becomes infinite and raises ``ValueError``.
+        magnitude. It rounds extended precision, and a value too large to
+        round to a finite float64 becomes infinite, which raises
+        ``ValueError`` as an infinite dose does.
+
+        A masked array's mask is honoured only by the default
+        ``normalisation_dose``, which ignores masked values, and by the
+        checks for NaN and infinite doses, which skip masked values apart
+        from positive infinity. The cutoff and the search read the values
+        under the mask, so a masked point is eligible for analysis as an
+        unmasked one is. To leave reference points out of the analysis, set
+        them to NaN and pass ``exclude_nan_reference=True``, for example
+        with ``np.ma.filled(dose_reference.astype(float), np.nan)``.
     axes_evaluation : tuple of array_like
         The evaluation coordinates, in the same form. Unevenly spaced axes
         need the SciPy interpolator. An axis with a single value makes the
@@ -226,7 +236,12 @@ def gamma(
     dose_evaluation : array_like
         The evaluation dose grid, of bool, integer, or real floating-point
         values, which is interpolated and searched around each reference
-        point.
+        point. It is calculated in float64, as ``dose_reference`` is. A
+        masked array's mask is honoured only by the check for NaN and
+        infinite doses, which skips masked values. The search interpolates
+        the values under the mask, and raises ``RuntimeError`` if it reaches
+        a NaN or infinite one. Where evaluation dose is missing, crop the
+        evaluation grid to the region with valid dose.
     dose_criterion_percent : float or list of float
         The dose-difference criterion, in percent of ``normalisation_dose``
         for global normalisation, or of each reference point's dose for
@@ -271,9 +286,11 @@ def gamma(
         example unmeasured detector positions or points outside a region of
         interest. They are not analysed, and the default
         ``normalisation_dose`` ignores them. Defaults to False, which raises
-        ``ValueError`` if ``dose_reference`` contains NaN, so that NaN from
-        an upstream error is not silently dropped. Infinite reference doses,
-        and NaN or infinite evaluation doses, always raise.
+        ``ValueError`` if ``dose_reference`` holds NaN where it is not
+        masked, so that NaN from an upstream error is not silently dropped.
+        Infinite reference doses, and NaN or infinite evaluation doses, raise
+        ``ValueError`` where they are not masked, and positive infinity in
+        ``dose_reference`` raises it even where masked.
     search_step_fraction : float, optional
         The step between search shells, and between the points sampled on
         each shell, as a fraction of the distance criterion. It must be
@@ -334,12 +351,18 @@ def gamma(
     ValueError
         If a criterion is not finite and greater than zero, a list of
         criteria is empty or repeats a value, the axes do not match the
-        doses, either dose grid contains infinite values or values beyond the
-        range of float64, ``dose_evaluation``
-        contains NaN, ``dose_reference`` contains NaN (unless
-        ``exclude_nan_reference=True``) or no finite values, local
-        normalisation meets an analysed reference point of zero dose, or
-        another option is outside its documented range.
+        doses, either dose grid holds an unmasked value that is infinite or
+        becomes infinite in float64, ``dose_reference`` holds positive
+        infinity, or a value that becomes it, under its mask,
+        ``dose_evaluation`` holds an unmasked NaN or is wholly masked,
+        ``dose_reference`` holds an unmasked NaN (unless
+        ``exclude_nan_reference=True``) or every value outside its mask is
+        NaN, local normalisation meets an analysed reference point of zero
+        dose, or another option is outside its documented range.
+    RuntimeError
+        If the search reaches a NaN or infinite value under the mask of
+        ``dose_evaluation``, so that gamma cannot be found for an analysed
+        reference point.
 
     Warns
     -----

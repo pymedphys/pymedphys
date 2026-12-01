@@ -246,10 +246,10 @@ def _dose_as_float64(
     Gamma is calculated in float64 whatever the dtype a dose is stored in, so
     a result equals the result for the same values cast to float64. The cast
     is exact for bool, float16, float32, and integers up to ``2**53`` in
-    magnitude. Extended precision is rounded, and a value beyond the range of
-    float64 becomes infinite, which :func:`_check_finite_doses` then refuses
-    where it is not masked, and where it is positive under the reference's
-    mask. ``copy=True`` always returns a new array.
+    magnitude. Extended precision is rounded, and a value too large to round
+    to a finite float64 becomes infinite, which :func:`_check_finite_doses`
+    then refuses where it is not masked, and where it is positive under the
+    reference's mask. ``copy=True`` always returns a new array.
 
     A masked array stays masked, so that the finite checks and the default
     normalisation dose honour its mask as they did before the cast, apart
@@ -277,10 +277,12 @@ def _dose_as_float64(
 def _check_finite_doses(dose_reference, dose_evaluation, exclude_nan_reference):
     """Reject doses gamma cannot use, saying how to express the intent."""
     # The search compares the values under a mask with the cutoff too, and
-    # positive infinity is above every cutoff, so it would be analysed and
-    # gamma could not be found for it. Negative infinity is never analysed.
-    if np.any(np.isinf(dose_reference)) or np.any(
-        np.isposinf(np.ma.getdata(dose_reference))
+    # positive infinity is above every cutoff, so it would be eligible for
+    # analysis and gamma could not be found for it. Negative infinity is
+    # never eligible.
+    if np.any(np.isinf(dose_reference)) or (
+        isinstance(dose_reference, np.ma.MaskedArray)
+        and np.any(np.isposinf(np.ma.getdata(dose_reference)))
     ):
         raise ValueError("dose_reference must be finite, but contains infinite values.")
 

@@ -382,6 +382,34 @@ def test_a_masked_negative_infinite_reference_dose_is_left_out_as_a_masked_nan_i
     assert _observed(results[-np.inf]) == _observed(results[np.nan])
 
 
+def test_a_masked_reference_point_is_analysed_unless_filled_with_nan():
+    # As the docstring of pymedphys.gamma says: the default normalisation
+    # dose ignores masked values, but the cutoff and the search read the
+    # value under the mask. Filling masked points with NaN, with
+    # exclude_nan_reference, leaves them out.
+    position = np.arange(3.0)
+    reference = np.ma.masked_array(
+        np.array([1.0, 2.0, 5.0], dtype=np.float32), mask=[False, False, True]
+    )
+    evaluation = np.array([1.0, 2.0, 2.0])
+
+    masked = pymedphys.gamma(position, reference, position, evaluation, 3, 1)
+    filled = pymedphys.gamma(
+        position,
+        np.ma.filled(reference.astype(float), np.nan),
+        position,
+        evaluation,
+        3,
+        1,
+        exclude_nan_reference=True,
+    )
+
+    assert masked.settings.normalisation_dose == 2.0
+    assert (masked.passed, masked.analysed) == (2, 3)
+    assert (filled.passed, filled.analysed) == (2, 2)
+    assert np.isnan(filled.gamma[2])
+
+
 @pytest.mark.parametrize("dtype", [np.float32, np.int32])
 def test_a_masked_evaluation_of_another_dtype_gives_the_result_of_its_float64_cast(
     dtype,
