@@ -209,8 +209,13 @@ def gamma(
         result. A single 1D NumPy array is accepted for one-dimensional
         doses.
     dose_reference : array_like
-        The reference dose grid. Gamma is found for each point of this grid
-        and returned on it.
+        The reference dose grid, of bool, integer, or real floating-point
+        values. Gamma is found for each point of this grid and returned on
+        it. Both doses are calculated in float64 whatever their dtype, so a
+        result is the one for the same values cast to float64. That cast is
+        exact for bool, float16, float32, and integers up to ``2**53`` in
+        magnitude. It rounds extended precision, and a value beyond the range
+        of float64 becomes infinite and raises ``ValueError``.
     axes_evaluation : tuple of array_like
         The evaluation coordinates, in the same form. Unevenly spaced axes
         need the SciPy interpolator. An axis with a single value makes the
@@ -219,8 +224,9 @@ def gamma(
         point only, and adds each reference point's distance from it, so
         results do not depend on the coordinate origin.
     dose_evaluation : array_like
-        The evaluation dose grid, which is interpolated and searched around
-        each reference point.
+        The evaluation dose grid, of bool, integer, or real floating-point
+        values, which is interpolated and searched around each reference
+        point.
     dose_criterion_percent : float or list of float
         The dose-difference criterion, in percent of ``normalisation_dose``
         for global normalisation, or of each reference point's dose for
@@ -322,11 +328,14 @@ def gamma(
     Raises
     ------
     TypeError
-        If an option has the wrong type.
+        If an option has the wrong type, or either dose grid holds values
+        that are not real numbers, such as complex, object, or text values.
+        A complex dose is refused even when its imaginary parts are zero.
     ValueError
         If a criterion is not finite and greater than zero, a list of
         criteria is empty or repeats a value, the axes do not match the
-        doses, either dose grid contains infinite values, ``dose_evaluation``
+        doses, either dose grid contains infinite values or values beyond the
+        range of float64, ``dose_evaluation``
         contains NaN, ``dose_reference`` contains NaN (unless
         ``exclude_nan_reference=True``) or no finite values, local
         normalisation meets an analysed reference point of zero dose, or
@@ -459,9 +468,11 @@ def gamma(
         options, np.shape(dose_reference), lower_dose_cutoff_percent
     )
 
+    # Counted from the float64 reference that was compared with the cutoff,
+    # not from the caller's array, which may be stored in another dtype.
     with np.errstate(invalid="ignore"):
         eligible = int(
-            np.count_nonzero(np.asarray(dose_reference) >= options.lower_dose_cutoff)
+            np.count_nonzero(options.flat_dose_reference >= options.lower_dose_cutoff)
         )
     selected = int(np.count_nonzero(options.reference_points_to_calc))
     if selected == 0:
