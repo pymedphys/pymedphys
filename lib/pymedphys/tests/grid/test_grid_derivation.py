@@ -164,9 +164,7 @@ def test_a_subclass_without_state_survives_the_hook():
 
 
 def test_a_subclass_moves_its_own_array_with_the_values():
-    grid = _WithDifference(
-        stored_values(), {"z": Z, "y": Y, "x": X}, label="3%/2 mm"
-    )
+    grid = _WithDifference(stored_values(), {"z": Z, "y": Y, "x": X}, label="3%/2 mm")
 
     for derived in (
         grid._derive(REVERSE_AND_PERMUTE),

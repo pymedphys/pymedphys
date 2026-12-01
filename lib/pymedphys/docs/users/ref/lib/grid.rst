@@ -1,0 +1,63 @@
+####
+Grid
+####
+
+*******
+Summary
+*******
+
+A :class:`pymedphys.Grid` holds an array together with a name and
+coordinates for each of its dimensions, and the coordinate system those
+coordinates are in, where it is stated. Code that receives a grid can find a
+dimension by its name instead of by its position, so it does not depend on
+the order in which the array happens to be stored.
+
+.. code-block:: python
+
+    import pymedphys
+
+    dose = pymedphys.Grid(
+        values,  # indexed [z, y, x]
+        {"z": z, "y": y, "x": x},  # name -> coordinates, in the order of the dimensions
+        coordinate_system="DICOM patient",
+    )
+
+    dose.values  # the array, as a read-only view
+    dose.dims  # ("z", "y", "x")
+    dose.coords["x"]  # the coordinates along x
+    dose.coordinate_system  # "DICOM patient"
+    dose.transpose("x", "y", "z")  # the same grid, with its dimensions reordered
+
+A grid has one value for every combination of one coordinate from each
+dimension: ``dose.values[i, j, k]`` is the value at
+``dose.coords["z"][i]``, ``dose.coords["y"][j]``, and ``dose.coords["x"][k]``.
+When the grid is made, each dimension must have one coordinate for each point
+along it, so coordinates listed in the wrong order are refused unless every
+dimension has the same length. Names cannot catch a mislabelled array whose
+dimensions all have the same length: they move the statement of what each
+dimension is to the one place where the grid is made.
+
+**A grid is not an array.** Unpacking, iterating, or indexing a grid,
+NumPy functions, arithmetic, and ``numpy.asarray`` all raise ``TypeError``,
+with a message that points to ``grid.values``. Unpacking ``grid.coords``
+gives the names of the dimensions, not their coordinates:
+``z, y, x = dose.coords`` gives ``"z"``, ``"y"``, and ``"x"``.
+
+**A grid cannot be changed.** Its values are a read-only view of the array it
+was made from, which is not copied, so a later write to that array shows
+through the grid. Pass a copy of an array that will change. The coordinates
+are copied as read-only float64 arrays.
+
+**Coordinate systems.** ``coordinate_system`` is a name such as
+``"DICOM patient"``, ``"IEC patient"``, or ``"IEC fixed"``, or ``None`` when it
+is not stated. :meth:`~pymedphys.Grid.with_coordinate_system` states the
+system of a grid that states none. It never removes or replaces a stated
+system, and when it refuses, its message shows how to rebuild the grid
+instead.
+
+***
+API
+***
+
+.. autoclass:: pymedphys.Grid
+    :members: values, coords, dims, coordinate_system, transpose, with_coordinate_system
