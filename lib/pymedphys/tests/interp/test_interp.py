@@ -16,7 +16,7 @@
 
 import itertools
 
-from pymedphys._imports import numba as nb, numpy as np, pytest
+from pymedphys._imports import numba as nb, numpy as np, pytest, scipy
 
 from pymedphys._interp import interp
 
@@ -237,11 +237,15 @@ def _multilinear(points):
     """A polynomial that is linear in each coordinate, at points shaped (n, d).
 
     Linear interpolation along each dimension reproduces such a polynomial
-    exactly, cross terms included, so it gives the values to expect at any
-    point without the use of an interpolator.
+    exactly, cross terms included, on any grid, however its cells differ in
+    width. So it gives the values to expect at any point without the use of
+    an interpolator.
     """
-    x, y = points[:, 0], points[:, 1]
-    values = 1.0 + 2.0 * x - 3.0 * y + 0.25 * x * y
+    x = points[:, 0]
+    values = 1.0 + 2.0 * x
+    if points.shape[1] >= 2:
+        y = points[:, 1]
+        values = values - 3.0 * y + 0.25 * x * y
     if points.shape[1] == 3:
         z = points[:, 2]
         values = values + 0.5 * z - 0.125 * y * z + 0.75 * x * z + 0.0625 * x * y * z
@@ -392,3 +396,127 @@ def test_a_strided_coordinate_view_may_sit_beside_contiguous_ones(dimensions):
     )
 
     np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
+
+
+def _interp_linear(axes, values, points, extrap_fill_value=None):
+    """Interpolate with the dimension-specific function for the axes given."""
+    if len(axes) == 1:
+        return interp.interp_linear_1d(axes[0], values, points, extrap_fill_value)
+    interp_linear = {2: interp.interp_linear_2d, 3: interp.interp_linear_3d}[len(axes)]
+    return interp_linear(axes, values, points, extrap_fill_value)
+
+
+def _grid_points(axes):
+    """Every point of the grid that the axes describe, as rows of an (n, d) array."""
+    meshes = np.meshgrid(*axes, indexing="ij")
+    return np.column_stack([mesh.ravel() for mesh in meshes])
+
+
+def _probe_coordinates(axis, rng):
+    """Coordinates that probe every cell of an axis.
+
+    They are the axis's own values, and in each cell its centre, the points a
+    millionth of its width inside each of its ends, and three random points.
+    """
+    lower, width = axis[:-1], np.diff(axis)
+    fractions = np.concatenate([[0.5, 1e-6, 1 - 1e-6], rng.uniform(0.0, 1.0, 3)])
+    inside = lower[:, None] + fractions[None, :] * width[:, None]
+    return np.unique(np.concatenate([axis, inside.ravel()]))
+
+
+# Evenly spaced axes, and axes whose neighbouring cells differ in width by
+# factors of up to 2e9. The first cell of the first uneven axis is its
+# narrowest, and of the second its widest. Each axis of a grid has its own
+# number of values, so coordinates taken in the wrong order cannot agree.
+EVEN_AXES = (
+    -3.0 + 0.5 * np.arange(9),
+    10.0 + 2.0 * np.arange(7),
+    -20.0 + 1.25 * np.arange(6),
+)
+UNEVEN_AXES = (
+    np.array([-3.0, -3.0 + 1e-9, -1.0, 0.0, 0.5, 6.0]),
+    np.array([10.0, 14.0, 14.0 + 2e-9, 14.5, 15.0]),
+    np.array([-20.0, -19.0, -18.75, -18.75 + 1e-6, -17.0, -16.999, -12.0]),
+)
+
+
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_each_cell_is_weighted_by_its_own_width(dimensions):
+    # Linear interpolation reproduces a multilinear polynomial exactly
+    # however the cells of the grid differ in width, so every point probed
+    # must give the polynomial's value. Weighting a cell by the width of
+    # another, such as the first, does not, and makes the values jump at
+    # the ends of the cell.
+    rng = np.random.default_rng(dimensions)
+    axes = UNEVEN_AXES[:dimensions]
+    values = _multilinear(_grid_points(axes)).reshape([axis.size for axis in axes])
+    points = _grid_points([_probe_coordinates(axis, rng) for axis in axes])
+
+    result = _interp_linear(axes, values, points)
+
+    np.testing.assert_allclose(
+        result, _multilinear(points), rtol=0, atol=1e-12 * np.abs(values).max()
+    )
+
+
+@pytest.mark.parametrize("spacing", ["even", "uneven"])
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_the_dimension_specific_functions_agree_with_scipy(dimensions, spacing):
+    rng = np.random.default_rng(10 * dimensions + (spacing == "uneven"))
+    axes = {"even": EVEN_AXES, "uneven": UNEVEN_AXES}[spacing][:dimensions]
+    values = rng.uniform(90.0, 110.0, [axis.size for axis in axes])
+    points = _grid_points([_probe_coordinates(axis, rng) for axis in axes])
+
+    result = _interp_linear(axes, values, points)
+
+    expected = scipy.interpolate.RegularGridInterpolator(axes, values)(points)
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("spacing", ["even", "uneven"])
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_each_grid_point_gives_its_own_value(dimensions, spacing):
+    # A point on the lowest value of an axis lies in the axis's first cell.
+    # A cell of zero width there would give 0 / 0, so check that point on
+    # its own too.
+    rng = np.random.default_rng(20 * dimensions + (spacing == "uneven"))
+    axes = {"even": EVEN_AXES, "uneven": UNEVEN_AXES}[spacing][:dimensions]
+    values = rng.uniform(90.0, 110.0, [axis.size for axis in axes])
+
+    result = _interp_linear(axes, values, _grid_points(axes))
+    lowest = _interp_linear(axes, values, np.array([[axis[0] for axis in axes]]))
+
+    np.testing.assert_allclose(result, values.ravel(), rtol=1e-15, atol=0)
+    assert lowest[0] == values[(0,) * dimensions]
+
+
+# Axes that interp counts as evenly spaced, because each spacing matches the
+# first within the default tolerances of np.allclose, relative 1e-5 and
+# absolute 1e-8, though the cells differ in width by the fraction of the
+# first spacing given. The absolute tolerance dominates on fine axes.
+NEARLY_EVEN_AXES = {
+    "9e-6 at a spacing of 1": np.array([0.0, 1.0, 2.000009, 3.000009]),
+    "9e-3 at a spacing of 1e-6": np.array([0.0, 1e-6, 2.009e-6, 3.009e-6]),
+    "0.9 at a spacing of 1e-8": np.array([0.0, 1e-8, 2.9e-8, 3.9e-8]),
+    "-0.8 to 0.9 at a spacing of 1e-8": np.cumsum(
+        [0.0, 1e-8, 1.9e-8, 0.2e-8, 1.5e-8, 0.6e-8]
+    ),
+}
+
+
+@pytest.mark.parametrize("skip_checks", [False, True])
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+@pytest.mark.parametrize("axis", NEARLY_EVEN_AXES.values(), ids=NEARLY_EVEN_AXES)
+def test_nearly_evenly_spaced_axes_are_interpolated_linearly(
+    axis, dimensions, skip_checks
+):
+    assert np.allclose(np.diff(axis), axis[1] - axis[0])
+    rng = np.random.default_rng(dimensions)
+    axes = (axis,) * dimensions
+    values = rng.uniform(90.0, 110.0, [axis.size] * dimensions)
+    points = _grid_points([_probe_coordinates(axis, rng) for axis in axes])
+
+    result = interp.interp(axes, values, points_interp=points, skip_checks=skip_checks)
+
+    expected = scipy.interpolate.RegularGridInterpolator(axes, values)(points)
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=0)
