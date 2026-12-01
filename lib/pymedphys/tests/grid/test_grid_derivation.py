@@ -1,0 +1,247 @@
+# Copyright (C) 2026 Matthew Jennings
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The derivation hook: how a grid, and a subclass, is rearranged.
+
+Every method that selects or rearranges a grid's points goes through one
+protected method, ``Grid._derive``, which receives a full description of
+the rearrangement: for each dimension a slice or an integer, and the order
+of the dimensions kept. A subclass with arrays of its own overrides that
+one method, and moves each array with the description it receives.
+"""
+
+import pickle
+
+from pymedphys._imports import numpy as np
+from pymedphys._imports import pytest
+
+from pymedphys import Grid
+from pymedphys._grid.grid import Rearrangement
+
+from ._grid_fixtures import X, Y, Z, expected_values, make_grid, stored_values
+
+
+def difference(z, y, x):
+    """A second value at each point, as a dose difference would be."""
+    return z - 2.0 * y + 3.0 * x
+
+
+class _Labelled(Grid):
+    """A subclass with no state of its own."""
+
+
+class _WithDifference(Grid):
+    """A subclass holding a second array on its points, and a label."""
+
+    __slots__ = ("_difference", "_label")
+
+    def __init__(self, values, coords, *, label, coordinate_system=None):
+        super().__init__(values, coords, coordinate_system=coordinate_system)
+        mesh = np.meshgrid(*(self.coords[name] for name in self.dims), indexing="ij")
+        object.__setattr__(
+            self, "_difference", difference(**dict(zip(self.dims, mesh)))
+        )
+        object.__setattr__(self, "_label", label)
+
+    def _derive(self, rearrangement):
+        derived = super()._derive(rearrangement)
+        object.__setattr__(
+            derived, "_difference", rearrangement.apply(self._difference)
+        )
+        object.__setattr__(derived, "_label", self._label)
+        return derived
+
+
+class _ForgetsItsState(Grid):
+    """A subclass with state of its own that does not override the hook."""
+
+    __slots__ = ("_label",)
+
+    def __init__(self, values, coords, *, label):
+        super().__init__(values, coords)
+        object.__setattr__(self, "_label", label)
+
+
+REVERSE_AND_PERMUTE = Rearrangement(
+    selection=(slice(None), slice(None, None, -1), slice(1, None)),
+    order=(2, 0, 1),
+)
+
+
+def test_derive_keeps_every_value_at_its_coordinates():
+    grid = make_grid(coordinate_system="DICOM patient")
+    derived = grid._derive(REVERSE_AND_PERMUTE)
+
+    assert type(derived) is Grid
+    assert derived.dims == ("x", "z", "y")
+    assert derived.coordinate_system == "DICOM patient"
+    assert np.array_equal(derived.coords["x"], X[1:])
+    assert np.array_equal(derived.coords["z"], Z)
+    assert np.array_equal(derived.coords["y"], Y[::-1])
+    assert np.array_equal(derived.values, expected_values(derived))
+    assert np.shares_memory(derived.values, grid.values)
+    assert not derived.values.flags.writeable
+
+
+def test_apply_gives_a_view_indexed_then_transposed():
+    values = stored_values()
+    applied = REVERSE_AND_PERMUTE.apply(values)
+
+    assert np.shares_memory(applied, values)
+    assert np.array_equal(applied, values[:, ::-1, 1:].transpose(2, 0, 1))
+
+
+def test_apply_drops_a_dimension_selected_by_an_integer():
+    values = stored_values()
+    rearrangement = Rearrangement(selection=(slice(None), 1, slice(None)), order=(2, 0))
+    applied = rearrangement.apply(values)
+
+    assert np.shares_memory(applied, values)
+    assert np.array_equal(applied, values[:, 1, :].T)
+
+
+def test_derive_refuses_an_integer_selection_until_isel_exists():
+    rearrangement = Rearrangement(selection=(slice(None), 1, slice(None)), order=(0, 2))
+
+    with pytest.raises(NotImplementedError):
+        make_grid()._derive(rearrangement)
+
+
+@pytest.mark.parametrize(
+    "selection, order",
+    [
+        ((slice(None), slice(None)), (0,)),
+        ((slice(None), slice(None)), (0, 0)),
+        ((slice(None), slice(None)), (0, 2)),
+        ((slice(None), 0), (0, 1)),
+        ((slice(None),), (-1,)),
+    ],
+)
+def test_order_must_list_each_kept_dimension_once(selection, order):
+    with pytest.raises(ValueError, match="order"):
+        Rearrangement(selection=selection, order=order)
+
+
+@pytest.mark.parametrize("entry", [True, 1.0, None, [0], "x"])
+def test_selection_holds_slices_and_integers_only(entry):
+    with pytest.raises(TypeError, match="slice or an int"):
+        Rearrangement(selection=(slice(None), entry), order=(0,))
+
+
+def test_a_numpy_integer_selection_is_accepted():
+    rearrangement = Rearrangement(selection=(np.int64(1), slice(None)), order=(1,))
+
+    assert rearrangement.selection == (1, slice(None))
+    assert type(rearrangement.selection[0]) is int
+
+
+def test_apply_refuses_an_array_with_another_number_of_dimensions():
+    with pytest.raises(ValueError, match="3 dimensions"):
+        REVERSE_AND_PERMUTE.apply(np.zeros((2, 3)))
+
+
+def test_derive_refuses_a_description_of_another_number_of_dimensions():
+    with pytest.raises(ValueError, match="3 dimensions"):
+        make_grid()._derive(Rearrangement(selection=(slice(None),), order=(0,)))
+
+
+def test_a_subclass_without_state_survives_the_hook():
+    grid = make_grid(cls=_Labelled)
+
+    assert type(grid._derive(REVERSE_AND_PERMUTE)) is _Labelled
+    assert type(grid.transpose("x", "y", "z")) is _Labelled
+
+
+def test_a_subclass_moves_its_own_array_with_the_values():
+    grid = _WithDifference(
+        stored_values(), {"z": Z, "y": Y, "x": X}, label="3%/2 mm"
+    )
+
+    for derived in (
+        grid._derive(REVERSE_AND_PERMUTE),
+        grid.transpose("y", "x", "z"),
+        grid.with_coordinate_system("DICOM patient"),
+    ):
+        assert type(derived) is _WithDifference
+        assert derived._label == "3%/2 mm"
+        assert np.array_equal(derived.values, expected_values(derived))
+        assert np.array_equal(
+            derived._difference, expected_values(derived, function=difference)
+        )
+
+
+def test_a_subclass_that_does_not_override_the_hook_fails_loudly():
+    grid = _ForgetsItsState(stored_values(), {"z": Z, "y": Y, "x": X}, label="a")
+    derived = grid.transpose("x", "y", "z")
+
+    with pytest.raises(AttributeError):
+        derived._label
+
+
+# The slot for fixed coordinates, which stays empty until isel exists.
+
+
+def _with_fixed_coordinate():
+    return Grid._from_parts(
+        values=stored_values(),
+        coords={"z": Z, "y": Y, "x": X},
+        fixed_coords={"t": 12.5},
+        coordinate_system="DICOM patient",
+    )
+
+
+def test_the_constructor_states_no_fixed_coordinates():
+    assert dict(make_grid()._fixed_coords) == {}
+
+
+def test_fixed_coordinates_are_read_only():
+    grid = _with_fixed_coordinate()
+
+    assert dict(grid._fixed_coords) == {"t": 12.5}
+    assert type(grid._fixed_coords["t"]) is float
+    with pytest.raises(TypeError):
+        grid._fixed_coords["t"] = 0.0
+
+
+def test_fixed_coordinates_follow_a_derivation_and_a_pickle():
+    grid = _with_fixed_coordinate()
+
+    assert dict(grid.transpose("x", "y", "z")._fixed_coords) == {"t": 12.5}
+    assert dict(pickle.loads(pickle.dumps(grid))._fixed_coords) == {"t": 12.5}
+
+
+def test_repr_shows_a_fixed_coordinate():
+    assert repr(_with_fixed_coordinate()).endswith(
+        "    'x': 4 points, from 12 to -6\n    't': fixed at 12.5>"
+    )
+
+
+@pytest.mark.parametrize(
+    "fixed_coords, error, message",
+    [
+        ({"z": 1.0}, ValueError, "also a dimension"),
+        ({"t": np.nan}, ValueError, "finite"),
+        ({"": 1.0}, ValueError, "empty"),
+        ({1: 1.0}, TypeError, "must be a str"),
+        ({"t": "1"}, TypeError, "real number"),
+    ],
+)
+def test_fixed_coordinates_are_checked(fixed_coords, error, message):
+    with pytest.raises(error, match=message):
+        Grid._from_parts(
+            values=stored_values(),
+            coords={"z": Z, "y": Y, "x": X},
+            fixed_coords=fixed_coords,
+            coordinate_system=None,
+        )

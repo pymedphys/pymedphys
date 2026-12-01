@@ -1,0 +1,622 @@
+# Copyright (C) 2026 Matthew Jennings
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""`pymedphys.Grid`: construction, members, transpose, refusals, and copies."""
+
+import ast
+import copy
+import operator
+import pathlib
+import pickle
+from collections.abc import Mapping
+
+from pymedphys._imports import numpy as np
+from pymedphys._imports import pytest
+
+import pymedphys
+from pymedphys import Grid
+
+from ._grid_fixtures import X, Y, Z, expected_values, make_grid, stored_values
+
+GRID_MODULE = pathlib.Path(pymedphys.__file__).parent / "_grid" / "grid.py"
+
+
+def test_fixture_can_show_a_wrong_order():
+    values = stored_values()
+    assert len(set(values.shape)) == values.ndim
+    assert np.unique(values).size == values.size
+
+
+# Construction
+
+
+def test_members_describe_the_arguments():
+    values = stored_values()
+    grid = Grid(values, {"z": Z, "y": Y, "x": X}, coordinate_system="DICOM patient")
+
+    assert grid.dims == ("z", "y", "x")
+    assert isinstance(grid.dims, tuple)
+    assert grid.coordinate_system == "DICOM patient"
+    assert np.array_equal(grid.values, values)
+    for name, expected in zip(grid.dims, (Z, Y, X)):
+        assert np.array_equal(grid.coords[name], expected)
+    assert np.array_equal(grid.values, expected_values(grid))
+
+
+def test_coordinate_system_defaults_to_not_stated():
+    assert make_grid().coordinate_system is None
+
+
+def test_unpacking_coords_gives_the_names():
+    z, y, x = make_grid().coords
+
+    assert (z, y, x) == ("z", "y", "x")
+
+
+def test_coords_is_a_read_only_mapping_in_the_order_of_the_dimensions():
+    grid = make_grid()
+
+    assert isinstance(grid.coords, Mapping)
+    assert list(grid.coords) == list(grid.dims)
+    assert len(grid.coords) == 3
+    with pytest.raises(TypeError):
+        grid.coords["z"] = Z
+    with pytest.raises(TypeError):
+        del grid.coords["z"]
+
+
+def test_coordinates_are_read_only_float64_copies():
+    z = np.array([-7.5, 2.5])
+    grid = Grid(stored_values(), {"z": z, "y": Y, "x": X})
+
+    z[0] = 100.0
+    assert grid.coords["z"][0] == -7.5
+    for name in grid.dims:
+        coordinates = grid.coords[name]
+        assert coordinates.dtype == np.float64
+        assert coordinates.ndim == 1
+        assert not coordinates.flags.writeable
+        with pytest.raises(ValueError, match="read-only"):
+            coordinates[0] = 0.0
+
+
+@pytest.mark.parametrize(
+    "coordinates",
+    [
+        np.array([3, 7], dtype=np.int16),
+        np.array([3, 7], dtype=np.uint8),
+        np.array([3.1, 7.2], dtype=np.float32),
+        np.array([3.1, 7.2], dtype=np.float16),
+        [3, 7],
+        (3.5, 7.25),
+    ],
+)
+def test_real_coordinates_are_converted_to_float64_exactly(coordinates):
+    grid = Grid(np.zeros(2), {"x": coordinates})
+
+    assert grid.coords["x"].dtype == np.float64
+    assert np.array_equal(grid.coords["x"], np.asarray(coordinates, dtype=np.float64))
+
+
+def test_coordinates_may_descend_be_uneven_or_be_single():
+    grid = Grid(
+        np.zeros((1, 3)),
+        {"z": [5.0], "x": [9.0, 2.0, 1.5]},
+    )
+
+    assert np.array_equal(grid.coords["z"], [5.0])
+    assert np.array_equal(grid.coords["x"], [9.0, 2.0, 1.5])
+
+
+def test_values_are_a_read_only_view_of_the_callers_array():
+    values = stored_values()
+    grid = Grid(values, {"z": Z, "y": Y, "x": X})
+
+    assert np.shares_memory(grid.values, values)
+    assert not grid.values.flags.writeable
+    assert values.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        grid.values[0, 0, 0] = 0.0
+
+    # The grid does not copy, so a write to the caller's own array shows.
+    values[0, 0, 0] = -1.0
+    assert grid.values[0, 0, 0] == -1.0
+
+
+def test_a_view_is_wrapped_as_it_is_laid_out():
+    values = np.asfortranarray(stored_values())[:, ::-1, :]
+    grid = Grid(values, {"z": Z, "y": Y[::-1], "x": X})
+
+    assert np.shares_memory(grid.values, values)
+    assert grid.values.strides == values.strides
+    assert np.array_equal(grid.values, expected_values(grid))
+
+
+@pytest.mark.parametrize("dtype", [np.bool_, np.int16, np.uint8, np.float32])
+def test_values_keep_their_dtype(dtype):
+    values = np.ones((2, 3), dtype=dtype)
+
+    assert Grid(values, {"y": [0, 1], "x": [0, 1, 2]}).values.dtype == dtype
+
+
+def test_values_may_be_a_nested_list():
+    grid = Grid([[1, 2, 3], [4, 5, 6]], {"y": [0, 1], "x": [0, 1, 2]})
+
+    assert np.array_equal(grid.values, [[1, 2, 3], [4, 5, 6]])
+    assert not grid.values.flags.writeable
+
+
+def test_a_grids_members_rebuild_it():
+    grid = make_grid(coordinate_system="IEC fixed")
+    rebuilt = Grid(
+        grid.values, grid.coords, coordinate_system=grid.coordinate_system
+    )
+
+    assert rebuilt.dims == grid.dims
+    assert rebuilt.coordinate_system == grid.coordinate_system
+    assert np.shares_memory(rebuilt.values, grid.values)
+    for name in grid.dims:
+        assert np.array_equal(rebuilt.coords[name], grid.coords[name])
+
+
+def test_names_are_any_non_empty_string_compared_exactly():
+    grid = Grid(
+        np.zeros((2, 3, 4)),
+        {"X": [0, 1], "x": [0, 1, 2], "crossline position": [0, 1, 2, 3]},
+    )
+
+    assert grid.dims == ("X", "x", "crossline position")
+    assert grid.coords["X"].size == 2
+    assert grid.coords["x"].size == 3
+    assert grid.transpose("x", "crossline position", "X").values.shape == (3, 4, 2)
+
+
+def test_a_string_subclass_name_is_stored_as_str():
+    grid = Grid(np.zeros(2), {np.str_("x"): [0, 1]})
+
+    assert grid.dims == ("x",)
+    assert type(grid.dims[0]) is str
+
+
+@pytest.mark.parametrize(
+    "coords",
+    [
+        (Z, Y, X),
+        [Z, Y, X],
+        np.stack([Z, Z]),
+    ],
+)
+def test_coordinates_without_names_are_refused(coords):
+    with pytest.raises(TypeError, match="name of each dimension"):
+        Grid(stored_values(), coords)
+
+
+@pytest.mark.parametrize("name", [0, None, b"x", ("x",)])
+def test_a_name_that_is_not_a_string_is_refused(name):
+    with pytest.raises(TypeError, match="must be a str"):
+        Grid(np.zeros(2), {name: [0, 1]})
+
+
+def test_an_empty_name_is_refused():
+    with pytest.raises(ValueError, match="empty"):
+        Grid(np.zeros(2), {"": [0, 1]})
+
+
+def test_a_different_number_of_names_and_dimensions_is_refused():
+    with pytest.raises(ValueError, match="3 dimensions.*2 names"):
+        Grid(stored_values(), {"z": Z, "y": Y})
+
+
+def test_coordinates_listed_in_the_wrong_order_are_refused():
+    # The grid has a different length along every dimension, so a wrong
+    # order cannot match every length.
+    with pytest.raises(ValueError, match=r"coords\['x'\].*4 points.*has 2"):
+        Grid(stored_values(), {"x": Z, "y": Y, "z": X})
+
+
+@pytest.mark.parametrize(
+    "coordinates, message",
+    [
+        (np.float64(2.0), "one-dimensional"),
+        (np.zeros((2, 1)), "one-dimensional"),
+        (np.array([0.0, np.nan]), "finite"),
+        (np.array([0.0, np.inf]), "finite"),
+        (np.array([-np.inf, 0.0]), "finite"),
+        (np.array([0.0, 0.0]), "strictly ascending or strictly descending"),
+        (np.array([0.0, 1.0, 1.0]), "strictly ascending or strictly descending"),
+        (np.array([0.0, 2.0, 1.0]), "strictly ascending or strictly descending"),
+        (np.array([3.0, 2.0, 2.5]), "strictly ascending or strictly descending"),
+    ],
+)
+def test_coordinates_must_be_one_dimensional_finite_and_monotonic(
+    coordinates, message
+):
+    size = np.size(coordinates)
+    with pytest.raises(ValueError, match=message):
+        Grid(np.zeros(size), {"x": coordinates})
+
+
+def test_the_first_repeated_or_reversed_coordinate_is_named():
+    with pytest.raises(ValueError, match=r"coordinates 2 and 3 of coords\['x'\]"):
+        Grid(np.zeros(4), {"x": [0.0, 1.0, 2.0, 1.5]})
+
+
+def test_coordinates_equal_once_converted_to_float64_are_refused():
+    # 2**53 and 2**53 + 1 are distinct integers but the same float64.
+    coordinates = np.array([2**53, 2**53 + 1], dtype=np.int64)
+
+    with pytest.raises(ValueError, match="strictly ascending"):
+        Grid(np.zeros(2), {"x": coordinates})
+
+
+@pytest.mark.parametrize(
+    "coordinates",
+    [
+        np.array([True, False]),
+        np.array([1 + 0j, 2 + 0j]),
+        np.array(["0", "1"]),
+        np.array([0.0, 1.0], dtype=object),
+        np.array(["2026-01-01", "2026-01-02"], dtype="datetime64[D]"),
+    ],
+)
+def test_coordinates_that_are_not_real_numbers_are_refused(coordinates):
+    with pytest.raises(TypeError, match="real numbers"):
+        Grid(np.zeros(2), {"x": coordinates})
+
+
+def test_values_without_dimensions_are_refused():
+    with pytest.raises(ValueError, match="at least one dimension"):
+        Grid(np.float64(1.0), {})
+
+
+def test_a_dimension_without_coordinates_is_refused():
+    with pytest.raises(ValueError, match="at least one coordinate"):
+        Grid(np.zeros((0, 2)), {"y": [], "x": [0, 1]})
+
+
+def test_masked_values_are_refused():
+    values = np.ma.masked_array([1.0, 2.0], mask=[False, True])
+
+    with pytest.raises(TypeError, match="mask"):
+        Grid(values, {"x": [0, 1]})
+
+
+def test_a_grid_is_not_accepted_as_values():
+    grid = make_grid()
+
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        Grid(grid, grid.coords)
+
+
+@pytest.mark.parametrize("coordinate_system", [1, b"DICOM patient", ("IEC fixed",)])
+def test_a_coordinate_system_that_is_not_a_string_is_refused(coordinate_system):
+    with pytest.raises(TypeError, match="coordinate_system must be a str"):
+        Grid(np.zeros(2), {"x": [0, 1]}, coordinate_system=coordinate_system)
+
+
+def test_an_empty_coordinate_system_is_refused():
+    with pytest.raises(ValueError, match="None"):
+        Grid(np.zeros(2), {"x": [0, 1]}, coordinate_system="")
+
+
+def test_coordinate_system_is_keyword_only():
+    with pytest.raises(TypeError):
+        Grid(np.zeros(2), {"x": [0, 1]}, "DICOM patient")
+
+
+# Transpose
+
+
+def test_transpose_keeps_every_value_at_its_coordinates():
+    grid = make_grid(coordinate_system="DICOM patient")
+    transposed = grid.transpose("x", "z", "y")
+
+    assert transposed.dims == ("x", "z", "y")
+    assert transposed.values.shape == (4, 2, 3)
+    assert transposed.coordinate_system == "DICOM patient"
+    for name in grid.dims:
+        assert np.array_equal(transposed.coords[name], grid.coords[name])
+    assert np.array_equal(transposed.values, expected_values(transposed))
+
+
+def test_transpose_round_trip_copies_nothing():
+    grid = make_grid()
+    transposed = grid.transpose("y", "x", "z")
+    back = transposed.transpose("z", "y", "x")
+
+    assert np.shares_memory(transposed.values, grid.values)
+    assert np.shares_memory(back.values, grid.values)
+    assert back.values.strides == grid.values.strides
+    assert back.dims == grid.dims
+    assert np.array_equal(back.values, grid.values)
+    assert not transposed.values.flags.writeable
+
+
+def test_transpose_returns_a_new_grid_and_leaves_the_original():
+    grid = make_grid()
+    transposed = grid.transpose("x", "y", "z")
+
+    assert transposed is not grid
+    assert grid.dims == ("z", "y", "x")
+    assert grid.values.shape == (2, 3, 4)
+
+
+def test_transpose_in_the_same_order_gives_an_equal_grid():
+    grid = make_grid()
+    same = grid.transpose("z", "y", "x")
+
+    assert same.dims == grid.dims
+    assert np.array_equal(same.values, grid.values)
+
+
+@pytest.mark.parametrize(
+    "dims, message",
+    [
+        ((), "every dimension"),
+        (("y", "x"), "missing 'z'"),
+        (("z", "y", "x", "x"), "repeats 'x'"),
+        (("z", "y", "w"), "has no 'w'"),
+        (("Z", "y", "x"), "has no 'Z'"),
+    ],
+)
+def test_transpose_needs_every_name_once(dims, message):
+    with pytest.raises(ValueError, match=message):
+        make_grid().transpose(*dims)
+
+
+def test_transpose_refuses_a_sequence_of_names():
+    with pytest.raises(TypeError, match=r"transpose\(\*names\)"):
+        make_grid().transpose(("z", "y", "x"))
+
+
+# What a grid refuses
+
+
+def test_iteration_and_unpacking_are_refused():
+    grid = make_grid()
+
+    with pytest.raises(TypeError, match=r"grid\.coords"):
+        z, y, x = grid
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        list(grid)
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        for _ in grid:
+            pass
+
+
+@pytest.mark.parametrize("key", [0, (0, 1), slice(None), "x", Ellipsis])
+def test_indexing_is_refused(key):
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        make_grid()[key]
+
+
+@pytest.mark.parametrize(
+    "convert", [np.asarray, np.array, np.asanyarray, np.ascontiguousarray]
+)
+def test_conversion_to_an_array_is_refused(convert):
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        convert(make_grid())
+
+
+@pytest.mark.parametrize(
+    "function",
+    [
+        np.mean,
+        np.max,
+        np.nanmax,
+        np.sum,
+        np.transpose,
+        np.shape,
+        np.flip,
+        lambda grid: np.concatenate([grid, grid]),
+        lambda grid: np.where(grid, 1, 0),
+    ],
+)
+def test_numpy_functions_are_refused(function):
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        function(make_grid())
+
+
+@pytest.mark.parametrize("ufunc", [np.sqrt, np.negative, np.isnan])
+def test_unary_ufuncs_are_refused(ufunc):
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        ufunc(make_grid())
+
+
+BINARY_OPERATORS = [
+    operator.add,
+    operator.sub,
+    operator.mul,
+    operator.truediv,
+    operator.floordiv,
+    operator.mod,
+    operator.pow,
+    operator.matmul,
+    operator.lt,
+    operator.le,
+    operator.gt,
+    operator.ge,
+    operator.and_,
+    operator.or_,
+    operator.xor,
+    operator.lshift,
+    operator.rshift,
+]
+
+
+@pytest.mark.parametrize("operation", BINARY_OPERATORS)
+@pytest.mark.parametrize("other", ["number", "array", "grid"])
+@pytest.mark.parametrize("grid_first", [True, False])
+def test_arithmetic_and_ordering_are_refused(operation, other, grid_first):
+    grid = make_grid()
+    operand = {"number": 2, "array": np.ones((2, 3, 4)), "grid": make_grid()}[other]
+    operands = (grid, operand) if grid_first else (operand, grid)
+
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        operation(*operands)
+
+
+@pytest.mark.parametrize(
+    "operation", [operator.neg, operator.pos, operator.abs, operator.invert]
+)
+def test_unary_operators_are_refused(operation):
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        operation(make_grid())
+
+
+def test_in_place_arithmetic_is_refused():
+    grid = make_grid()
+
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        grid += 1
+
+
+def test_equality_is_identity():
+    grid = make_grid()
+
+    assert grid == grid
+    assert grid != make_grid()
+    assert grid != copy.copy(grid)
+    assert len({grid, grid, make_grid()}) == 2
+
+
+def test_comparison_with_an_array_is_refused():
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        make_grid() == np.ones((2, 3, 4))
+
+
+@pytest.mark.parametrize(
+    "name", ["values", "coords", "dims", "coordinate_system", "_values", "other"]
+)
+def test_attributes_cannot_be_set_or_deleted(name):
+    grid = make_grid()
+
+    with pytest.raises(AttributeError, match="cannot be changed"):
+        setattr(grid, name, None)
+    with pytest.raises(AttributeError, match="cannot be changed"):
+        delattr(grid, name)
+
+
+# Representation
+
+
+def test_repr_names_each_dimension_with_its_extent():
+    grid = make_grid(coordinate_system="DICOM patient")
+
+    assert repr(grid) == (
+        "<Grid of float64, coordinate system 'DICOM patient'\n"
+        "    'z': 2 points, from -7.5 to 2.5\n"
+        "    'y': 3 points, from 40 to 46\n"
+        "    'x': 4 points, from 12 to -6>"
+    )
+
+
+def test_repr_of_a_single_coordinate_and_an_unstated_system():
+    grid = Grid(np.zeros((1, 2), dtype=np.int16), {"z": [3.0], "x": [0, 1]})
+
+    assert repr(grid) == (
+        "<Grid of int16, coordinate system not stated\n"
+        "    'z': 1 point, at 3\n"
+        "    'x': 2 points, from 0 to 1>"
+    )
+
+
+# Pickling and copying
+
+
+class _Labelled(Grid):
+    """A subclass with no state of its own."""
+
+
+@pytest.mark.parametrize("protocol", range(2, pickle.HIGHEST_PROTOCOL + 1))
+@pytest.mark.parametrize("cls", [Grid, _Labelled])
+def test_pickle_round_trip(protocol, cls):
+    grid = cls(
+        np.asfortranarray(stored_values().astype(np.float32)),
+        {"z": Z, "y": Y, "x": X},
+        coordinate_system="IEC fixed",
+    )
+
+    loaded = pickle.loads(pickle.dumps(grid, protocol=protocol))
+
+    _assert_same_grid(loaded, grid)
+    assert type(loaded) is cls
+    assert not np.shares_memory(loaded.values, grid.values)
+
+
+def test_deep_copy_shares_no_memory():
+    values = stored_values()
+    grid = Grid(values, {"z": Z, "y": Y, "x": X}, coordinate_system="DICOM patient")
+    copied = copy.deepcopy(grid)
+
+    _assert_same_grid(copied, grid)
+    assert not np.shares_memory(copied.values, values)
+    values[0, 0, 0] = -1.0
+    assert copied.values[0, 0, 0] != -1.0
+
+
+def test_shallow_copy_shares_the_values():
+    grid = make_grid(cls=_Labelled)
+    copied = copy.copy(grid)
+
+    _assert_same_grid(copied, grid)
+    assert type(copied) is _Labelled
+    assert np.shares_memory(copied.values, grid.values)
+
+
+def _assert_same_grid(actual, expected):
+    assert actual is not expected
+    assert actual.dims == expected.dims
+    assert actual.coordinate_system == expected.coordinate_system
+    assert actual.values.dtype == expected.values.dtype
+    assert np.array_equal(actual.values, expected.values)
+    assert not actual.values.flags.writeable
+    for name in expected.dims:
+        assert np.array_equal(actual.coords[name], expected.coords[name])
+        assert not actual.coords[name].flags.writeable
+
+
+# The module
+
+
+def test_grid_is_public():
+    assert pymedphys.Grid is Grid
+    assert Grid.__module__ == "pymedphys._grid.grid"
+
+
+def test_the_grid_module_depends_on_numpy_only():
+    tree = ast.parse(GRID_MODULE.read_text(encoding="utf-8"))
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            imported.update(f"{module}.{alias.name}" for alias in node.names)
+
+    forbidden = ("pymedphys._gamma", "pymedphys._dicom", "pymedphys._coordinate")
+    assert not [name for name in imported if name.startswith(forbidden)]
+    assert not [
+        name
+        for name in imported
+        if name.startswith("pymedphys._imports.") and name != "pymedphys._imports.numpy"
+    ]
+
+
+def test_the_grid_module_is_type_checked_strictly():
+    # The repository's pyright settings accept code that strict mode refuses,
+    # and removing the comment raises no error anywhere else.
+    first_line = GRID_MODULE.read_text(encoding="utf-8").splitlines()[0]
+
+    assert first_line.startswith("# pyright: strict")
