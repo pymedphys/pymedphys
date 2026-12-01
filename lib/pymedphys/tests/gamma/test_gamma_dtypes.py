@@ -269,10 +269,11 @@ def test_a_list_of_text_is_refused_by_its_dtype():
 # of numpy.finfo.
 _LONG_DOUBLE_MAX = np.finfo(np.longdouble).max  # pylint: disable=no-member
 _FLOAT64_MAX = np.finfo(np.float64).max  # pylint: disable=no-member
+_LONG_DOUBLE_HAS_FLOAT64_RANGE = bool(_LONG_DOUBLE_MAX <= _FLOAT64_MAX)
 
 
 @pytest.mark.skipif(
-    _LONG_DOUBLE_MAX <= _FLOAT64_MAX,
+    _LONG_DOUBLE_HAS_FLOAT64_RANGE,
     reason="long double has the range of float64 on this platform",
 )
 @pytest.mark.parametrize("which", ["reference", "evaluation"])
@@ -327,3 +328,72 @@ def test_a_masked_reference_keeps_its_mask_through_the_cast():
 
     assert typed.settings.normalisation_dose == 40.0
     assert _observed(typed) == _observed(cast)
+
+
+@pytest.mark.parametrize(
+    "dtype, value",
+    [
+        pytest.param(np.float64, "inf", id="float64-infinite"),
+        pytest.param(
+            np.longdouble,
+            "1e400",
+            id="longdouble-beyond-float64",
+            marks=pytest.mark.skipif(
+                _LONG_DOUBLE_HAS_FLOAT64_RANGE,
+                reason="long double has the range of float64 on this platform",
+            ),
+        ),
+    ],
+)
+def test_a_positive_infinite_reference_dose_is_refused_even_where_masked(dtype, value):
+    # The search compares the values under a mask with the cutoff too, and
+    # positive infinity lies above every cutoff, so it would be analysed and
+    # gamma could not be found for it. It is refused as an unmasked one is.
+    position = np.arange(5.0)
+    data = np.array([10.0, 20.0, 30.0, 40.0, 50.0], dtype=dtype)
+    data[4] = dtype(value)
+    reference = np.ma.masked_array(data, mask=[False, False, False, False, True])
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="dose_reference must be finite"):
+            pymedphys.gamma(position, reference, position, _BASE * 1.01, 3, 1)
+
+
+def test_a_masked_negative_infinite_reference_dose_is_left_out_as_a_masked_nan_is():
+    # Negative infinity lies below every cutoff, so the search never analyses
+    # it, and a masked one gives the result that a masked NaN gives.
+    position = np.arange(5.0)
+    mask = [False, False, False, False, True]
+    results = {
+        value: pymedphys.gamma(
+            position,
+            np.ma.masked_array([10.0, 20.0, 30.0, 40.0, value], mask=mask),
+            position,
+            _BASE * 1.01,
+            3,
+            1,
+        )
+        for value in (-np.inf, np.nan)
+    }
+
+    assert results[-np.inf].analysed == 4
+    assert np.isnan(results[-np.inf].gamma[4])
+    assert _observed(results[-np.inf]) == _observed(results[np.nan])
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.int32])
+def test_a_masked_evaluation_of_another_dtype_gives_the_result_of_its_float64_cast(
+    dtype,
+):
+    # The evaluation is cast without a copy where it is already float64, and
+    # a masked one of another dtype is cast as an unmasked one is.
+    axes, reference, evaluation = _fields(2)
+    mask = np.zeros(evaluation.shape, dtype=bool)
+    mask[0, 0] = True
+    typed = np.ma.masked_array(evaluation.astype(dtype), mask=mask)
+    cast = np.ma.masked_array(typed.data.astype(np.float64), mask=mask)
+
+    assert _observed(pymedphys.gamma(axes, reference, axes, typed, 3, 3)) == (
+        _observed(pymedphys.gamma(axes, reference, axes, cast, 3, 3))
+    )

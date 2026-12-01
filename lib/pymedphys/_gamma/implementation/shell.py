@@ -24,7 +24,7 @@ meanings here as in :func:`pymedphys.gamma`.
 import logging
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Any, Literal, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import scipy
@@ -33,6 +33,9 @@ import pymedphys._utilities.createshells
 from pymedphys._interp.interp import _interp_validated
 
 from ..utilities import run_input_checks, warn_caller
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
 
 DEFAULT_SEARCH_STEP_FRACTION = 0.1
 DEFAULT_MEMORY_BUDGET_BYTES = int(2**30 * 1.5)  # 1.5 GB
@@ -235,22 +238,25 @@ def _distance_outside_grid(flat_mesh_axes_reference, index, axes_evaluation):
     return np.sqrt(squared_distance)
 
 
-def _dose_as_float64(dose, name, *, copy):
+def _dose_as_float64(
+    dose: "npt.ArrayLike", name: str, *, copy: bool
+) -> "npt.NDArray[np.float64]":
     """``dose`` as a float64 array, refusing anything but real numbers.
 
     Gamma is calculated in float64 whatever the dtype a dose is stored in, so
     a result equals the result for the same values cast to float64. The cast
     is exact for bool, float16, float32, and integers up to ``2**53`` in
     magnitude. Extended precision is rounded, and a value beyond the range of
-    float64 becomes infinite, which :func:`_check_finite_doses` then refuses.
-    ``copy=True`` always returns a new array.
+    float64 becomes infinite, which :func:`_check_finite_doses` then refuses
+    where it is not masked, and where it is positive under the reference's
+    mask. ``copy=True`` always returns a new array.
 
     A masked array stays masked, so that the finite checks and the default
-    normalisation dose honour its mask as they did before the cast. Only the
-    dtype changes here.
+    normalisation dose honour its mask as they did before the cast, apart
+    from positive infinity in the reference. Only the dtype changes here.
     """
-    masked = isinstance(dose, np.ma.MaskedArray)
-    array = dose if masked else np.asarray(dose)
+    array = dose if isinstance(dose, np.ma.MaskedArray) else np.asarray(dose)
+    masked = isinstance(array, np.ma.MaskedArray)
     if array.dtype.kind not in "biuf":
         raise TypeError(
             f"{name} must hold real numbers (bool, integer, or floating point), "
@@ -270,7 +276,12 @@ def _dose_as_float64(dose, name, *, copy):
 
 def _check_finite_doses(dose_reference, dose_evaluation, exclude_nan_reference):
     """Reject doses gamma cannot use, saying how to express the intent."""
-    if np.any(np.isinf(dose_reference)):
+    # The search compares the values under a mask with the cutoff too, and
+    # positive infinity is above every cutoff, so it would be analysed and
+    # gamma could not be found for it. Negative infinity is never analysed.
+    if np.any(np.isinf(dose_reference)) or np.any(
+        np.isposinf(np.ma.getdata(dose_reference))
+    ):
         raise ValueError("dose_reference must be finite, but contains infinite values.")
 
     if not exclude_nan_reference and np.any(np.isnan(dose_reference)):
