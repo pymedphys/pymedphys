@@ -244,6 +244,38 @@ def test_private_slots_and_instance_attributes_are_copied():
         assert duplicated.note == "also kept"
 
 
+class _WithAnArray(Grid):
+    """A subclass holding any array, such as another measurement at each point."""
+
+    __slots__ = ("_measured",)
+    _measured: np.ndarray
+
+    def __init__(self, values, coords, measured):
+        super().__init__(values, coords)
+        object.__setattr__(self, "_measured", measured)
+
+
+@pytest.mark.parametrize(
+    "measured, message",
+    [
+        (
+            np.ma.array([1.0, 999.0], mask=[False, True]),
+            "attribute '_measured', which is a masked array",
+        ),
+        (
+            np.array(["air", "bone"], dtype="T"),
+            r"self\._measured has dtype StringDType",
+        ),
+    ],
+)
+@pytest.mark.parametrize("duplicate", [copy.copy, copy.deepcopy, pickle.dumps])
+def test_an_array_a_copy_would_change_is_refused(measured, message, duplicate):
+    grid = _WithAnArray(np.zeros(2), {"x": [0, 1]}, measured)
+
+    with pytest.raises(TypeError, match=message):
+        duplicate(grid)
+
+
 def test_a_subclass_that_does_not_override_the_hook_fails_loudly():
     grid = _ForgetsItsState(stored_values(), {"z": Z, "y": Y, "x": X}, label="a")
     derived = grid.transpose("x", "y", "z")

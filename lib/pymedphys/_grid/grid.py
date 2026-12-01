@@ -40,6 +40,8 @@ from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
 from pymedphys._imports import numpy as np
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from numpy.typing import ArrayLike, NDArray
 
 _NOT_AN_ARRAY = (
@@ -187,7 +189,9 @@ class Grid:
         dtype and memory layout unchanged. A later write to the caller's
         array changes the grid's values too, so pass a copy of an array
         that will change. A masked array is refused, because the view would
-        drop its mask.
+        drop its mask, and so is a list or tuple that holds one. So is an
+        array of NumPy's variable-width ``StringDType``, of which NumPy
+        cannot give a view that stays read-only.
     coords : Mapping[str, array_like]
         The coordinates along each dimension, keyed by the dimension's name,
         in the order of the dimensions of ``values``, such as
@@ -197,20 +201,24 @@ class Grid:
         real, finite, and strictly ascending or strictly descending, with
         one coordinate for each point along it. Their spacing need not be
         even, and a dimension can have a single coordinate. The grid holds
-        a float64 copy of them. Masked coordinates are refused.
+        a float64 copy of them. Masked coordinates are refused, and so is a
+        list or tuple that holds ``numpy.ma.masked``.
     coordinate_system : str, optional
         The coordinate system the coordinates are in, such as
         ``"DICOM patient"`` or ``"IEC fixed"``. None, the default, means
-        that it is not stated. Names are compared exactly.
+        that it is not stated. Names are compared exactly. The grid takes
+        the name as the caller states it, and checks nothing about it: the
+        coordinates must already be in that system.
 
     Raises
     ------
     TypeError
         If ``coords`` is not a mapping, and so does not name the dimensions;
         if a name, or ``coordinate_system``, is not a string; if the
-        coordinates along a dimension are not real numbers; or if
-        ``values``, or the coordinates along a dimension, are a masked
-        array.
+        coordinates along a dimension are not real numbers; if ``values``,
+        or the coordinates along a dimension, are a masked array or hold
+        one; or if ``values`` has a dtype of which NumPy cannot give a view
+        that stays read-only, such as ``StringDType``.
     ValueError
         If ``values`` has no dimensions, or does not have one for each name;
         if a name, or ``coordinate_system``, is an empty string; or if the
@@ -240,7 +248,9 @@ class Grid:
     Grids can be pickled and copied, and a subclass keeps its own
     attributes. A deep copy holds a copy of the values, and so does a grid
     loaded from a pickle, unless pickle protocol 5 passed the values out of
-    band. A shallow copy shares them.
+    band. A shallow copy shares them. Copying or pickling a subclass raises
+    ``TypeError`` where one of its attributes is a masked array, whose mask
+    the copy would drop.
 
     Examples
     --------
@@ -362,9 +372,10 @@ class Grid:
         ``values[i, j, k]`` is the value at the coordinates
         ``coords[dims[0]][i]``, ``coords[dims[1]][j]``, and
         ``coords[dims[2]][k]``. ``grid.values.copy()`` gives an array that
-        can be changed.
+        can be changed. Each access gives a new view, so changing the shape
+        of the array returned changes nothing in the grid.
         """
-        return self._values
+        return self._values.view()
 
     @property
     def coords(self) -> Mapping[str, NDArray[np.float64]]:
@@ -373,8 +384,12 @@ class Grid:
         A read-only mapping from the name of each dimension, in the order of
         the dimensions, to its coordinates: a read-only, one-dimensional
         float64 array. Iterating over it, or unpacking it, gives the names.
+        Each access gives new views of the coordinates, so changing the
+        shape of an array returned changes nothing in the grid.
         """
-        return self._coords
+        return MappingProxyType(
+            {name: coordinates.view() for name, coordinates in self._coords.items()}
+        )
 
     @property
     def dims(self) -> tuple[str, ...]:
@@ -527,7 +542,11 @@ class Grid:
         its own coordinates and coordinate system.
 
         Copies and pickles need no override: they carry a subclass's own
-        attributes, and make each array among them read-only.
+        attributes, and make each ndarray among them a read-only
+        ``numpy.ndarray``. They refuse a masked array, whose mask that would
+        drop, so hold the values and the mask as two arrays. Arrays inside
+        another container, such as a list, are neither checked nor made
+        read-only.
 
         Parameters
         ----------
@@ -643,12 +662,25 @@ class Grid:
                     continue
         state.update(cast("dict[str, object]", getattr(self, "__dict__", {})))
 
+        # A copy holds each array as a read-only view, so an array whose
+        # meaning such a view would change is refused here, before
+        # pickle.loads would fail or a mask would be dropped.
+        for name, value in state.items():
+            if isinstance(value, np.ma.MaskedArray):
+                raise TypeError(
+                    f"A copy or pickle of this {type(self).__name__} would drop "
+                    f"the mask of its attribute {name!r}, which is a masked "
+                    "array. Hold the values and the mask as two arrays instead."
+                )
+            if isinstance(value, np.ndarray):
+                _frozen(cast("NDArray[Any]", value), f"self.{name}")
+
         return state
 
     def __setstate__(self, state: dict[str, object]) -> None:
         for name, value in state.items():
             if isinstance(value, np.ndarray):
-                value = _frozen(cast("NDArray[Any]", value))
+                value = _frozen(cast("NDArray[Any]", value), name)
             object.__setattr__(self, name, value)
 
     def __setattr__(self, name: str, value: object) -> NoReturn:
@@ -725,17 +757,47 @@ def _read_only_view(values: object) -> NDArray[Any]:
             "values.filled(numpy.nan) for floating-point values, or "
             "values.astype(float).filled(numpy.nan) for integers or bools."
         )
+    if _holds_masked(values):
+        raise TypeError(
+            "values holds a masked array, or numpy.ma.masked, and a grid "
+            "would drop its mask. Fill the masked points first, such as with "
+            ".filled(numpy.nan) on each masked array it holds."
+        )
 
-    return _frozen(np.asarray(values))
+    return _frozen(np.asarray(values), "values")
 
 
-def _frozen(array: NDArray[Any]) -> NDArray[Any]:
+def _holds_masked(value: object) -> bool:
+    """Whether a list or tuple holds a masked array at any depth.
+
+    NumPy drops the mask of a masked array nested in a sequence without a
+    warning. An array is not searched, so an ndarray stays a view.
+    """
+    if isinstance(value, np.ma.MaskedArray):
+        return True
+    if isinstance(value, (list, tuple)):
+        return any(_holds_masked(item) for item in cast("Sequence[object]", value))
+
+    return False
+
+
+def _frozen(array: NDArray[Any], what: str) -> NDArray[Any]:
     """A read-only view of an array, which NumPy refuses to make writeable.
 
     Clearing the writeable flag of a plain view is not enough: NumPy lets
     any holder of the view set it again where the base is writeable.
     """
-    return np.lib.stride_tricks.as_strided(array.view(np.ndarray), writeable=False)
+    try:
+        return np.lib.stride_tricks.as_strided(array.view(np.ndarray), writeable=False)
+    except TypeError as error:
+        # The view goes through the array interface, which NumPy's
+        # variable-width StringDType, for one, does not support.
+        raise TypeError(
+            f"{what} has dtype {array.dtype}, and a grid cannot hold a view "
+            "of it that NumPy keeps read-only. Convert it first, such as "
+            f"with {what}.astype(object), or with numpy.array({what}.tolist()) "
+            "for strings of fixed width."
+        ) from error
 
 
 def _coordinates(
@@ -745,6 +807,12 @@ def _coordinates(
         raise TypeError(
             f"coords[{name!r}] is a masked array, and a grid would drop its "
             "mask. Coordinates need a value at every point."
+        )
+    if _holds_masked(coordinates):
+        raise TypeError(
+            f"coords[{name!r}] holds a masked array, or numpy.ma.masked, and "
+            "a grid would drop its mask. Coordinates need a value at every "
+            "point."
         )
     raw = np.asarray(coordinates)
     if raw.dtype.kind not in "iuf":
@@ -771,11 +839,11 @@ def _coordinates(
     if not np.isfinite(converted).all():
         raise ValueError(f"coords[{name!r}] must be finite, but holds NaN or infinity.")
 
-    steps = np.diff(converted)
-    ascending = steps > 0
-    descending = steps < 0
+    # Comparing neighbours, rather than subtracting them, cannot overflow.
+    ascending = converted[1:] > converted[:-1]
+    descending = converted[1:] < converted[:-1]
     if not (ascending.all() or descending.all()):
-        direction = ascending if steps[0] > 0 else descending
+        direction = ascending if ascending[0] else descending
         first = int(np.argmin(direction))
         raise ValueError(
             f"coords[{name!r}] must be strictly ascending or strictly "
@@ -831,7 +899,7 @@ def _system_name(value: object, alternative: str = "") -> str:
             "states no coordinate system has None."
         )
 
-    return str(value)
+    return _text(value)
 
 
 def _is_str(value: object) -> bool:
@@ -846,7 +914,16 @@ def _non_empty_str(value: object, what: str) -> str:
     if not value:
         raise ValueError(f"{what} must not be empty.")
 
-    return str(value)
+    return _text(value)
+
+
+def _text(value: str) -> str:
+    """The characters of a str, as a plain str.
+
+    ``str()`` of a subclass can give other text: for an enumeration that
+    mixes in str, it gives the member's name, such as ``'Axis.X'``.
+    """
+    return str.__str__(value)
 
 
 def _number(value: object) -> str:

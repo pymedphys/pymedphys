@@ -20,9 +20,11 @@
 
 import ast
 import copy
+import enum
 import operator
 import pathlib
 import pickle
+import warnings
 from collections.abc import Mapping
 
 from pymedphys._imports import numpy as np
@@ -150,6 +152,59 @@ def test_values_cannot_be_made_writeable_through_a_grid():
     assert np.array_equal(grid.values, stored_values())
 
 
+def test_changing_the_shape_of_a_returned_array_leaves_the_grid_alone():
+    grid = make_grid()
+    resized = grid.values
+    resized.resize((4, 3, 2))
+    grid.coords["x"].resize((1, 4))
+    with warnings.catch_warnings():
+        # Setting the shape in place is deprecated from NumPy 2.5, but works.
+        warnings.simplefilter("ignore", DeprecationWarning)
+        reshaped = grid.values
+        reshaped.shape = (6, 4)
+        grid.coords["y"].shape = (3, 1)
+
+    assert grid.values.shape == (2, 3, 4)
+    assert np.array_equal(grid.values, expected_values(grid))
+    assert {name: grid.coords[name].shape for name in grid.dims} == {
+        "z": (2,),
+        "y": (3,),
+        "x": (4,),
+    }
+    assert np.array_equal(grid.coords["x"], X)
+    assert np.shares_memory(resized, grid.values)
+
+
+def test_changing_the_strides_or_dtype_of_a_returned_array_leaves_the_grid_alone():
+    # A square grid, where reversed strides keep the shape and labels.
+    grid = Grid(np.array([[0.0, 1.0], [10.0, 11.0]]), {"y": [0, 1], "x": [0, 1]})
+    with warnings.catch_warnings():
+        # Setting strides or dtype in place is deprecated from NumPy 2.5.
+        warnings.simplefilter("ignore", DeprecationWarning)
+        values = grid.values
+        values.strides = values.strides[::-1]
+        coordinates = grid.coords["x"]
+        coordinates.dtype = np.int64
+
+    assert values[0, 1] == 10.0
+    assert grid.values[0, 1] == 1.0
+    assert grid.values.strides == (16, 8)
+    assert grid.coords["x"].dtype == np.float64
+    assert np.array_equal(grid.coords["x"], [0.0, 1.0])
+
+
+def test_each_returned_array_is_a_read_only_view():
+    grid = make_grid()
+
+    first, second = grid.values, grid.values
+    assert first is not second
+    first, second = grid.coords["x"], grid.coords["x"]
+    assert first is not second
+    for array in (grid.values, grid.coords["x"]):
+        with pytest.raises(ValueError, match="WRITEABLE"):
+            array.flags.writeable = True
+
+
 def test_a_view_is_wrapped_as_it_is_laid_out():
     values = np.asfortranarray(stored_values())[:, ::-1, :]
     grid = Grid(values, {"z": Z, "y": Y[::-1], "x": X})
@@ -194,6 +249,35 @@ def test_names_are_any_non_empty_string_compared_exactly():
     assert grid.coords["X"].size == 2
     assert grid.coords["x"].size == 3
     assert grid.transpose("x", "crossline position", "X").values.shape == (3, 4, 2)
+
+
+class _Axis(str, enum.Enum):
+    X = "x"
+    Y = "y"
+
+
+class _System(str, enum.Enum):
+    DICOM = "DICOM patient"
+
+
+def test_a_string_enum_is_stored_as_its_text():
+    grid = Grid(
+        np.zeros((2, 3)),
+        {_Axis.Y: [0, 1], _Axis.X: [0, 1, 2]},
+        coordinate_system=_System.DICOM,
+    )
+
+    assert grid.dims == ("y", "x")
+    assert [type(name) for name in grid.dims] == [str, str]
+    assert grid.coords["x"].size == 3
+    assert grid.transpose(_Axis.X, "y").dims == ("x", "y")
+    assert grid.coordinate_system == "DICOM patient"
+    assert type(grid.coordinate_system) is str
+    assert grid.with_coordinate_system("DICOM patient") is grid
+
+    stated = make_grid().with_coordinate_system(_System.DICOM)
+    assert stated.coordinate_system == "DICOM patient"
+    assert type(stated.coordinate_system) is str
 
 
 def test_a_string_subclass_name_is_stored_as_str():
@@ -261,6 +345,26 @@ def test_coordinates_must_be_one_dimensional_finite_and_monotonic(coordinates, m
         Grid(np.zeros(size), {"x": coordinates})
 
 
+@pytest.mark.parametrize(
+    "coordinates", [[-1e308, 1e308], [1e308, -1e308], [-1e308, 0.0, 1e308]]
+)
+def test_extreme_coordinates_are_ordered_without_overflow(coordinates):
+    with np.errstate(all="raise"):
+        grid = Grid(np.zeros(len(coordinates)), {"x": coordinates})
+
+    assert np.array_equal(grid.coords["x"], coordinates)
+
+
+def test_an_extreme_reversal_is_named_without_overflow():
+    with (
+        np.errstate(all="raise"),
+        pytest.raises(
+            ValueError, match=r"coordinates 1 and 2 are 1e\+308 and -1e\+308"
+        ),
+    ):
+        Grid(np.zeros(3), {"x": [-1e308, 1e308, -1e308]})
+
+
 def test_the_first_repeated_or_reversed_coordinate_is_named():
     with pytest.raises(ValueError, match=r"coordinates 2 and 3 are 2\.0 and 1\.5"):
         Grid(np.zeros(4), {"x": [0.0, 1.0, 2.0, 1.5]})
@@ -325,6 +429,39 @@ def test_masked_coordinates_are_refused():
         Grid(np.zeros(2), {"x": coordinates})
 
 
+@pytest.mark.parametrize(
+    "values, coords",
+    [
+        (
+            [np.ma.array([1.0, 999.0], mask=[False, True]), np.array([3.0, 4.0])],
+            {"y": [0, 1], "x": [0, 1]},
+        ),
+        (([1.0, np.ma.masked], (3.0, 4.0)), {"y": [0, 1], "x": [0, 1]}),
+        ([[[1.0, 2.0], [3.0, np.ma.masked]]], {"z": [0], "y": [0, 1], "x": [0, 1]}),
+    ],
+)
+def test_masked_entries_inside_a_sequence_are_refused(values, coords):
+    with pytest.raises(TypeError, match="values holds a masked array"):
+        Grid(values, coords)
+
+
+def test_masked_entries_inside_coordinates_are_refused():
+    with pytest.raises(TypeError, match=r"coords\['x'\] holds a masked array"):
+        Grid(np.zeros(3), {"x": [1.0, np.ma.masked, 3.0]})
+
+
+def test_variable_width_strings_are_refused_with_a_way_round():
+    values = np.array(["air", "bone"], dtype="T")
+
+    with pytest.raises(
+        TypeError,
+        match=r"StringDType.*values\.astype\(object\).*numpy\.array\(values\.tolist\(\)\)",
+    ):
+        Grid(values, {"x": [0, 1]})
+    assert Grid(np.array(values.tolist()), {"x": [0, 1]}).values.dtype == "<U4"
+    assert Grid(values.astype(object), {"x": [0, 1]}).values[1] == "bone"
+
+
 def test_a_grid_is_not_accepted_as_values():
     grid = make_grid()
 
@@ -365,7 +502,7 @@ def test_transpose_keeps_every_value_at_its_coordinates():
     assert np.array_equal(transposed.values, expected_values(transposed))
 
 
-def test_transpose_round_trip_copies_nothing():
+def test_transpose_round_trip_shares_the_values():
     grid = make_grid()
     transposed = grid.transpose("y", "x", "z")
     back = transposed.transpose("z", "y", "x")

@@ -46,7 +46,9 @@ gives the names of the dimensions, not their coordinates:
 **A grid cannot be changed.** Its values are a read-only view of the array it
 was made from, which is not copied, so a later write to that array shows
 through the grid. Pass a copy of an array that will change. The coordinates
-are copied as read-only float64 arrays.
+are copied as read-only float64 arrays. Each access to ``values`` or
+``coords`` gives new views, so changing the shape of an array they return
+changes nothing in the grid.
 
 **Coordinate systems.** ``coordinate_system`` is a name such as
 ``"DICOM patient"``, ``"IEC patient"``, or ``"IEC fixed"``, or ``None`` when it
@@ -54,6 +56,12 @@ is not stated. :meth:`~pymedphys.Grid.with_coordinate_system` states the
 system of a grid that states none. It never removes or replaces a stated
 system, and when it refuses, its message shows how to rebuild the grid
 instead.
+
+The name is a statement by the code that makes the grid, and the grid does
+not check it. A grid holds no frame of reference, orientation, or units, so
+the coordinates must already be in the stated system, and two grids that
+both state ``"DICOM patient"`` can still belong to different frames of
+reference, such as two scans of one patient.
 
 ***
 API
