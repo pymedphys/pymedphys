@@ -79,48 +79,23 @@ def test_a_subclass_keeps_its_type():
     assert type(grid.with_coordinate_system("IEC fixed")) is _Labelled
 
 
-def test_refuses_to_remove_a_stated_system():
+def test_a_refused_removal_says_how_to_rebuild_and_the_instructions_work():
     grid = make_grid(coordinate_system="DICOM patient")
-
+    other = make_grid().transpose("x", "y", "z")
     with pytest.raises(ValueError, match="cannot remove") as raised:
         grid.with_coordinate_system(None)
 
     message = str(raised.value)
     assert "'DICOM patient'" in message
-    assert _instructions(message) == [
-        "pymedphys.Grid(grid.values, grid.coords)",
-        "other.with_coordinate_system('DICOM patient')",
-    ]
-
-
-def test_the_instructions_after_a_refused_removal_work():
-    grid = make_grid(coordinate_system="DICOM patient")
-    other = make_grid().transpose("x", "y", "z")
-    with pytest.raises(ValueError) as raised:
-        grid.with_coordinate_system(None)
-    rebuild, state_other = _instructions(str(raised.value))
+    rebuild, state_other = _instructions(message)
+    assert rebuild == "pymedphys.Grid(grid.values, grid.coords)"
+    assert state_other == "other.with_coordinate_system('DICOM patient')"
 
     rebuilt = eval(rebuild, {"pymedphys": pymedphys, "grid": grid})
     _assert_only_the_system_differs(rebuilt, grid, None)
 
     stated = eval(state_other, {"other": other})
     _assert_only_the_system_differs(stated, other, "DICOM patient")
-
-
-def test_refuses_to_replace_a_stated_system():
-    grid = make_grid(coordinate_system="DICOM patient")
-
-    with pytest.raises(ValueError, match="cannot replace") as raised:
-        grid.with_coordinate_system("IEC fixed")
-
-    message = str(raised.value)
-    assert "'DICOM patient'" in message
-    assert "'IEC fixed'" in message
-    assert "converted, not relabelled" in message
-    assert _instructions(message) == [
-        "pymedphys.Grid(grid.values, grid.coords, coordinate_system='IEC fixed')",
-        "pymedphys.Grid(grid.values, grid.coords)",
-    ]
 
 
 def _unusual_grid():
@@ -138,14 +113,24 @@ def _unusual_grid():
     )
 
 
-def test_the_instructions_rebuild_an_unusual_grid_exactly():
+def test_a_refused_replacement_says_how_to_rebuild_an_unusual_grid_exactly():
     grid = _unusual_grid()
     assert grid.values.flags.f_contiguous
-    with pytest.raises(ValueError) as raised:
+    with pytest.raises(ValueError, match="cannot replace") as raised:
         grid.with_coordinate_system("DICOM patient")
-    relabel, unstate = _instructions(str(raised.value))
-    namespace = {"pymedphys": pymedphys, "grid": grid}
 
+    message = str(raised.value)
+    assert "'IEC fixed'" in message
+    assert "'DICOM patient'" in message
+    # Converting coordinates is not the same as correcting a misstated label.
+    assert "converted, not relabelled" in message
+    relabel, unstate = _instructions(message)
+    assert relabel == (
+        "pymedphys.Grid(grid.values, grid.coords, coordinate_system='DICOM patient')"
+    )
+    assert unstate == "pymedphys.Grid(grid.values, grid.coords)"
+
+    namespace = {"pymedphys": pymedphys, "grid": grid}
     for instruction, coordinate_system in ((relabel, "DICOM patient"), (unstate, None)):
         rebuilt = eval(instruction, namespace)
         assert type(rebuilt) is Grid

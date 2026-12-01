@@ -28,7 +28,7 @@ caller holds an array whose layout the grid relies on.
 from __future__ import annotations
 
 import array
-from collections.abc import Sequence
+from collections.abc import Buffer, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 from pymedphys._imports import numpy as np
@@ -44,29 +44,31 @@ _FILL_VALUES = (
 )
 _FILL_COORDINATES = "Coordinates need a value at every point."
 
-# Neither can hold a masked array, nor needs searching for one: text, bytes,
-# a range, an array of C numbers, and an ndarray, which stays a view.
-_LEAVES = (str, bytes, bytearray, memoryview, range, array.array, np.ndarray)
+# None of these can hold a masked array, so none is searched for one: text,
+# bytes, a range, and an array of C numbers. Nor is an ndarray, which stays a
+# view; it is tested for where it is met, since NumPy loads only when used.
+_LEAVES = (str, bytes, bytearray, memoryview, range, array.array)
 _SCALARS = frozenset({bool, int, float, complex})
+_CONTAINERS = frozenset({list, tuple})
 
 # NumPy 2 refuses an array of more dimensions than this, so a sequence nested
 # more deeply, such as a list that holds itself, is refused without NumPy,
 # which can exhaust memory on a list that holds itself twice.
 _MOST_DIMENSIONS = 64
-_TOO_DEEP = object()
 
 
 def read_only_values(values: object) -> NDArray[Any]:
     """The values a grid holds: a read-only view of ``values``, once checked."""
-    if isinstance(values, np.ma.MaskedArray):
+    # Tested by type, so that values stays an object for the checks.
+    if issubclass(type(values), np.ma.MaskedArray):
+        _refuse_plain_masked_array(values, "values")
         raise TypeError(
             "values is a masked array, and a grid would drop its mask. Fill "
             "the masked points first with a value of its dtype, such as "
             "values.filled(numpy.nan) for floating-point values, or "
             "values.astype(float).filled(numpy.nan) for integers or bools."
         )
-    _refuse_unsafe_entries(values, "values", _FILL_VALUES)
-    converted = np.asanyarray(values)
+    converted = np.asanyarray(_searched(values, "values", _FILL_VALUES, depth=0))
     if isinstance(converted, np.ma.MaskedArray):
         raise TypeError(
             "values gives a masked array when NumPy converts it, and a grid "
@@ -95,13 +97,13 @@ def checked_coordinates(
 ) -> NDArray[np.float64]:
     """A read-only float64 copy of the coordinates along a dimension, once checked."""
     what = f"coords[{name!r}]"
-    if isinstance(coordinates, np.ma.MaskedArray):
+    if issubclass(type(coordinates), np.ma.MaskedArray):
+        _refuse_plain_masked_array(coordinates, what)
         raise TypeError(
             f"{what} is a masked array, and a grid would drop its mask. "
             f"{_FILL_COORDINATES}"
         )
-    _refuse_unsafe_entries(coordinates, what, _FILL_COORDINATES)
-    raw = np.asanyarray(coordinates)
+    raw = np.asanyarray(_searched(coordinates, what, _FILL_COORDINATES, depth=0))
     if isinstance(raw, np.ma.MaskedArray):
         raise TypeError(
             f"{what} gives a masked array when NumPy converts it, and a grid "
@@ -158,59 +160,91 @@ def read_only_copy(coordinates: NDArray[np.float64]) -> NDArray[np.float64]:
     return np.frombuffer(coordinates.tobytes(), dtype=np.float64)
 
 
-def _refuse_unsafe_entries(value: object, what: str, fill: str) -> None:
-    entry = _unsafe_entry(value, depth=0)
-    if entry is _TOO_DEEP:
+def _refuse_plain_masked_array(masked: object, what: str) -> None:
+    """Refuse a masked array that masks nothing, naming its plain array."""
+    if not np.ma.is_masked(masked):
+        raise TypeError(
+            f"{what} is a masked array with nothing masked, and a grid holds "
+            f"no mask. Pass numpy.ma.getdata({what}), its plain array, instead."
+        )
+
+
+def _searched(value: object, what: str, fill: str, depth: int) -> object:
+    """``value`` as NumPy is to read it, once each sequence in it is searched.
+
+    NumPy stacks a sequence's entries without a warning that it dropped the
+    mask of a masked array among them, so a sequence that holds one at any
+    depth is refused. So is an entry that has ``__array__``, which NumPy
+    would convert itself while it stacks the sequence, after any check of
+    what it gives. Each sequence is read once, here: one that NumPy would
+    read entry by entry is replaced by a list of the entries searched, so
+    NumPy stacks exactly those. One that NumPy reads whole, through the
+    buffer protocol or the array interface, is searched and kept.
+    """
+    if not _searchable(value):
+        return value
+    if depth == _MOST_DIMENSIONS:
         raise ValueError(
             f"{what} is a sequence nested more than {_MOST_DIMENSIONS} deep, "
             "which NumPy refuses, or a sequence that holds itself."
         )
+
+    entries = list(cast("Sequence[object]", value))
+    for index, entry in enumerate(entries):
+        kind = type(entry)
+        if kind in _SCALARS:
+            continue
+        if kind not in _CONTAINERS:
+            if _stacked_as_it_is(entry):
+                continue
+            # NumPy looks for __array__ on the object, as hasattr does.
+            if hasattr(entry, "__array__"):
+                raise TypeError(_converted_entry_refused(entry, what, fill))
+        entries[index] = _searched(entry, what, fill, depth + 1)
+
+    return value if _read_whole(value) else entries
+
+
+def _searchable(value: object) -> bool:
+    """Whether a value is a sequence whose entries could hold a masked array."""
+    return isinstance(value, Sequence) and not isinstance(value, (*_LEAVES, np.ndarray))
+
+
+def _stacked_as_it_is(entry: object) -> bool:
+    """Whether NumPy stacks an entry as it is: a number, or an unmasked ndarray.
+
+    NumPy takes a subclass of a Python number as a number, without looking
+    for its ``__array__``.
+    """
+    if isinstance(entry, (bool, int, float, complex, np.generic)):
+        return True
+
+    return isinstance(entry, np.ndarray) and not isinstance(entry, np.ma.MaskedArray)
+
+
+def _read_whole(value: object) -> bool:
+    """Whether NumPy reads a sequence whole, rather than entry by entry."""
+    return type(value) not in _CONTAINERS and (
+        isinstance(value, Buffer)
+        or hasattr(value, "__array__")
+        or hasattr(value, "__array_interface__")
+        or hasattr(value, "__array_struct__")
+    )
+
+
+def _converted_entry_refused(entry: object, what: str, fill: str) -> str:
     if isinstance(entry, np.ma.MaskedArray):
-        raise TypeError(
+        return (
             f"{what} holds a masked array, or numpy.ma.masked, and a grid "
             f"would drop its mask. {fill}"
         )
-    if entry is not None:
-        raise TypeError(
-            f"{what} holds a {type(entry).__name__}, which NumPy converts "
-            "through __array__ as it stacks a sequence, and so after any "
-            "check of its mask. Convert each such entry with "
-            "numpy.asanyarray first, and fill any masked points."
-        )
-
-
-def _unsafe_entry(value: object, depth: int) -> object | None:
-    """The first entry of a sequence, at any depth, whose mask could be lost.
-
-    NumPy stacks a sequence's entries without a warning that it dropped the
-    mask of a masked array among them. It converts an entry with
-    ``__array__`` as it stacks them, so a check of that entry would not see
-    what NumPy uses, and such an entry is returned unconverted. A sequence
-    is searched even where NumPy reads it through the buffer protocol or
-    ``__array__``, since that reading can drop the masks of its entries.
-    """
-    if isinstance(value, _LEAVES) or not isinstance(value, Sequence):
-        return None
-    if depth == _MOST_DIMENSIONS:
-        return _TOO_DEEP
-    for item in cast("Sequence[object]", value):
-        if type(item) in _SCALARS or isinstance(item, np.generic):
-            continue
-        if _plain_array(item):
-            continue
-        # A masked array, or an object that NumPy would convert itself.
-        if hasattr(type(item), "__array__"):
-            return item
-        unsafe = _unsafe_entry(item, depth + 1)
-        if unsafe is not None:
-            return unsafe
-
-    return None
-
-
-def _plain_array(item: object) -> bool:
-    """Whether an entry is an ndarray without a mask, which NumPy stacks as it is."""
-    return isinstance(item, np.ndarray) and not isinstance(item, np.ma.MaskedArray)
+    return (
+        f"{what} holds an object of type {type(entry).__name__!r}, which has "
+        "__array__, so NumPy would convert it as it stacks the sequence, "
+        "after any check of its mask. Pass an ndarray in its place, such as "
+        "numpy.asanyarray(entry) with any masked points filled, or "
+        "grid.values for a pymedphys.Grid."
+    )
 
 
 class _Memory:

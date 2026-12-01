@@ -89,16 +89,18 @@ class Grid:
         that will change. Any other object is converted once, by
         ``numpy.asanyarray``. A masked array is refused, because the view
         would drop its mask, and so is an object that NumPy converts to one.
-        A list, tuple, or other ``collections.abc.Sequence`` is searched at
-        any depth, and is refused if it holds a masked array, or
-        ``numpy.ma.masked``, or holds an object other than an ndarray that
-        NumPy converts through ``__array__``: NumPy converts such an object
-        as it stacks the sequence, after any check of its mask, so convert
-        it with ``numpy.asanyarray`` first. A mask inside any other object is
-        not looked for, and NumPy drops it. A structured dtype is refused,
-        because a grid holds one value at each point: make a grid of each
-        field instead. So is NumPy's variable-width ``StringDType``, because
-        NumPy cannot give a view of it that stays read-only.
+        A list, tuple, or other ``collections.abc.Sequence`` is read once
+        and searched at any depth, and NumPy is given the entries searched,
+        unless NumPy reads the sequence whole, as through the buffer
+        protocol. It is refused if it holds a masked array, or ``numpy.ma.masked``, or
+        holds an object, other than a number or an ndarray, that has
+        ``__array__``: NumPy would convert such an object as it stacks the
+        sequence, after any check of its mask, so pass an ndarray in its
+        place. A mask inside any other object is not looked for, and NumPy
+        drops it. A structured dtype is refused, because a grid holds one
+        value at each point: make a grid of each field instead. So is
+        NumPy's variable-width ``StringDType``, because NumPy cannot give a
+        view of it that stays read-only.
     coords : Mapping[str, array_like]
         The coordinates along each dimension, keyed by the dimension's name,
         in the order of the dimensions of ``values``, such as
@@ -108,9 +110,9 @@ class Grid:
         real, finite, and strictly ascending or strictly descending, with
         one coordinate for each point along it. Their spacing need not be
         even, and a dimension can have a single coordinate. The grid holds
-        a float64 copy of them. Coordinates that are masked, or that hold a
-        mask or an object converted through ``__array__``, are refused as
-        such values are.
+        a float64 copy of them. Masked coordinates, and sequences that hold
+        a mask or an object with ``__array__``, are refused as such values
+        are.
     coordinate_system : str, optional
         The coordinate system the coordinates are in, such as
         ``"DICOM patient"`` or ``"IEC fixed"``. None, the default, means
@@ -125,19 +127,20 @@ class Grid:
         if a name, or ``coordinate_system``, is not a string; if the
         coordinates along a dimension are not real numbers; if ``values``,
         or the coordinates along a dimension, are a masked array or hold
-        one, or are a sequence that holds an object other than an ndarray
-        that NumPy converts through ``__array__``; if ``values`` has a
-        structured dtype; or if ``values`` has a dtype of which NumPy cannot
-        give a view that stays read-only, such as ``StringDType``.
+        one, or are a sequence that holds an object, other than a number or
+        an ndarray, that has ``__array__``; if ``values`` has a structured
+        dtype; or if ``values`` has a dtype of which NumPy cannot give a
+        view that stays read-only, such as ``StringDType``.
     ValueError
         If ``values`` has no dimensions, or does not have one for each name;
         if ``values``, or the coordinates along a dimension, are a sequence
         nested more deeply than the 64 dimensions NumPy allows, such as one
-        that holds itself; if a name, or ``coordinate_system``, is an empty string; or if the
-        coordinates along a dimension are not one-dimensional, do not have
-        one coordinate for each point along it, are empty, are not finite,
-        or are not strictly ascending or strictly descending, including when
-        two coordinates become equal on conversion to float64.
+        that holds itself; if a name, or ``coordinate_system``, is an empty
+        string; or if the coordinates along a dimension are not
+        one-dimensional, do not have one coordinate for each point along it,
+        are empty, are not finite, or are not strictly ascending or strictly
+        descending, including when two coordinates become equal on
+        conversion to float64.
 
     Notes
     -----
@@ -168,17 +171,16 @@ class Grid:
 
     Grids can be pickled and copied. A shallow copy shares the values. A
     deep copy holds a copy of them, made by ``copy.deepcopy``, which copies
-    the elements of an object array too. A grid loaded from a pickle holds
-    a copy, unless pickle protocol 5 passed the values out of band.
-    ``grid.values`` keeps the dtype of the array the grid was made from,
-    but the dtype of a copy or of a grid loaded from a pickle is the one
-    that NumPy's own copying and pickling of that array give: pickle
-    protocols 2 to 4, for one, give big-endian values back in native byte
-    order on a little-endian machine. Copying or
-    pickling a subclass that holds attributes of its own raises
-    ``TypeError``, unless the subclass defines ``__reduce__``. A value
-    cached by ``functools.cached_property`` is not counted: copies leave it
-    out, and compute it again.
+    the elements of an object array too. A grid loaded from a pickle holds a
+    copy, unless pickle protocol 5 passed the values out of band.
+    ``grid.values`` keeps the dtype of the array the grid was made from, but
+    the dtype of a copy, or of a grid loaded from a pickle, is the one that
+    NumPy gives when it copies or pickles ``grid.values``: pickle protocols
+    2 to 4, for one, give big-endian values back in native byte order on a
+    little-endian machine. Copying or pickling a subclass that holds
+    attributes of its own raises ``TypeError``, unless the subclass defines
+    ``__reduce__``. A value cached by ``functools.cached_property`` is not
+    counted: copies leave it out, and compute it again.
 
     Examples
     --------

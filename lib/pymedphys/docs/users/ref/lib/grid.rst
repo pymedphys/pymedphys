@@ -58,13 +58,17 @@ copying it.
 **What a grid accepts.** Values and coordinates are best passed as NumPy
 arrays. Any other object that NumPy converts with ``numpy.asanyarray`` is
 converted once. A masked array is refused, since the grid would drop its mask,
-and so is an object that NumPy converts to one. A list, tuple, or other
-sequence is searched at any depth before NumPy stacks it, and is refused if it
-holds a masked array, or ``numpy.ma.masked``, or holds an object other than an
-ndarray that NumPy converts through ``__array__``, such as a tensor or a table
-column. NumPy converts such an object as it stacks the sequence, after any
-check of its mask, so convert each one with ``numpy.asanyarray`` first. A mask
-inside any other kind of object is not looked for, and NumPy drops it.
+and so is an object that NumPy converts to one. Where nothing in a masked array
+is masked, the message names ``numpy.ma.getdata``, which gives its plain array.
+A list, tuple, or other ``collections.abc.Sequence`` is read once and searched
+at any depth before NumPy stacks it, and NumPy is given the entries searched,
+unless it reads the sequence whole, as through the buffer protocol. The
+sequence is refused if it holds a masked array, or ``numpy.ma.masked``, or
+holds an object, other than a number or an ndarray, that has ``__array__``,
+such as a tensor, a table column, or a grid. NumPy would convert such an object
+as it stacks the sequence, after any check of its mask, so pass an ndarray in
+its place, such as ``grid.values`` for a grid. A mask inside any other kind of
+object is not looked for, and NumPy drops it.
 
 **A grid is not an array.** Unpacking, iterating, or indexing a grid,
 NumPy functions, arithmetic, and ``numpy.asarray`` all raise ``TypeError``,
@@ -87,9 +91,9 @@ a deep copy included, shares any mutable object in the dtype's metadata.
 copy, by ``copy.deepcopy``, copies them, including the elements of an object
 array, and so does loading a pickle, unless pickle protocol 5 passed the values
 out of band. ``grid.values`` keeps the dtype of the array the grid was made
-from, but a copy or a pickle holds what NumPy's own copying and pickling of
-that array give: pickle protocols 2 to 4, for one, give big-endian values back
-in native byte order on a little-endian machine.
+from, but a copy or a pickle holds the dtype that NumPy gives when it copies or
+pickles ``grid.values``: pickle protocols 2 to 4, for one, give big-endian
+values back in native byte order on a little-endian machine.
 
 NumPy's write flag does not stop every write. On NumPy 2.5, the ``ufunc.at``
 methods, such as ``numpy.add.at``, write into a read-only array, and so into
