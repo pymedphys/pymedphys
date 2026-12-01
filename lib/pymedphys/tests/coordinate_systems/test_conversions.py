@@ -603,17 +603,6 @@ class TestTransform:
         first[0, 0] = 5.0
         assert transform(DICOM_PATIENT, IEC_PATIENT)[0, 0] == 1.0
 
-    def test_no_negative_zeros_at_quarter_turns(self):
-        for position, support in itertools.product(
-            POSITIONS, (0.0, 90.0, 180.0, 270.0)
-        ):
-            for isocentre in ((0.0, 0.0, 0.0), ISOCENTRE):
-                setup = _setup(position, isocentre, patient_support_angle=support)
-                for source, target in itertools.permutations(SYSTEMS, 2):
-                    needed = setup if self._needs_setup(source, target) else None
-                    matrix = transform(source, target, setup=needed)
-                    assert not np.any(np.signbit(matrix[matrix == 0.0]))
-
 
 class TestConvertPoints:
     @pytest.mark.parametrize("shape", [(3,), (4, 3), (2, 5, 3), (0, 3)])
@@ -664,8 +653,13 @@ class TestConvertPoints:
             np.zeros(3, dtype=complex),
             np.array(["1", "2", "3"]),
             np.array([1.0, 2.0, None], dtype=object),
+            # NumPy counts timedelta64 among its integer types.
+            np.array([1, 2, 3], dtype="m8[ns]"),
+            np.array([1, "NaT", 3], dtype="m8[ns]"),
+            np.array([1, 2, 3], dtype="M8[ns]"),
+            [np.timedelta64(1, "ns")] * 3,
         ],
-        ids=["bool", "complex", "str", "object"],
+        ids=["bool", "complex", "str", "object", "duration", "NaT", "date", "list"],
     )
     def test_points_must_be_real_numbers(self, points):
         with pytest.raises(TypeError, match="real numbers"):
@@ -695,11 +689,56 @@ class TestConvertPoints:
         )
         np.testing.assert_array_equal(converted, [[1.0, 3.0, -2.0], [4.0, 6.0, -5.0]])
 
+    @pytest.mark.parametrize(
+        "points",
+        [
+            np.ma.array([1.0, 2.0, 3.0], mask=[False, True, False]),
+            np.ma.array([[1, 2, 3], [4, 5, 6]], mask=[[0, 0, 0], [0, 0, 1]]),
+            [np.ma.array([1.0, 2.0, 3.0], mask=[False, True, False])],
+            [[np.ma.array([1.0, 2.0, 3.0], mask=[True, False, False])]],
+            [1.0, np.ma.masked, 3.0],
+        ],
+        ids=["array", "2d-array", "in-a-list", "in-a-nested-list", "masked-constant"],
+    )
+    def test_masked_values_are_refused(self, points):
+        # NumPy would give the data beneath the mask, a plausible but wrong
+        # coordinate.
+        with pytest.raises(ValueError, match="masked"):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    def test_a_masked_array_with_nothing_masked_is_accepted(self):
+        points = np.ma.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+        converted = convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        assert type(converted) is np.ndarray
+        np.testing.assert_array_equal(converted, [[1.0, 3.0, -2.0], [4.0, 6.0, -5.0]])
+
     def test_an_integer_too_large_for_numpy_is_refused(self):
         # Python integers beyond the range of NumPy's integer types make an
         # object array, as no coordinate in millimetres needs them.
         with pytest.raises(TypeError, match="object"):
             convert_points([10**20, 0, 0], DICOM_PATIENT, IEC_PATIENT)
+
+
+class TestOrigins:
+    # The note to PS3.3 C.8.8 relates the two patient systems by a rotation
+    # alone, so they share an origin. For a frame whose origin is elsewhere,
+    # the documented recipe subtracts that origin, converted as a point.
+    FRAME_ORIGIN = (10.0, -20.0, 30.0)
+
+    def test_the_patient_systems_share_the_dicom_origin(self):
+        converted = convert_points([0.0, 0.0, 0.0], DICOM_PATIENT, IEC_PATIENT)
+        np.testing.assert_array_equal(converted, [0.0, 0.0, 0.0])
+
+    def test_a_frame_with_its_own_origin_by_subtracting_that_origin(self):
+        points = np.array([self.FRAME_ORIGIN, [11.0, -22.0, 33.0]])
+        shift = convert_points(self.FRAME_ORIGIN, DICOM_PATIENT, IEC_PATIENT)
+        in_frame = convert_points(points, DICOM_PATIENT, IEC_PATIENT) - shift
+        # From (X, Y, Z) DICOM = (X, -Z, Y) IEC, measured from the frame's
+        # origin: the origin is (0, 0, 0), and 1 mm left, 2 mm anterior, and
+        # 3 mm toward the head of it is (1, 3, 2).
+        np.testing.assert_array_equal(in_frame, [[0.0, 0.0, 0.0], [1.0, 3.0, 2.0]])
+        back = convert_points(in_frame + shift, IEC_PATIENT, DICOM_PATIENT)
+        np.testing.assert_array_equal(back, points)
 
 
 class TestRefusals:

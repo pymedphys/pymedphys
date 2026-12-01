@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# pyright: strict
+# pyright: strict, reportMissingTypeStubs=false
 
 """Where the patient lies relative to the treatment machine, nominally."""
 
@@ -23,6 +23,8 @@ import numbers
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final, Literal, cast, get_args
+
+from pymedphys._imports import numpy as np
 
 PatientPosition = Literal["HFS", "HFP", "FFS", "FFP", "HFDR", "HFDL", "FFDR", "FFDL"]
 """The Patient Position (0018,5100) defined terms that are supported.
@@ -46,8 +48,10 @@ class PatientSetup:
     """Where the patient lies relative to the treatment machine, nominally.
 
     It holds what a conversion between "IEC fixed" and either patient
-    system needs, in the units of the RT Plan attributes it mirrors. The values are checked, and stored
-    as floats, when the setup is made.
+    system needs, in the units of the RT Plan attributes it mirrors. The
+    values are checked, and stored as floats, when the setup is made. The
+    isocentre and the angles are those of one beam and control point: the
+    ones the converted points are wanted for.
 
     Parameters
     ----------
@@ -63,15 +67,16 @@ class PatientSetup:
     isocentre : tuple of three floats
         The isocentre (x, y, z) in "DICOM patient" coordinates, in mm, as
         Isocenter Position (300A,012C) gives it. It is the origin of
-        "IEC fixed".
+        "IEC fixed", so it must be in the same patient frame as the points
+        converted with this setup.
     patient_support_angle : float, optional
         Patient Support Angle (300A,0122), in degrees. It is read as
         increasing counter-clockwise, seen from above. Default 0.
     table_top_eccentric_angle : float, optional
         Table Top Eccentric Angle (300A,0125), in degrees. Default 0.
-        Conversions between "IEC fixed" and either patient system refuse a
-        value that is not a whole number of turns, because the sense in
-        which it increases is not yet confirmed.
+        Conversions between "IEC fixed" and either patient system support
+        only a whole number of turns, and refuse other values, because the
+        sense in which the angle increases is not yet confirmed.
     table_top_pitch_angle : float, optional
         Table Top Pitch Angle (300A,0140), in degrees. A positive pitch
         raises the table top's +y end, the end toward the gantry when the
@@ -87,7 +92,8 @@ class PatientSetup:
     ------
     TypeError
         If ``patient_position`` is not a string, or the isocentre or an angle
-        is not a real number. A bool is not accepted as a number.
+        is not a real number. A bool, and a NumPy duration (timedelta64),
+        are not accepted as numbers.
     ValueError
         If ``patient_position`` is not one of the eight supported terms, the
         isocentre does not hold three values, or the isocentre or an angle is
@@ -97,7 +103,8 @@ class PatientSetup:
     -----
     DICOM places no limit on the range of these angles (PS3.3 C.8.8.14.13),
     so any finite angle is accepted, and angles a whole number of turns apart
-    give the same conversion.
+    give the same conversion. Each angle's default of 0 states that the angle
+    is zero.
     """
 
     patient_position: PatientPosition
@@ -150,9 +157,12 @@ def _isocentre(value: object) -> tuple[float, float, float]:
 
 
 def _finite_real(value: object, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+    # NumPy registers timedelta64 as an integer type, so numbers.Real admits
+    # a duration, which float() would read as its count of units.
+    type_name = type(value).__name__
+    if isinstance(value, (bool, np.timedelta64)) or not isinstance(value, numbers.Real):
         expected = "hold real numbers" if name == "isocentre" else "be a real number"
-        raise TypeError(f"{name} must {expected}, not {type(value).__name__}.")
+        raise TypeError(f"{name} must {expected}, not {type_name}.")
     beyond_a_float = ValueError(f"{name} must be within the range of a float.")
     try:
         result = float(value)

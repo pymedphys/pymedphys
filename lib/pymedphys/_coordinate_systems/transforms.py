@@ -25,7 +25,7 @@ when this was written, the reference page of
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 from pymedphys._imports import numpy as np
 
@@ -130,6 +130,19 @@ def transform(
     Pitch is applied before roll, and roll turns about the pitched table
     top's own y axis. Rotations by whole quarter turns are exact.
 
+    The two patient systems share the origin of "DICOM patient", because
+    DICOM relates them by a rotation alone (PS3.3 C.8.8, note). For an IEC
+    patient frame with an origin of its own, subtract that origin, converted
+    as a point, as :func:`convert_points` shows.
+
+    A conversion between "IEC fixed" and either patient system takes
+    ``setup.isocentre`` to the origin of "IEC fixed". The points and the
+    isocentre must therefore be in the same patient frame, and the setup
+    must be that of the beam and control point the points are wanted for.
+    The result places the patient as the plan does: the planned isocentre at
+    the machine's isocentre, and the patient lying as the Patient Position
+    says.
+
     Examples
     --------
     Between the two patient systems no setup is needed:
@@ -223,8 +236,9 @@ def convert_points(
     points : array_like
         Positions in mm, with (x, y, z) of ``source`` along the last
         dimension, so of shape ``(3,)`` for one point or ``(..., 3)`` for
-        many. Integers and floating-point numbers of any of NumPy's integer
-        and floating-point types are accepted, and are converted in float64.
+        many. Signed and unsigned integers and real floating-point numbers
+        of any of NumPy's types are accepted, and are converted in float64.
+        A masked array is accepted only if no value is masked.
     source : {"DICOM patient", "IEC patient", "IEC fixed"}
         The coordinate system that the points are in, as for
         :func:`transform`.
@@ -245,15 +259,29 @@ def convert_points(
     Raises
     ------
     TypeError
-        If ``points`` are not real numbers (bool, complex, string, and
-        object arrays are refused, as is a bool among numbers), or for the
-        reasons :func:`transform` gives. A Python integer beyond the range
-        of NumPy's integer types makes an object array.
+        If ``points`` are not real numbers, or for the reasons
+        :func:`transform` gives. Arrays of dtype bool, complex, string,
+        object, timedelta64, and datetime64 are refused, as is a bool among
+        numbers in a sequence. NumPy counts timedelta64 among its integer
+        types, so a duration would otherwise be read as its count of units.
+        A Python integer beyond the range of NumPy's integer types makes an
+        object array.
     ValueError
-        If the last dimension of ``points`` is not of length 3, if any value
-        is not finite, or for the reasons :func:`transform` gives. Non-finite
-        values are refused rather than carried, because a single NaN or
-        infinity would spread to every coordinate of its point.
+        If any value of ``points`` is masked, in a masked array or in a list
+        or tuple of them; if the last dimension of ``points`` is not of
+        length 3; if any value is not finite; or for the reasons
+        :func:`transform` gives. Non-finite values are refused rather than
+        carried, because a single NaN or infinity would spread to every
+        coordinate of its point.
+
+    Notes
+    -----
+    The two patient systems share the origin of "DICOM patient". A
+    conversion between "IEC fixed" and either patient system takes
+    ``setup.isocentre`` to the origin of "IEC fixed", so the points and the
+    isocentre must be in the same patient frame, and the setup must be that
+    of the beam and control point the points are wanted for. See
+    :func:`transform`.
 
     Examples
     --------
@@ -278,6 +306,25 @@ def convert_points(
     >>> cs.convert_points(points, cs.DICOM_PATIENT, cs.IEC_FIXED, setup=setup)
     array([[-25.,   0.,   0.],
            [  0.,  25.,   0.]])
+
+    "IEC patient" has the origin of "DICOM patient". For an IEC patient frame
+    whose origin is elsewhere, here at (10, -20, 30) in "DICOM patient",
+    convert that origin as a point and subtract it. A point 1 mm left, 2 mm
+    anterior, and 3 mm toward the head of that origin is then (1, 3, 2):
+
+    >>> origin = [10.0, -20.0, 30.0]
+    >>> shift = cs.convert_points(origin, cs.DICOM_PATIENT, cs.IEC_PATIENT)
+    >>> shift
+    array([10., 30., 20.])
+    >>> point = [11.0, -22.0, 33.0]
+    >>> cs.convert_points(point, cs.DICOM_PATIENT, cs.IEC_PATIENT) - shift
+    array([1., 3., 2.])
+
+    From such a frame back to "DICOM patient", add the shift first:
+
+    >>> in_frame = [1.0, 3.0, 2.0]
+    >>> cs.convert_points(in_frame + shift, cs.IEC_PATIENT, cs.DICOM_PATIENT)
+    array([ 11., -22.,  33.])
     """
     matrix = transform(source, target, setup=setup)
     array = _as_points(points)
@@ -308,19 +355,26 @@ def _check_eccentric_angle(setup: PatientSetup) -> None:
     if angle % 360.0 != 0.0:
         raise ValueError(
             f"The Table Top Eccentric Angle is {angle!r} degrees. Conversions "
-            f"between {IEC_FIXED!r} and either patient system refuse a Table Top Eccentric Angle that is "
-            "not a whole number of turns, because DICOM's text does not state "
-            "the sense in which it increases, and that has not yet been checked "
-            "against IEC 61217."
+            f"between {IEC_FIXED!r} and either patient system support only a "
+            "Table Top Eccentric Angle of a whole number of turns. Other values "
+            "are outside what this module supports, because DICOM's text does not "
+            "state the sense in which the angle increases, and that has not yet "
+            "been checked against IEC 61217."
         )
 
 
 def _as_points(points: ArrayLike) -> NDArray[np.float64]:
+    # np.asarray would give the data beneath a mask, a plausible but wrong
+    # coordinate, so masks are looked for first.
+    if _holds_masked_values(points):
+        raise ValueError(
+            "points must not have masked values, because a masked value's "
+            "coordinate is not known."
+        )
     array = np.asarray(points)
-    if not (
-        np.issubdtype(array.dtype, np.integer)
-        or np.issubdtype(array.dtype, np.floating)
-    ):
+    # Signed and unsigned integers and real floats only: NumPy counts
+    # timedelta64 among its integer types.
+    if array.dtype.kind not in "iuf":
         raise TypeError(
             "points must be real numbers, as integers or floating-point "
             f"numbers, not an array of dtype {array.dtype}."
@@ -339,6 +393,31 @@ def _as_points(points: ArrayLike) -> NDArray[np.float64]:
     if not np.all(np.isfinite(converted)):
         raise ValueError("points must be finite.")
     return converted
+
+
+def _holds_masked_values(points: ArrayLike) -> bool:
+    # A mask is lost when np.asarray stacks masked arrays, or the masked
+    # constant, held in lists or tuples, so those are searched level by level.
+    # Each level's types are found first, so a level that holds no masked
+    # array costs one pass at C speed.
+    level: list[object] = [points]
+    while level:
+        kinds = set(map(type, level))
+        if any(issubclass(kind, np.ma.MaskedArray) for kind in kinds) and any(
+            bool(np.ma.getmaskarray(cast("NDArray[np.generic]", item)).any())
+            for item in level
+            if isinstance(item, np.ma.MaskedArray)
+        ):
+            return True
+        if not any(issubclass(kind, (list, tuple)) for kind in kinds):
+            return False
+        level = [
+            inner
+            for item in level
+            if isinstance(item, (list, tuple))
+            for inner in cast("list[object] | tuple[object, ...]", item)
+        ]
+    return False
 
 
 def _holds_a_bool(points: ArrayLike) -> bool:

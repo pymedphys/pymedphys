@@ -40,6 +40,14 @@ constants:
 Points have (x, y, z) along their last dimension, and any number of leading
 dimensions. The examples in the API section below run as tests.
 
+Two preconditions hold for every conversion. The two patient systems share
+the origin of "DICOM patient", so data in an IEC patient frame centred
+elsewhere need that origin subtracted. A conversion between "IEC fixed" and
+either patient system takes the setup's isocentre to the origin of
+"IEC fixed", so the points and the isocentre must be in the same patient
+frame, and the setup must be that of the beam and control point the points
+are wanted for. `Origins`_ says how to meet both.
+
 The definitions on this page come from DICOM PS3.3 (2026e) where it states
 them. IEC 61217, which defines the IEC systems, was not available when the
 module was written. The points that DICOM's text does not settle are listed
@@ -72,7 +80,7 @@ The three systems
       - The patient's left
       - The patient's head
       - The patient's anterior
-      - The same as "DICOM patient"
+      - The same as "DICOM patient" (see `Origins`_)
       - PS3.3 C.8.8, note
     * - "IEC fixed"
       - The treatment room
@@ -85,6 +93,50 @@ The three systems
 "DICOM patient" and "IEC patient" are related by the equation of the note to
 PS3.3 C.8.8,
 :math:`(X, Y, Z)_{\mathrm{DICOM}} = (X, -Z, Y)_{\mathrm{IEC}}`.
+
+Origins
+=======
+
+The note to PS3.3 C.8.8 relates the two patient systems by a rotation alone:
+"Rotating the IEC PATIENT Coordinate System described in IEC 62C/269/CDV
+(1999) by 90 degrees counter-clockwise (in the negative direction) about the
+x-axis yields the DICOM Patient-Based Coordinate System". The module
+therefore gives "IEC patient" the origin of "DICOM patient", and a conversion
+between the two turns the axes and moves no point.
+
+Coordinates in an IEC patient frame whose origin is elsewhere, such as a
+point chosen when the data were exported, are not in the module's
+"IEC patient" until that origin is accounted for. With the frame's origin
+known in "DICOM patient" coordinates, convert the origin as a point and
+subtract it:
+
+.. code-block:: python
+
+    origin = [10.0, -20.0, 30.0]  # the frame's origin in "DICOM patient", mm
+    shift = cs.convert_points(origin, cs.DICOM_PATIENT, cs.IEC_PATIENT)
+
+    # From "DICOM patient" to the frame: the origin itself becomes (0, 0, 0).
+    in_frame = cs.convert_points(points, cs.DICOM_PATIENT, cs.IEC_PATIENT) - shift
+
+    # From the frame back to "DICOM patient".
+    in_dicom = cs.convert_points(in_frame + shift, cs.IEC_PATIENT, cs.DICOM_PATIENT)
+
+Equally, the module does not relate one Frame of Reference (0020,0052) to
+another (PS3.3 C.7.4.1.1.1). "DICOM patient" points from a different frame of
+reference than the isocentre's must first be registered to it.
+
+"IEC fixed" has its origin at the isocentre. A conversion between it and
+either patient system takes the setup's isocentre to that origin. So:
+
+- the points and the isocentre must be in the same patient frame: the same
+  frame of reference for "DICOM patient" points, and the module's
+  "IEC patient", whose origin is that of "DICOM patient", for "IEC patient"
+  points;
+- the isocentre and the angles must be those of the beam and control point
+  that the points are wanted for; and
+- the result places the patient as the plan does, with the planned isocentre
+  at the machine's isocentre and the patient lying as the Patient Position
+  says.
 
 What each conversion needs
 ==========================
@@ -102,12 +154,24 @@ in the room depends on:
 - the Patient Support Angle (300A,0122), Table Top Pitch Angle (300A,0140),
   and Table Top Roll Angle (300A,0144), which turn the table top in the room;
 - the Table Top Eccentric Angle (300A,0125), which must be zero, or a whole
-  number of turns, for now.
+  number of turns. Other values are outside what the module supports (see
+  `Not yet verified against IEC 61217`_).
 
-In an RT Plan, the Patient Position is in the item of the Patient Setup
-Sequence (300A,0180) that the beam's Referenced Patient Setup Number
-(300C,006A) names, and the isocentre and the angles are in the beam's control
-points.
+In an RT Plan, the Patient Position is in an item of the Patient Setup
+Sequence (300A,0180). A beam names its item with Referenced Patient Setup
+Number (300C,006A), which is optional (Type 3), so a beam may name none, and
+its setup must then be identified another way, for example as the plan's only
+item.
+
+The isocentre and the angles are in the beam's control points. All applicable
+values are given at control point 0, and a value that changes at any control
+point of the beam is given at every control point (PS3.3 C.8.8.14.5). A value
+absent from a later control point is therefore unchanged from control point 0,
+not zero. The Table Top Pitch Angle and Table Top Roll Angle are present only
+if the treatment delivery device requires them (PS3.3 C.8.8.14), so their
+absence does not by itself say that they are zero. The defaults of
+:class:`~pymedphys.coordinate_systems.PatientSetup`, by contrast, state that
+each angle is zero.
 
 The gantry and collimator angles are not needed, because none of the three
 systems turns with the gantry or the collimator. The table's lateral,
@@ -194,6 +258,12 @@ The senses of the angles:
   right-handed rotations.
 - Pitch and roll turn the table top about its own axes, which turn with the
   patient support (PS3.3 C.8.8.14.12).
+- Pitch is applied before roll, and roll turns about the table top's y axis
+  as pitch has left it. PS3.3 C.8.8.14.12 states that "The Pitch Angle
+  rotation is applied before the Roll Angle rotation". The rationale of DICOM
+  correction proposal CP-1966, which added that sentence, says that in its
+  figure of the roll angle "the roll is applied to the Y’ axis where Y’
+  already contains the pitch applied to X axis".
 
 DICOM places no limit on the range of these angles (PS3.3 C.8.8.14.13), so any
 finite angle is accepted. Rotations by whole quarter turns are exact: for the
@@ -225,18 +295,16 @@ the module is relied on:
    rotation direction, like the Patient Support Angle's, is seen from above,
    and no example or definition says in which sense it increases. Until that
    is checked, a conversion between "IEC fixed" and either patient system
-   refuses a Table Top Eccentric Angle that is not a whole number of turns.
+   supports only a Table Top Eccentric Angle of a whole number of turns, and
+   refuses other values as outside what the module supports.
 5. **The current definition of "IEC patient".** The note to PS3.3 C.8.8
    relates DICOM's system to the IEC PATIENT system of a 1999 draft amendment
    to IEC 61217 (IEC 62C/269/CDV), and adds "Refer to the latest IEC
    documentation for the current definition of the IEC PATIENT Coordinate
-   System".
-6. **The order of pitch and roll.** DICOM states that "The Pitch Angle
-   rotation is applied before the Roll Angle rotation". The module reads this
-   as roll turning about the pitched table top's own y axis. The order matters
-   only when both angles are non-zero, and for angles of a few degrees changes
-   a position by up to the product of the two angles, in radians, times its
-   distance from the isocentre.
+   System". The note relates the two systems by a rotation and says nothing
+   of where the IEC PATIENT origin is. Whether IEC 61217 lets that origin be
+   chosen elsewhere is not settled by the text read here, which is why the
+   shared origin is stated as a precondition (see `Origins`_).
 
 The Patient Position is nominal. DICOM says of it: "This Attribute is intended
 for annotation purposes only. It does not provide an exact mathematical

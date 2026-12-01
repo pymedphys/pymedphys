@@ -128,7 +128,10 @@ def test_the_isocentre_is_finite(value):
         _setup(isocentre=(0.0, value, 0.0))
 
 
-@pytest.mark.parametrize("value", ["1", None, True, 1j])
+@pytest.mark.parametrize(
+    "value",
+    ["1", None, True, 1j, np.timedelta64(90, "ns"), np.datetime64(90, "ns")],
+)
 def test_the_isocentre_holds_real_numbers(value):
     with pytest.raises(TypeError, match="isocentre"):
         _setup(isocentre=(0.0, value, 0.0))
@@ -154,7 +157,20 @@ def test_values_beyond_the_range_of_a_float_are_refused(name, value):
 
 
 @pytest.mark.parametrize("name", ANGLES)
-@pytest.mark.parametrize("value", ["90", None, False, 1j, (90.0,)])
+@pytest.mark.parametrize(
+    "value",
+    [
+        "90",
+        None,
+        False,
+        1j,
+        (90.0,),
+        # NumPy counts timedelta64 among its integer types, and numbers.Real
+        # admits it, so 90 ns would otherwise become 90 degrees.
+        np.timedelta64(90, "ns"),
+        np.datetime64(90, "ns"),
+    ],
+)
 def test_angles_are_real_numbers(name, value):
     with pytest.raises(TypeError, match=name):
         _setup(**{name: value})
