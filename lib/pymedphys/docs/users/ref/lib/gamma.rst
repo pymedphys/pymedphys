@@ -73,11 +73,18 @@ Counting the points of a gamma array
 A result carries its own counts. These functions count the points of any
 other gamma array, such as the part of ``result.gamma`` within a region of
 interest, by the same rules. Raising the lower dose cutoff, for example,
-does not need a new calculation:
+does not need a new calculation: keep the points already analysed whose
+reference dose is at or above the new cutoff. Compare the reference dose
+with the cutoff in float64, as :func:`pymedphys.gamma` does, since a float32
+reference compared with a Python float is compared in float32 and can keep
+points just below the cutoff. With ``random_subset``, the points kept come
+from the subset already drawn, which a new calculation could draw
+differently.
 
 .. code-block:: python
 
-    keep = dose_reference >= 0.5 * result.settings.normalisation_dose
+    reference = np.asarray(dose_reference, dtype=np.float64)
+    keep = reference >= 0.5 * result.settings.normalisation_dose
     counts = pymedphys.gamma_pass_counts(np.where(keep, result.gamma, np.nan))
 
 .. autofunction:: pymedphys.gamma_pass_counts

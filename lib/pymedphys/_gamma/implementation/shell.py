@@ -24,7 +24,7 @@ meanings here as in :func:`pymedphys.gamma`.
 import logging
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Any, Literal, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import scipy
@@ -33,6 +33,9 @@ import pymedphys._utilities.createshells
 from pymedphys._interp.interp import _interp_validated
 
 from ..utilities import run_input_checks, warn_caller
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
 
 DEFAULT_SEARCH_STEP_FRACTION = 0.1
 DEFAULT_MEMORY_BUDGET_BYTES = int(2**30 * 1.5)  # 1.5 GB
@@ -235,9 +238,52 @@ def _distance_outside_grid(flat_mesh_axes_reference, index, axes_evaluation):
     return np.sqrt(squared_distance)
 
 
+def _dose_as_float64(
+    dose: "npt.ArrayLike", name: str, *, copy: bool
+) -> "npt.NDArray[np.float64]":
+    """``dose`` as a float64 array, refusing anything but real numbers.
+
+    Gamma is calculated in float64 whatever the dtype a dose is stored in, so
+    a result equals the result for the same values cast to float64. The cast
+    is exact for bool, float16, float32, and integers up to ``2**53`` in
+    magnitude. Extended precision is rounded, and a value too large to round
+    to a finite float64 becomes infinite, which :func:`_check_finite_doses`
+    then refuses where it is not masked, and where it is positive under the
+    reference's mask. ``copy=True`` always returns a new array.
+
+    A masked array stays masked, so that the finite checks and the default
+    normalisation dose honour its mask as they did before the cast, apart
+    from positive infinity in the reference. Only the dtype changes here.
+    """
+    array = dose if isinstance(dose, np.ma.MaskedArray) else np.asarray(dose)
+    masked = isinstance(array, np.ma.MaskedArray)
+    if array.dtype.kind not in "biuf":
+        raise TypeError(
+            f"{name} must hold real numbers (bool, integer, or floating point), "
+            f"but its dtype is {array.dtype}."
+        )
+
+    # Rounding is the cast's purpose, whatever the caller's error settings:
+    # an overflow becomes an infinite dose, which the finite checks report,
+    # and an underflow is rounding below float64's normal range.
+    with np.errstate(over="ignore", under="ignore"):
+        if masked:
+            return np.ma.array(array, dtype=np.float64, copy=copy)
+        if copy:
+            return np.array(array, dtype=np.float64)
+        return np.asarray(array, dtype=np.float64)
+
+
 def _check_finite_doses(dose_reference, dose_evaluation, exclude_nan_reference):
     """Reject doses gamma cannot use, saying how to express the intent."""
-    if np.any(np.isinf(dose_reference)):
+    # The search compares the values under a mask with the cutoff too, and
+    # positive infinity is above every cutoff, so it would be eligible for
+    # analysis and gamma could not be found for it. Negative infinity is
+    # never eligible.
+    if np.any(np.isinf(dose_reference)) or (
+        isinstance(dose_reference, np.ma.MaskedArray)
+        and np.any(np.isposinf(np.ma.getdata(dose_reference)))
+    ):
         raise ValueError("dose_reference must be finite, but contains infinite values.")
 
     if not exclude_nan_reference and np.any(np.isnan(dose_reference)):
@@ -426,6 +472,14 @@ class GammaInternalFixedOptions:
         axes_reference, axes_evaluation = run_input_checks(
             axes_reference, dose_reference, axes_evaluation, dose_evaluation
         )
+        # Both doses are cast before any value is read from them, so the
+        # checks, the normalisation dose, the cutoff, and the search all see
+        # float64. The reference is copied, so the search never holds the
+        # caller's array.
+        dose_reference = _dose_as_float64(dose_reference, "dose_reference", copy=True)
+        dose_evaluation = _dose_as_float64(
+            dose_evaluation, "dose_evaluation", copy=False
+        )
         _check_finite_doses(dose_reference, dose_evaluation, exclude_nan_reference)
         axes_evaluation, dose_evaluation, interpolator = _prepare_evaluation_grid(
             axes_evaluation, dose_evaluation, interpolator, uneven_axes
@@ -467,7 +521,8 @@ class GammaInternalFixedOptions:
             np.max(distance_criterion_mm) * gamma_cap, spatial_limit
         )
 
-        dose_reference = np.array(dose_reference)
+        # The search reads the data of a masked reference, as it always has.
+        dose_reference = np.ma.getdata(dose_reference)
         reference_dose_above_threshold = dose_reference >= lower_dose_cutoff
 
         mesh_axes_reference = np.meshgrid(*axes_reference, indexing="ij")
