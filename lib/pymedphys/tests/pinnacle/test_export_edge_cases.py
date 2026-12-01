@@ -580,6 +580,124 @@ def test_export_plan_leaf_pairs_listed_from_positive_y(tmp_path):
     assert _floats(_mlc(beam).LeafPositionBoundaries) == [-10, 0, 10]
 
 
+def test_export_plan_leaf_positions_follow_leaf_pairs_listed_from_positive_y(
+    tmp_path,
+):
+    """The leaf positions are reordered with the boundaries.
+
+    A machine that lists its leaf pairs from the most positive Y, with
+    the leaf positions of a control point in the same order (assumed:
+    the order of Points[] is that of the machine's LeafPairList), has
+    its leaf pairs reversed to the increasing order of the boundaries,
+    so the MLC is not mirrored in Y.
+    """
+    control_point = _control_point(0, 1, 1, leaf_pairs=3)
+    # (second bank, first bank) of the leaf pair at the most positive Y
+    # first, in cm
+    control_point["MLCLeafPositions"] = {
+        "RawData": {"Points[]": "1.0, 1.5, 2.0, 2.5, 3.0, 3.5"}
+    }
+    plan = _make_rtplan(tmp_path, [_beam("B1", "Iso1", "Static", [control_point])])
+    plan.machine_info["MultiLeaf"] = _multileaf(tmp_path, [10, 20, 30])
+    plan.machine_info["MultiLeaf"]["LeafPairList"].reverse()
+
+    (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
+
+    assert _floats(_mlc(beam).LeafPositionBoundaries) == [-30, -20, 0, 30]
+    assert _positions(beam.ControlPointSequence[0], "MLCX") == [
+        -35,
+        -25,
+        -15,
+        30,
+        20,
+        10,
+    ]
+
+
+def test_export_plan_warns_of_unexpected_jaw_names(tmp_path, caplog):
+    plan = _make_rtplan(
+        tmp_path, [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)])]
+    )
+    plan.machine_info.update({"RightJawName": "X2", "LeftJawName": "X1"})
+
+    with caplog.at_level("WARNING"):
+        _export_rtplan(plan, tmp_path)
+
+    assert "names its RightJawName as X2, not X1" in caplog.text
+
+
+def test_export_plan_asymmetric_aperture_orientation(tmp_path):
+    """Pinnacle's X1, X2, Y1 and Y2 are its Right, Left, Top and Bottom.
+
+    The machine in plan.Pinnacle.Machines names its Right jaw X1, its
+    Left jaw X2, its Top jaw Y1 and its Bottom jaw Y2, and a Pinnacle
+    leaf pair lists the second bank's leaf (the X2 side) and then the
+    first bank's (the X1 side) in the order of the machine's leaf pairs.
+    The first bank of MLCX and the first jaw of a pair are at the
+    negative side of the beam limiting device's axis (PS3.3 C.8.8.14.1),
+    so X1 = -Right, X2 = Left, Y1 = -Top and Y2 = Bottom, and the first
+    bank is the negated second value of each leaf pair. The aperture is
+    asymmetric about both axes so that turning it 180 degrees changes
+    every value.
+    """
+    control_point = _control_point(0, 1, 1)
+    control_point.update(
+        {
+            "LeftJawPosition": 1,
+            "RightJawPosition": 2,
+            "TopJawPosition": 3,
+            "BottomJawPosition": 4,
+            # (second bank, first bank) of the leaf pair at the most
+            # negative Y, then of the next, in cm
+            "MLCLeafPositions": {"RawData": {"Points[]": "1.0, 1.5, 2.0, 2.5"}},
+        }
+    )
+    plan = _make_rtplan(tmp_path, [_beam("B1", "Iso1", "Static", [control_point])])
+
+    (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
+
+    cp = beam.ControlPointSequence[0]
+    assert _positions(cp, "ASYMX") == [-20, 10]
+    assert _positions(cp, "ASYMY") == [-30, 40]
+    assert _positions(cp, "MLCX") == [-15, -25, 10, 20]
+
+
+def test_export_plan_asymmetric_mlc_leaf_pair_order(tmp_path):
+    """The first leaf of a bank is at the first Leaf Position Boundary.
+
+    The leaf pairs of the machine are listed from the most negative Y,
+    as are the leaf positions of a control point and the boundaries, so
+    the first leaf of each bank is the first leaf pair of the machine.
+    """
+    plan = _make_rtplan(
+        tmp_path,
+        [
+            _beam(
+                "B1",
+                "Iso1",
+                "Static",
+                [_control_point(0, 1, 1, leaf_pairs=3)],
+            )
+        ],
+    )
+    plan.machine_info["MultiLeaf"] = _multileaf(tmp_path, [10, 20, 30])
+    plan.trial_info["BeamList"][0]["CPManager"]["CPManagerObject"]["ControlPointList"][
+        0
+    ]["MLCLeafPositions"] = {"RawData": {"Points[]": "1.0, 1.5, 2.0, 2.5, 3.0, 3.5"}}
+
+    (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
+
+    assert _floats(_mlc(beam).LeafPositionBoundaries) == [-30, -20, 0, 30]
+    assert _positions(beam.ControlPointSequence[0], "MLCX") == [
+        -15,
+        -25,
+        -35,
+        10,
+        20,
+        30,
+    ]
+
+
 def test_export_plan_60_leaf_pairs_without_machine_leaf_pairs(tmp_path, caplog):
     """Without its machine's leaf pairs, a 60-pair MLC is a Millennium 120.
 

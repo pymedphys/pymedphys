@@ -148,6 +148,23 @@ def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number, log
     return [round(boundary, 5) for boundary in boundaries]
 
 
+# The jaw names of the machines in the Pinnacle test data, by the key
+# of their machine in plan.Pinnacle.Machines
+_EXPECTED_JAW_NAMES = {
+    "RightJawName": "X1",
+    "LeftJawName": "X2",
+    "TopJawName": "Y1",
+    "BottomJawName": "Y2",
+}
+
+
+def _leaf_pairs_listed_from_positive_y(leaf_pairs):
+    """Return whether a machine's LeafPairList runs towards negative Y."""
+    if not leaf_pairs or len(leaf_pairs) < 2:
+        return False
+    return leaf_pairs[0]["YCenterPosition"] > leaf_pairs[-1]["YCenterPosition"]
+
+
 def _value_changes(cp_values, key):
     """Return whether a value differs between a beam's control points."""
     return any(values[key] != cp_values[0][key] for values in cp_values)
@@ -396,17 +413,20 @@ def convert_plan(plan, export_path):
             p_count = 0
             leafpositions1 = []
             leafpositions2 = []
+            # Pinnacle lists the leaf pairs in the order of its machine's
+            # LeafPairList, from the most negative Y, each as the position of
+            # the second bank's leaf (X2, the Left jaw's side) and then of
+            # the first bank's leaf (X1, the Right jaw's side), the first
+            # negated (PS3.3 C.8.8.14.1)
             for p in points:
                 leafpoint = float(p.strip())
                 if p_count % 2 == 0:
-                    leafpositions1.append(-leafpoint * 10)
-                else:
                     leafpositions2.append(leafpoint * 10)
+                else:
+                    leafpositions1.append(-leafpoint * 10)
                 p_count += 1
 
                 if p_count == len(points):
-                    leafpositions1 = list(reversed(leafpositions1))
-                    leafpositions2 = list(reversed(leafpositions2))
                     leafpositions = leafpositions1 + leafpositions2
 
             cp_values.append(
@@ -414,8 +434,12 @@ def convert_plan(plan, export_path):
                     "GantryAngle": cp["Gantry"],
                     "BeamLimitingDeviceAngle": cp["Collimator"],
                     "PatientSupportAngle": cp["Couch"],
-                    "ASYMX": [-cp["LeftJawPosition"] * 10, cp["RightJawPosition"] * 10],
-                    "ASYMY": [-cp["BottomJawPosition"] * 10, cp["TopJawPosition"] * 10],
+                    # Pinnacle's X1 and Y1 jaws are the Right and Top jaws and its
+                    # X2 and Y2 jaws are the Left and Bottom jaws, as the jaw names
+                    # of every machine in the test data give (a machine that names
+                    # them otherwise is warned about below)
+                    "ASYMX": [-cp["RightJawPosition"] * 10, cp["LeftJawPosition"] * 10],
+                    "ASYMY": [-cp["TopJawPosition"] * 10, cp["BottomJawPosition"] * 10],
                     "MLCX": leafpositions,
                 }
             )
@@ -520,6 +544,18 @@ def convert_plan(plan, export_path):
             and machine_info["VersionTimestamp"] == machineversion
         ):
             leaf_pairs = (machine_info.get("MultiLeaf") or {}).get("LeafPairList")
+            for key, name in _EXPECTED_JAW_NAMES.items():
+                if key in machine_info and machine_info[key] != name:
+                    plan.logger.warning(
+                        "The machine of beam %s in plan.Pinnacle.Machines names "
+                        "its %s as %s, not %s; the jaw positions are written "
+                        "as if it were %s",
+                        beam_count,
+                        key,
+                        machine_info[key],
+                        name,
+                        name,
+                    )
             for energy in machine_info["PhotonEnergyList"]:
                 if energy["Name"] == machineenergyname:
                     dose_per_mu_at_cal = energy["PhysicsData"]["OutputFactor"][
@@ -532,6 +568,18 @@ def convert_plan(plan, export_path):
         bounds = _leaf_position_boundaries(
             leaf_pairs, len(leafpositions) // 2, beam_count, plan.logger
         )
+
+        # The leaf positions of a control point are assumed to follow the
+        # order of the machine's LeafPairList. The boundaries increase, so
+        # a list from the most positive Y has its leaf positions reversed
+        # to match them.
+        if _leaf_pairs_listed_from_positive_y(leaf_pairs):
+            for values in cp_values:
+                half = len(values["MLCX"]) // 2
+                values["MLCX"] = (
+                    values["MLCX"][:half][::-1] + values["MLCX"][half:][::-1]
+                )
+            leafpositions = cp_values[0]["MLCX"]
 
         prescripdose = beam["MonitorUnitInfo"]["PrescriptionDose"]
         normdose = beam["MonitorUnitInfo"]["NormalizedDose"]
