@@ -382,7 +382,7 @@ The three rules:
 
 Rule 3 needs `pymedphys.Grid`, which [#2811](https://github.com/pymedphys/pymedphys/issues/2811) is adding. Until it exists, a new public function that takes or returns a gridded array departs from rule 3: add it to the design note's table of departures in the same pull request, with its grid form as what replaces it.
 
-**Default layout.** A function that reads patient data returns dimensions `("z", "y", "x")`, or `("y", "x")` for a plane, with ascending coordinates. Until such a function returns a grid, it returns an array indexed `[z, y, x]`. Under rule 3 this default is a convenience and not a contract: a function that receives a grid reads its names.
+**Default layout.** A function that reads patient data returns dimensions `("z", "y", "x")`, or `("y", "x")` for a single slice, with ascending coordinates. Until such a function returns a grid, it returns an array indexed `[z, y, x]`. Under rule 3 this default is a convenience and not a contract: a function that receives a grid reads its names.
 
 **Vocabulary.** Where NumPy or xarray already has a word, use it with their meaning:
 
@@ -400,7 +400,7 @@ Rule 3 needs `pymedphys.Grid`, which [#2811](https://github.com/pymedphys/pymedp
 | x, y, z | The directions of a named coordinate system, and the names of dimensions that run along them. Not "first, second, third". | DICOM and IEC 61217 |
 | slice, row, column | The dimensions of an array as stored: the order of `pixel_array`. Used only for storage order. | DICOM |
 
-As names of dimensions, slice, row, and column describe storage order only; a plane of an image or a dose is still a slice.
+As names of dimensions, slice, row, and column describe storage order only; in prose, a slice of an image or a dose is still a slice.
 
 These uses end: `axes` and `axis` for coordinates; `coords` for anything else, since the coordinates of every voxel are a `meshgrid`, a list of positions is `points`, and a coordinate system is a `coordinate_system`; `grid` for coordinates without values, and for meshgrid arrays; `mesh` for a meshgrid; "DICOM order" and `zyx` for (z, y, x); and "resolution" for spacing.
 

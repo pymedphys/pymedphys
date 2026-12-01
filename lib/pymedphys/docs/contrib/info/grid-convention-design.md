@@ -58,7 +58,7 @@ assert (right.passed, right.analysed) == (179, 179)
 assert (wrong.passed, wrong.analysed) == (84, 179)
 ```
 
-A dose compared with itself passes 84 of 179 points, where the right call passes 179 of 179, with no error and no warning. Both arrays are 21 by 21, so the check that each coordinate array fits its dimension passes. A 512 by 512 CT slice, a square film scan, and many dose planes are square. On a grid that is not square the same mistake is caught:
+A dose compared with itself passes 84 of 179 points, where the right call passes 179 of 179, with no error and no warning. Both arrays are 21 by 21, so the check that each coordinate array fits its dimension passes. A 512 by 512 CT slice, a square film scan, and many dose slices are square. On a grid that is not square the same mistake is caught:
 
 ```{code-cell} ipython3
 y_short = np.linspace(-8, 8, 17)
@@ -133,7 +133,7 @@ Rules 1 and 2 describe what most of the library already does. Rule 3 is the chan
 
 ## Default layout
 
-A function that reads patient data returns dimensions `("z", "y", "x")`, or `("y", "x")` for a plane, with ascending coordinates, as `pymedphys.dicom.zyx_and_dose_from_dataset` has since [#2066](https://github.com/pymedphys/pymedphys/pull/2066). This layout needs the least rearrangement and matches the tools around the library:
+A function that reads patient data returns dimensions `("z", "y", "x")`, or `("y", "x")` for a single slice, with ascending coordinates, as `pymedphys.dicom.zyx_and_dose_from_dataset` has since [#2066](https://github.com/pymedphys/pymedphys/pull/2066). This layout needs the least rearrangement and matches the tools around the library:
 
 - DICOM encodes each image plane row by row from its top-left pixel ([PS3.3 C.7.6.3.1.4](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.7.6.3.html#sect_C.7.6.3.1.4)), and pydicom returns a multi-frame pixel array as `(slices, rows, columns)`, so head-first supine data is used as stored.
 - `dose.values[k]` is a transverse slice, which is the expectation stated in [#1771](https://github.com/pymedphys/pymedphys/issues/1771).
@@ -159,7 +159,7 @@ Where NumPy or xarray already has a word for one of these things, PyMedPhys uses
 | x, y, z | The directions of a named coordinate system, and the names of dimensions that run along them. Not "first, second, third". | DICOM and IEC 61217 |
 | slice, row, column | The dimensions of an array as stored: the order of `pixel_array`. Used only for storage order. | DICOM |
 
-As names of dimensions, slice, row, and column describe storage order only. A plane of an image or a dose is still a slice.
+As names of dimensions, slice, row, and column describe storage order only; in prose, a slice of an image or a dose is still a slice.
 
 These uses end:
 
@@ -217,10 +217,10 @@ The maintainers made these decisions on 1 December 2026. Decisions 1 to 10 answe
 | 7 | The vocabulary reaches all private code, in one sweep. Gamma's private names change as gamma moves to grids. The rest are renamed from one inventory that the maintainers review first. A rename never changes behaviour, and a private function whose behaviour breaks rule 1 or 2 is renamed to say what it does, with its behaviour listed as a follow-up. | One vocabulary throughout, rather than two meanings of `axes` side by side until each module is next changed. |
 | 8 | [#1771](https://github.com/pymedphys/pymedphys/issues/1771) stays open, narrowed to Patient Position and the orientation of the patient relative to the equipment, and closes when `pymedphys.coordinate_systems` and reading the patient setup from an RT Plan have merged. | A grid carries the coordinates and their system that #1771 asked for. What remains of it is how the patient lies relative to the treatment equipment, which those two additions provide. |
 | 9 | Gamma puts both grids into one working order, with ascending coordinates: `z`, `y`, `x` for those names, then any other name in alphabetical order. It returns the gamma values in the reference's layout. | Values, and the points a seed draws for a random subset, no longer depend on how either grid is stored. A dose as a loader returns it, and a MetersetMap as it is stored, `("jaw", "mlc")`, are searched exactly as today. |
-| 10 | A coordinate fixed by selecting one index is kept, as a scalar coordinate, and gamma treats it as a dimension with one coordinate. Dropping it takes an explicit call. | Otherwise two planes of equal dose 10 mm apart compare as coincident, with gamma 0 where it is 5 at 2 mm. |
+| 10 | A coordinate fixed by selecting one index is kept, as a scalar coordinate, and gamma treats it as a dimension with one coordinate. Dropping it takes an explicit call. | Otherwise two slices of equal dose 10 mm apart compare as coincident, with gamma 0 where it is 5 at 2 mm. |
 | 11 | The call of `pymedphys.gamma` with coordinates and doses is removed. A call in that form raises a `TypeError` that shows the new call. A reference with repeated coordinates, which that call accepts and a grid refuses, is combined by the caller, which changes the number of points analysed; nothing in the library does it for them. | Keeping it would leave the first example reachable from every existing script. |
 | 12 | Two grids must state the same coordinate system, or both state none. A stated system against an unstated one is refused. `with_coordinate_system` states a system on a grid that has none, and never removes or replaces one; its refusal says how to rebuild the grid instead. | An unstated system is not evidence of a match. Removing a true label would be the easiest way past the refusal, and replacing one would be a false statement about the coordinates. |
-| 13 | `pymedphys.coordinate_systems` converts positions and grids between "DICOM patient", "IEC patient", and "IEC fixed". Converting a grid relabels it and never resamples it. | Rule 3 refuses grids in different systems, so a caller needs a way to bring them into one. |
+| 13 | `pymedphys.coordinate_systems` converts positions and grids between "DICOM patient", "IEC patient", and "IEC fixed". Converting a grid relabels it and never resamples it, so it refuses a rotation that does not take each dimension of the grid to an axis of the target system, beyond the displacement the DICOM loader accepts at the grid's corners; positions can still be converted. | Rule 3 refuses grids in different systems, so a caller needs a way to bring them into one. |
 | 14 | A dimension name is any non-empty string, unique within its grid, and names are compared exactly, so `"X"` and `"x"` differ. | A restriction to Python identifiers bought nothing, since a name can always be passed as `**{"crossline position": 0}`. |
 
 ## How the convention is checked
