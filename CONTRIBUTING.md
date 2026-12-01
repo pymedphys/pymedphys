@@ -61,7 +61,10 @@ describes additional checks, conditional coverage, and troubleshooting.
 
 ## Open and review a pull request
 
-These rules apply to every pull request.
+We welcome AI assistance with finding defects, writing patches and tests, and
+reviewing code. If you submit a change or ask an agent to submit it for you,
+you are responsible for understanding it, checking the evidence, and seeing it
+through review.
 
 - **Scope.** Keep each pull request small, digestible, and focused on one
   concern. As a sizing guide, aim for no more than about 400 lines of
@@ -70,6 +73,11 @@ These rules apply to every pull request.
   data (lock files, generated tables, propagated requirements) separate from
   hand-written logic where possible, so reviewers check the generator and its
   tests rather than the generated lines.
+- **Related work.** When planning a change, search open issues and pull
+  requests by the affected function, device, or workflow. Before requesting
+  review, link related work and explain how the changes fit together. If two
+  changes duplicate each other or assume different behaviour, agree with the
+  other author which change to pursue or which should go first.
 - **Documentation and evidence.** Ship relevant tests and evidence with the
   change: NumPy-style docstrings for new or changed public functions, classes,
   and CLI options (behaviour, failure modes, and any standard clause they
@@ -77,6 +85,16 @@ These rules apply to every pull request.
   `CHANGELOG.md` entry. Documentation-only changes need documentation checks,
   such as a documentation build with warnings as errors, not invented runtime
   tests or docstrings.
+- **Scientific review.** For a change that can alter a calculated result, the
+  interpretation of device data, or the meaning of an exported treatment plan,
+  give a concrete input and expected result. Explain how you established that
+  expectation independently of the proposed code. For example, check a dose
+  voxel's physical position against a calculation from the DICOM definition.
+  Before merging, have a second person familiar with the workflow check the
+  evidence and confirm the expected result in the pull request. Their review
+  should say what they checked and which inputs or devices their conclusion
+  covers. If the application context is missing, leave the question in the
+  issue or draft pull request so someone with that experience can answer it.
 - **Changelog.** Consolidate related entries made on the same branch: update
   the existing entry to describe the final effect rather than the sequence of
   edits. File each entry under the section for its main effect; a change that
@@ -84,6 +102,10 @@ These rules apply to every pull request.
 - **Description.** State the scope, what is deferred, how the change was
   verified, and what reviewers should check first. Describe the state being
   merged, not the revisions made during review.
+- **During review.** Respond to feedback, resolve merge conflicts, and keep
+  the description current. After resolving a conflict, check the resulting
+  diff and rerun the affected checks. If you need to set the work aside, move
+  the pull request to draft and say what it needs before review can resume.
 - **Readers.** Many PyMedPhys users, contributors, and reviewers are
   physicists and other scientists rather than full-time software developers.
   Write pull request descriptions, issues, and reviews so that they can follow
@@ -103,8 +125,11 @@ These rules apply to every pull request.
   values, counterexamples, and configurations that CI does not exercise.
 - **Stacked pull requests.** When a change depends on another open pull
   request, open it against that pull request's branch and name the parent in
-  the description. Merge (do not rebase) the parent's changes into it before
-  review and before merge, and retarget it to `main` once the parent merges.
+  the description. Keep the child in draft while the parent is open. Merge
+  (do not rebase) the parent's changes into it before review and before merge,
+  and retarget it to `main` once the parent merges. If the parent's branch
+  is in a fork and cannot be targeted here, keep the child on a branch in
+  your fork until the parent merges.
 - **Deprecation.** Do not deprecate an interface until its replacement and
   migration guidance are released. Until then, disclose known limitations or
   risks in the documentation, and with runtime warnings that are not
@@ -116,7 +141,11 @@ These rules apply to every pull request.
 - **Programmes of work.** Record the scope, decisions, and roadmap of work
   that spans many pull requests in a design document, and list its pull
   requests in a tracking issue, where each pull request maintains its own
-  entry. A pull request that changes a decision updates the design document,
+  entry. The usual maximum is five independent pull requests from a series
+  ready for review at a time. Record the proposed order in the tracking issue
+  and leave the remaining changes on branches or in draft. Flag urgent
+  findings promptly so maintainers can reprioritise the series.
+  A pull request that changes a decision updates the design document,
   the user documentation, and affected code together. Plan milestones by
   outcome rather than by a fixed number of pull requests, and distinguish
   planned, merged, and released behaviour. Tests, traceability, and evidence
