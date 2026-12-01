@@ -61,6 +61,10 @@ describes additional checks, conditional coverage, and troubleshooting.
 
 ## Open and review a pull request
 
+These rules apply to every pull request, including those from the
+[maintainers](https://github.com/pymedphys/pymedphys/blob/main/AGENTS.md#project-maintainers),
+except where a rule says otherwise.
+
 We welcome AI assistance with finding defects, writing patches and tests, and
 reviewing code. If you submit a change or ask an agent to submit it for you,
 you are responsible for understanding it, checking the evidence, and seeing it
@@ -78,6 +82,17 @@ through review.
   review, link related work and explain how the changes fit together. If two
   changes duplicate each other or assume different behaviour, agree with the
   other author which change to pursue or which should go first.
+- **Pace.** Have no more than five of your pull requests ready for review at
+  once, across all of your work. Keep the rest in draft or on a branch, and
+  record the order you propose in the related issue or tracking issue. If you
+  already have more than five ready, move the rest to draft; maintainers may
+  also move them for you. Flag urgent findings promptly in the issue, so
+  maintainers can reprioritise. CI does not run on draft pull requests, and
+  marking one ready for review starts it. This limit, and keeping stacked
+  pull requests in draft, protect the maintainers' review time, so the
+  maintainers may set a different pace for their own work in its tracking
+  issue. Write access to the repository alone does not make someone a
+  maintainer.
 - **Documentation and evidence.** Ship relevant tests and evidence with the
   change: NumPy-style docstrings for new or changed public functions, classes,
   and CLI options (behaviour, failure modes, and any standard clause they
@@ -90,11 +105,13 @@ through review.
   give a concrete input and expected result. Explain how you established that
   expectation independently of the proposed code. For example, check a dose
   voxel's physical position against a calculation from the DICOM definition.
-  Before merging, have a second person familiar with the workflow check the
-  evidence and confirm the expected result in the pull request. Their review
+  Before merge, a second person familiar with the workflow checks the
+  evidence and confirms the expected result in the pull request. Their review
   should say what they checked and which inputs or devices their conclusion
-  covers. If the application context is missing, leave the question in the
-  issue or draft pull request so someone with that experience can answer it.
+  covers. An automated or AI review is welcome but does not replace this
+  check. If you cannot find such a person, say so in the pull request, and a
+  maintainer will arrange the check or keep the question open in the issue or
+  draft pull request until someone with that experience can answer it.
 - **Changelog.** Consolidate related entries made on the same branch: update
   the existing entry to describe the final effect rather than the sequence of
   edits. File each entry under the section for its main effect; a change that
@@ -141,11 +158,8 @@ through review.
 - **Programmes of work.** Record the scope, decisions, and roadmap of work
   that spans many pull requests in a design document, and list its pull
   requests in a tracking issue, where each pull request maintains its own
-  entry. The usual maximum is five independent pull requests from a series
-  ready for review at a time. Record the proposed order in the tracking issue
-  and leave the remaining changes on branches or in draft. Flag urgent
-  findings promptly so maintainers can reprioritise the series.
-  A pull request that changes a decision updates the design document,
+  entry, and record the proposed order of the remaining work there (see
+  **Pace**). A pull request that changes a decision updates the design document,
   the user documentation, and affected code together. Plan milestones by
   outcome rather than by a fixed number of pull requests, and distinguish
   planned, merged, and released behaviour. Tests, traceability, and evidence
