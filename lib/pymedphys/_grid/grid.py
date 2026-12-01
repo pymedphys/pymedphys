@@ -22,9 +22,9 @@
 
 A grid depends on NumPy only. Everything that selects or rearranges a grid's
 points goes through one protected method, ``Grid._derive``, which receives a
-:class:`Rearrangement`. A subclass with state of its own overrides that
-method, and its state travels through copies and pickles with no further
-code.
+:class:`~pymedphys._grid.rearrangement.Rearrangement`. A subclass with state
+of its own overrides that method, and defines ``__reduce__`` if it is to be
+copied or pickled.
 """
 
 from __future__ import annotations
@@ -32,16 +32,15 @@ from __future__ import annotations
 import collections
 import math
 import numbers
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
 
 from pymedphys._imports import numpy as np
 
-if TYPE_CHECKING:
-    from collections.abc import Sequence
+from .rearrangement import Rearrangement
 
+if TYPE_CHECKING:
     from numpy.typing import ArrayLike, NDArray
 
 _NOT_AN_ARRAY = (
@@ -58,109 +57,6 @@ _NOT_INDEXABLE = (
     "A Grid cannot be indexed. Index grid.values for its values, and use "
     "grid.coords[name] for the coordinates along the dimension called name."
 )
-
-
-@dataclass(frozen=True, slots=True)
-class Rearrangement:
-    """How the points of a derived grid are taken from the grid it derives from.
-
-    It is applied in two steps. First, each dimension of the source grid, in
-    the source's order, is indexed by its entry of ``selection``: a slice
-    keeps the dimension, perhaps shortened or reversed, and an integer
-    selects one index and drops the dimension. Then the dimensions kept are
-    put in the order of ``order``, which lists them by their number in the
-    source grid.
-
-    Parameters
-    ----------
-    selection : tuple of slice or int
-        One entry for each dimension of the source grid, in its order.
-    order : tuple of int
-        The dimensions kept, by their number in the source grid, in the
-        order of the derived grid's dimensions. Every dimension that
-        ``selection`` slices is listed once, and no other.
-
-    Raises
-    ------
-    TypeError
-        If an entry of ``selection`` is neither a slice nor an integer, or
-        an entry of ``order`` is not an integer. A bool is refused in both.
-    ValueError
-        If ``order`` does not list each dimension kept exactly once.
-    """
-
-    selection: tuple[slice | int, ...]
-    order: tuple[int, ...]
-
-    def __post_init__(self) -> None:
-        selection = tuple(_selection_entry(entry) for entry in self.selection)
-        order = tuple(_dimension_number(entry) for entry in self.order)
-        kept = _kept(selection)
-        if sorted(order) != list(kept):
-            raise ValueError(
-                f"order must list each dimension that the selection keeps, "
-                f"{kept}, once, but is {order}."
-            )
-        object.__setattr__(self, "selection", selection)
-        object.__setattr__(self, "order", order)
-
-    def apply(self, array: NDArray[Any]) -> NDArray[Any]:
-        """Rearrange an array with one entry for each point of the source grid.
-
-        Parameters
-        ----------
-        array : numpy.ndarray
-            An array whose dimensions are those of the source grid, in its
-            order.
-
-        Returns
-        -------
-        numpy.ndarray
-            A view of ``array``, rearranged as the derived grid's values
-            are, so that it keeps one entry for each of its points. It has
-            no dimensions where ``selection`` holds only integers.
-
-        Raises
-        ------
-        ValueError
-            If ``array`` does not have one dimension for each entry of
-            ``selection``.
-        IndexError
-            If an integer of ``selection`` is out of range for ``array``.
-        """
-        if array.ndim != len(self.selection):
-            raise ValueError(
-                f"This rearrangement describes {len(self.selection)} "
-                f"dimensions, but the array has {array.ndim}."
-            )
-        kept = _kept(self.selection)
-        # The trailing Ellipsis keeps the result an array view even where
-        # every dimension is selected by an integer.
-        selected = array[(*self.selection, Ellipsis)]
-
-        return selected.transpose([kept.index(number) for number in self.order])
-
-
-def _selection_entry(entry: object) -> slice | int:
-    if isinstance(entry, slice):
-        return cast("slice[Any, Any, Any]", entry)
-    if not isinstance(entry, bool) and isinstance(entry, numbers.Integral):
-        return int(entry)
-    raise TypeError(
-        f"Each entry of selection must be a slice or an int, but one is {entry!r}."
-    )
-
-
-def _dimension_number(entry: object) -> int:
-    if not isinstance(entry, bool) and isinstance(entry, numbers.Integral):
-        return int(entry)
-    raise TypeError(f"Each entry of order must be an int, but one is {entry!r}.")
-
-
-def _kept(selection: tuple[slice | int, ...]) -> tuple[int, ...]:
-    return tuple(
-        number for number, entry in enumerate(selection) if isinstance(entry, slice)
-    )
 
 
 class Grid:
@@ -189,7 +85,8 @@ class Grid:
         dtype and memory layout unchanged. A later write to the caller's
         array changes the grid's values too, so pass a copy of an array
         that will change. A masked array is refused, because the view would
-        drop its mask, and so is a list or tuple that holds one. So is an
+        drop its mask, and so is a sequence that holds one, or an object
+        that NumPy converts to one. So is an
         array of NumPy's variable-width ``StringDType``, of which NumPy
         cannot give a view that stays read-only.
     coords : Mapping[str, array_like]
@@ -239,18 +136,21 @@ class Grid:
       says to use ``grid.values``.
     - Setting or deleting an attribute raises ``AttributeError``. The values
       and the coordinates are read-only arrays that NumPy refuses to make
-      writeable again, and ``coords`` is a read-only mapping.
+      writeable again, and ``coords`` is a read-only mapping. Each access to
+      ``values`` or ``coords`` gives new arrays, so changing the shape,
+      strides, or dtype of one changes nothing in the grid.
       ``grid.values.copy()`` gives an array that can be changed. The values
       still change with the caller's own array, which the grid does not
-      copy.
+      copy, and with a write that gets past NumPy's write flag, as
+      ``numpy.add.at`` does on NumPy 2.5. Copy an array before processing
+      it in place.
     - Two grids are equal only if they are the same object.
 
-    Grids can be pickled and copied, and a subclass keeps its own
-    attributes. A deep copy holds a copy of the values, and so does a grid
-    loaded from a pickle, unless pickle protocol 5 passed the values out of
-    band. A shallow copy shares them. Copying or pickling a subclass raises
-    ``TypeError`` where one of its attributes is a masked array, whose mask
-    the copy would drop.
+    Grids can be pickled and copied. A deep copy holds a copy of the
+    values, and so does a grid loaded from a pickle, unless pickle protocol
+    5 passed the values out of band. A shallow copy shares them. Copying or
+    pickling a subclass that holds attributes of its own raises
+    ``TypeError``, unless the subclass defines ``__reduce__``.
 
     Examples
     --------
@@ -372,10 +272,11 @@ class Grid:
         ``values[i, j, k]`` is the value at the coordinates
         ``coords[dims[0]][i]``, ``coords[dims[1]][j]``, and
         ``coords[dims[2]][k]``. ``grid.values.copy()`` gives an array that
-        can be changed. Each access gives a new view, so changing the shape
-        of the array returned changes nothing in the grid.
+        can be changed. Each access gives a new view, whose ``base`` is not
+        an array, so changing the shape, strides, or dtype of the array
+        returned changes nothing in the grid.
         """
-        return self._values.view()
+        return _public_view(self._values)
 
     @property
     def coords(self) -> Mapping[str, NDArray[np.float64]]:
@@ -384,11 +285,11 @@ class Grid:
         A read-only mapping from the name of each dimension, in the order of
         the dimensions, to its coordinates: a read-only, one-dimensional
         float64 array. Iterating over it, or unpacking it, gives the names.
-        Each access gives new views of the coordinates, so changing the
-        shape of an array returned changes nothing in the grid.
+        Each access gives new copies of the coordinates, so nothing done to
+        an array returned changes the grid.
         """
         return MappingProxyType(
-            {name: coordinates.view() for name, coordinates in self._coords.items()}
+            {name: _read_only_copy(points) for name, points in self._coords.items()}
         )
 
     @property
@@ -541,12 +442,10 @@ class Grid:
         each point as arrays, and make any grid of them when asked, from
         its own coordinates and coordinate system.
 
-        Copies and pickles need no override: they carry a subclass's own
-        attributes, and make each ndarray among them a read-only
-        ``numpy.ndarray``. They refuse a masked array, whose mask that would
-        drop, so hold the values and the mask as two arrays. Arrays inside
-        another container, such as a list, are neither checked nor made
-        read-only.
+        Copies and pickles do not carry a subclass's own attributes, which
+        could refer back to the grid: copying or pickling a subclass that
+        has any raises ``TypeError``, so such a subclass defines
+        ``__reduce__`` for itself.
 
         Parameters
         ----------
@@ -575,7 +474,7 @@ class Grid:
                 f"The grid has {len(self._dims)} dimensions, but the "
                 f"rearrangement describes {len(selection)}."
             )
-        if len(_kept(selection)) != len(selection):
+        if len(rearrangement.order) != len(selection):
             raise NotImplementedError(
                 "A grid cannot yet select a single index along a dimension."
             )
@@ -614,18 +513,24 @@ class Grid:
 
     # Read-only flags do not survive pickling or copying, so a grid is rebuilt
     # with every check by a bound class method, which pickle stores by name,
-    # Streamlit's cache can hash, and skips a subclass's __init__. A subclass's
-    # own attributes travel among its arguments, not as state for __setstate__,
-    # which a subclass can override, as a frozen dataclass with slots does.
+    # Streamlit's cache can hash, and skips a subclass's __init__.
     def __reduce__(self) -> tuple[Any, ...]:
+        own = self._own_attributes()
+        if own:
+            name = type(self).__name__
+            raise TypeError(
+                f"Grid cannot copy or pickle a {name}, because it holds "
+                f"attributes of its own: {_names(own)}. Give {name} a "
+                "__reduce__ method that rebuilds them."
+            )
+
         return (
             type(self)._unpickle,
             (
-                self._values,
-                dict(self._coords),
+                self.values,
+                dict(self.coords),
                 dict(self._fixed_coords),
                 self._coordinate_system,
-                self._subclass_state(),
             ),
         )
 
@@ -636,54 +541,35 @@ class Grid:
         coords: dict[str, NDArray[np.float64]],
         fixed_coords: dict[str, float],
         coordinate_system: str | None,
-        state: dict[str, object],
     ) -> Self:
-        grid = cls._from_parts(
+        return cls._from_parts(
             values=values,
             coords=coords,
             fixed_coords=fixed_coords,
             coordinate_system=coordinate_system,
         )
-        for name, value in state.items():
-            if isinstance(value, np.ndarray):
-                value = _frozen(cast("NDArray[Any]", value), f"self.{name}")
-            object.__setattr__(grid, name, value)
 
-        return grid
-
-    def _subclass_state(self) -> dict[str, object]:
-        """The attributes a subclass holds, by name, for copies and pickles."""
-        state: dict[str, object] = {}
+    def _own_attributes(self) -> list[str]:
+        """The names of the attributes that a subclass has set on this grid."""
+        names: list[str] = []
         for cls in type(self).__mro__:
             if cls is Grid or cls is object:
                 continue
             slots: object = cls.__dict__.get("__slots__", ())
-            names = (slots,) if isinstance(slots, str) else cast("tuple[str]", slots)
-            for slot in names:
+            for slot in (
+                (slots,) if isinstance(slots, str) else cast("tuple[str]", slots)
+            ):
                 if slot in ("__dict__", "__weakref__"):
                     continue
                 if slot.startswith("__") and not slot.endswith("__"):
                     slot = f"_{cls.__name__.lstrip('_')}{slot}"
                 try:
-                    state[slot] = object.__getattribute__(self, slot)
+                    object.__getattribute__(self, slot)
                 except AttributeError:
                     continue
-        state.update(cast("dict[str, object]", getattr(self, "__dict__", {})))
+                names.append(slot)
 
-        # A copy holds each array as a read-only view, so an array whose
-        # meaning such a view would change is refused here, before
-        # pickle.loads would fail or a mask would be dropped.
-        for name, value in state.items():
-            if isinstance(value, np.ma.MaskedArray):
-                raise TypeError(
-                    f"A copy or pickle of this {type(self).__name__} would drop "
-                    f"the mask of its attribute {name!r}, which is a masked "
-                    "array. Hold the values and the mask as two arrays instead."
-                )
-            if isinstance(value, np.ndarray):
-                _frozen(cast("NDArray[Any]", value), f"self.{name}")
-
-        return state
+        return names + list(cast("dict[str, object]", getattr(self, "__dict__", {})))
 
     def __setattr__(self, name: str, value: object) -> NoReturn:
         raise AttributeError(_cannot_change(name))
@@ -768,22 +654,63 @@ def _read_only_view(values: object) -> NDArray[Any]:
             ".astype(float).filled(numpy.nan) on each one of integers or "
             "bools."
         )
+    array = np.asanyarray(values)
+    if isinstance(array, np.ma.MaskedArray):
+        raise TypeError(
+            "values gives a masked array when NumPy converts it, and a grid "
+            "would drop its mask. Fill the masked points first."
+        )
 
-    return _frozen(np.asarray(values), "values")
+    return _frozen(np.asarray(array), "values")
 
 
 def _holds_masked(value: object) -> bool:
-    """Whether a list or tuple holds a masked array at any depth.
+    """Whether a sequence holds a masked array, at any depth.
 
     NumPy drops the mask of a masked array nested in a sequence without a
-    warning. An array is not searched, so an ndarray stays a view.
+    warning. An array, text, and bytes are not searched, so an ndarray
+    stays a view.
     """
     if isinstance(value, np.ma.MaskedArray):
         return True
-    if isinstance(value, (list, tuple)):
+    if isinstance(value, np.ndarray | str | bytes | bytearray | memoryview):
+        return False
+    if isinstance(value, Sequence):
         return any(_holds_masked(item) for item in cast("Sequence[object]", value))
 
     return False
+
+
+class _Memory:
+    """The memory of a stored array, for NumPy to view through its interface.
+
+    An array that NumPy makes from it has this object as its ``base``, and
+    not an array whose shape, strides, or dtype a caller could change.
+    """
+
+    __slots__ = ("_array",)
+
+    def __init__(self, array: NDArray[Any]) -> None:
+        self._array = array
+
+    @property
+    def __array_interface__(self) -> dict[str, Any]:
+        interface = dict(self._array.__array_interface__)
+        interface["data"] = (interface["data"][0], True)
+
+        return interface
+
+
+def _public_view(array: NDArray[Any]) -> NDArray[Any]:
+    view: NDArray[Any] = np.asarray(_Memory(array))
+
+    # The interface can describe a structured dtype less fully.
+    return view if view.dtype == array.dtype else view.view(array.dtype)
+
+
+def _read_only_copy(array: NDArray[np.float64]) -> NDArray[np.float64]:
+    # An array built on bytes cannot be made writeable again.
+    return np.frombuffer(array.tobytes(), dtype=np.float64)
 
 
 def _frozen(array: NDArray[Any], what: str) -> NDArray[Any]:
@@ -819,7 +746,13 @@ def _coordinates(
             "a grid would drop its mask. Coordinates need a value at every "
             "point."
         )
-    raw = np.asarray(coordinates)
+    raw = np.asanyarray(coordinates)
+    if isinstance(raw, np.ma.MaskedArray):
+        raise TypeError(
+            f"coords[{name!r}] gives a masked array when NumPy converts it, "
+            "and a grid would drop its mask."
+        )
+    raw = np.asarray(raw)
     if raw.dtype.kind not in "iuf":
         raise TypeError(
             f"coords[{name!r}] must hold real numbers, but has dtype {raw.dtype}."
@@ -856,8 +789,7 @@ def _coordinates(
             f"{float(converted[first])!r} and {float(converted[first + 1])!r}."
         )
 
-    # An array built on bytes cannot be made writeable again.
-    return np.frombuffer(converted.tobytes(), dtype=np.float64)
+    return _read_only_copy(converted)
 
 
 def _fixed_coordinates(

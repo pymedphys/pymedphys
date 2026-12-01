@@ -46,9 +46,14 @@ gives the names of the dimensions, not their coordinates:
 **A grid cannot be changed.** Its values are a read-only view of the array it
 was made from, which is not copied, so a later write to that array shows
 through the grid. Pass a copy of an array that will change. The coordinates
-are copied as read-only float64 arrays. Each access to ``values`` or
-``coords`` gives new views, so changing the shape of an array they return
-changes nothing in the grid.
+are copied as read-only float64 arrays. Each access to ``values`` gives a new
+read-only view, and each access to ``coords`` gives new copies, so changing
+the shape of an array they return changes nothing in the grid.
+
+NumPy's write flag does not stop every write. On NumPy 2.5, the ``ufunc.at``
+methods, such as ``numpy.add.at``, write into a read-only array, and so into
+the grid's values and the array they view. Copy ``grid.values`` before
+processing it in place.
 
 **Coordinate systems.** ``coordinate_system`` is a name such as
 ``"DICOM patient"``, ``"IEC patient"``, or ``"IEC fixed"``, or ``None`` when it

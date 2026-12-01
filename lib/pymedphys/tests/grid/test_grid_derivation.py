@@ -28,12 +28,13 @@ one method, and moves each array with the description it receives.
 import copy
 import dataclasses
 import pickle
+import re
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
 from pymedphys import Grid
-from pymedphys._grid.grid import Rearrangement
+from pymedphys._grid.rearrangement import Rearrangement
 
 from ._grid_fixtures import X, Y, Z, expected_values, make_grid, stored_values
 
@@ -208,75 +209,6 @@ class _WithPrivateState(Grid):
         object.__setattr__(self, "note", "also kept")
 
 
-@pytest.mark.parametrize(
-    "duplicate",
-    [
-        copy.copy,
-        copy.deepcopy,
-        lambda grid: pickle.loads(pickle.dumps(grid)),
-        lambda grid: pickle.loads(pickle.dumps(grid, protocol=2)),
-    ],
-)
-def test_a_subclass_keeps_its_own_state_when_copied_or_pickled(duplicate):
-    grid = _WithDifference(
-        stored_values(), {"z": Z, "y": Y, "x": X}, label="3%/2 mm"
-    ).transpose("y", "x", "z")
-
-    duplicated = duplicate(grid)
-
-    assert type(duplicated) is _WithDifference
-    assert duplicated is not grid
-    assert duplicated._label == "3%/2 mm"
-    assert np.array_equal(duplicated.values, expected_values(duplicated))
-    assert np.array_equal(
-        duplicated._difference, expected_values(duplicated, function=difference)
-    )
-    with pytest.raises(ValueError):
-        duplicated._difference[0, 0, 0] = 0.0
-    with pytest.raises(ValueError, match="WRITEABLE"):
-        duplicated._difference.flags.writeable = True
-
-
-def test_private_slots_and_instance_attributes_are_copied():
-    grid = _WithPrivateState(stored_values(), {"z": Z, "y": Y, "x": X})
-
-    for duplicated in (copy.deepcopy(grid), pickle.loads(pickle.dumps(grid))):
-        assert duplicated._WithPrivateState__secret == "kept"
-        assert duplicated.note == "also kept"
-
-
-class _WithAnArray(Grid):
-    """A subclass holding any array, such as another measurement at each point."""
-
-    __slots__ = ("_measured",)
-    _measured: np.ndarray
-
-    def __init__(self, values, coords, measured):
-        super().__init__(values, coords)
-        object.__setattr__(self, "_measured", measured)
-
-
-@pytest.mark.parametrize(
-    "measured, message",
-    [
-        (
-            np.ma.array([1.0, 999.0], mask=[False, True]),
-            "attribute '_measured', which is a masked array",
-        ),
-        (
-            np.array(["air", "bone"], dtype="T"),
-            r"self\._measured has dtype StringDType",
-        ),
-    ],
-)
-@pytest.mark.parametrize("duplicate", [copy.copy, copy.deepcopy, pickle.dumps])
-def test_an_array_a_copy_would_change_is_refused(measured, message, duplicate):
-    grid = _WithAnArray(np.zeros(2), {"x": [0, 1]}, measured)
-
-    with pytest.raises(TypeError, match=message):
-        duplicate(grid)
-
-
 @dataclasses.dataclass(frozen=True, slots=True, init=False, eq=False, repr=False)
 class _Dose(Grid):
     """A frozen, slotted dataclass, which defines __getstate__ and __setstate__."""
@@ -290,18 +222,40 @@ class _Dose(Grid):
         object.__setattr__(self, "fraction", fraction)
 
 
-@pytest.mark.parametrize(
-    "duplicate",
-    [copy.copy, copy.deepcopy, lambda grid: pickle.loads(pickle.dumps(grid))],
-)
-def test_a_dataclass_subclass_keeps_its_fields_when_copied(duplicate):
-    grid = _Dose(np.arange(3.0), {"x": [0, 1, 2]}, unit="Gy", fraction=5)
+class _RefersToItself(Grid):
+    """A subclass whose state refers back to the grid."""
 
-    duplicated = duplicate(grid)
+    __slots__ = ("_itself",)
 
-    assert type(duplicated) is _Dose
-    assert (duplicated.unit, duplicated.fraction) == ("Gy", 5)
-    assert np.array_equal(duplicated.values, [0.0, 1.0, 2.0])
+    def __init__(self, values, coords):
+        super().__init__(values, coords)
+        object.__setattr__(self, "_itself", self)
+
+
+SUBCLASSES_WITH_STATE = [
+    (
+        lambda: _WithDifference(stored_values(), {"z": Z, "y": Y, "x": X}, label="a"),
+        "'_difference', '_label'",
+    ),
+    (
+        lambda: _WithPrivateState(stored_values(), {"z": Z, "y": Y, "x": X}),
+        "'_WithPrivateState__secret', 'note'",
+    ),
+    (
+        lambda: _Dose(np.arange(3.0), {"x": [0, 1, 2]}, unit="Gy", fraction=5),
+        "'unit', 'fraction'",
+    ),
+    (lambda: _RefersToItself(np.zeros(2), {"x": [0, 1]}), "'_itself'"),
+]
+
+
+@pytest.mark.parametrize("make, names", SUBCLASSES_WITH_STATE)
+@pytest.mark.parametrize("duplicate", [copy.copy, copy.deepcopy, pickle.dumps])
+def test_copying_a_subclass_with_state_of_its_own_is_refused(make, names, duplicate):
+    grid = make()
+
+    with pytest.raises(TypeError, match=f"attributes of its own: {re.escape(names)}"):
+        duplicate(grid)
 
 
 def test_a_subclass_that_does_not_override_the_hook_fails_loudly():

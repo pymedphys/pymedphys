@@ -19,6 +19,8 @@
 # pylint: disable = protected-access, unidiomatic-typecheck
 
 import ast
+import collections
+import contextlib
 import copy
 import enum
 import operator
@@ -35,7 +37,8 @@ from pymedphys import Grid
 
 from ._grid_fixtures import X, Y, Z, expected_values, make_grid, stored_values
 
-GRID_MODULE = pathlib.Path(pymedphys.__file__).parent / "_grid" / "grid.py"
+GRID_PACKAGE = pathlib.Path(pymedphys.__file__).parent / "_grid"
+GRID_MODULES = sorted(GRID_PACKAGE.glob("*.py"))
 
 
 def test_fixture_can_show_a_wrong_order():
@@ -191,6 +194,44 @@ def test_changing_the_strides_or_dtype_of_a_returned_array_leaves_the_grid_alone
     assert grid.values.strides == (16, 8)
     assert grid.coords["x"].dtype == np.float64
     assert np.array_equal(grid.coords["x"], [0.0, 1.0])
+
+
+def _arrays_behind(array):
+    """The array, and every array its base attributes lead to."""
+    while isinstance(array, np.ndarray):
+        yield array
+        array = array.base
+
+
+def test_no_array_behind_a_returned_array_holds_the_grids_layout():
+    # A square grid, where reversed strides keep the shape and labels.
+    grid = Grid(np.array([[0.0, 1.0], [10.0, 11.0]]), {"y": [0, 10], "x": [0, 1]})
+    reached = [*_arrays_behind(grid.values), *_arrays_behind(grid.coords["x"])]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        for array in reached:
+            for change in (
+                lambda a: a.resize(a.shape[::-1], refcheck=False),
+                lambda a: setattr(a, "strides", a.strides[::-1]),
+                lambda a: setattr(a, "dtype", np.int64),
+            ):
+                with contextlib.suppress(ValueError, TypeError, AttributeError):
+                    change(array)
+
+    assert grid.values.shape == (2, 2)
+    assert grid.values.strides == (16, 8)
+    assert np.array_equal(grid.values, [[0.0, 1.0], [10.0, 11.0]])
+    assert grid.coords["x"].dtype == np.float64
+    assert np.array_equal(grid.coords["x"], [0.0, 1.0])
+
+
+def test_a_write_into_returned_coordinates_leaves_the_grid_alone():
+    grid = make_grid()
+    # NumPy 2.5's ufunc.at ignores the write flag; other versions refuse.
+    with contextlib.suppress(ValueError):
+        np.add.at(grid.coords["x"], 0, 100.0)
+
+    assert np.array_equal(grid.coords["x"], X)
 
 
 def test_each_returned_array_is_a_read_only_view():
@@ -457,11 +498,35 @@ def test_masked_coordinates_are_refused():
         ),
         (([1.0, np.ma.masked], (3.0, 4.0)), {"y": [0, 1], "x": [0, 1]}),
         ([[[1.0, 2.0], [3.0, np.ma.masked]]], {"z": [0], "y": [0, 1], "x": [0, 1]}),
+        (
+            collections.deque(
+                [np.ma.array([1.0, 999.0], mask=[False, True]), np.array([3.0, 4.0])]
+            ),
+            {"y": [0, 1], "x": [0, 1]},
+        ),
+        (
+            collections.UserList(
+                [[1.0, 2.0], collections.UserList([3.0, np.ma.masked])]
+            ),
+            {"y": [0, 1], "x": [0, 1]},
+        ),
     ],
 )
 def test_masked_entries_inside_a_sequence_are_refused(values, coords):
     with pytest.raises(TypeError, match="values holds a masked array"):
         Grid(values, coords)
+
+
+class _GivesAMaskedArray:
+    """An array-like object whose NumPy conversion gives a masked array."""
+
+    def __array__(self, *_args, **_kwargs):
+        return np.ma.array([1.0, 999.0], mask=[False, True])
+
+
+def test_an_object_that_converts_to_a_masked_array_is_refused():
+    with pytest.raises(TypeError, match="values gives a masked array"):
+        Grid(_GivesAMaskedArray(), {"x": [0, 1]})
 
 
 def test_masked_entries_inside_coordinates_are_refused():
@@ -836,8 +901,17 @@ def test_grid_is_public():
     assert Grid.__module__ == "pymedphys._grid.grid"
 
 
-def test_the_grid_module_depends_on_numpy_only():
-    tree = ast.parse(GRID_MODULE.read_text(encoding="utf-8"))
+def test_the_grid_package_holds_the_modules_checked_here():
+    assert [path.name for path in GRID_MODULES] == [
+        "__init__.py",
+        "grid.py",
+        "rearrangement.py",
+    ]
+
+
+@pytest.mark.parametrize("path", GRID_MODULES, ids=lambda path: path.name)
+def test_the_grid_modules_depend_on_numpy_only(path):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     imported = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -855,9 +929,10 @@ def test_the_grid_module_depends_on_numpy_only():
     ]
 
 
-def test_the_grid_module_is_type_checked_strictly():
+@pytest.mark.parametrize("path", GRID_MODULES, ids=lambda path: path.name)
+def test_the_grid_modules_are_type_checked_strictly(path):
     # The repository's pyright settings accept code that strict mode refuses,
     # and removing the comment raises no error anywhere else.
-    lines = GRID_MODULE.read_text(encoding="utf-8").splitlines()
+    lines = path.read_text(encoding="utf-8").splitlines()
 
     assert any(line.startswith("# pyright: strict") for line in lines)
