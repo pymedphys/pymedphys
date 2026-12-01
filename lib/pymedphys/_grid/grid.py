@@ -519,7 +519,7 @@ class Grid:
         if own:
             name = type(self).__name__
             raise TypeError(
-                f"Grid cannot copy or pickle a {name}, because it holds "
+                f"Grid cannot copy or pickle this {name}, because it holds "
                 f"attributes of its own: {_names(own)}. Give {name} a "
                 "__reduce__ method that rebuilds them."
             )
