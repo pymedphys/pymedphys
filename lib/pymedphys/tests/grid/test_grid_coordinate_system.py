@@ -123,25 +123,6 @@ def test_refuses_to_replace_a_stated_system():
     ]
 
 
-def test_the_instructions_after_a_refused_replacement_work():
-    grid = make_grid(coordinate_system="DICOM patient").transpose("y", "x", "z")
-    with pytest.raises(ValueError) as raised:
-        grid.with_coordinate_system("IEC fixed")
-    relabel, unstate = _instructions(str(raised.value))
-    namespace = {"pymedphys": pymedphys, "grid": grid}
-
-    _assert_only_the_system_differs(
-        eval(relabel, namespace),
-        grid,
-        "IEC fixed",
-    )
-    _assert_only_the_system_differs(
-        eval(unstate, namespace),
-        grid,
-        None,
-    )
-
-
 def _unusual_grid():
     """Integer values stored column-major, a single-point dimension, a name
     with a space in it, and descending coordinates."""

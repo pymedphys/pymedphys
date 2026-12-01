@@ -51,8 +51,11 @@ and its values are a read-only view of the array it was made from. That array
 is not copied, so a later write to it shows through the grid: pass a copy of
 an array that will change. The coordinates are copied as read-only float64
 arrays. Each access to ``values`` gives a new read-only view, and each access
-to ``coords`` gives new copies, so changing the shape of an array they return
-changes nothing in the grid.
+to ``coords`` gives new copies, so assigning a new shape, strides, or dtype to
+an array they return changes nothing in the grid. ``grid.values.copy()`` gives
+separate elements that can be changed. Python objects that the values refer
+to, such as the elements of an object array or a mutable object in the dtype's
+metadata, are shared with every view and copy, as NumPy shares them.
 
 NumPy's write flag does not stop every write. On NumPy 2.5, the ``ufunc.at``
 methods, such as ``numpy.add.at``, write into a read-only array, and so into

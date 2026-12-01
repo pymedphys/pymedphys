@@ -1,0 +1,158 @@
+# Copyright (C) 2026 Matthew Jennings
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""What a `pymedphys.Grid` refuses: it is not an array, and nothing can be set on it."""
+
+import copy
+import operator
+
+from pymedphys._imports import numpy as np
+from pymedphys._imports import pytest
+
+from ._grid_fixtures import make_grid
+
+
+def test_iteration_and_unpacking_are_refused():
+    grid = make_grid()
+
+    with pytest.raises(TypeError, match=r"grid\.coords"):
+        _z, _y, _x = grid
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        list(grid)
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        for _ in grid:
+            pass
+
+
+def test_membership_is_refused():
+    with pytest.raises(TypeError, match=r"name in grid\.dims"):
+        _ = "z" in make_grid()
+
+
+@pytest.mark.parametrize("key", [0, (0, 1), slice(None), "x", Ellipsis])
+def test_indexing_is_refused(key):
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        _ = make_grid()[key]
+
+
+@pytest.mark.parametrize(
+    "convert", [np.asarray, np.array, np.asanyarray, np.ascontiguousarray]
+)
+def test_conversion_to_an_array_is_refused(convert):
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        convert(make_grid())
+
+
+@pytest.mark.parametrize(
+    "function",
+    [
+        np.mean,
+        np.max,
+        np.nanmax,
+        np.sum,
+        np.transpose,
+        np.shape,
+        np.flip,
+        lambda grid: np.concatenate([grid, grid]),
+        lambda grid: np.where(grid, 1, 0),
+    ],
+)
+def test_numpy_functions_are_refused(function):
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        function(make_grid())
+
+
+@pytest.mark.parametrize("ufunc", [np.sqrt, np.negative, np.isnan])
+def test_unary_ufuncs_are_refused(ufunc):
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        ufunc(make_grid())
+
+
+BINARY_OPERATORS = [
+    operator.add,
+    operator.sub,
+    operator.mul,
+    operator.truediv,
+    operator.floordiv,
+    operator.mod,
+    operator.pow,
+    operator.matmul,
+    operator.lt,
+    operator.le,
+    operator.gt,
+    operator.ge,
+    operator.and_,
+    operator.or_,
+    operator.xor,
+    operator.lshift,
+    operator.rshift,
+]
+
+
+@pytest.mark.parametrize("operation", BINARY_OPERATORS)
+@pytest.mark.parametrize("other", ["number", "array", "grid"])
+@pytest.mark.parametrize("grid_first", [True, False])
+def test_arithmetic_and_ordering_are_refused(operation, other, grid_first):
+    grid = make_grid()
+    operand = {"number": 2, "array": np.ones((2, 3, 4)), "grid": make_grid()}[other]
+    operands = (grid, operand) if grid_first else (operand, grid)
+
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        operation(*operands)
+
+
+@pytest.mark.parametrize(
+    "operation", [operator.neg, operator.pos, operator.abs, operator.invert]
+)
+def test_unary_operators_are_refused(operation):
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        operation(make_grid())
+
+
+def test_in_place_arithmetic_is_refused():
+    grid = make_grid()
+
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        grid += 1
+
+
+def test_equality_is_identity():
+    grid = make_grid()
+
+    assert grid == grid  # pylint: disable = comparison-with-itself
+    assert grid != make_grid()
+    assert grid != copy.copy(grid)
+    assert len({grid, grid, make_grid()}) == 2
+
+
+def test_comparison_with_an_array_is_refused():
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        _ = make_grid() == np.ones((2, 3, 4))
+
+
+@pytest.mark.parametrize(
+    "name", ["values", "coords", "dims", "coordinate_system", "_values", "other"]
+)
+def test_attributes_cannot_be_set_or_deleted(name):
+    grid = make_grid()
+
+    with pytest.raises(AttributeError, match="cannot be changed"):
+        setattr(grid, name, None)
+    with pytest.raises(AttributeError, match="cannot be changed"):
+        delattr(grid, name)
+
+
+def test_setting_the_coordinate_system_points_to_with_coordinate_system():
+    with pytest.raises(AttributeError, match=r"grid\.with_coordinate_system"):
+        make_grid().coordinate_system = "DICOM patient"

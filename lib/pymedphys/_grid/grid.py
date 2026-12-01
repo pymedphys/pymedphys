@@ -132,7 +132,7 @@ class Grid:
 
     Notes
     -----
-    A grid is not an array, and it cannot be changed:
+    A grid is not an array, and nothing can be set on it:
 
     - Iterating, unpacking, and indexing a grid raise ``TypeError``.
       Unpacking ``grid.coords`` gives the names of the dimensions:
@@ -143,13 +143,17 @@ class Grid:
     - Setting or deleting an attribute raises ``AttributeError``. The values
       and the coordinates are read-only arrays that NumPy refuses to make
       writeable again, and ``coords`` is a read-only mapping. Each access to
-      ``values`` or ``coords`` gives new arrays, so changing the shape,
-      strides, or dtype of one changes nothing in the grid.
-      ``grid.values.copy()`` gives an array that can be changed. The values
-      still change with the caller's own array, which the grid does not
-      copy, and with a write that gets past NumPy's write flag, as
+      ``values`` or ``coords`` gives new arrays, so assigning a new shape,
+      strides, or dtype to one changes nothing in the grid.
+      ``grid.values.copy()`` gives separate elements that can be changed.
+      The values still change with the caller's own array, which the grid
+      does not copy, and with a write that gets past NumPy's write flag, as
       ``numpy.add.at`` does on NumPy 2.5. Copy an array before processing
       it in place.
+    - Python objects that the values refer to are shared, as NumPy shares
+      them with every view and copy: the elements of an object array, and
+      any mutable object inside the dtype's metadata. Changing such an
+      object changes what the grid gives.
     - Two grids are equal only if they are the same object.
 
     Grids can be pickled and copied. A deep copy holds a copy of the
@@ -279,11 +283,14 @@ class Grid:
 
         ``values[i, j, k]`` is the value at the coordinates
         ``coords[dims[0]][i]``, ``coords[dims[1]][j]``, and
-        ``coords[dims[2]][k]``. ``grid.values.copy()`` gives an array that
-        can be changed. Each access gives a new view, with the dtype of the
-        array the grid was made from, and no array that its ``base`` leads
-        to is one the grid holds, so changing the shape, strides, or dtype
-        of the array returned, or of its base, changes nothing in the grid.
+        ``coords[dims[2]][k]``. ``grid.values.copy()`` gives separate
+        elements that can be changed. Each access gives a new view, with the
+        dtype of the array the grid was made from, and no array that its
+        ``base`` leads to is one the grid holds, so assigning a new shape,
+        strides, or dtype to the array returned, or to its base, changes
+        nothing in the grid. Python objects that the values refer to, such
+        as the elements of an object array or a mutable object in the
+        dtype's metadata, are shared with every copy, as in NumPy.
         """
         return _public_view(self._values)
 
@@ -717,9 +724,12 @@ def _is_masked(item: object) -> bool:
     if isinstance(item, np.ndarray):
         return False
     # NumPy converts an object with __array__ that way, before it would
-    # treat the object as a sequence.
-    if hasattr(type(item), "__array__"):
-        return isinstance(np.asanyarray(item), np.ma.MaskedArray)
+    # treat the object as a sequence, and the conversion can drop the masks
+    # of a sequence's own entries, so those are searched too.
+    if hasattr(type(item), "__array__") and isinstance(
+        np.asanyarray(item), np.ma.MaskedArray
+    ):
+        return True
 
     return _holds_masked(item)
 

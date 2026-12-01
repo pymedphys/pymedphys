@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""`pymedphys.Grid`: construction, members, transpose, refusals, and copies."""
+"""`pymedphys.Grid`: construction, members, transpose, representation, and copies."""
 
 # The tests reach the grid's protected state, and compare types exactly
 # because a subclass in place of a Grid would be wrong.
@@ -23,7 +23,6 @@ import collections
 import contextlib
 import copy
 import enum
-import operator
 import pathlib
 import pickle
 import sys
@@ -315,7 +314,10 @@ def test_values_with_named_fields_are_refused(values):
 
 
 def test_a_grid_holds_one_field_of_structured_values():
-    values = STRUCTURED["structured"].copy()
+    # A copy of an array shares its dtype, so the table is made afresh.
+    values = np.array(
+        [(1.25, 0.05), (8.0, 0.10)], dtype=[("dose", "f8"), ("uncertainty", "f8")]
+    )
     grid = Grid(values["dose"], {"x": [0, 1]})
     renamed = values.copy()
     renamed.dtype.names = ("uncertainty", "dose")
@@ -558,6 +560,19 @@ class _GivesAMaskedArray:
         return np.ma.array([1.0, 999.0], mask=[False, True])
 
 
+class _ConvertsItsRows(collections.UserList):
+    """A sequence of rows whose NumPy conversion drops the rows' masks."""
+
+    def __array__(self, *_args, **_kwargs):
+        return np.asarray(self.data)
+
+
+def _rows_with_a_masked_row():
+    return _ConvertsItsRows(
+        [np.ma.array([1.0, 999.0], mask=[False, True]), np.array([3.0, 4.0])]
+    )
+
+
 @pytest.mark.parametrize(
     "values, coords",
     [
@@ -566,6 +581,8 @@ class _GivesAMaskedArray:
             {"y": [0, 1], "x": [0, 1]},
         ),
         ([_GivesAMaskedArray(), np.array([3.0, 4.0])], {"y": [0, 1], "x": [0, 1]}),
+        (_rows_with_a_masked_row(), {"y": [0, 1], "x": [0, 1]}),
+        ([_rows_with_a_masked_row()], {"z": [0], "y": [0, 1], "x": [0, 1]}),
         (([[1.0, 2.0]], [_GivesAMaskedArray()]), {"z": [0, 1], "y": [0], "x": [0, 1]}),
         (([1.0, np.ma.masked], (3.0, 4.0)), {"y": [0, 1], "x": [0, 1]}),
         ([[[1.0, 2.0], [3.0, np.ma.masked]]], {"z": [0], "y": [0, 1], "x": [0, 1]}),
@@ -705,144 +722,6 @@ def test_transpose_names_each_unknown_name_once():
 def test_transpose_refuses_a_sequence_of_names():
     with pytest.raises(TypeError, match=r"transpose\(\*names\)"):
         make_grid().transpose(("z", "y", "x"))
-
-
-# What a grid refuses
-
-
-def test_iteration_and_unpacking_are_refused():
-    grid = make_grid()
-
-    with pytest.raises(TypeError, match=r"grid\.coords"):
-        _z, _y, _x = grid
-    with pytest.raises(TypeError, match=r"grid\.values"):
-        list(grid)
-    with pytest.raises(TypeError, match=r"grid\.values"):
-        for _ in grid:
-            pass
-
-
-def test_membership_is_refused():
-    with pytest.raises(TypeError, match=r"name in grid\.dims"):
-        _ = "z" in make_grid()
-
-
-@pytest.mark.parametrize("key", [0, (0, 1), slice(None), "x", Ellipsis])
-def test_indexing_is_refused(key):
-    with pytest.raises(TypeError, match=r"grid\.values"):
-        _ = make_grid()[key]
-
-
-@pytest.mark.parametrize(
-    "convert", [np.asarray, np.array, np.asanyarray, np.ascontiguousarray]
-)
-def test_conversion_to_an_array_is_refused(convert):
-    with pytest.raises(TypeError, match=r"grid\.values"):
-        convert(make_grid())
-
-
-@pytest.mark.parametrize(
-    "function",
-    [
-        np.mean,
-        np.max,
-        np.nanmax,
-        np.sum,
-        np.transpose,
-        np.shape,
-        np.flip,
-        lambda grid: np.concatenate([grid, grid]),
-        lambda grid: np.where(grid, 1, 0),
-    ],
-)
-def test_numpy_functions_are_refused(function):
-    with pytest.raises(TypeError, match=r"grid\.values"):
-        function(make_grid())
-
-
-@pytest.mark.parametrize("ufunc", [np.sqrt, np.negative, np.isnan])
-def test_unary_ufuncs_are_refused(ufunc):
-    with pytest.raises(TypeError, match=r"grid\.values"):
-        ufunc(make_grid())
-
-
-BINARY_OPERATORS = [
-    operator.add,
-    operator.sub,
-    operator.mul,
-    operator.truediv,
-    operator.floordiv,
-    operator.mod,
-    operator.pow,
-    operator.matmul,
-    operator.lt,
-    operator.le,
-    operator.gt,
-    operator.ge,
-    operator.and_,
-    operator.or_,
-    operator.xor,
-    operator.lshift,
-    operator.rshift,
-]
-
-
-@pytest.mark.parametrize("operation", BINARY_OPERATORS)
-@pytest.mark.parametrize("other", ["number", "array", "grid"])
-@pytest.mark.parametrize("grid_first", [True, False])
-def test_arithmetic_and_ordering_are_refused(operation, other, grid_first):
-    grid = make_grid()
-    operand = {"number": 2, "array": np.ones((2, 3, 4)), "grid": make_grid()}[other]
-    operands = (grid, operand) if grid_first else (operand, grid)
-
-    with pytest.raises(TypeError, match=r"grid\.values"):
-        operation(*operands)
-
-
-@pytest.mark.parametrize(
-    "operation", [operator.neg, operator.pos, operator.abs, operator.invert]
-)
-def test_unary_operators_are_refused(operation):
-    with pytest.raises(TypeError, match=r"grid\.values"):
-        operation(make_grid())
-
-
-def test_in_place_arithmetic_is_refused():
-    grid = make_grid()
-
-    with pytest.raises(TypeError, match=r"grid\.values"):
-        grid += 1
-
-
-def test_equality_is_identity():
-    grid = make_grid()
-
-    assert grid == grid  # pylint: disable = comparison-with-itself
-    assert grid != make_grid()
-    assert grid != copy.copy(grid)
-    assert len({grid, grid, make_grid()}) == 2
-
-
-def test_comparison_with_an_array_is_refused():
-    with pytest.raises(TypeError, match=r"grid\.values"):
-        _ = make_grid() == np.ones((2, 3, 4))
-
-
-@pytest.mark.parametrize(
-    "name", ["values", "coords", "dims", "coordinate_system", "_values", "other"]
-)
-def test_attributes_cannot_be_set_or_deleted(name):
-    grid = make_grid()
-
-    with pytest.raises(AttributeError, match="cannot be changed"):
-        setattr(grid, name, None)
-    with pytest.raises(AttributeError, match="cannot be changed"):
-        delattr(grid, name)
-
-
-def test_setting_the_coordinate_system_points_to_with_coordinate_system():
-    with pytest.raises(AttributeError, match=r"grid\.with_coordinate_system"):
-        make_grid().coordinate_system = "DICOM patient"
 
 
 # Representation
