@@ -218,7 +218,8 @@ class _Dose(Grid):
     fraction: int
 
     def __init__(self, values, coords, *, unit, fraction):
-        super().__init__(values, coords)
+        # Zero-argument super() fails in a slotted dataclass before Python 3.14.
+        Grid.__init__(self, values, coords)
         object.__setattr__(self, "unit", unit)
         object.__setattr__(self, "fraction", fraction)
 
