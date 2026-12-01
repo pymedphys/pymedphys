@@ -98,16 +98,13 @@ Gamma at a reference point is a minimum over the whole evaluation dose.
 :func:`pymedphys.gamma` looks for it on shells of increasing radius around
 the point, ``search_step_fraction`` of the distance criterion apart, with the
 evaluation dose interpolated linearly at points no farther apart on each
-shell.
+shell. Both interpolators, ``"pymedphys"`` and ``"scipy"``, interpolate
+linearly between the coordinates given.
 
 - The search can only overestimate gamma, because every point it samples is
   a candidate for the minimum, although values above ``gamma_cap`` are
   reported as the cap. Too coarse a step therefore reports passing points
-  as failing, never the reverse. This holds where the evaluation dose is
-  interpolated linearly between the coordinates given, as it always is with
-  ``interpolator="scipy"``. With the default interpolator, it can fail on
-  axes that are only nearly evenly spaced, as described
-  :ref:`below <gamma-search-nearly-even-axes>`.
+  as failing, never the reverse.
 - Where the minimum lies well inside the evaluation grid, the overestimate
   has a bound, given :ref:`below <gamma-search-bound>`. At the default step,
   where the evaluation dose changes by one dose criterion across one distance
@@ -195,9 +192,7 @@ early, or to values reported as ``gamma_cap``, which can be below the exact
 minimum.
 
 Here :math:`\gamma` is the exact minimum for the evaluation dose
-interpolated linearly between the coordinates given. The default
-interpolator can depart from that on axes that are only nearly evenly
-spaced, as described :ref:`below <gamma-search-nearly-even-axes>`.
+interpolated linearly between the coordinates given.
 
 The points of the exact minimum lie within :math:`\gamma\,\Delta d` of the
 reference point. So the condition holds for every reference point that lies
@@ -268,65 +263,6 @@ spans :math:`-2 \le y \le 2` mm at 1 mm spacing, with the dose
 - With the steeper dose :math:`122.01375 - 40y` and :math:`x` first, the
   exact minimum is 0.550 and the bound is 3.163. Gamma is reported as 10.018,
   an overestimate of nearly three times the bound.
-
-.. _gamma-search-nearly-even-axes:
-
-Nearly evenly spaced evaluation axes
-====================================
-
-The statement that the search can only overestimate gamma, and the bound
-above, are for the evaluation dose interpolated linearly between the
-coordinates given. That is what ``interpolator="scipy"`` does, and what the
-default interpolator does on evenly spaced axes. The default interpolator
-also accepts an axis whose spacings match the spacing between its two lowest
-coordinates only to within the default tolerances of ``numpy.allclose``,
-relative 1e-5 and absolute 1e-8. It finds each point's cell from the
-coordinates given, but weights the dose within the cell by that spacing, so
-the weight at the far side of a cell is the ratio of the cell's width to
-that spacing instead of 1. A point on a boundary between cells, a grid point
-included, takes the cell below it. Write :math:`s_k` for the spacing between
-the two lowest coordinates of axis :math:`k`,
-:math:`r_k = \lvert h_k - s_k \rvert / s_k` for a cell of width :math:`h_k`
-along that axis, and :math:`R` for the largest minus the smallest dose at
-the cell's corners. Within the cell, the default interpolator's dose departs
-from linear interpolation between the coordinates given by at most
-
-.. math::
-
-    \tfrac{R}{2} \left[ \prod_k \left( 1 + 2 r_k \right) - 1 \right],
-
-to within rounding, and the dose jumps across the cell's upper boundaries
-by at most as much.
-
-Where only one axis has cells of another width, the limit is :math:`r_k R`,
-and the dose jumps only across cell boundaries along that axis. Where
-several axes do, their weights multiply. To first order in the
-:math:`r_k`, the limit is the sum of the single-axis limits :math:`r_k R`.
-Where a cell is wider than :math:`s_k` along two or more axes, the departure
-can exceed that sum, by up to :math:`2 r_j r_k R` for two axes, which
-matters where the :math:`r_k` are large. The limit is reached at the far
-corner of a cell whose corner doses alternate between two values, as on a
-chequerboard, where the cell is wider than :math:`s_k` along each axis with
-:math:`r_k > 0`, or where only one axis has :math:`r_k > 0`.
-
-:math:`r_k` can reach 1e-5 plus 1e-8 divided by :math:`s_k`, in the units of
-the coordinates. So it depends on the spacing: it is at most about 1e-5 on an
-axis with a spacing of 1 mm given in mm, about 1.4e-5 for 2.5 mm given in
-metres, and about 1e-2 for a spacing of 1e-6 in any unit.
-
-Gamma at each sample then differs from its value under linear interpolation
-by at most the departure there divided by the dose criterion, as a dose. So
-the reported value can lie that far below the exact minimum, and a failing
-point can be reported as passing, or that far above it beyond the bound on
-the search's overestimate, and a passing point can be reported as failing.
-
-For example, take evaluation coordinates of 0, 1, 2.000009, and 3.000009 mm
-with doses of 98, 99, 100, and 100, and a reference dose of 101.000005 at
-2.000009 mm. At 1%/1 mm with a normalisation dose of 100, the exact gamma is
-1.000005, a fail, and ``interpolator="scipy"`` reports it. The default
-interpolator gives a dose of 100.000009 at the reference point and reports
-0.999996, a pass. Pass ``interpolator="scipy"`` where the evaluation
-coordinates are not evenly spaced to within rounding.
 
 
 **************

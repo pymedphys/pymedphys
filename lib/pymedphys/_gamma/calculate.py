@@ -275,14 +275,12 @@ def gamma(
         lowers the bound given below and usually takes longer, but it
         samples different points, so it can raise some gamma values.
 
-        Where the evaluation dose is interpolated linearly between the
-        coordinates given, the search can only overestimate gamma, apart
-        from values reported as ``gamma_cap``, so too coarse a step reports
-        passing points as failing, never the reverse. ``interpolator``
-        describes when the default interpolator departs from this. For such
-        a dose, where a point of the exact minimum lies at least ``c``
-        search steps inside the edges of the evaluation grid, along each of
-        its axes with more than one value, gamma is overestimated by at most
+        The search can only overestimate gamma, apart from values reported
+        as ``gamma_cap``, so too coarse a step reports passing points as
+        failing, never the reverse. Where a point of the exact minimum lies
+        at least ``c`` search steps inside the edges of the evaluation grid,
+        along each of its axes with more than one value, gamma is
+        overestimated by at most
         ``c * search_step_fraction * sqrt(1 + G**2)``, to within rounding.
         That holds for every reference point at least
         ``gamma * distance_criterion_mm`` plus ``c`` search steps inside
@@ -307,38 +305,14 @@ def gamma(
         percentage passed can be the same at two steps and still be wrong.
     interpolator : {"pymedphys", "scipy"}, optional
         The implementation that interpolates the evaluation dose. Both
-        interpolate linearly, except as described below for "pymedphys". By
-        default the calculation uses "pymedphys", or "scipy" where the
-        evaluation axes are unevenly spaced, without a warning, and the
-        result records which was used in ``result.settings.interpolator``.
-        Asking for "pymedphys" with unevenly spaced evaluation axes raises
-        ``ValueError``.
-
-        An axis counts as evenly spaced when each of its spacings matches
-        the spacing between its two lowest coordinates within the default
+        interpolate linearly between the coordinates given. By default the
+        calculation uses "pymedphys", or "scipy" where the evaluation axes
+        are unevenly spaced, without a warning, and the result records which
+        was used in ``result.settings.interpolator``. Asking for "pymedphys"
+        with unevenly spaced evaluation axes raises ``ValueError``. An axis
+        counts as evenly spaced when each of its spacings matches the
+        spacing between its two lowest coordinates within the default
         tolerances of ``numpy.allclose``, relative 1e-5 and absolute 1e-8.
-        "pymedphys" finds each point's cell from the coordinates given, but
-        weights the dose within the cell by the spacing between the axis's
-        two lowest coordinates, ``s``. Write ``r`` for the difference between
-        a cell's width along an axis and ``s``, as a fraction of ``s``,
-        without its sign. Where only one axis has cells of another width,
-        the dose departs from linear interpolation between the coordinates
-        given by up to ``r`` times the range of dose at the cell's corners,
-        and jumps by up to as much across cell boundaries along that axis.
-        Where several axes do, the weights multiply, and where a cell is
-        wider than ``s`` along two or more axes, the departure can exceed
-        the sum over the axes of ``r`` times that range, by an amount that
-        matters where ``r`` is large, as
-        :ref:`Nearly evenly spaced evaluation axes <gamma-search-nearly-even-axes>`
-        shows. ``r`` can reach 1e-5 plus 1e-8 divided by ``s``, in the units
-        of the coordinates, so it is larger on finer axes: about 1e-5 for a
-        spacing of 1 mm given in mm, but about 1e-2 for a spacing of 1e-6.
-        Each sampled gamma value then moves by up to the departure divided
-        by the dose criterion, as a dose: below the exact minimum, so that a
-        failing point can be reported as passing, or above it by more than
-        the bound given under ``search_step_fraction``, so that a passing
-        point can be reported as failing. "scipy" interpolates with the
-        actual spacings.
     memory_budget_bytes : int, optional
         A budget for the search's working memory, used to split the work
         into chunks. It does not change results and is not a limit on the
