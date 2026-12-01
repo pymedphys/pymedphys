@@ -628,9 +628,10 @@ def test_shallow_copy_shares_the_values():
 
 
 def test_streamlit_caches_by_the_grids_contents():
-    # The MetersetMap app caches functions of grids with st.cache_data, which
-    # hashes a grid through its pickled form. Streamlit belongs to the user
-    # extra, not to the gamma extra this module's tests otherwise need.
+    # The MetersetMap app caches its calculations with st.cache_data, which
+    # hashes a grid through its pickled form, so the app can pass grids.
+    # Streamlit belongs to the user extra, not to the gamma extra this
+    # module's tests otherwise need.
     st = pytest.importorskip("streamlit")
     calls = []
 
