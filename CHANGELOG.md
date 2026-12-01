@@ -660,8 +660,9 @@ Given lists of dose and distance criteria, `pymedphys.gamma` returns gamma for e
   those using AI, link overlapping work and resolve conflicts through review.
   For changes to scientific behaviour, the pull request template asks for the
   source of the expected result, and a second person familiar with the
-  workflow, not only an automated or AI review, checks the evidence before
-  merge.
+  workflow checks the evidence before merge. On a maintainer's own pull
+  request, a dated minimum AI model and reasoning level can stand in for that
+  person.
   [PR #2076](https://github.com/pymedphys/pymedphys/pull/2076), [PR #2095](https://github.com/pymedphys/pymedphys/pull/2095),
   [PR #2844](https://github.com/pymedphys/pymedphys/pull/2844)
 - **[Contributor facing only]** CI now selects Python, documentation, tooling, and security checks from the complete tested pull request diff. Unknown inputs select every standard check; symlinks, submodules, or an unverifiable diff select every check; and the required summaries reject unexpected skips. Integration and database tests are cost-gated: besides running on `main` and on pull requests that carry their labels, they run only for inputs that no standard check validates, such as dependency metadata, CI configuration, packaging filters, slow tests, doctests, shared test data, and the release tooling. Policy tests keep the lists of slow-test and doctest modules equal to what a scan of the package finds. The step summary names the reason for each selected check, including the path behind any fallback. Jobs that need only tools, such as pre-commit, no longer install the scientific stack, and only jobs that use the downloaded test data restore its cache. [PR #2077](https://github.com/pymedphys/pymedphys/pull/2077)

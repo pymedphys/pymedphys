@@ -109,9 +109,14 @@ through review.
   evidence and confirms the expected result in the pull request. Their review
   should say what they checked and which inputs or devices their conclusion
   covers. An automated or AI review is welcome but does not replace this
-  check. If you cannot find such a person, say so in the pull request, and a
-  maintainer will arrange the check or keep the question open in the issue or
-  draft pull request until someone with that experience can answer it.
+  check, except on a maintainer's own pull request. There, an AI review
+  counts if it states its model and reasoning level and runs at a high
+  reasoning level on, as of December 2026, Claude's Opus or Codex's Sol
+  model or newer, with Fable or Astra preferred. The maintainers update this
+  floor as models change. If you cannot find such a person, say so in the
+  pull request, and a maintainer will arrange the check or keep the question
+  open in the issue or draft pull request until someone with that experience
+  can answer it.
 - **Changelog.** Consolidate related entries made on the same branch: update
   the existing entry to describe the final effect rather than the sequence of
   edits. File each entry under the section for its main effect; a change that
