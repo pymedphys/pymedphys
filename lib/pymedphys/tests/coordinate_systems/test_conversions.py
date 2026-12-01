@@ -671,6 +671,36 @@ class TestConvertPoints:
         with pytest.raises(TypeError, match="real numbers"):
             convert_points(points, DICOM_PATIENT, IEC_PATIENT)
 
+    @pytest.mark.parametrize(
+        "points",
+        [
+            [True, 2.0, 3.0],
+            [[1.0, 2.0, 3.0], [0.0, False, 0.0]],
+            (np.True_, 2, 3),
+            [np.array([1.0, 2.0, 3.0]), np.array([True, False, True])],
+        ],
+        ids=["in-a-list", "in-a-nested-list", "numpy-bool-in-a-tuple", "bool-array"],
+    )
+    def test_a_bool_among_numbers_is_refused(self, points):
+        # NumPy reads a bool among numbers as 0 or 1, which would give a
+        # plausible but wrong point.
+        with pytest.raises(TypeError, match="bool"):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    def test_a_sequence_of_numbers_is_accepted(self):
+        converted = convert_points(
+            [[1, 2.0, np.float32(3.0)], (np.int64(4), 5, 6.0)],
+            DICOM_PATIENT,
+            IEC_PATIENT,
+        )
+        np.testing.assert_array_equal(converted, [[1.0, 3.0, -2.0], [4.0, 6.0, -5.0]])
+
+    def test_an_integer_too_large_for_numpy_is_refused(self):
+        # Python integers beyond the range of NumPy's integer types make an
+        # object array, as no coordinate in millimetres needs them.
+        with pytest.raises(TypeError, match="object"):
+            convert_points([10**20, 0, 0], DICOM_PATIENT, IEC_PATIENT)
+
 
 class TestRefusals:
     @pytest.mark.parametrize(

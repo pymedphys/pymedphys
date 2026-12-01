@@ -223,8 +223,8 @@ def convert_points(
     points : array_like
         Positions in mm, with (x, y, z) of ``source`` along the last
         dimension, so of shape ``(3,)`` for one point or ``(..., 3)`` for
-        many. Integers and floating-point numbers of any precision are
-        accepted, and are converted in float64.
+        many. Integers and floating-point numbers of any of NumPy's integer
+        and floating-point types are accepted, and are converted in float64.
     source : {"DICOM patient", "IEC patient", "IEC fixed"}
         The coordinate system that the points are in, as for
         :func:`transform`.
@@ -246,8 +246,9 @@ def convert_points(
     ------
     TypeError
         If ``points`` are not real numbers (bool, complex, string, and
-        object arrays are refused), or for the reasons :func:`transform`
-        gives.
+        object arrays are refused, as is a bool among numbers), or for the
+        reasons :func:`transform` gives. A Python integer beyond the range
+        of NumPy's integer types makes an object array.
     ValueError
         If the last dimension of ``points`` is not of length 3, if any value
         is not finite, or for the reasons :func:`transform` gives. Non-finite
@@ -324,6 +325,11 @@ def _as_points(points: ArrayLike) -> NDArray[np.float64]:
             "points must be real numbers, as integers or floating-point "
             f"numbers, not an array of dtype {array.dtype}."
         )
+    if not isinstance(points, np.ndarray) and _holds_a_bool(points):
+        raise TypeError(
+            "points must be real numbers, as integers or floating-point "
+            "numbers, and hold a bool, which would be read as 0 or 1."
+        )
     if array.ndim == 0 or array.shape[-1] != 3:
         raise ValueError(
             "points must hold (x, y, z) along their last dimension, so must be "
@@ -333,6 +339,14 @@ def _as_points(points: ArrayLike) -> NDArray[np.float64]:
     if not np.all(np.isfinite(converted)):
         raise ValueError("points must be finite.")
     return converted
+
+
+def _holds_a_bool(points: ArrayLike) -> bool:
+    # NumPy reads a bool among numbers as 0 or 1, so a sequence's dtype does
+    # not show one. An array of dtype bool is refused by its dtype instead.
+    values: NDArray[np.object_] = np.asarray(points, dtype=object)
+    types = set(map(type, values.flat))
+    return any(issubclass(kind, (bool, np.bool_)) for kind in types)
 
 
 def _rotation(axis: Literal["x", "y", "z"], degrees: float) -> NDArray[np.float64]:
