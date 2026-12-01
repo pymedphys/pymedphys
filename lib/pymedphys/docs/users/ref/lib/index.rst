@@ -10,6 +10,7 @@ itself. Below is the documentation for a range of these libraries.
 
     ../../../genindex
     dicom
+    delivery
     gamma
     interp
     mosaiq

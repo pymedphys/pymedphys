@@ -78,9 +78,17 @@ def _item(**elements):
     return item
 
 
-def _plan(values, final_weight=1.0, device_order=("ASYMY", "MLCX"), later_devices=None):
-    """Return a two-beam RT Plan holding ``values``.
+def _plan(
+    values,
+    final_weight=1.0,
+    device_order=("ASYMY", "MLCX"),
+    later_devices=None,
+    beam_angles=None,
+):
+    """Return an RT Plan holding ``values``, by default with two beams.
 
+    ``beam_angles`` lists each beam's Beam Number and Gantry Angle, by
+    default ``BEAMS``.
     ``final_weight`` is each beam's Final Cumulative Meterset Weight,
     the scale of its Cumulative Meterset Weights. ``device_order``
     orders the beam limiting devices in each beam and in its first
@@ -91,9 +99,11 @@ def _plan(values, final_weight=1.0, device_order=("ASYMY", "MLCX"), later_device
     """
     if later_devices is None:
         later_devices = device_order
+    if beam_angles is None:
+        beam_angles = BEAMS
 
     beams = []
-    for number, gantry_angle in BEAMS:
+    for number, gantry_angle in beam_angles:
         control_points = []
         for index, (fraction, mlc) in enumerate(values["control_points"]):
             positions = {"ASYMY": values["jaw"], "MLCX": mlc}
@@ -145,7 +155,7 @@ def _plan(values, final_weight=1.0, device_order=("ASYMY", "MLCX"), later_device
 
     referenced_beams = [
         _item(ReferencedBeamNumber=number, BeamMeterset=meterset)
-        for (number, _), meterset in zip(BEAMS, values["metersets"], strict=True)
+        for (number, _), meterset in zip(beam_angles, values["metersets"], strict=True)
     ]
 
     return _item(
@@ -153,7 +163,7 @@ def _plan(values, final_weight=1.0, device_order=("ASYMY", "MLCX"), later_device
         FractionGroupSequence=[
             _item(
                 FractionGroupNumber=1,
-                NumberOfBeams=len(BEAMS),
+                NumberOfBeams=len(beam_angles),
                 ReferencedBeamSequence=referenced_beams,
             )
         ],
@@ -450,3 +460,114 @@ def test_template_beams_without_device_definitions_raise_the_same_error():
 
     with pytest.raises(ValueError, match="one ASYMY and one MLCX"):
         _delivery().to_dicom(template)
+
+
+# A static AP/PA pair. Delivery.from_dicom reads its beam at 180 degrees as
+# 180, so each beam's control points match one beam of the template.
+AP_PA = [(1, 0.0), (2, 180.0)]
+ONE_BEAM_TEMPLATE = {**TEMPLATE, "metersets": [100.0]}
+
+
+def _one_beam_delivery(monitor_units, gantry, collimator):
+    """Return control points with the leaves and jaws of ``_delivery()``'s first beam."""
+    positions = _delivery()
+    count = len(monitor_units)
+
+    return pymedphys.Delivery(
+        monitor_units, gantry, collimator, positions.mlc[:count], positions.jaw[:count]
+    )
+
+
+def test_a_static_pair_at_0_and_180_keeps_every_monitor_unit():
+    # No monitor units are delivered while the gantry turns between the beams.
+    delivery = pymedphys.Delivery.from_dicom(_plan(DELIVERED, beam_angles=AP_PA))
+    np.testing.assert_allclose(delivery.mu, DELIVERED_MONITOR_UNITS)
+
+    written = delivery.to_dicom(_plan(TEMPLATE, beam_angles=AP_PA))
+
+    _assert_metersets_are_the_deliverys(written)
+    assert [
+        float(beam.ControlPointSequence[0].GantryAngle) for beam in written.BeamSequence
+    ] == [0.0, 180.0]
+
+
+@pytest.mark.parametrize(
+    "monitor_units, gantry",
+    [
+        # 50 of the 100 MU are delivered while the gantry turns from 0 to 180
+        # degrees. Each beam is written from its own control points, so the
+        # beams at 0 and 180 degrees would hold 25 MU each.
+        ([0.0, 25.0, 75.0, 100.0], [0.0, 0.0, 180.0, 180.0]),
+        # Every monitor unit is delivered while the gantry turns.
+        ([0.0, 100.0], [0.0, 180.0]),
+    ],
+)
+def test_an_arc_between_two_template_beams_is_refused(monitor_units, gantry):
+    delivery = _one_beam_delivery(monitor_units, gantry, [0.0] * len(gantry))
+
+    with pytest.raises(ValueError, match="match different beams of the template"):
+        delivery.to_dicom(_plan(TEMPLATE, beam_angles=AP_PA))
+
+
+@pytest.mark.parametrize(
+    "collimator",
+    [
+        [0.0, 180.0, 180.0, 180.0],
+        [180.0, 0.0, 0.0, 0.0],
+        [-90.0, 90.0, 90.0, 90.0],
+        # As the conversion holds IEC 280.1, less 360 with rounding error.
+        [100.1, 280.1 - 360, 280.1 - 360, 280.1 - 360],
+    ],
+)
+def test_a_collimator_half_turn_while_delivering_is_refused(collimator):
+    # The direction is written from the change in angle, which cannot tell a
+    # clockwise half-turn from an anticlockwise one.
+    delivery = _one_beam_delivery([0.0, 19.744, 19.744, 80.0], [0.0] * 4, collimator)
+
+    with pytest.raises(ValueError, match="collimator turns by 180 degrees"):
+        delivery.to_dicom(_plan(ONE_BEAM_TEMPLATE, beam_angles=[(1, 0.0)]))
+
+
+def test_a_collimator_half_turn_with_no_monitor_units_delivered_is_written():
+    # The collimator turns between the second and third control points,
+    # which have the same meterset.
+    delivery = _one_beam_delivery(
+        [0.0, 19.744, 19.744, 80.0], [0.0] * 4, [0.0, 0.0, 180.0, 180.0]
+    )
+
+    written = delivery.to_dicom(_plan(ONE_BEAM_TEMPLATE, beam_angles=[(1, 0.0)]))
+
+    control_points = written.BeamSequence[0].ControlPointSequence
+    assert [float(point.BeamLimitingDeviceAngle) for point in control_points] == [
+        0.0,
+        0.0,
+        180.0,
+        180.0,
+    ]
+
+
+def test_monitor_units_that_restart_at_a_beam_are_not_taken_as_delivered():
+    # The cumulative monitor units start again from 0 at the second beam, so
+    # none are delivered between the beams.
+    delivery = _one_beam_delivery(
+        [0.0, 50.0, 0.0, 50.0], [0.0, 0.0, 90.0, 90.0], [0.0] * 4
+    )
+
+    written = delivery.to_dicom(_plan(TEMPLATE))
+
+    referenced_beams = written.FractionGroupSequence[0].ReferencedBeamSequence
+    assert [float(beam.BeamMeterset) for beam in referenced_beams] == [50.0, 50.0]
+
+
+def test_a_static_collimator_at_180_is_written():
+    delivery = _one_beam_delivery([0.0, 19.744, 19.744, 80.0], [0.0] * 4, [180.0] * 4)
+
+    written = delivery.to_dicom(_plan(ONE_BEAM_TEMPLATE, beam_angles=[(1, 0.0)]))
+
+    control_points = written.BeamSequence[0].ControlPointSequence
+    assert [float(point.BeamLimitingDeviceAngle) for point in control_points] == [
+        180.0
+    ] * 4
+    assert [point.BeamLimitingDeviceRotationDirection for point in control_points] == [
+        "NONE"
+    ] * 4

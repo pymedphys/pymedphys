@@ -82,7 +82,8 @@ def _two_control_point_arc(start, stop):
 
     first = pydicom.Dataset()
     first.GantryAngle = start
-    first.GantryRotationDirection = "CW"
+    # Equal end angles with CW would describe a full turn (PS3.3 C.8.8.14.8).
+    first.GantryRotationDirection = "NONE" if start == stop else "CW"
     first.BeamLimitingDeviceAngle = 0.0
     first.CumulativeMetersetWeight = 0.0
     first.BeamLimitingDevicePositionSequence = [mlc, jaw]

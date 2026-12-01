@@ -30,6 +30,50 @@ class DeliveryMetersetMap(DeliveryBase):
         min_step_per_pixel=None,
         output_always_list=False,
     ):
+        """Calculate MetersetMaps of this delivery, whole or by gantry angle.
+
+        Parameters
+        ----------
+        gantry_angles : sequence of float, optional
+            Gantry angles, from -180 to 180 degrees, to calculate a
+            MetersetMap for, each from the control points within
+            ``gantry_tolerance`` of that angle. By default, one
+            MetersetMap of the whole delivery is calculated.
+        gantry_tolerance : float, optional
+            How far, in degrees, a control point's gantry angle may be
+            from a requested angle. Used only with ``gantry_angles``.
+        grid_resolution, max_leaf_gap, leaf_pair_widths, min_step_per_pixel : optional
+            Passed to :func:`pymedphys.metersetmap.calculate`.
+        output_always_list : bool, optional
+            Return a list even when there is one MetersetMap.
+
+        Returns
+        -------
+        numpy.ndarray or list of numpy.ndarray
+            The MetersetMap, or one for each requested gantry angle in
+            the order given.
+
+        Raises
+        ------
+        AssertionError
+            If a control point next to a change in monitor units is not
+            within ``gantry_tolerance`` of exactly one requested angle,
+            or if the control points within the tolerance of one angle
+            are not consecutive, as for two beams at the same angle.
+
+        Notes
+        -----
+        A MetersetMap by gantry angle holds the monitor units delivered
+        between consecutive control points within the tolerance of its
+        angle. Monitor units delivered while the gantry turns from one
+        requested angle to another, as in an arc, are in none of them;
+        the MetersetMap of the whole delivery includes them. In a delivery
+        read by ``from_dicom``, ``from_mosaiq`` or ``from_monaco``, an angle
+        of exactly 180 degrees is held as 180 or -180, from the nearest
+        control point at another angle, and as 180 next to one at 0, so
+        ``gantry_angles=(0, 180)`` gives the two beams of an AP/PA pair.
+        ``from_trf`` and ``from_icom`` keep the angles as recorded.
+        """
         if gantry_angles is None:
             gantry_angles = 0
             gantry_tolerance = 500
