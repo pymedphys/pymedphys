@@ -24,15 +24,23 @@ when this was written, the reference page of
 
 from __future__ import annotations
 
+import array as array_module
+import collections
+import functools
+import inspect
+import itertools
 import math
-from collections.abc import Iterable, Mapping
-from typing import TYPE_CHECKING, Final, Literal, cast
+import numbers
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from pymedphys._imports import numpy as np
 
-from .setup import PatientPosition, PatientSetup
+from .setup import PatientPosition, PatientSetup, is_a_sequence_type
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from numpy.typing import ArrayLike, NDArray
 
 DICOM_PATIENT: Final = "DICOM patient"
@@ -111,8 +119,8 @@ def transform(
         conversion between "IEC fixed" and either patient system is not given
         a ``setup``; if a ``setup`` is given to a conversion that does not use
         one; or if a conversion between "IEC fixed" and either patient system
-        is given a setup whose Table Top Eccentric Angle is not a whole number
-        of turns.
+        is given a setup whose Table Top Eccentric Angle is outside the
+        supported domain of zero or a whole number of turns.
 
     Notes
     -----
@@ -131,20 +139,20 @@ def transform(
     Pitch is applied before roll, and roll turns about the pitched table
     top's own y axis. Rotations by whole quarter turns are exact.
 
-    The module's "IEC patient" has the origin of "DICOM patient", following
-    the relation in the note to PS3.3 C.8.8, a rotation with no offset. For
-    an IEC patient frame with an origin of its own, convert that origin to
-    "IEC patient" as a point: add it to the frame's coordinates before
-    converting them, and subtract it to express converted points in the
-    frame, as :func:`convert_points` shows.
+    By the module's convention, "IEC patient" has the origin of
+    "DICOM patient", following the relation in the note to PS3.3 C.8.8, a
+    rotation with no offset. For an IEC patient frame with an origin of its
+    own, convert that origin to "IEC patient" as a point: add it to the
+    frame's coordinates before converting them, and subtract it to express
+    converted points in the frame, as :func:`convert_points` shows.
 
     A conversion between "IEC fixed" and either patient system takes
     ``setup.isocentre`` to the origin of "IEC fixed". The points and the
     isocentre must therefore be in the same patient frame, and the setup
     must be that of the beam and control point the points are wanted for.
-    The result places the patient as the plan does: the planned isocentre at
-    the machine's isocentre, and the patient lying as the Patient Position
-    says.
+    The result is for isocentric equipment in the nominal pose: the planned
+    isocentre at the machine's isocentre, and the patient lying as the
+    Patient Position says.
 
     Examples
     --------
@@ -226,7 +234,7 @@ def transform(
 
 
 def convert_points(
-    points: ArrayLike,
+    points: NDArray[Any] | Sequence[Any],
     source: str,
     target: str,
     *,
@@ -236,12 +244,19 @@ def convert_points(
 
     Parameters
     ----------
-    points : array_like
+    points : numpy.ndarray or sequence
         Positions in mm, with (x, y, z) of ``source`` along the last
         dimension, so of shape ``(3,)`` for one point or ``(..., 3)`` for
-        many. Signed and unsigned integers and real floating-point numbers
-        of any of NumPy's types are accepted, and are converted in float64.
-        A masked array is accepted only if no value is masked.
+        many. Give a NumPy array, or a sequence, such as a list or a tuple,
+        of real numbers, of NumPy arrays, or of such sequences. Signed and
+        unsigned integers and real floating-point numbers of any of NumPy's
+        types are accepted, and are converted in float64. A masked array is
+        accepted only if no value is masked. Convert other array-likes to a
+        NumPy array of floats first, such as a pandas DataFrame with
+        ``.to_numpy(dtype=float)``, after dealing with any missing values:
+        some can give NumPy their values in a way that drops a mask. Convert
+        a :class:`decimal.Decimal` or a :class:`fractions.Fraction` with
+        :func:`float`.
     source : {"DICOM patient", "IEC patient", "IEC fixed"}
         The coordinate system that the points are in, as for
         :func:`transform`.
@@ -262,30 +277,38 @@ def convert_points(
     Raises
     ------
     TypeError
-        If ``points`` are not real numbers, or for the reasons
-        :func:`transform` gives. Arrays of dtype bool, complex, string,
-        object, timedelta64, and datetime64 are refused. So are bools and
-        bytes anywhere in a sequence, including 0-d bool arrays, which NumPy
-        would read as 0 or 1 and as character codes. NumPy counts
-        timedelta64 among its integer types, so a duration would otherwise
-        be read as its count of units. A Python integer beyond the range of
-        NumPy's integer types makes an object array.
+        If ``points`` are not real numbers in a NumPy array or in
+        sequences, or for the reasons :func:`transform` gives. Arrays of
+        dtype bool, complex, string, object, timedelta64, and datetime64,
+        and structured arrays, are refused, and so are other array-likes,
+        mappings, sets, and buffers such as memoryviews, wherever they
+        appear. An :class:`array.array` is a sequence whose buffer holds the
+        same items, and is accepted. Bools are refused anywhere in the
+        points, including 0-d bool arrays, because NumPy would read them as
+        0 or 1 beside numbers; so are bytes and bytearrays, as NumPy reads a
+        bytearray as its character codes. NumPy counts timedelta64 among its
+        integer types, so a duration would otherwise be read as its count of
+        units. A Decimal or a Fraction is refused, as NumPy holds it as an
+        object, and so is a Python integer beyond the range of NumPy's
+        integer types, which makes an object array.
     ValueError
         If any value of ``points`` is masked, in a masked array or in any
-        sequence that holds one; if the last dimension of ``points`` is not
-        of length 3; if any value is not finite, or is finite but beyond the
-        range of float64; or for the reasons :func:`transform` gives.
+        sequence that holds one; if ``points`` holds a sequence within
+        itself; if the sequences are ragged, or nested deeper than NumPy
+        allows; if the last dimension of ``points`` is not of length 3; if
+        any value is not finite, or is finite but beyond the range of
+        float64; or for the reasons :func:`transform` gives.
         Non-finite values are refused rather than carried, because a single
         NaN or infinity would spread to every coordinate of its point.
 
     Notes
     -----
-    The module's "IEC patient" has the origin of "DICOM patient". A
-    conversion between "IEC fixed" and either patient system takes
-    ``setup.isocentre`` to the origin of "IEC fixed", so the points and the
-    isocentre must be in the same patient frame, and the setup must be that
-    of the beam and control point the points are wanted for. See
-    :func:`transform`.
+    By the module's convention, "IEC patient" has the origin of
+    "DICOM patient". A conversion between "IEC fixed" and either patient
+    system takes ``setup.isocentre`` to the origin of "IEC fixed", so the
+    points and the isocentre must be in the same patient frame, and the
+    setup must be that of the beam and control point the points are wanted
+    for. See :func:`transform`.
 
     Examples
     --------
@@ -311,11 +334,11 @@ def convert_points(
     array([[-25.,   0.,   0.],
            [  0.,  25.,   0.]])
 
-    "IEC patient" has the origin of "DICOM patient". For an IEC patient frame
-    whose origin is elsewhere, here at (10, -20, 30) in "DICOM patient",
-    convert that origin to "IEC patient" as a point. To express points in
-    that frame, subtract it after converting them. A point 1 mm left, 2 mm
-    anterior, and 3 mm toward the head of that origin is then (1, 3, 2):
+    For an IEC patient frame whose origin is not that of "DICOM patient",
+    here at (10, -20, 30) in "DICOM patient", convert that origin to
+    "IEC patient" as a point. To express points in that frame, subtract it
+    after converting them. A point 1 mm left, 2 mm anterior, and 3 mm toward
+    the head of that origin is then (1, 3, 2):
 
     >>> origin = [10.0, -20.0, 30.0]
     >>> shift = cs.convert_points(origin, cs.DICOM_PATIENT, cs.IEC_PATIENT)
@@ -360,12 +383,10 @@ def _check_eccentric_angle(setup: PatientSetup) -> None:
     angle = setup.table_top_eccentric_angle
     if angle % 360.0 != 0.0:
         raise ValueError(
-            f"The Table Top Eccentric Angle is {angle!r} degrees. Conversions "
-            f"between {IEC_FIXED!r} and either patient system support only a "
-            "Table Top Eccentric Angle of a whole number of turns. Other values "
-            "are outside what this module supports, because DICOM's text does not "
-            "state the sense in which the angle increases, and that has not yet "
-            "been checked against IEC 61217."
+            f"The Table Top Eccentric Angle is {angle!r} degrees. The supported "
+            f"domain for conversions between {IEC_FIXED!r} and either patient "
+            "system is zero or a whole number of turns. The reference page of "
+            "pymedphys.coordinate_systems says why."
         )
 
 
@@ -377,13 +398,42 @@ _REAL_NUMBERS: Final = (
 )
 
 
-def _as_points(points: ArrayLike) -> NDArray[np.float64]:
-    _refuse_what_numpy_would_hide(points)
-    array = np.asarray(points)
+# The scalars that may stand in points: Python's int and float, and NumPy's
+# own integer and floating-point scalar types. A NumPy bool is not among
+# them, and nor is timedelta64, which NumPy counts as an integer type.
+@functools.cache  # Built when first needed: NumPy is imported lazily.
+def _real_scalar_types() -> frozenset[type]:
+    kinds: set[type] = {int, float}
+    for kind in np.sctypeDict.values():
+        tested: type = kind  # Tested through this name, so ``kind`` is not narrowed.
+        if issubclass(tested, (np.integer, np.floating)) and not issubclass(
+            tested, np.timedelta64
+        ):
+            kinds.add(kind)
+    return frozenset(kinds)
+
+
+# The attributes through which NumPy reads an object as an array, rather
+# than as a sequence or a scalar. NumPy looks them up on the object, and
+# finds a buffer through the object's type.
+_ARRAY_ATTRIBUTES: Final = ("__array__", "__array_interface__", "__array_struct__")
+# How an array.array gives its items: from its buffer, as NumPy reads it, and
+# by iteration, as the points are searched.
+_ARRAY_MODULE_ACCESS: Final[dict[str, object]] = {
+    name: vars(array_module.array)[name]
+    for name in ("__buffer__", "__iter__", "__getitem__", "__len__")
+}
+_TEXT: Final = (str, collections.UserString)
+# What a type stands for in points.
+_Role = Literal["number", "array", "sequence", "other"]
+
+
+def _as_points(points: object) -> NDArray[np.float64]:
+    array = _checked_array(points)
     # Signed and unsigned integers and real floats only: NumPy counts
     # timedelta64 among its integer types.
     if array.dtype.kind not in "iuf":
-        raise TypeError(f"{_REAL_NUMBERS}, not an array of dtype {array.dtype}.")
+        raise _dtype_refused(array.dtype, where="")
     if array.ndim == 0 or array.shape[-1] != 3:
         raise ValueError(
             "points must hold (x, y, z) along their last dimension, so must be "
@@ -400,79 +450,213 @@ def _as_points(points: ArrayLike) -> NDArray[np.float64]:
     return converted
 
 
-def _refuse_what_numpy_would_hide(points: ArrayLike) -> None:
-    """Refuse values that np.asarray would turn into plausible numbers.
+def _checked_array(points: object) -> NDArray[Any]:
+    """The points as an array, once nothing in them could mislead NumPy.
 
-    np.asarray gives the data beneath a mask, reads a bool among numbers as
-    0 or 1, and reads bytes as character codes, and none of these shows in
-    the dtype of the array it returns. So the sequences it would descend are
-    searched first, level by level, each container once. Each level's types
-    are found first, so a level of plain numbers costs one pass at C speed.
+    Points are a NumPy array, or a sequence of real scalars, of NumPy
+    arrays, or of such sequences. np.asarray gives the data beneath a mask,
+    reads a bool among numbers as 0 or 1, and reads a bytearray as character
+    codes, and none of these shows in the dtype of the array it returns.
+    Other array-likes can give NumPy their values in more than one way, not
+    all of which keep a mask, so they are refused, and the caller converts
+    them. The sequences are searched level by level, each once. The types
+    of a level are found in one pass at C speed, which is all that a level
+    of plain numbers costs; anything else costs a Python step for each.
     """
+    if np.ndarray in type(points).__mro__:
+        return np.asarray(_checked_ndarray(points, nested=False))
+    real_scalar_types = _real_scalar_types()
     level: list[object] = [points]
+    # The ids of the sequences found so far. Each sequence is also kept
+    # alive, as a sequence may build new ones when read, and a freed one's
+    # id could otherwise be given to another.
     seen: set[int] = set()
+    kept: list[dict[int, object]] = []
     for depth in range(_MAX_DIMENSIONS + 1):
-        kinds = set(map(type, level))
-        if any(issubclass(kind, (bytes, bytearray)) for kind in kinds):
-            raise TypeError(
-                f"{_REAL_NUMBERS}, not bytes, whose items would be read as "
-                "character codes."
+        nested = depth > 0
+        all_kinds = set(map(type, level))
+        kinds = all_kinds - real_scalar_types
+        if not kinds:
+            break
+        # In a fixed order, so that the same points give the same error.
+        roles = {
+            kind: _role(kind)
+            for kind in sorted(
+                kinds, key=lambda kind: (kind.__module__, kind.__qualname__)
             )
-        if any(issubclass(kind, (bool, np.bool_)) for kind in kinds):
-            raise TypeError(
-                f"{_REAL_NUMBERS}, not bools, which would be read as 0 or 1."
+        }
+        refused = {kind for kind, role in roles.items() if role == "other"}
+        if refused:
+            raise _refused(
+                next(item for item in level if type(item) in refused), nested=nested
             )
-        array_kinds = {kind for kind in kinds if _gives_numpy_an_array(kind)}
-        for item in level:
-            if type(item) in array_kinds:
-                _refuse_hidden_array_values(item, nested=depth > 0)
-        sequences = {kind for kind in kinds if _is_a_sequence(kind)}
-        if not sequences:
-            return
-        next_level: list[object] = []
-        for item in level:
-            if type(item) in sequences and id(item) not in seen:
-                seen.add(id(item))
-                next_level.extend(cast(Iterable[object], item))
-        level = next_level
+        array_kinds = {kind for kind, role in roles.items() if role == "array"}
+        if array_kinds:
+            for item in level:
+                if type(item) in array_kinds:
+                    _checked_ndarray(item, nested=nested)
+        sequence_kinds = {kind for kind, role in roles.items() if role == "sequence"}
+        if not sequence_kinds:
+            break
+        sequences = (
+            level
+            if all_kinds == sequence_kinds
+            else [item for item in level if type(item) in sequence_kinds]
+        )
+        # The same sequence may appear twice at one depth, as a repeated
+        # row, but not at two depths.
+        unique = dict(zip(map(id, sequences), sequences))
+        if not seen.isdisjoint(unique):
+            raise ValueError(
+                "points must not hold a sequence within itself, or the same "
+                "sequence at two depths."
+            )
+        seen.update(unique)
+        kept.append(unique)
+        # A list or a tuple cannot carry an array attribute of its own.
+        other_sequence_kinds = sequence_kinds - {list, tuple}
+        if other_sequence_kinds:
+            for item in unique.values():
+                if type(item) in other_sequence_kinds:
+                    _check_no_array_attributes(item)
+        level = list(
+            itertools.chain.from_iterable(
+                cast("Iterable[Iterable[object]]", unique.values())
+            )
+        )
     # Deeper than any array can be, so np.asarray refuses it.
+    return np.asarray(cast("ArrayLike", points))
 
 
-def _gives_numpy_an_array(kind: type) -> bool:
-    # Read from the method resolution order, so that the generic ndarray
-    # type does not narrow ``kind``.
-    return np.ndarray in kind.__mro__ or any(
-        hasattr(kind, name)
-        for name in ("__array__", "__array_interface__", "__array_struct__")
+def _role(kind: type) -> _Role:
+    """What a type stands for in points, or a TypeError if it cannot stand there."""
+    # Each test is made through a separate name, so that ``kind`` is not
+    # narrowed to a generic NumPy type.
+    tested: type = kind
+    if issubclass(tested, (bool, np.bool_)):
+        raise TypeError(f"{_REAL_NUMBERS}, not bools, which would be read as 0 or 1.")
+    tested = kind
+    if issubclass(tested, (bytes, bytearray)):
+        raise TypeError(
+            f"{_REAL_NUMBERS}, not {kind.__name__}: NumPy reads bytes as text, "
+            "and a bytearray as character codes."
+        )
+    if np.ndarray in kind.__mro__:
+        return "array"
+    tested = kind
+    if issubclass(tested, (int, float, np.integer, np.floating)) and not issubclass(
+        tested, np.timedelta64
+    ):
+        # NumPy reads a number of any subclass as that number, whatever
+        # array attributes the subclass also has.
+        return "number"
+    tested = kind
+    if issubclass(tested, (*_TEXT, complex, np.generic, type(None))):
+        raise TypeError(f"{_REAL_NUMBERS}, not {kind.__name__}.")
+    tested = kind
+    if issubclass(tested, numbers.Number):
+        # Such as a Decimal, as pydicom gives with its use_DS_decimal
+        # option, or a Fraction, which NumPy would hold as objects.
+        raise TypeError(
+            f"{_REAL_NUMBERS}, not {kind.__name__}. Convert each value with "
+            "float() first."
+        )
+    if is_a_sequence_type(kind):
+        _check_no_buffer(kind)
+        return "sequence"
+    return "other"
+
+
+def _refused(item: object, *, nested: bool) -> TypeError:
+    """The error for an item of a type that cannot stand in points."""
+    name = type(item).__name__
+    where = " among them" if nested else ""
+    container = any(
+        hasattr(item, attribute)
+        for attribute in ("__len__", "__iter__", "__buffer__", *_ARRAY_ATTRIBUTES)
+    )
+    if not container:
+        return TypeError(f"{_REAL_NUMBERS}, not {name}{where}.")
+    return TypeError(
+        f"points must be a NumPy array, or a sequence, such as a list or a "
+        f"tuple, of real numbers, of NumPy arrays, or of such sequences, not "
+        f"{name}{where}. Convert other array-likes to a NumPy array of floats "
+        "first, such as a pandas DataFrame with .to_numpy(dtype=float), after "
+        "dealing with any missing values."
     )
 
 
-def _is_a_sequence(kind: type) -> bool:
-    # The containers that np.asarray descends into item by item.
-    not_descended: tuple[type, ...] = (str, bytes, bytearray, memoryview, Mapping)
-    # Tested through a separate name, so that ``kind`` is not narrowed.
-    unnarrowed: type = kind
-    if issubclass(unnarrowed, not_descended) or _gives_numpy_an_array(kind):
-        return False
-    return hasattr(kind, "__getitem__") and hasattr(kind, "__len__")
+def _check_no_buffer(kind: type) -> None:
+    # NumPy reads a sequence whose type gives a buffer from that buffer, not
+    # item by item. An array.array's buffer holds the items that iterating
+    # it gives, unless a subclass changes how they are read.
+    if inspect.getattr_static(kind, "__buffer__", None) is None:
+        return
+    if all(
+        inspect.getattr_static(kind, name, None) is access
+        for name, access in _ARRAY_MODULE_ACCESS.items()
+    ):
+        return
+    raise _gives_an_array(kind, "a buffer")
 
 
-def _refuse_hidden_array_values(item: object, *, nested: bool) -> None:
-    if np.ma.MaskedArray in type(item).__mro__:
-        masked = cast("np.ma.MaskedArray[tuple[int, ...], np.dtype[np.generic]]", item)
+def _check_no_array_attributes(item: object) -> None:
+    # np.asarray would read a sequence with any of these as an array, not
+    # item by item.
+    for name in _ARRAY_ATTRIBUTES:
+        if hasattr(item, name):
+            raise _gives_an_array(type(item), name)
+
+
+def _gives_an_array(kind: type, through: str) -> TypeError:
+    return TypeError(
+        f"points must be a NumPy array, or a sequence, such as a list or a "
+        f"tuple, of real numbers, of NumPy arrays, or of such sequences, not "
+        f"{kind.__name__}, which also gives NumPy an array through "
+        f"{through}. Convert it to a NumPy array first."
+    )
+
+
+def _dtype_refused(dtype: np.dtype[Any], *, where: str) -> TypeError:
+    if dtype.names is not None:
+        return TypeError(
+            f"{_REAL_NUMBERS}, not a structured array{where}, whose fields "
+            "are not read as coordinates. Convert it with "
+            "numpy.lib.recfunctions.structured_to_unstructured first."
+        )
+    if dtype.kind == "O":
+        return TypeError(
+            f"{_REAL_NUMBERS}, not an array of dtype object{where}, as NumPy "
+            "makes from numbers that it cannot hold as numbers, such as a "
+            "Decimal or an integer beyond 64 bits, and as pandas gives for "
+            "nullable or pyarrow columns. Convert the points to an array of "
+            "floats first, such as with numpy.asarray(points, dtype=float), "
+            "after dealing with any missing values."
+        )
+    return TypeError(f"{_REAL_NUMBERS}, not an array of dtype {dtype}{where}.")
+
+
+def _checked_ndarray(item: object, *, nested: bool) -> NDArray[Any]:
+    """Refuse a NumPy array with a masked value, or among numbers, of bools."""
+    array = cast("NDArray[Any]", item)
+    if np.ma.MaskedArray in type(array).__mro__:
+        masked = cast("np.ma.MaskedArray[tuple[int, ...], np.dtype[np.generic]]", array)
         # A structured dtype is left for the dtype check to refuse.
         if masked.dtype.names is None and np.ma.is_masked(masked):
             raise ValueError(
                 "points must not have masked values, because a masked value's "
                 "coordinate is not known."
             )
-    if nested:
-        # An array of bools beside numbers takes their dtype. At the top
-        # level, its own dtype refuses it.
-        if np.asarray(cast("ArrayLike", item)).dtype.kind == "b":
+    # An array beside other values takes their common dtype, so a bool
+    # array beside numbers would become numbers. At the top level, the
+    # array's own dtype is checked instead.
+    if nested and array.dtype.kind not in "iuf":
+        if array.dtype.kind == "b":
             raise TypeError(
                 f"{_REAL_NUMBERS}, not bools, which would be read as 0 or 1."
             )
+        raise _dtype_refused(array.dtype, where=" among them")
+    return array
 
 
 def _rotation(axis: Literal["x", "y", "z"], degrees: float) -> NDArray[np.float64]:

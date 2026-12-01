@@ -18,13 +18,20 @@
 
 from __future__ import annotations
 
+import collections
+import decimal
 import math
 import numbers
-from collections.abc import Iterable
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final, Literal, cast, get_args
+from typing import TYPE_CHECKING, Final, Literal, cast, get_args
 
 from pymedphys._imports import numpy as np
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from numpy.typing import NDArray
 
 PatientPosition = Literal["HFS", "HFP", "FFS", "FFP", "HFDR", "HFDL", "FFDR", "FFDL"]
 """The Patient Position (0018,5100) defined terms that are supported.
@@ -64,19 +71,20 @@ class PatientSetup:
         exact mathematical relationship of the patient to the imaging
         equipment", so a conversion that uses it is exact only for a patient
         who lies exactly as the term says.
-    isocentre : tuple of three floats
+    isocentre : sequence or numpy.ndarray of three floats
         The isocentre (x, y, z) in "DICOM patient" coordinates, in mm, as
-        Isocenter Position (300A,012C) gives it. It is the origin of
-        "IEC fixed", so it must be in the same patient frame as the points
-        converted with this setup.
+        Isocenter Position (300A,012C) gives it, as a sequence, such as a
+        list or a tuple, or as a NumPy array of shape (3,). It is stored as
+        a tuple of floats. It is the origin of "IEC fixed", so it must be in
+        the same patient frame as the points converted with this setup.
     patient_support_angle : float, optional
         Patient Support Angle (300A,0122), in degrees. It is read as
         increasing counter-clockwise, seen from above. Default 0.
     table_top_eccentric_angle : float, optional
-        Table Top Eccentric Angle (300A,0125), in degrees. Default 0.
-        Conversions between "IEC fixed" and either patient system support
-        only a whole number of turns, and refuse other values, because the
-        sense in which the angle increases is not yet confirmed.
+        Table Top Eccentric Angle (300A,0125), in degrees. Default 0. The
+        supported domain for conversions between "IEC fixed" and either
+        patient system is zero or a whole number of turns, and other values
+        are refused there. The reference page says why.
     table_top_pitch_angle : float, optional
         Table Top Pitch Angle (300A,0140), in degrees. A positive pitch
         raises the table top's +y end, the end toward the gantry when the
@@ -91,21 +99,29 @@ class PatientSetup:
     Raises
     ------
     TypeError
-        If ``patient_position`` is not a string, the isocentre is given as
-        text or bytes, or the isocentre or an angle is not a real number. A
-        bool, and a NumPy duration (timedelta64), are not accepted as
-        numbers.
+        If ``patient_position`` is not a string; if the isocentre is not a
+        sequence, such as a list or a tuple, or a NumPy array; if it is given
+        as text or bytes, whose items would be read as characters or their
+        codes, or as a memoryview, which is a buffer (convert a buffer to a
+        list or a NumPy array first); or if an item of the isocentre or an
+        angle is not a real number. A bool, a NumPy duration (timedelta64),
+        and a :class:`decimal.Decimal`, such as pydicom gives with its
+        ``use_DS_decimal`` option, are not accepted as numbers; convert a
+        Decimal with :func:`float` first.
     ValueError
-        If ``patient_position`` is not one of the eight supported terms, the
-        isocentre does not hold three values, or the isocentre or an angle is
-        not finite or is beyond the range of a float.
+        If ``patient_position`` is not one of the eight supported terms; if
+        the isocentre does not hold three values, or is an array not of
+        shape (3,); or if the isocentre or an angle is masked, is not finite,
+        or is beyond the range of a float.
 
     Notes
     -----
     DICOM places no limit on the range of these angles (PS3.3 C.8.8.14.13),
-    so any finite angle is accepted, and angles a whole number of turns apart
-    give the same conversion. Each angle's default of 0 states that the angle
-    is zero.
+    so any finite angle is accepted when the setup is made, and angles a
+    whole number of turns apart give the same conversion. A conversion
+    between "IEC fixed" and either patient system refuses a Table Top
+    Eccentric Angle outside its supported domain, as above. Each angle's
+    default of 0 states that the angle is zero.
     """
 
     patient_position: PatientPosition
@@ -139,37 +155,107 @@ def _check_position(position: object) -> None:
 
 def _isocentre(value: object) -> tuple[float, float, float]:
     if value is None:  # an empty or absent Isocenter Position reads as None
-        raise ValueError(
-            "isocentre must hold three values, the x, y, and z of the "
-            "isocentre in DICOM patient coordinates in mm, not None."
-        )
-    if isinstance(value, (str, bytes, bytearray)):
-        # Iterating text gives characters, or for bytes their codes.
+        raise _not_three(None)
+    values: tuple[object, ...]
+    if np.ndarray in type(value).__mro__:
+        array = cast("NDArray[Any]", value)
+        if array.ndim == 0:  # A single number, counted as one value.
+            raise _not_three(1)
+        if array.ndim != 1:
+            reshape = " Reshape it with .reshape(3) first." if array.size == 3 else ""
+            raise ValueError(
+                "isocentre must be an array of shape (3,), the x, y, and z of "
+                "the isocentre in DICOM patient coordinates in mm, not an "
+                f"array of shape {array.shape}.{reshape}"
+            )
+        if len(array) != 3:
+            raise _not_three(len(array))
+        if (
+            np.ma.MaskedArray in type(array).__mro__
+            and array.dtype.names is None
+            and np.ma.is_masked(array)
+        ):
+            raise ValueError("isocentre must not be masked.")
+        # The array's own values, as NumPy reads them, whatever a subclass
+        # gives when iterated.
+        values = tuple(cast("Sequence[object]", np.asarray(array)))
+    elif is_a_sequence_type(type(value)):
+        sequence = cast("Sequence[object]", value)
+        if len(sequence) != 3:  # Checked before the items are read.
+            raise _not_three(len(sequence))
+        values = tuple(sequence)
+    else:
+        # Iterating text gives characters, and iterating bytes, or a buffer
+        # of them, their codes. A mapping gives its keys, a set an arbitrary
+        # order, and a structured record its fields.
         raise TypeError(
-            "isocentre must hold three real numbers, the x, y, and z of the "
-            "isocentre in DICOM patient coordinates in mm, not "
+            "isocentre must be a sequence, such as a list or a tuple, or a "
+            "NumPy array, of three real numbers, the x, y, and z of the "
+            f"isocentre in DICOM patient coordinates in mm, not "
             f"{type(value).__name__}."
         )
-    values: tuple[object, ...]
-    try:
-        values = tuple(cast(Iterable[object], value))
-    except TypeError:  # not iterable, such as a single number
-        values = (value,)
-    if len(values) != 3:
-        raise ValueError(
-            "isocentre must hold three values, the x, y, and z of the "
-            f"isocentre in DICOM patient coordinates in mm, not {len(values)}."
-        )
+    if len(values) != 3:  # A sequence whose length and items disagree.
+        raise _not_three(len(values))
     x, y, z = (_finite_real(item, "isocentre") for item in values)
     return (x, y, z)
 
 
+def _not_three(count: object) -> ValueError:
+    return ValueError(
+        "isocentre must hold three values, the x, y, and z of the "
+        f"isocentre in DICOM patient coordinates in mm, not {count}."
+    )
+
+
+def is_a_sequence_type(kind: type) -> bool:
+    """Whether an object of this type is read item by item, as a sequence.
+
+    A sequence as Python's glossary defines it: items by integer index and
+    a length, and not a mapping. A type with keys is a mapping, as dict()
+    reads it, such as a dict, a pandas DataFrame, or a pydicom Dataset. Text
+    and binary data are not read as sequences here, as their items would be
+    characters or their codes, nor is a memoryview, which is a buffer, nor a
+    NumPy array or scalar, such as a structured record, which are read as
+    themselves.
+    """
+    unnarrowed: type = kind  # Tested through this name, so ``kind`` is not narrowed.
+    if hasattr(kind, "keys") or issubclass(
+        unnarrowed,
+        (
+            str,
+            collections.UserString,
+            bytes,
+            bytearray,
+            memoryview,
+            np.ndarray,
+            np.generic,
+        ),
+    ):
+        return False
+    if issubclass(unnarrowed, Sequence):
+        return True
+    # The protocol of a sequence, without being registered as one.
+    return hasattr(kind, "__getitem__") and hasattr(kind, "__len__")
+
+
 def _finite_real(value: object, name: str) -> float:
+    if np.ndarray in type(value).__mro__:
+        array = cast("NDArray[Any]", value)
+        if array.ndim == 0:
+            # A 0-d array is a number: its item, unless that is masked.
+            if np.ma.is_masked(array):
+                raise ValueError(f"{name} must not be masked.")
+            value = np.asarray(array)[()]
     # NumPy registers timedelta64 as an integer type, so numbers.Real admits
     # a duration, which float() would read as its count of units.
     type_name = type(value).__name__
+    expected = "hold real numbers" if name == "isocentre" else "be a real number"
+    if isinstance(value, decimal.Decimal):
+        raise TypeError(
+            f"{name} must {expected}, not Decimal. Convert a Decimal with "
+            "float() first."
+        )
     if isinstance(value, (bool, np.timedelta64)) or not isinstance(value, numbers.Real):
-        expected = "hold real numbers" if name == "isocentre" else "be a real number"
         raise TypeError(f"{name} must {expected}, not {type_name}.")
     beyond_a_float = ValueError(f"{name} must be within the range of a float.")
     try:

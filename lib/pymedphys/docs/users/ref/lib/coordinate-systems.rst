@@ -38,11 +38,17 @@ constants:
     # [[0.0, 50.0, 0.0]]: 50 mm from the isocentre toward the gantry
 
 Points have (x, y, z) along their last dimension, and any number of leading
-dimensions. The examples in the API section below run as tests.
+dimensions. They are a NumPy array, or a sequence, such as a list or a tuple,
+of real numbers, of NumPy arrays, or of such sequences. Convert other
+array-likes to a NumPy array of floats first, such as a pandas DataFrame with
+``.to_numpy(dtype=float)``, after dealing with any missing values: some can
+give NumPy their values in a way that drops a mask. Convert a Decimal, such as
+pydicom gives with its ``use_DS_decimal`` option, with :func:`float`. The
+examples in the API section below run as tests.
 
-Two preconditions apply, each to some conversions. First, the module's
-"IEC patient" has the origin of "DICOM patient", so coordinates in an IEC
-patient frame centred elsewhere need an offset: the frame's origin,
+Two preconditions apply, each to some conversions. First, by the module's
+convention, "IEC patient" has the origin of "DICOM patient", so coordinates
+in an IEC patient frame centred elsewhere need an offset: the frame's origin,
 converted to "IEC patient", added before converting them, or subtracted to
 express converted points in that frame. Second, a conversion between
 "IEC fixed" and either patient system takes the setup's isocentre to the
@@ -82,8 +88,8 @@ The three systems
       - The patient's left
       - The patient's head
       - The patient's anterior
-      - The same as "DICOM patient" (see `Origins`_)
-      - PS3.3 C.8.8, note
+      - That of "DICOM patient", by the module's convention (see `Origins`_)
+      - PS3.3 C.8.8, note; the current IEC definition not verified (item 5)
     * - "IEC fixed"
       - The treatment room
       - The right of an observer who faces the gantry
@@ -109,11 +115,12 @@ The note to PS3.3 C.8.8 relates the two patient systems by a rotation alone:
 (1999) by 90 degrees counter-clockwise (in the negative direction) about the
 x-axis yields the DICOM Patient-Based Coordinate System", with
 :math:`(X, Y, Z)_{\mathrm{DICOM}} = (X, -Z, Y)_{\mathrm{IEC}}` and no offset.
-That places the IEC PATIENT origin of the 1999 draft at the DICOM origin. The
-module follows it: its "IEC patient" has the origin of "DICOM patient", and a
-conversion between the two turns the axes and moves no point. Whether the
-current IEC 61217 definition keeps the origin there is among the points
-`Not yet verified against IEC 61217`_.
+That places the IEC PATIENT origin of the 1999 draft at the DICOM origin, and
+the module takes it as its convention: its "IEC patient" has the origin of
+"DICOM patient", and a conversion between the two turns the axes and moves no
+point. Whether the current IEC 61217 definition places the origin there, or
+lets it be chosen, is among the points `Not yet verified against IEC 61217`_.
+The convention holds either way, through the offset below.
 
 Coordinates in an IEC patient frame whose origin is elsewhere, such as a
 point chosen when the data were exported, are not in the module's
@@ -138,8 +145,10 @@ Equally, the module does not relate one Frame of Reference (0020,0052) to
 another (PS3.3 C.7.4.1.1.1). "DICOM patient" points from a different frame of
 reference than the isocentre's must first be registered to it.
 
-"IEC fixed" has its origin at the isocentre. A conversion between it and
-either patient system takes the setup's isocentre to that origin. So:
+The module assumes isocentric equipment in the nominal pose that the setup
+describes. "IEC fixed" has its origin at the isocentre (item 1 of
+`Not yet verified against IEC 61217`_), and a conversion between it and either
+patient system takes the setup's isocentre to that origin. So:
 
 - the points and the isocentre must be in the same patient frame: the same
   frame of reference for "DICOM patient" points, and the module's
@@ -169,8 +178,8 @@ in the room depends on:
   (300A,012C) gives it, which becomes the origin of "IEC fixed";
 - the Patient Support Angle (300A,0122), Table Top Pitch Angle (300A,0140),
   and Table Top Roll Angle (300A,0144), which turn the table top in the room;
-- the Table Top Eccentric Angle (300A,0125), which must be zero, or a whole
-  number of turns. Other values are outside what the module supports (see
+- the Table Top Eccentric Angle (300A,0125), whose supported domain is zero
+  or a whole number of turns. Other values are refused (see
   `Not yet verified against IEC 61217`_).
 
 In an RT Plan, the Patient Position is in an item of the Patient Setup
@@ -297,8 +306,14 @@ Not yet verified against IEC 61217
 **********************************
 
 These points rest on DICOM's text, are inferred from it, or take IEC 61217's
-definitions without its text. They are to be checked against IEC 61217 before
-the module is relied on:
+definitions without its text, and have not been checked against the text of
+IEC 61217. Items 1 and 2 bear on every conversion to or from "IEC fixed",
+item 3 on each such conversion with a Patient Support Angle that is not a
+multiple of 180 degrees, and item 5 on every conversion to or from
+"IEC patient". Check them against IEC 61217, or against the equipment, before
+relying on such a conversion. Item 4 bears on no conversion that the module
+performs, because conversions between "IEC fixed" and either patient system
+support a Table Top Eccentric Angle of zero or a whole number of turns only.
 
 1. **The handedness and origin of "IEC fixed".** PS3.3 C.8.8.25.6.1 gives its
    y axis toward the gantry and its z axis upwards, and says that "With Y and
@@ -329,19 +344,18 @@ the module is relied on:
    viewed from above".
 4. **The sense of the Table Top Eccentric Angle.** DICOM states that its
    rotation direction, like the Patient Support Angle's, is seen from above,
-   and no example or definition says in which sense it increases. Until that
-   is checked, a conversion between "IEC fixed" and either patient system
-   supports only a Table Top Eccentric Angle of a whole number of turns, and
-   refuses other values as outside what the module supports.
+   and no example or definition says in which sense it increases. The
+   supported domain is therefore zero or a whole number of turns, which is
+   the same orientation whatever the sense. A conversion between
+   "IEC fixed" and either patient system refuses other values as outside it.
 5. **The current definition of "IEC patient".** The note to PS3.3 C.8.8
    relates DICOM's system to the IEC PATIENT system of a 1999 draft amendment
    to IEC 61217 (IEC 62C/269/CDV), and adds "Refer to the latest IEC
    documentation for the current definition of the IEC PATIENT Coordinate
-   System". The note's equation has no offset, so it places the IEC PATIENT
-   origin of the 1999 draft at the DICOM origin. Whether the current
-   definition keeps it there, or lets it be chosen elsewhere, is not settled
-   by the text read here, which is why the shared origin is stated as a
-   precondition (see `Origins`_).
+   System". The module's axes are those of the 1999 draft. Whether the
+   current definition keeps them is not settled by the text read here. Nor
+   is where it places the origin, which the module's convention leaves to
+   the caller's offset (see `Origins`_).
 
 The Patient Position is nominal. DICOM says of it: "This Attribute is intended
 for annotation purposes only. It does not provide an exact mathematical

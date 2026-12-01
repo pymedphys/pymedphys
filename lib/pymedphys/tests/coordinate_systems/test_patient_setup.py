@@ -14,8 +14,11 @@
 
 """The patient setup: the position on the table, the isocentre, and the angles."""
 
+import collections
 import dataclasses
+import decimal
 import fractions
+import io
 import math
 import pickle
 
@@ -108,8 +111,8 @@ def test_values_are_stored_as_floats():
 
 @pytest.mark.parametrize(
     "isocentre",
-    [(1.0, 2.0), (1.0, 2.0, 3.0, 4.0), [[1.0, 2.0, 3.0]], 5.0],
-    ids=["two", "four", "nested", "scalar"],
+    [(1.0, 2.0), (1.0, 2.0, 3.0, 4.0), [[1.0, 2.0, 3.0]], np.array(5.0)],
+    ids=["two", "four", "nested", "0d-array"],
 )
 def test_the_isocentre_has_three_values(isocentre):
     with pytest.raises(ValueError, match="three"):
@@ -117,12 +120,147 @@ def test_the_isocentre_has_three_values(isocentre):
 
 
 @pytest.mark.parametrize(
-    "isocentre", [b"123", bytearray(b"123"), "123"], ids=["bytes", "bytearray", "str"]
+    "isocentre",
+    [b"123", bytearray(b"123"), "123", collections.UserString("123")],
+    ids=["bytes", "bytearray", "str", "user-string"],
 )
 def test_text_is_not_an_isocentre(isocentre):
     # Iterating b"123" gives its character codes, (49, 50, 51).
-    with pytest.raises(TypeError, match="isocentre"):
+    with pytest.raises(TypeError, match="isocentre must be a sequence"):
         _setup(isocentre=isocentre)
+
+
+@pytest.mark.parametrize(
+    "isocentre",
+    [
+        # Iterating these gives keys, an arbitrary order, or fields.
+        {0: 12.5, 1: -3.0, 2: 40.0},
+        collections.UserDict({0: 12.5, 1: -3.0, 2: 40.0}),
+        {-450.5, 12.25, 3.0},
+        frozenset({30, 10, 20}),
+        np.zeros(1, dtype=[("x", float), ("y", float), ("z", float)])[0],
+        (value for value in (1.0, 2.0, 3.0)),
+        # Iterating these gives character codes.
+        memoryview(b"123"),
+        io.BytesIO(b"123").getbuffer(),
+        # Iterating this gives the data beneath the mask.
+        memoryview(np.ma.array([1.0, 180.0, 3.0], mask=[False, True, False])),
+        # A number is not three of them.
+        5.0,
+        np.float64(5.0),
+    ],
+    ids=[
+        "dict",
+        "user-dict",
+        "set",
+        "frozenset",
+        "structured-record",
+        "generator",
+        "memoryview-of-bytes",
+        "bytes-io-buffer",
+        "memoryview-of-a-masked-array",
+        "float",
+        "numpy-scalar",
+    ],
+)
+def test_the_isocentre_is_a_sequence_or_an_array(isocentre):
+    with pytest.raises(TypeError, match="isocentre must be"):
+        _setup(isocentre=isocentre)
+
+
+@pytest.mark.parametrize(
+    "isocentre",
+    [
+        [1.5, -2.25, 3.0],
+        collections.deque([1.5, -2.25, 3.0]),
+        np.array([1.5, -2.25, 3.0]),
+        np.array([1.5, -2.25, 3.0], dtype=np.float32),
+        np.ma.array([1.5, -2.25, 3.0]),
+        (np.array(1.5), np.float64(-2.25), 3),
+    ],
+    ids=["list", "deque", "array", "float32-array", "unmasked", "0d-arrays"],
+)
+def test_the_isocentre_may_be_any_sequence_or_array_of_three(isocentre):
+    assert _setup(isocentre=isocentre).isocentre == (1.5, -2.25, 3.0)
+
+
+@pytest.mark.parametrize(
+    "isocentre",
+    [
+        np.ma.array([1.0, 180.0, 3.0], mask=[False, True, False]),
+        (1.0, np.ma.masked, 3.0),
+        (1.0, np.ma.array(180.0, mask=True), 3.0),
+    ],
+    ids=["masked-array", "masked-constant", "masked-0d-array"],
+)
+def test_a_masked_isocentre_is_refused(isocentre):
+    with pytest.raises(ValueError, match="masked"):
+        _setup(isocentre=isocentre)
+
+
+@pytest.mark.parametrize("shape", [(1, 3), (3, 1)])
+def test_an_isocentre_array_has_shape_3(shape):
+    with pytest.raises(ValueError, match=r"shape \(3,\).*reshape\(3\)"):
+        _setup(isocentre=np.zeros(shape))
+    with pytest.raises(ValueError, match=r"shape \(3,\), .*\(2, 3\)\.$"):
+        _setup(isocentre=np.zeros((2, 3)))
+
+
+class _Vec3:
+    """A sequence by its protocol alone, not registered as one."""
+
+    def __len__(self):
+        return 3
+
+    def __getitem__(self, index):
+        return (1.5, -2.25, 3.0)[index]
+
+
+def test_an_isocentre_may_be_a_sequence_by_its_protocol():
+    assert _setup(isocentre=_Vec3()).isocentre == (1.5, -2.25, 3.0)
+
+
+class _Unread(collections.abc.Sequence):
+    """A long sequence whose items must not be read."""
+
+    def __len__(self):
+        return 10**9
+
+    def __getitem__(self, index):
+        raise AssertionError("an item was read")
+
+
+def test_the_length_of_an_isocentre_is_checked_before_its_items_are_read():
+    # A wrong argument, such as a flattened grid, is refused at once.
+    with pytest.raises(ValueError, match="three values.*not 1000000000"):
+        _setup(isocentre=_Unread())
+    with pytest.raises(ValueError, match="three values.*not 1000000"):
+        _setup(isocentre=np.zeros(10**6))
+
+
+class _IteratesOtherValues(np.ndarray):
+    """An array whose iteration does not give its values."""
+
+    # Deliberately unlike ndarray's own __iter__.
+    def __iter__(self):  # pyright: ignore[reportIncompatibleMethodOverride]
+        return iter([7.0, 8.0, 9.0])
+
+
+# MaskedArray leaves tofile abstract.
+class _IteratesItsData(np.ma.MaskedArray):  # pylint: disable=abstract-method
+    """A masked array whose iteration gives the data beneath its mask."""
+
+    def __iter__(self):
+        return iter(self.data)
+
+
+def test_an_isocentre_array_is_read_by_its_values():
+    # As NumPy reads it, so a subclass's iteration does not decide them.
+    values = np.array([1.0, 2.0, 3.0]).view(_IteratesOtherValues)
+    assert _setup(isocentre=values).isocentre == (1.0, 2.0, 3.0)
+    masked = np.ma.array([180.0, 2.0, 3.0], mask=[True, False, False])
+    with pytest.raises(ValueError, match="masked"):
+        _setup(isocentre=masked.view(_IteratesItsData))
 
 
 def test_a_missing_isocentre_is_named_as_missing():
@@ -183,6 +321,26 @@ def test_values_beyond_the_range_of_a_float_are_refused(name, value):
 def test_angles_are_real_numbers(name, value):
     with pytest.raises(TypeError, match=name):
         _setup(**{name: value})
+
+
+@pytest.mark.parametrize("name", ANGLES)
+def test_an_angle_may_be_a_0d_array(name):
+    assert getattr(_setup(**{name: np.array(360.0)}), name) == 360.0
+
+
+@pytest.mark.parametrize("name", ANGLES)
+def test_a_masked_angle_is_refused(name):
+    with pytest.raises(ValueError, match=f"{name} must not be masked"):
+        _setup(**{name: np.ma.array(90.0, mask=True)})
+
+
+@pytest.mark.parametrize("name", [*ANGLES, "isocentre"])
+def test_a_decimal_is_refused_with_how_to_convert_it(name):
+    # pydicom gives Decimal values (DSdecimal) when use_DS_decimal is set.
+    value = decimal.Decimal("90")
+    changes = {name: (0.0, value, 0.0) if name == "isocentre" else value}
+    with pytest.raises(TypeError, match="Decimal.*float"):
+        _setup(**changes)
 
 
 def test_the_setup_is_keyword_only():
