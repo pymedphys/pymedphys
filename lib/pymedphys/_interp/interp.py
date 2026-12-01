@@ -147,6 +147,55 @@ def _get_interp_linear_1d():
 
 
 def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
+    """
+    Interpolate linearly at points on a 1D grid, without validating the inputs.
+
+    This is the compiled function that :func:`interp` calls for 1D data.
+    Prefer :func:`interp`, which validates its inputs, unless they are known
+    to meet the requirements below.
+
+    Parameters
+    ----------
+    axis_known : np.ndarray
+        The coordinate axis of the grid as a 1D float64 array. It must be
+        finite and strictly ascending, with at least two values, and its
+        spacing may vary.
+    values : np.ndarray
+        The known values on the grid, with shape ``(axis_known.size,)``.
+    points_interp : np.ndarray
+        The points at which to interpolate, with shape ``(n, 1)``. Each row
+        holds the coordinate of one point, which must be finite.
+    extrap_fill_value : float, optional
+        The value given to each point that lies outside the grid. A point on
+        the edge of the grid is inside it. Default is None, which gives
+        ``np.nan``.
+
+    Returns
+    -------
+    np.ndarray
+        The interpolated values as a 1D float64 array, one for each row of
+        `points_interp`.
+
+    Raises
+    ------
+    numba.core.errors.TypingError
+        If Numba cannot compile the function for the types or the numbers of
+        dimensions of the arguments.
+
+    Notes
+    -----
+    Each point is weighted within its cell by the cell's own width, so the
+    values are those of linear interpolation between the coordinates given,
+    however the spacing of the axis varies.
+
+    No requirement is checked, and breaking one need not raise an error. A
+    descending axis gives the fill value at every point. An axis of another
+    dtype or byte order is either refused by Numba or can give wrong values.
+    If `values` is smaller than the axis describes, or `points_interp` has no
+    columns, memory outside the arrays is read. The kernel is compiled with
+    fast-math, which assumes that no operand is NaN or infinite, so the
+    result for a query coordinate that is not finite is not defined.
+    """
     _interp_linear_1d = _get_interp_linear_1d()
     if extrap_fill_value is None:
         extrap_fill_value = np.nan
