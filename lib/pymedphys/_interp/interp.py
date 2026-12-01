@@ -181,6 +181,9 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     numba.core.errors.TypingError
         If Numba cannot compile the function for the types or the numbers of
         dimensions of the arguments.
+    NotImplementedError
+        If an argument has a dtype that Numba does not support, such as
+        float16.
 
     Notes
     -----
@@ -191,9 +194,10 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
     dtype or byte order is either refused by Numba or can give wrong values.
-    If `values` is smaller than the axis describes, or `points_interp` has no
-    columns, memory outside the arrays is read. The kernel is compiled with
-    fast-math, which assumes that no operand is NaN or infinite, so the
+    If the axis is empty, `values` is smaller than the axis describes, or
+    `points_interp` has no columns, memory outside the arrays is read. An
+    axis of one value gives a result that is not defined at its coordinate.
+    The kernel is compiled with fast-math, which assumes that no operand is NaN or infinite, so the
     result for a query coordinate that is not finite is not defined.
     """
     _interp_linear_1d = _get_interp_linear_1d()
@@ -297,6 +301,9 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     TypeError
         If `axes_known` is a list whose arrays do not share one Numba type,
         such as a read-only array beside a writable one.
+    NotImplementedError
+        If an argument has a dtype that Numba does not support, such as
+        float16.
 
     Notes
     -----
@@ -307,9 +314,10 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
     dtype or byte order is either refused by Numba or can give wrong values.
-    If `values` is smaller than the axes describe, or `points_interp` has
-    fewer than two columns, memory outside the arrays is read. The kernel is
-    compiled with fast-math, which assumes that no operand is NaN or
+    If an axis is empty, `values` is smaller than the axes describe, or
+    `points_interp` has fewer than two columns, memory outside the arrays is
+    read. An axis of one value gives a result that is not defined at points
+    within the grid. The kernel is compiled with fast-math, which assumes that no operand is NaN or
     infinite, so the result for a query coordinate that is not finite is not
     defined.
     """
@@ -437,6 +445,9 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     TypeError
         If `axes_known` is a list whose arrays do not share one Numba type,
         such as a read-only array beside a writable one.
+    NotImplementedError
+        If an argument has a dtype that Numba does not support, such as
+        float16.
 
     Notes
     -----
@@ -447,8 +458,10 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
     dtype or byte order is either refused by Numba or can give wrong values.
-    If `values` is smaller than the axes describe, or `points_interp` has
-    fewer than three columns, memory outside the arrays is read. Axes after
+    If an axis is empty, `values` is smaller than the axes describe, or
+    `points_interp` has fewer than three columns, memory outside the arrays
+    is read. An axis of one value gives a result that is not defined at
+    points within the grid. Axes after
     the third are ignored. The kernel is compiled with fast-math, which
     assumes that no operand is NaN or infinite, so the result for a query
     coordinate that is not finite is not defined.
