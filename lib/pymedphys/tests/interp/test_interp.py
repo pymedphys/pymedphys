@@ -297,42 +297,63 @@ READ_ONLY_PATTERNS = [
 ]
 
 
+# One pattern for each number of dimensions, for paths in which the other
+# patterns would repeat it.
+MIXED_PATTERNS = [(True, False), (False, True, False)]
+
+
 def _pattern_id(pattern):
     return "-".join("readonly" if read_only else "writable" for read_only in pattern)
 
 
-@pytest.mark.parametrize("skip_checks", [False, True])
-@pytest.mark.parametrize("pattern", READ_ONLY_PATTERNS, ids=_pattern_id)
-def test_coordinates_may_mix_read_only_and_writable_arrays(pattern, skip_checks):
-    # Numba gives a read-only array a type of its own, so a tuple that mixes
-    # read-only and writable coordinates is a tuple of mixed types.
-    axes, values, points, expected = _multilinear_case(len(pattern))
-    axes = tuple(
+def _with_read_only(axes, pattern):
+    return tuple(
         _read_only(axis) if read_only else axis
         for axis, read_only in zip(axes, pattern)
     )
 
+
+@pytest.mark.parametrize("pattern", READ_ONLY_PATTERNS, ids=_pattern_id)
+def test_coordinates_may_mix_read_only_and_writable_arrays(pattern):
+    # Numba gives a read-only array a type of its own, so a tuple that mixes
+    # read-only and writable coordinates is a tuple of mixed types. Without
+    # the checks the arrays reach the compiled kernel as they are, so each
+    # pattern is a different input to the compiler.
+    axes, values, points, expected = _multilinear_case(len(pattern))
+
     result = interp.interp(
-        axes,
+        _with_read_only(axes, pattern),
         values,
         points_interp=points,
         bounds_error=False,
         extrap_fill_value=np.inf,
-        skip_checks=skip_checks,
+        skip_checks=True,
     )
 
     np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.parametrize(
-    "pattern", [(True, False), (False, True, False)], ids=_pattern_id
-)
+@pytest.mark.parametrize("pattern", MIXED_PATTERNS, ids=_pattern_id)
+def test_checks_copy_mixed_coordinates_before_the_kernel(pattern):
+    # With its checks on, interp copies every axis into a new writable
+    # float64 array, so every pattern reaches the kernel as the same input.
+    axes, values, points, expected = _multilinear_case(len(pattern))
+
+    result = interp.interp(
+        _with_read_only(axes, pattern),
+        values,
+        points_interp=points,
+        bounds_error=False,
+        extrap_fill_value=np.inf,
+    )
+
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("pattern", MIXED_PATTERNS, ids=_pattern_id)
 def test_dimension_specific_functions_take_mixed_coordinates(pattern):
     axes, values, points, expected = _multilinear_case(len(pattern))
-    axes = tuple(
-        _read_only(axis) if read_only else axis
-        for axis, read_only in zip(axes, pattern)
-    )
+    axes = _with_read_only(axes, pattern)
     interp_linear = {2: interp.interp_linear_2d, 3: interp.interp_linear_3d}[len(axes)]
 
     result = interp_linear(axes, values, points, extrap_fill_value=np.inf)
