@@ -33,12 +33,13 @@ import collections
 import functools
 import math
 import numbers
-from collections.abc import Buffer, Mapping, Sequence
+from collections.abc import Mapping
 from types import MappingProxyType, MemberDescriptorType
 from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
 
 from pymedphys._imports import numpy as np
 
+from .arrays import checked_coordinates, public_view, read_only_copy, read_only_values
 from .rearrangement import Rearrangement
 
 if TYPE_CHECKING:
@@ -85,15 +86,19 @@ class Grid:
         array is not copied: the grid holds a read-only view of it, with its
         dtype and memory layout unchanged. A later write to the caller's
         array changes the grid's values too, so pass a copy of an array
-        that will change. A masked array is refused, because the view would
-        drop its mask, and so are an object that NumPy converts to one and
-        a list, tuple, or other ``collections.abc.Sequence`` that holds
-        either at any depth. A mask inside any other object is not looked
-        for, and NumPy drops it. Values with named fields, of a structured
-        dtype, are refused, because a grid holds one value at each point:
-        make a grid of each field instead. So is an array of NumPy's
-        variable-width ``StringDType``, because NumPy cannot give a view of
-        it that stays read-only.
+        that will change. Any other object is converted once, by
+        ``numpy.asanyarray``. A masked array is refused, because the view
+        would drop its mask, and so is an object that NumPy converts to one.
+        A list, tuple, or other ``collections.abc.Sequence`` is searched at
+        any depth, and is refused if it holds a masked array, or
+        ``numpy.ma.masked``, or holds an object other than an ndarray that
+        NumPy converts through ``__array__``: NumPy converts such an object
+        as it stacks the sequence, after any check of its mask, so convert
+        it with ``numpy.asanyarray`` first. A mask inside any other object is
+        not looked for, and NumPy drops it. A structured dtype is refused,
+        because a grid holds one value at each point: make a grid of each
+        field instead. So is NumPy's variable-width ``StringDType``, because
+        NumPy cannot give a view of it that stays read-only.
     coords : Mapping[str, array_like]
         The coordinates along each dimension, keyed by the dimension's name,
         in the order of the dimensions of ``values``, such as
@@ -103,8 +108,9 @@ class Grid:
         real, finite, and strictly ascending or strictly descending, with
         one coordinate for each point along it. Their spacing need not be
         even, and a dimension can have a single coordinate. The grid holds
-        a float64 copy of them. Masked coordinates are refused as masked
-        values are.
+        a float64 copy of them. Coordinates that are masked, or that hold a
+        mask or an object converted through ``__array__``, are refused as
+        such values are.
     coordinate_system : str, optional
         The coordinate system the coordinates are in, such as
         ``"DICOM patient"`` or ``"IEC fixed"``. None, the default, means
@@ -119,12 +125,15 @@ class Grid:
         if a name, or ``coordinate_system``, is not a string; if the
         coordinates along a dimension are not real numbers; if ``values``,
         or the coordinates along a dimension, are a masked array or hold
-        one; if ``values`` has named fields; or if ``values`` has a dtype of
-        which NumPy cannot give a view that stays read-only, such as
-        ``StringDType``.
+        one, or are a sequence that holds an object other than an ndarray
+        that NumPy converts through ``__array__``; if ``values`` has a
+        structured dtype; or if ``values`` has a dtype of which NumPy cannot
+        give a view that stays read-only, such as ``StringDType``.
     ValueError
         If ``values`` has no dimensions, or does not have one for each name;
-        if a name, or ``coordinate_system``, is an empty string; or if the
+        if ``values``, or the coordinates along a dimension, are a sequence
+        nested more deeply than the 64 dimensions NumPy allows, such as one
+        that holds itself; if a name, or ``coordinate_system``, is an empty string; or if the
         coordinates along a dimension are not one-dimensional, do not have
         one coordinate for each point along it, are empty, are not finite,
         or are not strictly ascending or strictly descending, including when
@@ -145,20 +154,27 @@ class Grid:
       writeable again, and ``coords`` is a read-only mapping. Each access to
       ``values`` or ``coords`` gives new arrays, so assigning a new shape,
       strides, or dtype to one changes nothing in the grid.
-      ``grid.values.copy()`` gives separate elements that can be changed.
+      ``grid.values.copy()`` gives separate numbers that can be changed.
       The values still change with the caller's own array, which the grid
       does not copy, and with a write that gets past NumPy's write flag, as
       ``numpy.add.at`` does on NumPy 2.5. Copy an array before processing
       it in place.
     - Python objects that the values refer to are shared, as NumPy shares
-      them with every view and copy: the elements of an object array, and
-      any mutable object inside the dtype's metadata. Changing such an
-      object changes what the grid gives.
+      them. ``grid.values.copy()`` is a shallow copy, as NumPy's copies
+      are, so it shares the elements of an object array. Every array of the
+      dtype, a deep copy included, shares any mutable object inside the
+      dtype's metadata. Changing such an object changes what the grid gives.
     - Two grids are equal only if they are the same object.
 
-    Grids can be pickled and copied. A deep copy holds a copy of the
-    values, and so does a grid loaded from a pickle, unless pickle protocol
-    5 passed the values out of band. A shallow copy shares them. Copying or
+    Grids can be pickled and copied. A shallow copy shares the values. A
+    deep copy holds a copy of them, made by ``copy.deepcopy``, which copies
+    the elements of an object array too. A grid loaded from a pickle holds
+    a copy, unless pickle protocol 5 passed the values out of band.
+    ``grid.values`` keeps the dtype of the array the grid was made from,
+    but the dtype of a copy or of a grid loaded from a pickle is the one
+    that NumPy's own copying and pickling of that array give: pickle
+    protocols 2 to 4, for one, give big-endian values back in native byte
+    order on a little-endian machine. Copying or
     pickling a subclass that holds attributes of its own raises
     ``TypeError``, unless the subclass defines ``__reduce__``. A value
     cached by ``functools.cached_property`` is not counted: copies leave it
@@ -255,7 +271,7 @@ class Grid:
         coordinate_system: str | None,
     ) -> None:
         named = _named_coordinates(coords)
-        array = _read_only_view(values)
+        array = read_only_values(values)
         if array.ndim == 0:
             raise ValueError("values must have at least one dimension.")
         if array.ndim != len(named):
@@ -265,7 +281,7 @@ class Grid:
             )
 
         checked = {
-            name: _coordinates(name, coordinates, axis, array.shape)
+            name: checked_coordinates(name, coordinates, axis, array.shape)
             for axis, (name, coordinates) in enumerate(named)
         }
         fixed = _fixed_coordinates(fixed_coords, tuple(checked))
@@ -283,16 +299,16 @@ class Grid:
 
         ``values[i, j, k]`` is the value at the coordinates
         ``coords[dims[0]][i]``, ``coords[dims[1]][j]``, and
-        ``coords[dims[2]][k]``. ``grid.values.copy()`` gives separate
-        elements that can be changed. Each access gives a new view, with the
+        ``coords[dims[2]][k]``. Each access gives a new view, with the
         dtype of the array the grid was made from, and no array that its
         ``base`` leads to is one the grid holds, so assigning a new shape,
         strides, or dtype to the array returned, or to its base, changes
-        nothing in the grid. Python objects that the values refer to, such
-        as the elements of an object array or a mutable object in the
-        dtype's metadata, are shared with every copy, as in NumPy.
+        nothing in the grid. ``grid.values.copy()`` gives separate numbers
+        that can be changed. It is a shallow copy, as in NumPy, so it shares
+        the elements of an object array, and any mutable object in the
+        dtype's metadata.
         """
-        return _public_view(self._values)
+        return public_view(self._values)
 
     @property
     def coords(self) -> Mapping[str, NDArray[np.float64]]:
@@ -305,7 +321,7 @@ class Grid:
         an array returned changes the grid.
         """
         return MappingProxyType(
-            {name: _read_only_copy(points) for name, points in self._coords.items()}
+            {name: read_only_copy(points) for name, points in self._coords.items()}
         )
 
     @property
@@ -349,6 +365,8 @@ class Grid:
                     "argument, such as grid.transpose('x', 'y'). To pass a "
                     "sequence of names, unpack it: grid.transpose(*names)."
                 )
+        # A str subclass can define equality other than by its characters.
+        dims = tuple(_text(name) for name in dims)
 
         problems: list[str] = []
         unknown = [name for name in dict.fromkeys(dims) if name not in self._dims]
@@ -661,79 +679,6 @@ def _named_coordinates(coords: object) -> list[tuple[str, object]]:
     return named
 
 
-def _read_only_view(values: object) -> NDArray[Any]:
-    if isinstance(values, np.ma.MaskedArray):
-        raise TypeError(
-            "values is a masked array, and a grid would drop its mask. Fill "
-            "the masked points first with a value of its dtype, such as "
-            "values.filled(numpy.nan) for floating-point values, or "
-            "values.astype(float).filled(numpy.nan) for integers or bools."
-        )
-    if _holds_masked(values):
-        raise TypeError(
-            "values holds a masked array, numpy.ma.masked, or an object that "
-            "NumPy converts to a masked array, and a grid would drop its "
-            "mask. Fill the masked points first with a value "
-            "of each array's dtype, such as with .filled(numpy.nan) on each "
-            "floating-point masked array it holds, or with "
-            ".astype(float).filled(numpy.nan) on each one of integers or "
-            "bools."
-        )
-    array = np.asanyarray(values)
-    if isinstance(array, np.ma.MaskedArray):
-        raise TypeError(
-            "values gives a masked array when NumPy converts it, and a grid "
-            "would drop its mask. Fill the masked points first."
-        )
-    if array.dtype.names is not None:
-        # Renaming the fields of any array that shares the dtype, even a
-        # copy, renames them in place, which would change the grid.
-        raise TypeError(
-            f"values has named fields, {_names(list(array.dtype.names))}, "
-            "and a grid holds one value at each point. Make a grid of each "
-            f"field instead, such as of values[{array.dtype.names[0]!r}]."
-        )
-
-    return _frozen(np.asarray(array), "values")
-
-
-_SCALARS = frozenset({bool, int, float, complex})
-
-
-def _holds_masked(value: object) -> bool:
-    """Whether a sequence holds a masked array, at any depth.
-
-    NumPy drops the mask of a masked array nested in a sequence without a
-    warning, and so of an object in it that NumPy converts to one. Text, a
-    range, and an object with the buffer protocol, such as an ndarray,
-    cannot hold one, so they are not searched, and an ndarray stays a view.
-    """
-    if isinstance(value, str | range | Buffer) or not isinstance(value, Sequence):
-        return False
-
-    return any(
-        type(item) not in _SCALARS and _is_masked(item)
-        for item in cast("Sequence[object]", value)
-    )
-
-
-def _is_masked(item: object) -> bool:
-    """Whether NumPy takes a masked array from an entry of a sequence."""
-    if isinstance(item, np.ma.MaskedArray):
-        return True
-    if isinstance(item, np.ndarray):
-        return False
-    # NumPy converts an object with __array__ that way, before it would
-    # treat the object as a sequence, and the conversion can drop the masks
-    # of a sequence's own entries, so those are searched too.
-    if hasattr(type(item), "__array__") and isinstance(
-        np.asanyarray(item), np.ma.MaskedArray
-    ):
-        return True
-
-    return _holds_masked(item)
-
-
 def _cached(cls: type, name: str) -> bool:
     """Whether the class gives an attribute by ``functools.cached_property``."""
     for owner in cls.__mro__:
@@ -741,118 +686,6 @@ def _cached(cls: type, name: str) -> bool:
             return isinstance(vars(owner)[name], functools.cached_property)
 
     return False
-
-
-class _Memory:
-    """The memory of a stored array, for NumPy to view through its interface.
-
-    An array that NumPy makes from it has this object as its ``base``, and
-    not an array whose shape, strides, or dtype a caller could change.
-    """
-
-    __slots__ = ("_array",)
-
-    def __init__(self, array: NDArray[Any]) -> None:
-        self._array = array
-
-    @property
-    def __array_interface__(self) -> dict[str, Any]:
-        interface = dict(self._array.__array_interface__)
-        interface["data"] = (interface["data"][0], True)
-
-        return interface
-
-
-def _public_view(array: NDArray[Any]) -> NDArray[Any]:
-    view: NDArray[Any] = np.asarray(_Memory(array))
-
-    # The interface does not carry every detail of a dtype, such as its
-    # metadata, which dtype equality ignores.
-    return view if view.dtype is array.dtype else view.view(array.dtype)
-
-
-def _read_only_copy(array: NDArray[np.float64]) -> NDArray[np.float64]:
-    # An array built on bytes cannot be made writeable again.
-    return np.frombuffer(array.tobytes(), dtype=np.float64)
-
-
-def _frozen(array: NDArray[Any], what: str) -> NDArray[Any]:
-    """A read-only view of an array, which NumPy refuses to make writeable.
-
-    Clearing the writeable flag of a plain view is not enough: NumPy lets
-    any holder of the view set it again where the base is writeable.
-    """
-    try:
-        return np.lib.stride_tricks.as_strided(array.view(np.ndarray), writeable=False)
-    except TypeError as error:
-        # The view goes through the array interface, which NumPy's
-        # variable-width StringDType, for one, does not support.
-        raise TypeError(
-            f"{what} has dtype {array.dtype}, and a grid cannot hold a view "
-            "of it that NumPy keeps read-only. Convert it first, such as "
-            f"with {what}.astype(object), or with numpy.array({what}.tolist()) "
-            "for strings of fixed width."
-        ) from error
-
-
-def _coordinates(
-    name: str, coordinates: object, axis: int, shape: tuple[int, ...]
-) -> NDArray[np.float64]:
-    if isinstance(coordinates, np.ma.MaskedArray):
-        raise TypeError(
-            f"coords[{name!r}] is a masked array, and a grid would drop its "
-            "mask. Coordinates need a value at every point."
-        )
-    if _holds_masked(coordinates):
-        raise TypeError(
-            f"coords[{name!r}] holds a masked array, numpy.ma.masked, or an "
-            "object that NumPy converts to a masked array, and a grid would "
-            "drop its mask. Coordinates need a value at every point."
-        )
-    raw = np.asanyarray(coordinates)
-    if isinstance(raw, np.ma.MaskedArray):
-        raise TypeError(
-            f"coords[{name!r}] gives a masked array when NumPy converts it, "
-            "and a grid would drop its mask."
-        )
-    raw = np.asarray(raw)
-    if raw.dtype.kind not in "iuf":
-        raise TypeError(
-            f"coords[{name!r}] must hold real numbers, but has dtype {raw.dtype}."
-        )
-    if raw.ndim != 1:
-        raise ValueError(
-            f"coords[{name!r}] must be one-dimensional, but has shape {raw.shape}."
-        )
-    if raw.size != shape[axis]:
-        raise ValueError(
-            f"values has {shape[axis]} points along dimension {axis}, which "
-            f"coords names {name!r}, but coords[{name!r}] has {raw.size}. coords "
-            "must list the dimensions in the order of the dimensions of values, "
-            f"whose shape is {shape}."
-        )
-    if raw.size == 0:
-        raise ValueError(
-            f"coords[{name!r}] is empty. Every dimension needs at least one coordinate."
-        )
-
-    converted = np.array(raw, dtype=np.float64)
-    if not np.isfinite(converted).all():
-        raise ValueError(f"coords[{name!r}] must be finite, but holds NaN or infinity.")
-
-    # Comparing neighbours, rather than subtracting them, cannot overflow.
-    ascending = converted[1:] > converted[:-1]
-    descending = converted[1:] < converted[:-1]
-    if not (ascending.all() or descending.all()):
-        direction = ascending if ascending[0] else descending
-        first = int(np.argmin(direction))
-        raise ValueError(
-            f"coords[{name!r}] must be strictly ascending or strictly "
-            f"descending, but coordinates {first} and {first + 1} are "
-            f"{float(converted[first])!r} and {float(converted[first + 1])!r}."
-        )
-
-    return _read_only_copy(converted)
 
 
 def _fixed_coordinates(

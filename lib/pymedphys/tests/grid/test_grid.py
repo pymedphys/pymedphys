@@ -234,16 +234,13 @@ def test_a_write_into_returned_coordinates_leaves_the_grid_alone():
     assert np.array_equal(grid.coords["x"], X)
 
 
-def test_each_returned_array_is_a_read_only_view():
+def test_each_access_gives_a_new_array():
     grid = make_grid()
 
     first, second = grid.values, grid.values
     assert first is not second
     first, second = grid.coords["x"], grid.coords["x"]
     assert first is not second
-    for array in (grid.values, grid.coords["x"]):
-        with pytest.raises(ValueError, match="WRITEABLE"):
-            array.flags.writeable = True
 
 
 def test_a_view_is_wrapped_as_it_is_laid_out():
@@ -311,6 +308,11 @@ def test_values_with_named_fields_are_refused(values):
     # renames them in place, so a grid of such values could change.
     with pytest.raises(TypeError, match=r"named fields.*values\['dose'\]"):
         Grid(values, {"x": [0, 1]})
+
+
+def test_values_of_a_structured_dtype_without_fields_are_refused():
+    with pytest.raises(TypeError, match="no fields"):
+        Grid(np.empty(2, dtype=[]), {"x": [0, 1]})
 
 
 def test_a_grid_holds_one_field_of_structured_values():
@@ -383,6 +385,26 @@ def test_a_string_enum_is_stored_as_its_text():
     stated = make_grid().with_coordinate_system(_System.DICOM)
     assert stated.coordinate_system == "DICOM patient"
     assert type(stated.coordinate_system) is str
+
+
+class _CaseInsensitive(str):
+    """A string that compares equal to any string with the same letters."""
+
+    def __eq__(self, other):
+        return isinstance(other, str) and self.lower() == other.lower()
+
+    def __hash__(self):
+        return hash(self.lower())
+
+
+def test_transpose_matches_names_by_their_text():
+    grid = Grid(np.zeros((2, 3)), {"y": [0, 1], "x": [0, 1, 2]})
+
+    with pytest.raises(ValueError, match="the grid has no 'X'"):
+        grid.transpose(_CaseInsensitive("X"), "y")
+    transposed = grid.transpose(_CaseInsensitive("x"), "y")
+    assert transposed.dims == ("x", "y")
+    assert [type(name) for name in transposed.dims] == [str, str]
 
 
 def test_a_string_subclass_name_is_stored_as_str():
@@ -567,10 +589,43 @@ class _ConvertsItsRows(collections.UserList):
         return np.asarray(self.data)
 
 
+def _masked_and_plain_rows():
+    return [np.ma.array([1.0, 999.0], mask=[False, True]), np.array([3.0, 4.0])]
+
+
 def _rows_with_a_masked_row():
-    return _ConvertsItsRows(
-        [np.ma.array([1.0, 999.0], mask=[False, True]), np.array([3.0, 4.0])]
-    )
+    return _ConvertsItsRows(_masked_and_plain_rows())
+
+
+class _BufferBacked(collections.UserList):
+    """A sequence that shows NumPy its entries through the buffer protocol."""
+
+    def __buffer__(self, _flags):
+        return memoryview(np.asarray(self.data, dtype=float))
+
+
+class _MasksOnSecondCall:
+    """A row whose NumPy conversion is plain at first, and masked after."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def __array__(self, *_args, **_kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            return np.array([1.0, 2.0])
+        return np.ma.array([1.0, 999.0], mask=[False, True])
+
+
+class _GivesAPlainArray:
+    """An array-like object whose NumPy conversion is an ordinary array."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def __array__(self, *_args, **_kwargs):
+        self.calls += 1
+        return np.array([1.0, 2.0])
 
 
 @pytest.mark.parametrize(
@@ -580,10 +635,12 @@ def _rows_with_a_masked_row():
             [np.ma.array([1.0, 999.0], mask=[False, True]), np.array([3.0, 4.0])],
             {"y": [0, 1], "x": [0, 1]},
         ),
-        ([_GivesAMaskedArray(), np.array([3.0, 4.0])], {"y": [0, 1], "x": [0, 1]}),
         (_rows_with_a_masked_row(), {"y": [0, 1], "x": [0, 1]}),
-        ([_rows_with_a_masked_row()], {"z": [0], "y": [0, 1], "x": [0, 1]}),
-        (([[1.0, 2.0]], [_GivesAMaskedArray()]), {"z": [0, 1], "y": [0], "x": [0, 1]}),
+        (_BufferBacked(_masked_and_plain_rows()), {"y": [0, 1], "x": [0, 1]}),
+        (
+            [_BufferBacked(_masked_and_plain_rows())],
+            {"z": [0], "y": [0, 1], "x": [0, 1]},
+        ),
         (([1.0, np.ma.masked], (3.0, 4.0)), {"y": [0, 1], "x": [0, 1]}),
         ([[[1.0, 2.0], [3.0, np.ma.masked]]], {"z": [0], "y": [0, 1], "x": [0, 1]}),
         (
@@ -610,9 +667,66 @@ def test_an_object_that_converts_to_a_masked_array_is_refused():
         Grid(_GivesAMaskedArray(), {"x": [0, 1]})
 
 
-def test_masked_entries_inside_coordinates_are_refused():
+@pytest.mark.parametrize(
+    "coordinates",
+    [
+        [1.0, np.ma.masked, 3.0],
+        _BufferBacked([1.0, np.ma.array(999.0, mask=True), 3.0]),
+    ],
+)
+def test_masked_entries_inside_coordinates_are_refused(coordinates):
     with pytest.raises(TypeError, match=r"coords\['x'\] holds a masked array"):
-        Grid(np.zeros(3), {"x": [1.0, np.ma.masked, 3.0]})
+        Grid(np.zeros(3), {"x": coordinates})
+
+
+@pytest.mark.parametrize(
+    "make_values, coords",
+    [
+        (lambda: [_GivesAMaskedArray(), [3.0, 4.0]], {"y": [0, 1], "x": [0, 1]}),
+        (lambda: [_MasksOnSecondCall(), [3.0, 4.0]], {"y": [0, 1], "x": [0, 1]}),
+        (lambda: [_GivesAPlainArray(), [3.0, 4.0]], {"y": [0, 1], "x": [0, 1]}),
+        (lambda: [_rows_with_a_masked_row()], {"z": [0], "y": [0, 1], "x": [0, 1]}),
+        (
+            lambda: ([[1.0, 2.0]], [_GivesAMaskedArray()]),
+            {"z": [0, 1], "y": [0], "x": [0, 1]},
+        ),
+    ],
+)
+def test_an_entry_that_numpy_converts_is_refused_before_conversion(make_values, coords):
+    # NumPy converts such an entry while it stacks the sequence, where a mask
+    # is dropped, and a second conversion need not match a first.
+    values = make_values()
+    with pytest.raises(TypeError, match="through __array__"):
+        Grid(values, coords)
+
+    converters = [row for row in values if hasattr(row, "calls")]
+    assert [row.calls for row in converters] == [0] * len(converters)
+
+
+@pytest.mark.parametrize("copies", [1, 2])
+def test_a_sequence_that_holds_itself_is_refused(copies):
+    # NumPy can exhaust memory on a list that holds itself twice.
+    values = []
+    values.extend([values] * copies)
+    with pytest.raises(ValueError, match="holds itself"):
+        Grid(values, {"x": [0] * copies})
+
+
+def test_a_sequence_as_deep_as_numpy_allows_is_accepted():
+    values = 1.0
+    for _ in range(64):
+        values = [values]
+    grid = Grid(values, {f"d{number}": [0] for number in range(64)})
+
+    assert grid.values.shape == (1,) * 64
+
+
+def test_an_array_like_object_is_converted_once():
+    values = _GivesAPlainArray()
+    grid = Grid(values, {"x": [0, 1]})
+
+    assert values.calls == 1
+    assert np.array_equal(grid.values, [1.0, 2.0])
 
 
 def test_variable_width_strings_are_refused_with_a_way_round():

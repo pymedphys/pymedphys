@@ -1,3 +1,18 @@
+..
+   Copyright (C) 2026 Matthew Jennings
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
 ####
 Grid
 ####
@@ -35,10 +50,21 @@ When the grid is made, each dimension must have one coordinate for each point
 along it, so coordinates listed in the wrong order are refused unless the
 dimensions they confuse have the same length, such as the rows and columns of
 a square slice. Names cannot catch that mislabelling: they move the statement
-of what each dimension is to the one place where the grid is made. Values with
-named fields, of a structured dtype, are refused, so make a grid of each field,
-such as ``pymedphys.Grid(table["dose"], coords)``, which views the field
-without copying it.
+of what each dimension is to the one place where the grid is made. Values of
+a structured dtype are refused, so make a grid of each field, such as
+``pymedphys.Grid(table["dose"], coords)``, which views the field without
+copying it.
+
+**What a grid accepts.** Values and coordinates are best passed as NumPy
+arrays. Any other object that NumPy converts with ``numpy.asanyarray`` is
+converted once. A masked array is refused, since the grid would drop its mask,
+and so is an object that NumPy converts to one. A list, tuple, or other
+sequence is searched at any depth before NumPy stacks it, and is refused if it
+holds a masked array, or ``numpy.ma.masked``, or holds an object other than an
+ndarray that NumPy converts through ``__array__``, such as a tensor or a table
+column. NumPy converts such an object as it stacks the sequence, after any
+check of its mask, so convert each one with ``numpy.asanyarray`` first. A mask
+inside any other kind of object is not looked for, and NumPy drops it.
 
 **A grid is not an array.** Unpacking, iterating, or indexing a grid,
 NumPy functions, arithmetic, and ``numpy.asarray`` all raise ``TypeError``,
@@ -53,9 +79,17 @@ an array that will change. The coordinates are copied as read-only float64
 arrays. Each access to ``values`` gives a new read-only view, and each access
 to ``coords`` gives new copies, so assigning a new shape, strides, or dtype to
 an array they return changes nothing in the grid. ``grid.values.copy()`` gives
-separate elements that can be changed. Python objects that the values refer
-to, such as the elements of an object array or a mutable object in the dtype's
-metadata, are shared with every view and copy, as NumPy shares them.
+separate numbers that can be changed. It is a shallow copy, as NumPy's copies
+are, so it shares the elements of an object array. Every array of the dtype,
+a deep copy included, shares any mutable object in the dtype's metadata.
+
+**Copies and pickles.** A shallow copy of a grid shares its values. A deep
+copy, by ``copy.deepcopy``, copies them, including the elements of an object
+array, and so does loading a pickle, unless pickle protocol 5 passed the values
+out of band. ``grid.values`` keeps the dtype of the array the grid was made
+from, but a copy or a pickle holds what NumPy's own copying and pickling of
+that array give: pickle protocols 2 to 4, for one, give big-endian values back
+in native byte order on a little-endian machine.
 
 NumPy's write flag does not stop every write. On NumPy 2.5, the ``ufunc.at``
 methods, such as ``numpy.add.at``, write into a read-only array, and so into
