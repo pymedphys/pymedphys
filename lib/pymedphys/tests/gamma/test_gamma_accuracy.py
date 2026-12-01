@@ -198,11 +198,10 @@ def test_a_bend_near_the_minimum_can_exceed_the_quadratic_ceiling():
     assert found > np.sqrt(exact**2 + bound**2) + 0.03
 
 
-@pytest.mark.parametrize("search_step_fraction", [0.1, 0.01])
-def test_an_early_stop_can_exceed_the_bound(search_step_fraction):
-    # The reference point itself gives 0.9, a pass, so the search stops
-    # there, at every step. The exact minimum is 0.9 / sqrt(5), well inside
-    # the grid.
+def test_an_early_stop_can_exceed_the_bound():
+    # The reference point itself, the first sample at any step, gives 0.9,
+    # a pass, so the search stops there. The exact minimum is
+    # 0.9 / sqrt(5), well inside the grid.
     x = np.linspace(-2.0, 2.0, 5)
     found = pymedphys.gamma(
         np.array([0.0]),
@@ -212,7 +211,6 @@ def test_an_early_stop_can_exceed_the_bound(search_step_fraction):
         1,
         1,
         skip_once_passed=True,
-        search_step_fraction=search_step_fraction,
     ).gamma[0]
 
     exact = 0.9 / np.sqrt(5)

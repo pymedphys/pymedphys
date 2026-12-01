@@ -143,9 +143,10 @@ linearly between the coordinates given.
   :math:`\varepsilon / (c_n \sqrt{1 + G^2})` keeps the overestimate to at
   most :math:`\varepsilon`.
 - ``skip_once_passed=True`` stops the search for a point once its gamma is
-  below 1. Which points pass is unchanged, but the gamma values of passing
-  points are then upper bounds, not minima. Values of 1 or more come from a
-  complete search.
+  below 1. Which points pass is unchanged from the same search with early
+  stopping disabled, but the gamma values of passing points are then upper
+  bounds on what that search would return, not its minima. Values of 1 or
+  more come from a complete search.
 
 .. _gamma-search-bound:
 
