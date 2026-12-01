@@ -89,6 +89,8 @@ def test_coordinates_are_read_only_float64_copies():
         assert not coordinates.flags.writeable
         with pytest.raises(ValueError, match="read-only"):
             coordinates[0] = 0.0
+        with pytest.raises(ValueError, match="WRITEABLE"):
+            coordinates.flags.writeable = True
 
 
 @pytest.mark.parametrize(
@@ -132,6 +134,16 @@ def test_values_are_a_read_only_view_of_the_callers_array():
     # The grid does not copy, so a write to the caller's own array shows.
     values[0, 0, 0] = -1.0
     assert grid.values[0, 0, 0] == -1.0
+
+
+def test_values_cannot_be_made_writeable_through_a_grid():
+    grid = make_grid()
+    transposed = grid.transpose("x", "y", "z")
+
+    for values in (grid.values, transposed.values, grid.values.view()):
+        with pytest.raises(ValueError, match="WRITEABLE"):
+            values.flags.writeable = True
+    assert np.array_equal(grid.values, stored_values())
 
 
 def test_a_view_is_wrapped_as_it_is_laid_out():
@@ -196,7 +208,7 @@ def test_a_string_subclass_name_is_stored_as_str():
     ],
 )
 def test_coordinates_without_names_are_refused(coords):
-    with pytest.raises(TypeError, match="name of each dimension"):
+    with pytest.raises(TypeError, match="name of each dimension.*has type"):
         Grid(stored_values(), coords)
 
 
@@ -290,6 +302,25 @@ def test_masked_values_are_refused():
         Grid(values, {"x": [0, 1]})
 
 
+@pytest.mark.parametrize("dtype", [np.int16, np.bool_, np.float32])
+def test_the_masked_values_message_shows_a_fill_for_every_dtype(dtype):
+    values = np.ma.masked_array(np.ones(2, dtype=dtype), mask=[False, True])
+    with pytest.raises(TypeError) as raised:
+        Grid(values, {"x": [0, 1]})
+
+    assert "values.astype(float).filled(numpy.nan)" in str(raised.value)
+    filled = values.astype(float).filled(np.nan)
+    assert np.isnan(filled[1])
+    assert Grid(filled, {"x": [0, 1]}).values[0] == 1.0
+
+
+def test_masked_coordinates_are_refused():
+    coordinates = np.ma.masked_array([0.0, 1.0], mask=[False, True])
+
+    with pytest.raises(TypeError, match=r"coords\['x'\] is a masked array"):
+        Grid(np.zeros(2), {"x": coordinates})
+
+
 def test_a_grid_is_not_accepted_as_values():
     grid = make_grid()
 
@@ -373,6 +404,13 @@ def test_transpose_needs_every_name_once(dims, message):
         make_grid().transpose(*dims)
 
 
+def test_transpose_names_each_unknown_name_once():
+    with pytest.raises(ValueError) as raised:
+        make_grid().transpose("w", "w", "z", "y", "x")
+
+    assert str(raised.value).count("'w'") == 1
+
+
 def test_transpose_refuses_a_sequence_of_names():
     with pytest.raises(TypeError, match=r"transpose\(\*names\)"):
         make_grid().transpose(("z", "y", "x"))
@@ -391,6 +429,11 @@ def test_iteration_and_unpacking_are_refused():
     with pytest.raises(TypeError, match=r"grid\.values"):
         for _ in grid:
             pass
+
+
+def test_membership_is_refused():
+    with pytest.raises(TypeError, match=r"name in grid\.dims"):
+        _ = "z" in make_grid()
 
 
 @pytest.mark.parametrize("key", [0, (0, 1), slice(None), "x", Ellipsis])
@@ -506,6 +549,11 @@ def test_attributes_cannot_be_set_or_deleted(name):
         delattr(grid, name)
 
 
+def test_setting_the_coordinate_system_points_to_with_coordinate_system():
+    with pytest.raises(AttributeError, match=r"grid\.with_coordinate_system"):
+        make_grid().coordinate_system = "DICOM patient"
+
+
 # Representation
 
 
@@ -528,6 +576,12 @@ def test_repr_of_a_single_coordinate_and_an_unstated_system():
         "    'z': 1 point, at 3\n"
         "    'x': 2 points, from 0 to 1>"
     )
+
+
+def test_repr_tells_close_coordinates_apart():
+    grid = Grid(np.zeros(2), {"x": [1.0000001, 1.0000002]})
+
+    assert "from 1.0000001 to 1.0000002" in repr(grid)
 
 
 # Pickling and copying
@@ -571,6 +625,32 @@ def test_shallow_copy_shares_the_values():
     _assert_same_grid(copied, grid)
     assert type(copied) is _Labelled
     assert np.shares_memory(copied.values, grid.values)
+
+
+def test_streamlit_caches_by_the_grids_contents():
+    # The MetersetMap app caches functions of grids with st.cache_data, which
+    # hashes a grid through its pickled form. Streamlit belongs to the user
+    # extra, not to the gamma extra this module's tests otherwise need.
+    st = pytest.importorskip("streamlit")
+    calls = []
+
+    @st.cache_data(show_spinner=False)
+    def reorder(grid):
+        calls.append(grid.dims)
+        return grid.transpose(*grid.dims[::-1])
+
+    try:
+        first = reorder(make_grid(coordinate_system="DICOM patient"))
+        reorder(make_grid(coordinate_system="DICOM patient"))
+        reorder(make_grid(coordinate_system="IEC fixed"))
+        reorder(make_grid(coordinate_system="DICOM patient").transpose("y", "z", "x"))
+    finally:
+        reorder.clear()
+
+    assert len(calls) == 3
+    assert type(first) is Grid
+    assert first.dims == ("x", "y", "z")
+    assert np.array_equal(first.values, expected_values(first))
 
 
 def _assert_same_grid(actual, expected):

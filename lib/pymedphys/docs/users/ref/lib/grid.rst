@@ -32,10 +32,10 @@ A grid has one value for every combination of one coordinate from each
 dimension: ``dose.values[i, j, k]`` is the value at
 ``dose.coords["z"][i]``, ``dose.coords["y"][j]``, and ``dose.coords["x"][k]``.
 When the grid is made, each dimension must have one coordinate for each point
-along it, so coordinates listed in the wrong order are refused unless every
-dimension has the same length. Names cannot catch a mislabelled array whose
-dimensions all have the same length: they move the statement of what each
-dimension is to the one place where the grid is made.
+along it, so coordinates listed in the wrong order are refused unless the
+dimensions they confuse have the same length, such as the rows and columns of
+a square slice. Names cannot catch that mislabelling: they move the statement
+of what each dimension is to the one place where the grid is made.
 
 **A grid is not an array.** Unpacking, iterating, or indexing a grid,
 NumPy functions, arithmetic, and ``numpy.asarray`` all raise ``TypeError``,

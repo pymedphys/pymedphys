@@ -21,6 +21,7 @@ of the dimensions kept. A subclass with arrays of its own overrides that
 one method, and moves each array with the description it receives.
 """
 
+import copy
 import pickle
 
 from pymedphys._imports import numpy as np
@@ -111,6 +112,15 @@ def test_apply_drops_a_dimension_selected_by_an_integer():
     assert np.array_equal(applied, values[:, 1, :].T)
 
 
+def test_apply_with_only_integers_gives_a_view_without_dimensions():
+    values = stored_values()
+    applied = Rearrangement(selection=(1, 2, 0), order=()).apply(values)
+
+    assert applied.shape == ()
+    assert np.shares_memory(applied, values)
+    assert applied[()] == values[1, 2, 0]
+
+
 def test_derive_refuses_an_integer_selection_until_isel_exists():
     rearrangement = Rearrangement(selection=(slice(None), 1, slice(None)), order=(0, 2))
 
@@ -177,6 +187,54 @@ def test_a_subclass_moves_its_own_array_with_the_values():
         assert np.array_equal(
             derived._difference, expected_values(derived, function=difference)
         )
+
+
+class _WithPrivateState(Grid):
+    """A subclass with a name-mangled slot and an instance dictionary."""
+
+    __slots__ = ("__secret", "__dict__")
+
+    def __init__(self, values, coords):
+        super().__init__(values, coords)
+        object.__setattr__(self, "_WithPrivateState__secret", "kept")
+        object.__setattr__(self, "note", "also kept")
+
+
+@pytest.mark.parametrize(
+    "duplicate",
+    [
+        copy.copy,
+        copy.deepcopy,
+        lambda grid: pickle.loads(pickle.dumps(grid)),
+        lambda grid: pickle.loads(pickle.dumps(grid, protocol=2)),
+    ],
+)
+def test_a_subclass_keeps_its_own_state_when_copied_or_pickled(duplicate):
+    grid = _WithDifference(
+        stored_values(), {"z": Z, "y": Y, "x": X}, label="3%/2 mm"
+    ).transpose("y", "x", "z")
+
+    duplicated = duplicate(grid)
+
+    assert type(duplicated) is _WithDifference
+    assert duplicated is not grid
+    assert duplicated._label == "3%/2 mm"
+    assert np.array_equal(duplicated.values, expected_values(duplicated))
+    assert np.array_equal(
+        duplicated._difference, expected_values(duplicated, function=difference)
+    )
+    with pytest.raises(ValueError):
+        duplicated._difference[0, 0, 0] = 0.0
+    with pytest.raises(ValueError, match="WRITEABLE"):
+        duplicated._difference.flags.writeable = True
+
+
+def test_private_slots_and_instance_attributes_are_copied():
+    grid = _WithPrivateState(stored_values(), {"z": Z, "y": Y, "x": X})
+
+    for duplicated in (copy.deepcopy(grid), pickle.loads(pickle.dumps(grid))):
+        assert duplicated._WithPrivateState__secret == "kept"
+        assert duplicated.note == "also kept"
 
 
 def test_a_subclass_that_does_not_override_the_hook_fails_loudly():

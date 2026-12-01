@@ -22,8 +22,9 @@
 
 A grid depends on NumPy only. Everything that selects or rearranges a grid's
 points goes through one protected method, ``Grid._derive``, which receives a
-:class:`Rearrangement`, so that a subclass with state of its own overrides
-that method alone.
+:class:`Rearrangement`. A subclass with state of its own overrides that
+method, and its state travels through copies and pickles with no further
+code.
 """
 
 from __future__ import annotations
@@ -80,7 +81,8 @@ class Rearrangement:
     Raises
     ------
     TypeError
-        If an entry of ``selection`` is neither a slice nor an integer.
+        If an entry of ``selection`` is neither a slice nor an integer, or
+        an entry of ``order`` is not an integer. A bool is refused in both.
     ValueError
         If ``order`` does not list each dimension kept exactly once.
     """
@@ -113,13 +115,16 @@ class Rearrangement:
         -------
         numpy.ndarray
             A view of ``array``, rearranged as the derived grid's values
-            are, so that it keeps one entry for each of its points.
+            are, so that it keeps one entry for each of its points. It has
+            no dimensions where ``selection`` holds only integers.
 
         Raises
         ------
         ValueError
             If ``array`` does not have one dimension for each entry of
             ``selection``.
+        IndexError
+            If an integer of ``selection`` is out of range for ``array``.
         """
         if array.ndim != len(self.selection):
             raise ValueError(
@@ -127,7 +132,9 @@ class Rearrangement:
                 f"dimensions, but the array has {array.ndim}."
             )
         kept = _kept(self.selection)
-        selected = array[self.selection]
+        # The trailing Ellipsis keeps the result an array view even where
+        # every dimension is selected by an integer.
+        selected = array[(*self.selection, Ellipsis)]
 
         return selected.transpose([kept.index(number) for number in self.order])
 
@@ -167,10 +174,10 @@ class Grid:
 
     Each dimension carries its name, so code that receives a grid can find
     a dimension by its name instead of by its position, and need not know
-    the order in which the array is stored. A name cannot show that an
-    array was labelled wrongly where its dimensions all have the same
-    length. It moves the statement of what each dimension is to the one
-    place where the grid is made.
+    the order in which the array is stored. A name cannot show that two
+    dimensions of the same length, such as the rows and columns of a square
+    slice, were labelled the wrong way round. It moves the statement of what
+    each dimension is to the one place where the grid is made.
 
     Parameters
     ----------
@@ -190,7 +197,7 @@ class Grid:
         real, finite, and strictly ascending or strictly descending, with
         one coordinate for each point along it. Their spacing need not be
         even, and a dimension can have a single coordinate. The grid holds
-        a float64 copy of them.
+        a float64 copy of them. Masked coordinates are refused.
     coordinate_system : str, optional
         The coordinate system the coordinates are in, such as
         ``"DICOM patient"`` or ``"IEC fixed"``. None, the default, means
@@ -202,7 +209,8 @@ class Grid:
         If ``coords`` is not a mapping, and so does not name the dimensions;
         if a name, or ``coordinate_system``, is not a string; if the
         coordinates along a dimension are not real numbers; or if
-        ``values`` is a masked array.
+        ``values``, or the coordinates along a dimension, are a masked
+        array.
     ValueError
         If ``values`` has no dimensions, or does not have one for each name;
         if a name, or ``coordinate_system``, is an empty string; or if the
@@ -222,13 +230,17 @@ class Grid:
       and ordering comparisons raise ``TypeError``, with a message that
       says to use ``grid.values``.
     - Setting or deleting an attribute raises ``AttributeError``. The values
-      and the coordinates are read-only arrays, and ``coords`` is a
-      read-only mapping. ``grid.values.copy()`` gives an array that can be
-      changed.
+      and the coordinates are read-only arrays that NumPy refuses to make
+      writeable again, and ``coords`` is a read-only mapping.
+      ``grid.values.copy()`` gives an array that can be changed. The values
+      still change with the caller's own array, which the grid does not
+      copy.
     - Two grids are equal only if they are the same object.
 
-    Grids can be pickled and copied. A deep copy, or a grid loaded from a
-    pickle, holds a copy of the values; a shallow copy shares them.
+    Grids can be pickled and copied, and a subclass keeps its own
+    attributes. A deep copy holds a copy of the values, and so does a grid
+    loaded from a pickle, unless pickle protocol 5 passed the values out of
+    band. A shallow copy shares them.
 
     Examples
     --------
@@ -407,7 +419,7 @@ class Grid:
                 )
 
         problems: list[str] = []
-        unknown = [name for name in dims if name not in self._dims]
+        unknown = [name for name in dict.fromkeys(dims) if name not in self._dims]
         repeated = [
             name
             for name, count in collections.Counter(dims).items()
@@ -452,8 +464,8 @@ class Grid:
         -------
         Grid
             On a grid that states no coordinate system, a grid of the same
-            type with the same coordinates and the same values, sharing
-            their memory, that states ``coordinate_system``. On a grid that
+            type, with the same coordinates and with values that share this
+            grid's memory, that states ``coordinate_system``. On a grid that
             already states ``coordinate_system``, the grid itself.
 
         Raises
@@ -500,13 +512,22 @@ class Grid:
         Every method that selects or rearranges a grid's points makes its
         result here. A subclass with state of its own, such as settings that
         stay true of the rearranged points or another array with one entry
-        for each point, overrides this method alone: it calls
+        for each point, overrides this method: it calls
         ``super()._derive(rearrangement)``, then sets its own state on the
-        grid that returns, moving each such array with
-        ``rearrangement.apply``. A subclass with no state of its own needs
-        no override. The grid returned is made without calling the
-        subclass's ``__init__``, so state that an override does not set is
-        missing, and reading it raises ``AttributeError``.
+        grid that returns with ``object.__setattr__``, moving each such
+        array with ``rearrangement.apply``. A subclass with no state of its
+        own needs no override. The grid returned is made without calling
+        the subclass's ``__init__``, so state that an override does not set
+        is missing, and reading it raises ``AttributeError``.
+
+        ``with_coordinate_system`` also comes here, with every point kept in
+        place, and states the new system on the grid that returns after the
+        override has run. A subclass should therefore hold other values for
+        each point as arrays, and make any grid of them when asked, from
+        its own coordinates and coordinate system.
+
+        Copies and pickles need no override: they carry a subclass's own
+        attributes, and make each array among them read-only.
 
         Parameters
         ----------
@@ -560,28 +581,75 @@ class Grid:
         lines = [f"<{type(self).__name__} of {self._values.dtype}, {system}"]
         for name, coordinates in self._coords.items():
             if coordinates.size == 1:
-                extent = f"1 point, at {coordinates[0]:g}"
+                extent = f"1 point, at {_number(coordinates[0])}"
             else:
                 extent = (
-                    f"{coordinates.size} points, from {coordinates[0]:g} to "
-                    f"{coordinates[-1]:g}"
+                    f"{coordinates.size} points, from {_number(coordinates[0])} "
+                    f"to {_number(coordinates[-1])}"
                 )
             lines.append(f"    {name!r}: {extent}")
         for name, value in self._fixed_coords.items():
-            lines.append(f"    {name!r}: fixed at {value:g}")
+            lines.append(f"    {name!r}: fixed at {_number(value)}")
 
         return "\n".join(lines) + ">"
 
     # Read-only flags do not survive pickling or copying, so a grid is
-    # rebuilt with every check, and the fixed coordinates travel with it.
+    # rebuilt with every check, and the fixed coordinates travel with it. The
+    # callable is a bound class method, which pickle stores by name and
+    # Streamlit's cache can hash, and which skips a subclass's __init__.
     def __reduce__(self) -> tuple[Any, ...]:
-        return _rebuild_grid, (
-            type(self),
-            self._values,
-            dict(self._coords),
-            dict(self._fixed_coords),
-            self._coordinate_system,
+        return (
+            type(self)._unpickle,
+            (
+                self._values,
+                dict(self._coords),
+                dict(self._fixed_coords),
+                self._coordinate_system,
+            ),
+            self._subclass_state() or None,
         )
+
+    @classmethod
+    def _unpickle(
+        cls,
+        values: NDArray[Any],
+        coords: dict[str, NDArray[np.float64]],
+        fixed_coords: dict[str, float],
+        coordinate_system: str | None,
+    ) -> Self:
+        return cls._from_parts(
+            values=values,
+            coords=coords,
+            fixed_coords=fixed_coords,
+            coordinate_system=coordinate_system,
+        )
+
+    def _subclass_state(self) -> dict[str, object]:
+        """The attributes a subclass holds, by name, for copies and pickles."""
+        state: dict[str, object] = {}
+        for cls in type(self).__mro__:
+            if cls is Grid or cls is object:
+                continue
+            slots: object = cls.__dict__.get("__slots__", ())
+            names = (slots,) if isinstance(slots, str) else cast("tuple[str]", slots)
+            for slot in names:
+                if slot in ("__dict__", "__weakref__"):
+                    continue
+                if slot.startswith("__") and not slot.endswith("__"):
+                    slot = f"_{cls.__name__.lstrip('_')}{slot}"
+                try:
+                    state[slot] = object.__getattribute__(self, slot)
+                except AttributeError:
+                    continue
+        state.update(cast("dict[str, object]", getattr(self, "__dict__", {})))
+
+        return state
+
+    def __setstate__(self, state: dict[str, object]) -> None:
+        for name, value in state.items():
+            if isinstance(value, np.ndarray):
+                value = _frozen(cast("NDArray[Any]", value))
+            object.__setattr__(self, name, value)
 
     def __setattr__(self, name: str, value: object) -> NoReturn:
         raise AttributeError(_cannot_change(name))
@@ -591,6 +659,12 @@ class Grid:
 
     def __iter__(self) -> NoReturn:
         raise TypeError(_NOT_ITERABLE)
+
+    def __contains__(self, item: object) -> NoReturn:
+        raise TypeError(
+            "A Grid cannot be searched with in. Use name in grid.dims to ask "
+            "whether it has a dimension called name."
+        )
 
     def __getitem__(self, key: object) -> NoReturn:
         raise TypeError(_NOT_INDEXABLE)
@@ -623,28 +697,13 @@ class Grid:
     __neg__ = __pos__ = __abs__ = __invert__ = _refuse_operation
 
 
-def _rebuild_grid(
-    cls: type[Grid],
-    values: NDArray[Any],
-    coords: dict[str, NDArray[np.float64]],
-    fixed_coords: dict[str, float],
-    coordinate_system: str | None,
-) -> Grid:
-    return cls._from_parts(  # pyright: ignore[reportPrivateUsage]
-        values=values,
-        coords=coords,
-        fixed_coords=fixed_coords,
-        coordinate_system=coordinate_system,
-    )
-
-
 def _named_coordinates(coords: object) -> list[tuple[str, object]]:
     if not isinstance(coords, Mapping):
         raise TypeError(
             "coords must map the name of each dimension to its coordinates, "
             "in the order of the dimensions of values, such as "
-            "{'z': z, 'y': y, 'x': x}. A "
-            f"{type(coords).__name__} does not name the dimensions."
+            "{'z': z, 'y': y, 'x': x}, but coords has type "
+            f"{type(coords).__name__}, which does not name them."
         )
 
     named: list[tuple[str, object]] = []
@@ -662,17 +721,31 @@ def _read_only_view(values: object) -> NDArray[Any]:
     if isinstance(values, np.ma.MaskedArray):
         raise TypeError(
             "values is a masked array, and a grid would drop its mask. Fill "
-            "the masked points first, such as with values.filled(numpy.nan)."
+            "the masked points first with a value of its dtype, such as "
+            "values.filled(numpy.nan) for floating-point values, or "
+            "values.astype(float).filled(numpy.nan) for integers or bools."
         )
-    view = np.asarray(values).view(np.ndarray)
-    view.flags.writeable = False
 
-    return view
+    return _frozen(np.asarray(values))
+
+
+def _frozen(array: NDArray[Any]) -> NDArray[Any]:
+    """A read-only view of an array, which NumPy refuses to make writeable.
+
+    Clearing the writeable flag of a plain view is not enough: NumPy lets
+    any holder of the view set it again where the base is writeable.
+    """
+    return np.lib.stride_tricks.as_strided(array.view(np.ndarray), writeable=False)
 
 
 def _coordinates(
     name: str, coordinates: object, axis: int, shape: tuple[int, ...]
 ) -> NDArray[np.float64]:
+    if isinstance(coordinates, np.ma.MaskedArray):
+        raise TypeError(
+            f"coords[{name!r}] is a masked array, and a grid would drop its "
+            "mask. Coordinates need a value at every point."
+        )
     raw = np.asarray(coordinates)
     if raw.dtype.kind not in "iuf":
         raise TypeError(
@@ -709,9 +782,9 @@ def _coordinates(
             f"descending, but coordinates {first} and {first + 1} are "
             f"{float(converted[first])!r} and {float(converted[first + 1])!r}."
         )
-    converted.flags.writeable = False
 
-    return converted
+    # An array built on bytes cannot be made writeable again.
+    return np.frombuffer(converted.tobytes(), dtype=np.float64)
 
 
 def _fixed_coordinates(
@@ -768,7 +841,7 @@ def _is_str(value: object) -> bool:
 def _non_empty_str(value: object, what: str) -> str:
     if not isinstance(value, str):
         raise TypeError(
-            f"{what} must be a str, but {value!r} is a {type(value).__name__}."
+            f"{what} must be a str, but {value!r} has type {type(value).__name__}."
         )
     if not value:
         raise ValueError(f"{what} must not be empty.")
@@ -776,11 +849,25 @@ def _non_empty_str(value: object, what: str) -> str:
     return str(value)
 
 
+def _number(value: object) -> str:
+    """The shortest text that reads back as the same float, without a ".0"."""
+    text = repr(float(cast("float", value)))
+
+    return text.removesuffix(".0")
+
+
 def _names(names: list[str]) -> str:
     return ", ".join(repr(name) for name in names)
 
 
 def _cannot_change(name: str) -> str:
+    if name == "coordinate_system":
+        return (
+            "A Grid cannot be changed, so 'coordinate_system' cannot be set or "
+            "deleted. grid.with_coordinate_system(name) gives the grid "
+            "stating a system, where it states none."
+        )
+
     return (
         f"A Grid cannot be changed, so {name!r} cannot be set or deleted. Make "
         "a new grid instead, such as pymedphys.Grid(new_values, grid.coords, "
@@ -805,6 +892,8 @@ def _removal_refused(stated: str) -> str:
     )
 
 
+# When pymedphys.coordinate_systems.convert_grid exists, the last paragraph
+# should name it, with setup only where the conversion needs one.
 def _replacement_refused(stated: str, requested: str) -> str:
     return (
         f"This grid states the coordinate system {stated!r}, and "

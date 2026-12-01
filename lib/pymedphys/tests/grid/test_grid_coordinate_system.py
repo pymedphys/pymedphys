@@ -46,11 +46,12 @@ def _assert_only_the_system_differs(actual, grid, coordinate_system):
     assert actual.coordinate_system == coordinate_system
     assert actual.dims == grid.dims
     assert actual.values.dtype == grid.values.dtype
+    assert actual.values.strides == grid.values.strides
     assert np.shares_memory(actual.values, grid.values)
+    assert dict(actual._fixed_coords) == dict(grid._fixed_coords)
     assert np.array_equal(actual.values, grid.values)
     for name in grid.dims:
         assert np.array_equal(actual.coords[name], grid.coords[name])
-    assert np.array_equal(actual.values, expected_values(actual))
 
 
 def test_states_a_system_on_a_grid_that_states_none():
@@ -58,6 +59,7 @@ def test_states_a_system_on_a_grid_that_states_none():
     stated = grid.with_coordinate_system("DICOM patient")
 
     _assert_only_the_system_differs(stated, grid, "DICOM patient")
+    assert np.array_equal(stated.values, expected_values(stated))
     assert grid.coordinate_system is None
 
 
@@ -134,6 +136,35 @@ def test_the_instructions_after_a_refused_replacement_work():
         grid,
         None,
     )
+
+
+def _unusual_grid():
+    """Integer values stored column-major, a single-point dimension, a name
+    with a space in it, and descending coordinates."""
+    values = np.asfortranarray(np.arange(2 * 1 * 3, dtype=np.int16).reshape(2, 1, 3))
+    return Grid(
+        values,
+        {
+            "gantry angle": [180.0, 90.0],
+            "y": [5.0],
+            "x": [-1.0, 0.0, 2.5],
+        },
+        coordinate_system="IEC fixed",
+    )
+
+
+def test_the_instructions_rebuild_an_unusual_grid_exactly():
+    grid = _unusual_grid()
+    assert grid.values.flags.f_contiguous
+    with pytest.raises(ValueError) as raised:
+        grid.with_coordinate_system("DICOM patient")
+    relabel, unstate = _instructions(str(raised.value))
+    namespace = {"pymedphys": pymedphys, "grid": grid}
+
+    for instruction, coordinate_system in ((relabel, "DICOM patient"), (unstate, None)):
+        rebuilt = eval(instruction, namespace)
+        assert type(rebuilt) is Grid
+        _assert_only_the_system_differs(rebuilt, grid, coordinate_system)
 
 
 def test_names_of_systems_are_compared_exactly():
