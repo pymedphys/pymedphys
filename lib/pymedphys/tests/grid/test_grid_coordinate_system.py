@@ -19,6 +19,10 @@ run each instruction as the message gives it, on the grid that was refused,
 and check that only the coordinate system changed.
 """
 
+# The tests run each instruction in a message as a caller would copy it, and
+# reach the grid's protected state.
+# pylint: disable = eval-used, protected-access, unidiomatic-typecheck
+
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 

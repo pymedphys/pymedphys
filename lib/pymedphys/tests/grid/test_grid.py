@@ -14,6 +14,10 @@
 
 """`pymedphys.Grid`: construction, members, transpose, refusals, and copies."""
 
+# The tests reach the grid's protected state, and compare types exactly
+# because a subclass in place of a Grid would be wrong.
+# pylint: disable = protected-access, unidiomatic-typecheck
+
 import ast
 import copy
 import operator
@@ -341,7 +345,9 @@ def test_an_empty_coordinate_system_is_refused():
 
 def test_coordinate_system_is_keyword_only():
     with pytest.raises(TypeError):
-        Grid(np.zeros(2), {"x": [0, 1]}, "DICOM patient")
+        Grid(  # pylint: disable = too-many-function-args
+            np.zeros(2), {"x": [0, 1]}, "DICOM patient"
+        )
 
 
 # Transpose
@@ -423,7 +429,7 @@ def test_iteration_and_unpacking_are_refused():
     grid = make_grid()
 
     with pytest.raises(TypeError, match=r"grid\.coords"):
-        z, y, x = grid
+        _z, _y, _x = grid
     with pytest.raises(TypeError, match=r"grid\.values"):
         list(grid)
     with pytest.raises(TypeError, match=r"grid\.values"):
@@ -439,7 +445,7 @@ def test_membership_is_refused():
 @pytest.mark.parametrize("key", [0, (0, 1), slice(None), "x", Ellipsis])
 def test_indexing_is_refused(key):
     with pytest.raises(TypeError, match=r"grid\.values"):
-        make_grid()[key]
+        _ = make_grid()[key]
 
 
 @pytest.mark.parametrize(
@@ -526,7 +532,7 @@ def test_in_place_arithmetic_is_refused():
 def test_equality_is_identity():
     grid = make_grid()
 
-    assert grid == grid
+    assert grid == grid  # pylint: disable = comparison-with-itself
     assert grid != make_grid()
     assert grid != copy.copy(grid)
     assert len({grid, grid, make_grid()}) == 2

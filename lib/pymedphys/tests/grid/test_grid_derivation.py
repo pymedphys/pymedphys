@@ -21,6 +21,10 @@ of the dimensions kept. A subclass with arrays of its own overrides that
 one method, and moves each array with the description it receives.
 """
 
+# The tests exercise the protected derivation hook, and compare types
+# exactly because the hook must keep a subclass's own type.
+# pylint: disable = protected-access, unidiomatic-typecheck
+
 import copy
 import pickle
 
@@ -46,6 +50,8 @@ class _WithDifference(Grid):
     """A subclass holding a second array on its points, and a label."""
 
     __slots__ = ("_difference", "_label")
+    _difference: np.ndarray
+    _label: str
 
     def __init__(self, values, coords, *, label, coordinate_system=None):
         super().__init__(values, coords, coordinate_system=coordinate_system)
@@ -68,6 +74,7 @@ class _ForgetsItsState(Grid):
     """A subclass with state of its own that does not override the hook."""
 
     __slots__ = ("_label",)
+    _label: str
 
     def __init__(self, values, coords, *, label):
         super().__init__(values, coords)
@@ -242,7 +249,7 @@ def test_a_subclass_that_does_not_override_the_hook_fails_loudly():
     derived = grid.transpose("x", "y", "z")
 
     with pytest.raises(AttributeError):
-        derived._label
+        _ = derived._label
 
 
 # The slot for fixed coordinates, which stays empty until isel exists.
@@ -258,7 +265,7 @@ def _with_fixed_coordinate():
 
 
 def test_the_constructor_states_no_fixed_coordinates():
-    assert dict(make_grid()._fixed_coords) == {}
+    assert not make_grid()._fixed_coords
 
 
 def test_fixed_coordinates_are_read_only():
