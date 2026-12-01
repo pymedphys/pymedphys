@@ -478,18 +478,17 @@ def test_the_dimension_specific_functions_agree_with_scipy(dimensions, spacing):
 @pytest.mark.parametrize("spacing", ["even", "uneven"])
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
 def test_each_grid_point_gives_its_own_value(dimensions, spacing):
-    # A point on the lowest value of an axis lies in the axis's first cell.
-    # A cell of zero width there would give 0 / 0, so check that point on
-    # its own too.
     rng = np.random.default_rng(20 * dimensions + (spacing == "uneven"))
     axes = {"even": EVEN_AXES, "uneven": UNEVEN_AXES}[spacing][:dimensions]
     values = rng.uniform(90.0, 110.0, [axis.size for axis in axes])
 
     result = _interp_linear(axes, values, _grid_points(axes))
-    lowest = _interp_linear(axes, values, np.array([[axis[0] for axis in axes]]))
 
     np.testing.assert_allclose(result, values.ravel(), rtol=1e-15, atol=0)
-    assert lowest[0] == values[(0,) * dimensions]
+    # The first grid point is the lowest corner, which lies in the first cell
+    # of each axis with a weight of 0. A cell of zero width there would give
+    # 0 / 0, so its value must be exact.
+    assert result[0] == values[(0,) * dimensions]
 
 
 # Axes that interp counts as evenly spaced, because each spacing matches the
