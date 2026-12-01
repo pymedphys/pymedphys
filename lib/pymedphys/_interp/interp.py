@@ -231,11 +231,12 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
         The known values on the grid, with shape ``(x.size, y.size)``.
     points_interp : np.ndarray
         The points at which to interpolate, with shape ``(n, 2)``. Each row
-        holds the ``x`` and ``y`` coordinates of one point.
+        holds the ``x`` and ``y`` coordinates of one point, which must be
+        finite.
     extrap_fill_value : float, optional
         The value given to each point that lies outside the grid along
-        either axis, or that has a NaN coordinate. A point on the edge of the
-        grid is inside it. Default is None, which gives ``np.nan``.
+        either axis. A point on the edge of the grid is inside it. Default is
+        None, which gives ``np.nan``.
 
     Returns
     -------
@@ -260,7 +261,10 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     unevenly spaced axis can give wrong values. An axis of another dtype or
     byte order is either refused by Numba or can give wrong values. If
     `values` is smaller than the axes describe, or `points_interp` has fewer
-    than two columns, memory outside the arrays is read.
+    than two columns, memory outside the arrays is read. The kernel is
+    compiled with fast-math, which assumes that no operand is NaN or
+    infinite, so the result for a query coordinate that is not finite is not
+    defined.
     """
     _interp_linear_2d = _get_interp_linear_2d()
     if extrap_fill_value is None:
@@ -381,11 +385,12 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
         ``(x.size, y.size, z.size)``.
     points_interp : np.ndarray
         The points at which to interpolate, with shape ``(n, 3)``. Each row
-        holds the ``x``, ``y`` and ``z`` coordinates of one point.
+        holds the ``x``, ``y`` and ``z`` coordinates of one point, which
+        must be finite.
     extrap_fill_value : float, optional
         The value given to each point that lies outside the grid along any
-        axis, or that has a NaN coordinate. A point on the edge of the grid
-        is inside it. Default is None, which gives ``np.nan``.
+        axis. A point on the edge of the grid is inside it. Default is None,
+        which gives ``np.nan``.
 
     Returns
     -------
@@ -411,7 +416,9 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     byte order is either refused by Numba or can give wrong values. If
     `values` is smaller than the axes describe, or `points_interp` has fewer
     than three columns, memory outside the arrays is read. Axes after the
-    third are ignored.
+    third are ignored. The kernel is compiled with fast-math, which assumes
+    that no operand is NaN or infinite, so the result for a query coordinate
+    that is not finite is not defined.
     """
     _interp_linear_3d = _get_interp_linear_3d()
     if extrap_fill_value is None:
