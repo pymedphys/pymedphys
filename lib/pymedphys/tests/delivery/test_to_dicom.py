@@ -571,3 +571,94 @@ def test_a_static_collimator_at_180_is_written():
     assert [point.BeamLimitingDeviceRotationDirection for point in control_points] == [
         "NONE"
     ] * 4
+
+
+@pytest.mark.parametrize(
+    "collimator, written_angles, directions",
+    [
+        # IEC 280.1 angles turning clockwise through 180 degrees, as DICOM
+        # holds them: 176, 178, 180 and 182 degrees.
+        (
+            [176.0, 178.0, -180.0, -178.0],
+            [176.0, 178.0, 180.0, 182.0],
+            ["CW", "CW", "CW", "NONE"],
+        ),
+        (
+            [180.0, -178.0, -176.0, -174.0],
+            [180.0, 182.0, 184.0, 186.0],
+            ["CW"] * 3 + ["NONE"],
+        ),
+        (
+            [178.0, 179.0, -179.0, -177.0],
+            [178.0, 179.0, 181.0, 183.0],
+            ["CW"] * 3 + ["NONE"],
+        ),
+        # Turning anticlockwise through 180 degrees.
+        (
+            [-174.0, -176.0, -178.0, 180.0],
+            [186.0, 184.0, 182.0, 180.0],
+            ["CC", "CC", "CC", "NONE"],
+        ),
+        (
+            [-176.0, -178.0, 180.0, 178.0],
+            [184.0, 182.0, 180.0, 178.0],
+            ["CC"] * 3 + ["NONE"],
+        ),
+        (
+            [-177.0, -179.0, 179.0, 178.0],
+            [183.0, 181.0, 179.0, 178.0],
+            ["CC"] * 3 + ["NONE"],
+        ),
+        # Controls that do not cross 180 degrees.
+        (
+            [-10.0, 0.0, 10.0, 10.0],
+            [350.0, 0.0, 10.0, 10.0],
+            ["CW", "CW", "NONE", "NONE"],
+        ),
+        (
+            [170.0, 160.0, 150.0, 150.0],
+            [170.0, 160.0, 150.0, 150.0],
+            ["CC", "CC", "NONE", "NONE"],
+        ),
+        (
+            [-170.0, -160.0, -150.0, -150.0],
+            [190.0, 200.0, 210.0, 210.0],
+            ["CW", "CW", "NONE", "NONE"],
+        ),
+        # A 190 degree turn clockwise through 0 does not cross 180 degrees.
+        (
+            [-170.0, 20.0, 20.0, 20.0],
+            [190.0, 20.0, 20.0, 20.0],
+            ["CW", "NONE", "NONE", "NONE"],
+        ),
+    ],
+)
+def test_the_collimator_direction_is_that_of_the_shorter_turn(
+    collimator, written_angles, directions
+):
+    # PS3.3 C.8.8.14: the direction of rotation of a control point is that
+    # in which the device turns to reach the next control point's angle.
+    delivery = _one_beam_delivery([0.0, 19.744, 40.0, 80.0], [0.0] * 4, collimator)
+
+    written = delivery.to_dicom(_plan(ONE_BEAM_TEMPLATE, beam_angles=[(1, 0.0)]))
+
+    control_points = written.BeamSequence[0].ControlPointSequence
+    assert [
+        float(point.BeamLimitingDeviceAngle) for point in control_points
+    ] == written_angles
+    assert [
+        point.BeamLimitingDeviceRotationDirection for point in control_points
+    ] == directions
+    # The gantry does not turn.
+    assert [point.GantryRotationDirection for point in control_points] == ["NONE"] * 4
+
+
+def test_a_collimator_turn_across_180_reads_back_as_the_same_angles():
+    collimator = [177.0, 179.0, -179.0, -177.0]
+    delivery = _one_beam_delivery([0.0, 19.744, 40.0, 80.0], [0.0] * 4, collimator)
+
+    written = delivery.to_dicom(_plan(ONE_BEAM_TEMPLATE, beam_angles=[(1, 0.0)]))
+
+    np.testing.assert_allclose(
+        pymedphys.Delivery.from_dicom(written).collimator, collimator
+    )

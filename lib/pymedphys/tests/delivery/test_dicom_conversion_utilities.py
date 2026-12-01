@@ -61,3 +61,47 @@ def test_gantry_tolerance_from_template_beam_angles(gantry_angles, expected):
     tolerance = utilities.gantry_tol_from_gantry_angles(gantry_angles)
 
     assert tolerance == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "angles, converted, directions",
+    [
+        # A turn across 180 degrees is a jump of nearly 360 degrees between
+        # bipolar angles. The shorter turn is the one made.
+        ([179.0, -179.0, -177.0], ["179.0", "181.0", "183.0"], ["CW", "CW", "NONE"]),
+        ([-179.0, 179.0, 177.0], ["181.0", "179.0", "177.0"], ["CC", "CC", "NONE"]),
+        ([178.0, -180.0], ["178.0", "180.0"], ["CW", "NONE"]),
+        ([-178.0, 180.0], ["182.0", "180.0"], ["CC", "NONE"]),
+        # Both ends within 5 degrees of 180, on opposite sides, cross 180
+        # degrees whichever way the step is read, so -179 to 179 is the
+        # 2 degree anticlockwise turn, the mirror of 179 to -179.
+        ([-179.0, 179.0], ["181.0", "179.0"], ["CC", "NONE"]),
+        ([-175.0, 175.0], ["185.0", "175.0"], ["CC", "NONE"]),
+        ([180.0, -178.0], ["180.0", "182.0"], ["CW", "NONE"]),
+        ([180.0, 178.0], ["180.0", "178.0"], ["CC", "NONE"]),
+        # Controls: turns that do not cross 180 degrees, long ones included,
+        # and the turns of exactly 180 degrees, whose direction the angles
+        # do not tell, keep the sign of the change.
+        ([-100.0, 70.0, 0.0], ["260.0", "70.0", "0.0"], ["CW", "CC", "NONE"]),
+        # A step above 180 degrees that does not cross 180 degrees is a long
+        # turn through 0: 190 degrees clockwise, 358 degrees clockwise.
+        ([-170.0, 20.0, 0.0], ["190.0", "20.0", "0.0"], ["CW", "CC", "NONE"]),
+        ([-179.0, 170.0, 0.0], ["181.0", "170.0", "0.0"], ["CW", "CC", "NONE"]),
+        ([-120.0, 120.0, 0.0], ["240.0", "120.0", "0.0"], ["CW", "CC", "NONE"]),
+        ([120.0, -120.0, 0.0], ["120.0", "240.0", "0.0"], ["CC", "CW", "NONE"]),
+        ([-90.0, 90.0, -90.0], ["270.0", "90.0", "270.0"], ["CW", "CC", "NONE"]),
+        ([0.0, 180.0, 0.0], ["0.0", "180.0", "0.0"], ["CW", "CC", "NONE"]),
+        (
+            [-90.0, 0.0, 90.0, 90.0],
+            ["270.0", "0.0", "90.0", "90.0"],
+            ["CW", "CW", "NONE", "NONE"],
+        ),
+        ([5.0], ["5.0"], ["NONE"]),
+    ],
+)
+def test_the_direction_is_that_of_the_shorter_turn(angles, converted, directions):
+    for as_type in (list, np.array):
+        angles_out, movement = utilities.angle_dd2dcm(as_type(angles))
+
+        assert angles_out == converted
+        assert movement == directions

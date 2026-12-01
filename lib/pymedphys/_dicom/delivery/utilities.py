@@ -39,8 +39,30 @@ def mlc_dd2dcm(mlc):
     return dicom_mlc_format
 
 
+# Both angles of a step across 180 degrees have at least this magnitude, in
+# degrees.
+_CROSSING_MARGIN = 175.0
+
+
 def angle_dd2dcm(angle):
-    diff = np.append(np.diff(angle), 0)
+    angle = np.asarray(angle)
+    diff = np.diff(angle)
+    # The readers return angles in (-180, 180]. A machine passes 180 degrees
+    # by at most a few degrees, so a large step is normally a long turn through 0
+    # and keeps the sign of its difference. Only a step whose two ends lie
+    # within 5 degrees of 180, on opposite sides, crosses 180 degrees. It is
+    # a jump of nearly 360 degrees in this range, and the direction is that
+    # of the shorter turn. The margin assumes that control points of a
+    # collimator or gantry that turns through 180 are less than 10 degrees
+    # apart there. A turn of exactly 180 degrees keeps the sign of its
+    # difference.
+    crossing = (
+        (np.abs(angle[:-1]) >= _CROSSING_MARGIN)
+        & (np.abs(angle[1:]) >= _CROSSING_MARGIN)
+        & (angle[:-1] * angle[1:] < 0)
+    )
+    diff = np.where(crossing, np.where(diff > 0, diff - 360, diff + 360), diff)
+    diff = np.append(diff, 0)
     movement = (np.empty_like(angle)).astype(str)  # pylint: disable = no-member
 
     movement[diff > 0] = "CW"

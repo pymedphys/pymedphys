@@ -182,9 +182,9 @@ def _refuse_monitor_units_between_beams(monitor_units, masks):
 def _refuse_collimator_half_turns(monitor_units, collimator):
     """Refuse a collimator half-turn while monitor units are delivered.
 
-    The direction of rotation is written from the sign of the change in
-    angle, which cannot tell a clockwise half-turn from an anticlockwise
-    one, and a delivery records the angles alone.
+    The direction of rotation of a step across 180 degrees is written
+    from the shorter turn between two angles, which cannot tell a clockwise half-turn from an
+    anticlockwise one, and a delivery records the angles alone.
     """
     delivered = np.diff(np.asarray(monitor_units, dtype=float)) > 0
     # To within rounding: an IEC angle above 180 is held less 360.
@@ -337,10 +337,15 @@ class DeliveryDicom(DeliveryBase):
         -180 to 180 degrees without wrapping round at 180 degrees, so
         beams at 179 and 181 degrees count as 358 degrees apart, and a
         lone beam at 180 degrees takes control points at 179.5 degrees
-        but not at 180.5 degrees. Each direction of rotation is written
-        from the sign of the change in angle, so a collimator that turns
-        across 180 degrees, such as from 179 to -179 degrees, is written
-        turning the long way round.
+        but not at 180.5 degrees. A step between two control points whose
+        angles are both at least 175 degrees in magnitude and on opposite
+        sides of 180 is a turn across 180 degrees, and its direction of
+        rotation is written from the shorter turn, so a collimator that
+        goes from 179 to -179 degrees is written turning clockwise by 2
+        degrees. Every other step is written from the sign of the change
+        in angle, so -170 to 20 degrees is a clockwise turn. The
+        angles of a turn of exactly 180 degrees do not tell its
+        direction, which is why such a turn is refused above.
         """
         filtered = self._filter_cps()
         if fraction_group_number is None:
