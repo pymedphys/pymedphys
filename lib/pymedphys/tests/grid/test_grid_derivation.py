@@ -26,6 +26,7 @@ one method, and moves each array with the description it receives.
 # pylint: disable = protected-access, unidiomatic-typecheck
 
 import copy
+import dataclasses
 import pickle
 
 from pymedphys._imports import numpy as np
@@ -274,6 +275,33 @@ def test_an_array_a_copy_would_change_is_refused(measured, message, duplicate):
 
     with pytest.raises(TypeError, match=message):
         duplicate(grid)
+
+
+@dataclasses.dataclass(frozen=True, slots=True, init=False, eq=False, repr=False)
+class _Dose(Grid):
+    """A frozen, slotted dataclass, which defines __getstate__ and __setstate__."""
+
+    unit: str
+    fraction: int
+
+    def __init__(self, values, coords, *, unit, fraction):
+        super().__init__(values, coords)
+        object.__setattr__(self, "unit", unit)
+        object.__setattr__(self, "fraction", fraction)
+
+
+@pytest.mark.parametrize(
+    "duplicate",
+    [copy.copy, copy.deepcopy, lambda grid: pickle.loads(pickle.dumps(grid))],
+)
+def test_a_dataclass_subclass_keeps_its_fields_when_copied(duplicate):
+    grid = _Dose(np.arange(3.0), {"x": [0, 1, 2]}, unit="Gy", fraction=5)
+
+    duplicated = duplicate(grid)
+
+    assert type(duplicated) is _Dose
+    assert (duplicated.unit, duplicated.fraction) == ("Gy", 5)
+    assert np.array_equal(duplicated.values, [0.0, 1.0, 2.0])
 
 
 def test_a_subclass_that_does_not_override_the_hook_fails_loudly():

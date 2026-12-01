@@ -612,10 +612,11 @@ class Grid:
 
         return "\n".join(lines) + ">"
 
-    # Read-only flags do not survive pickling or copying, so a grid is
-    # rebuilt with every check, and the fixed coordinates travel with it. The
-    # callable is a bound class method, which pickle stores by name and
-    # Streamlit's cache can hash, and which skips a subclass's __init__.
+    # Read-only flags do not survive pickling or copying, so a grid is rebuilt
+    # with every check by a bound class method, which pickle stores by name,
+    # Streamlit's cache can hash, and skips a subclass's __init__. A subclass's
+    # own attributes travel among its arguments, not as state for __setstate__,
+    # which a subclass can override, as a frozen dataclass with slots does.
     def __reduce__(self) -> tuple[Any, ...]:
         return (
             type(self)._unpickle,
@@ -624,8 +625,8 @@ class Grid:
                 dict(self._coords),
                 dict(self._fixed_coords),
                 self._coordinate_system,
+                self._subclass_state(),
             ),
-            self._subclass_state() or None,
         )
 
     @classmethod
@@ -635,13 +636,20 @@ class Grid:
         coords: dict[str, NDArray[np.float64]],
         fixed_coords: dict[str, float],
         coordinate_system: str | None,
+        state: dict[str, object],
     ) -> Self:
-        return cls._from_parts(
+        grid = cls._from_parts(
             values=values,
             coords=coords,
             fixed_coords=fixed_coords,
             coordinate_system=coordinate_system,
         )
+        for name, value in state.items():
+            if isinstance(value, np.ndarray):
+                value = _frozen(cast("NDArray[Any]", value), f"self.{name}")
+            object.__setattr__(grid, name, value)
+
+        return grid
 
     def _subclass_state(self) -> dict[str, object]:
         """The attributes a subclass holds, by name, for copies and pickles."""
@@ -676,12 +684,6 @@ class Grid:
                 _frozen(cast("NDArray[Any]", value), f"self.{name}")
 
         return state
-
-    def __setstate__(self, state: dict[str, object]) -> None:
-        for name, value in state.items():
-            if isinstance(value, np.ndarray):
-                value = _frozen(cast("NDArray[Any]", value), name)
-            object.__setattr__(self, name, value)
 
     def __setattr__(self, name: str, value: object) -> NoReturn:
         raise AttributeError(_cannot_change(name))
@@ -760,8 +762,11 @@ def _read_only_view(values: object) -> NDArray[Any]:
     if _holds_masked(values):
         raise TypeError(
             "values holds a masked array, or numpy.ma.masked, and a grid "
-            "would drop its mask. Fill the masked points first, such as with "
-            ".filled(numpy.nan) on each masked array it holds."
+            "would drop its mask. Fill the masked points first with a value "
+            "of each array's dtype, such as with .filled(numpy.nan) on each "
+            "floating-point masked array it holds, or with "
+            ".astype(float).filled(numpy.nan) on each one of integers or "
+            "bools."
         )
 
     return _frozen(np.asarray(values), "values")

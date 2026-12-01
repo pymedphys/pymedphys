@@ -422,6 +422,25 @@ def test_the_masked_values_message_shows_a_fill_for_every_dtype(dtype):
     assert Grid(filled, {"x": [0, 1]}).values[0] == 1.0
 
 
+@pytest.mark.parametrize("dtype", [np.int16, np.bool_, np.float32])
+def test_the_message_for_a_held_masked_array_shows_a_fill_for_every_dtype(dtype):
+    rows = [
+        np.ma.masked_array(np.ones(2, dtype=dtype), mask=[False, True]),
+        np.zeros(2, dtype=dtype),
+    ]
+    with pytest.raises(TypeError) as raised:
+        Grid(rows, {"y": [0, 1], "x": [0, 1]})
+
+    assert ".astype(float).filled(numpy.nan)" in str(raised.value)
+    filled = [
+        row.astype(float).filled(np.nan) if np.ma.isMaskedArray(row) else row
+        for row in rows
+    ]
+    grid = Grid(filled, {"y": [0, 1], "x": [0, 1]})
+    assert grid.values[0, 0] == 1.0
+    assert np.isnan(grid.values[0, 1])
+
+
 def test_masked_coordinates_are_refused():
     coordinates = np.ma.masked_array([0.0, 1.0], mask=[False, True])
 
