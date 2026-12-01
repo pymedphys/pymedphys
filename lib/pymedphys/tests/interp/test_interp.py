@@ -244,9 +244,10 @@ def _multilinear(points):
     """
     x = points[:, 0]
     values = 1.0 + 2.0 * x
-    if points.shape[1] >= 2:
-        y = points[:, 1]
-        values = values - 3.0 * y + 0.25 * x * y
+    if points.shape[1] == 1:
+        return values
+    y = points[:, 1]
+    values = values - 3.0 * y + 0.25 * x * y
     if points.shape[1] == 3:
         z = points[:, 2]
         values = values + 0.5 * z - 0.125 * y * z + 0.75 * x * z + 0.0625 * x * y * z
