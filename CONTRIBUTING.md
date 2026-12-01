@@ -83,8 +83,9 @@ through review.
   changes duplicate each other or assume different behaviour, agree with the
   other author which change to pursue or which should go first.
 - **Pace.** Have no more than five of your pull requests ready for review at
-  once, across all of your work. Keep the rest in draft or on a branch, and
-  record the order you propose in the related issue or tracking issue. If you
+  once, across all of your work; check your count before marking one ready.
+  Keep the rest in draft or on a branch, and record the order you propose in
+  the related issue or tracking issue. If you
   already have more than five ready, move the rest to draft; maintainers may
   also move them for you. Flag urgent findings promptly in the issue, so
   maintainers can reprioritise; report a suspected security vulnerability
@@ -192,8 +193,10 @@ approved. The branch need not include the latest `main`: the queue tests the
 prospective merged state with the quick Ubuntu/Python 3.14 unit matrix and
 every integration, database and security check. A nightly run on main and
 releases run the full OS/Python matrix; platform failures first discovered on
-main are corrected or reverted there. Admins may explicitly bypass the review requirement;
-review is encouraged for their PRs too. The CI requirements still apply.
+main are corrected or reverted there. Admins may explicitly bypass GitHub's
+`main-reviews` ruleset when merging a pull request, whoever wrote it; review is
+encouraged for their PRs too. Required CI, and the evidence check for changes
+covered by **Scientific review**, still apply.
 Approvals are not automatically dismissed by later commits, so request another
 review when making substantive changes after approval.
 
