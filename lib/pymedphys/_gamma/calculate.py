@@ -274,18 +274,27 @@ def gamma(
         greater than 0 and at most 1, and defaults to 0.1. A smaller step
         finds gamma more accurately and takes longer. The search can only
         overestimate gamma, so too coarse a step reports passing points as
-        failing, never the reverse. Where the evaluation dose changes by
-        ``G`` dose criteria across one distance criterion, gamma can be
-        overestimated by up to about ``search_step_fraction * sqrt(1 +
-        G**2)``. Lower the step where a tight dose criterion meets a large
-        distance criterion or a steep dose gradient, until the percentage
-        passed stops changing.
+        failing, never the reverse. Where a point of the exact minimum lies
+        at least ``c`` search steps inside the edges of the evaluation grid,
+        gamma is overestimated by at most
+        ``c * search_step_fraction * sqrt(1 + G**2)``. ``G`` is the steepest
+        slope of the evaluation dose within ``c`` search steps of that
+        point, in dose criteria per distance criterion, and ``c`` is 0.5,
+        0.791, or 1.090 for an evaluation grid with 1, 2, or 3 axes of more
+        than one value. Nearer the grid's edge, and on a grid narrower than
+        the search step, the overestimate can be larger, enough to report a
+        passing point as failing, as
+        :ref:`Accuracy of the search <gamma-search-accuracy>` shows. Lower
+        the step where a tight dose criterion meets a large distance
+        criterion or a steep dose gradient, until the percentage passed
+        stops changing.
     interpolator : {"pymedphys", "scipy"}, optional
         The implementation that interpolates the evaluation dose. Both
         interpolate linearly. By default the calculation uses "pymedphys",
-        or "scipy" where the evaluation axes are unevenly spaced, and the
-        result records which was used. Asking for "pymedphys" with unevenly
-        spaced evaluation axes raises ``ValueError``.
+        or "scipy" where the evaluation axes are unevenly spaced, without a
+        warning, and the result records which was used in
+        ``result.settings.interpolator``. Asking for "pymedphys" with
+        unevenly spaced evaluation axes raises ``ValueError``.
     memory_budget_bytes : int, optional
         A budget for the search's working memory, used to split the work
         into chunks. It does not change results and is not a limit on the

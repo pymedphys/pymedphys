@@ -1,0 +1,246 @@
+# Copyright (C) 2026 Matthew Jennings
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The accuracy of the search, as the documentation of ``pymedphys.gamma`` states it.
+
+Where the point of the exact minimum lies at least ``c * h`` inside the
+evaluation grid, with ``h`` the search step, the search overestimates gamma
+by at most ``c * search_step_fraction * sqrt(1 + G**2)``. ``G`` is the
+steepest slope of the evaluation dose near the minimum, in dose criteria per
+distance criterion, and ``c`` depends on the number of axes searched. Nearer
+the edge the overestimate can be larger. The "Accuracy of the search" section
+of the gamma reference page quotes the numbers of the corner and narrow-grid
+examples below; change both together.
+"""
+
+from pymedphys._imports import numpy as np
+from pymedphys._imports import pytest
+
+import pymedphys
+
+# How far, at most, a point between the first and last shells lies from a
+# point the search samples, in search steps, by the number of evaluation axes
+# with more than one value.
+COVERING_RADIUS = {1: 0.5, 2: np.sqrt(10) / 4, 3: np.sqrt(19) / 4}
+
+DISTANCE_CRITERION_MM = 2.0
+DOSE_CRITERION_PERCENT = 2.0
+NORMALISATION_DOSE = 100.0
+EVALUATION_HALF_WIDTH_MM = 12.0
+
+# The number of searched axes and, for a plane, the position of its
+# single-value axis. The reference grid then has one axis more than the
+# searched ones, with points on and off the plane.
+GEOMETRIES = {
+    "1D": (1, None),
+    "2D": (2, None),
+    "3D": (3, None),
+    "3D against a plane": (2, 0.4),
+}
+
+
+def _bound(dimensions, search_step_fraction, slope_in_criteria):
+    return (
+        COVERING_RADIUS[dimensions]
+        * search_step_fraction
+        * np.sqrt(1 + slope_in_criteria**2)
+    )
+
+
+@pytest.mark.filterwarnings("ignore:.*outside the evaluation grid:UserWarning")
+@pytest.mark.parametrize("search_step_fraction", [0.1, 0.25])
+@pytest.mark.parametrize("normalisation", ["global", "local"])
+@pytest.mark.parametrize("slope_in_criteria", [0.5, 4.0])
+@pytest.mark.parametrize("geometry", GEOMETRIES)
+def test_the_bound_holds_inside_the_grid(
+    geometry, slope_in_criteria, normalisation, search_step_fraction
+):
+    # Linear interpolation reproduces a linear evaluation dose a + b.x
+    # exactly, so gamma squared is a convex quadratic in x and its minimum
+    # has a closed form. The slope is |b| everywhere.
+    dimensions, plane_position = GEOMETRIES[geometry]
+    rng = np.random.default_rng([2811, list(GEOMETRIES).index(geometry)])
+
+    direction = rng.normal(size=dimensions)
+    direction /= np.linalg.norm(direction)
+    nominal_dose_criterion = DOSE_CRITERION_PERCENT / 100 * NORMALISATION_DOSE
+    slope = slope_in_criteria * nominal_dose_criterion / DISTANCE_CRITERION_MM
+    gradient = slope * direction
+
+    evaluation_axis = np.linspace(
+        -EVALUATION_HALF_WIDTH_MM, EVALUATION_HALF_WIDTH_MM, 25
+    )
+    searched_axes = (evaluation_axis,) * dimensions
+    evaluation = 100.0 + sum(
+        g * m for g, m in zip(gradient, np.meshgrid(*searched_axes, indexing="ij"))
+    )
+
+    reference_axes = tuple(
+        np.sort(rng.uniform(-6.0, 6.0, size=6 if dimensions < 3 else 4))
+        for _ in range(dimensions)
+    )
+    reference_points = np.stack(np.meshgrid(*reference_axes, indexing="ij"), axis=-1)
+    # The dose difference at each reference point's own position. Values
+    # of gamma comparable with the bound, near the lower end, are where the
+    # overestimate comes closest to it.
+    dose_difference = (
+        rng.choice([-1.0, 1.0], size=reference_points.shape[:-1])
+        * rng.uniform(0.0, 1.6, size=reference_points.shape[:-1])
+        * nominal_dose_criterion
+        * np.sqrt(1 + slope_in_criteria**2)
+    )
+    reference = 100.0 + reference_points @ gradient - dose_difference
+
+    dose_criterion = (
+        DOSE_CRITERION_PERCENT / 100 * reference
+        if normalisation == "local"
+        else nominal_dose_criterion
+    )
+    denominator = dose_criterion**2 + (slope * DISTANCE_CRITERION_MM) ** 2
+    in_plane_squared = dose_difference**2 / denominator
+    minimiser = (
+        reference_points
+        - (dose_difference * DISTANCE_CRITERION_MM**2 / denominator)[..., None]
+        * gradient
+    )
+    margin = COVERING_RADIUS[dimensions] * search_step_fraction * DISTANCE_CRITERION_MM
+    assert np.all(np.abs(minimiser) <= EVALUATION_HALF_WIDTH_MM - margin)
+
+    if plane_position is None:
+        axes_reference, axes_evaluation = reference_axes, searched_axes
+        dose_reference, dose_evaluation = reference, evaluation
+        exact = np.sqrt(in_plane_squared)
+    else:
+        across = np.array([-1.3, plane_position, 2.1])
+        axes_reference = (across, *reference_axes)
+        axes_evaluation = (np.array([plane_position]), *searched_axes)
+        dose_reference = np.stack([reference] * across.size)
+        dose_evaluation = evaluation[None, ...]
+        exact = np.sqrt(
+            in_plane_squared[None, ...]
+            + ((across - plane_position) ** 2 / DISTANCE_CRITERION_MM**2)[:, None, None]
+        )
+
+    if dimensions == 1:
+        axes_reference, axes_evaluation = axes_reference[0], axes_evaluation[0]
+
+    found = pymedphys.gamma(
+        axes_reference,
+        dose_reference,
+        axes_evaluation,
+        dose_evaluation,
+        DOSE_CRITERION_PERCENT,
+        DISTANCE_CRITERION_MM,
+        lower_dose_cutoff_percent=0,
+        normalisation=normalisation,
+        normalisation_dose=NORMALISATION_DOSE,
+        search_step_fraction=search_step_fraction,
+    ).gamma
+
+    bound = _bound(
+        dimensions,
+        search_step_fraction,
+        slope * DISTANCE_CRITERION_MM / dose_criterion,
+    )
+    excess = found - exact
+    assert np.all(excess >= -1e-12), excess.min()
+    assert np.all(excess <= bound + 1e-12), np.max(excess / bound)
+
+
+def test_the_bound_can_fail_at_the_end_of_a_line():
+    # The reference point is 0.099 mm from the end of the grid, less than
+    # the 0.1 mm search step, so the only samples on the grid lie on the
+    # reference point's side of it. The best of them is the reference point
+    # itself, and the exact minimum, at the end, is missed.
+    x = np.linspace(0.0, 5.0, 6)
+    found = pymedphys.gamma(
+        np.array([0.099]), np.array([100.0]), x, 99.5 - 20 * x, 1, 1
+    ).gamma
+
+    exact = np.hypot(0.099, 0.5)
+    bound = _bound(1, 0.1, 20.0)
+    np.testing.assert_allclose(found, [0.5 + 20 * 0.099], rtol=1e-12)
+    assert (found[0] - exact) / bound > 1.96
+
+
+@pytest.mark.parametrize("first_axis", ["x", "y"])
+def test_the_bound_can_fail_at_a_corner(first_axis):
+    # The reference point is 0.0997 mm from the corner of an ordinary grid,
+    # less than one 0.1 mm search step, so every sample on the corner's side
+    # of it lies outside the grid and the best sample is the reference point
+    # itself. The point passes, but is reported as failing in either order.
+    axis = np.linspace(0.0, 5.0, 6)
+    dose_xy = 99.5 - 5 * np.sqrt(2) * np.add.outer(axis, axis)
+    dose = dose_xy if first_axis == "x" else dose_xy.T
+    reference_axes = (np.array([0.0705]), np.array([0.0705]))
+    found = pymedphys.gamma(
+        reference_axes, np.array([[100.0]]), (axis, axis), dose, 1, 1
+    ).gamma
+
+    exact = np.hypot(0.0705 * np.sqrt(2), 0.5)
+    bound = _bound(2, 0.1, 10.0)
+    np.testing.assert_allclose([exact, bound], [0.509844, 0.794512], atol=5e-7)
+    np.testing.assert_allclose(found, [[1.497021]], atol=5e-7)
+    assert exact < 1 < found[0, 0]
+    assert found[0, 0] - exact > bound
+
+
+def test_the_bound_can_fail_on_a_grid_narrower_than_the_search_step():
+    # The evaluation grid is 0.02 mm wide along x, a fifth of the 0.1 mm
+    # search step, and its dose falls by 4% of the reference dose per mm
+    # along y, so G = 4 at 1%/1 mm. The exact minimum, 2.3375 / sqrt(17), is
+    # at (0, 0.55) mm, inside the grid but 0.01 mm from two of its edges.
+    # Few samples land on so narrow a grid, and which ones do depends on
+    # which axis comes first, because each shell's samples start along the
+    # first axis.
+    x = np.array([-0.01, 0.01])
+    y = np.linspace(-2.0, 2.0, 5)
+    dose_xy = np.tile(102.3375 - 4 * y, (x.size, 1))
+
+    exact = 2.3375 / np.sqrt(17)
+    bound = _bound(2, 0.1, 4.0)
+    np.testing.assert_allclose([exact, bound], [0.566927, 0.325960], atol=5e-7)
+
+    # With x first, the overestimate, 0.609, is nearly twice the bound.
+    x_first = _narrow_grid_gamma(x, y, dose_xy, first_axis="x")
+    np.testing.assert_allclose(x_first, 1.176395, atol=5e-7)
+    assert x_first - exact > 1.8 * bound
+
+    # With y first, the first sample of every shell lies along +y, towards
+    # the minimum and on the grid, and the overestimate is within the bound.
+    y_first = _narrow_grid_gamma(x, y, dose_xy, first_axis="y")
+    np.testing.assert_allclose(y_first, 0.603246, atol=5e-7)
+    assert 0 <= y_first - exact <= bound
+
+
+@pytest.mark.parametrize("first_axis", ["x", "y"])
+def test_no_axis_order_avoids_the_failure_on_a_narrow_grid(first_axis):
+    # The same grid with the dose rising along y puts the minimum at
+    # (0, -0.55) mm, away from where the shells start, in either order.
+    x = np.array([-0.01, 0.01])
+    y = np.linspace(-2.0, 2.0, 5)
+    dose_xy = np.tile(102.3375 + 4 * y, (x.size, 1))
+
+    found = _narrow_grid_gamma(x, y, dose_xy, first_axis=first_axis)
+    np.testing.assert_allclose(found, 1.176395, atol=5e-7)
+
+
+def _narrow_grid_gamma(x, y, dose_xy, first_axis):
+    origin = (np.array([0.0]), np.array([0.0]))
+    reference = np.array([[100.0]])
+    if first_axis == "x":
+        axes, dose = (x, y), dose_xy
+    else:
+        axes, dose = (y, x), dose_xy.T
+    return pymedphys.gamma(origin, reference, axes, dose, 1, 1).gamma[0, 0]

@@ -88,6 +88,8 @@ does not need a new calculation:
     :members: percent_passed
 
 
+.. _gamma-search-accuracy:
+
 **********************
 Accuracy of the search
 **********************
@@ -101,12 +103,17 @@ each shell.
 - The search can only overestimate gamma, because every point it samples is
   a candidate for the minimum. Too coarse a step therefore reports passing
   points as failing, never the reverse.
-- Where the evaluation dose changes by :math:`G` dose criteria across one
-  distance criterion, gamma can be overestimated by up to about
-  ``search_step_fraction`` :math:`\times \sqrt{1 + G^2}`. The default step of
-  0.1 keeps this small while :math:`G` is of order one. A tight dose
-  criterion with a large distance criterion, such as 0.2%/4 mm, or a steep
-  dose gradient makes :math:`G` large, and needs a smaller step.
+- Where the minimum lies well inside the evaluation grid, the overestimate
+  has a bound, given :ref:`below <gamma-search-bound>`. At the default step,
+  where the evaluation dose changes by one dose criterion across one distance
+  criterion, the bound is about 0.07, 0.11, and 0.15 for one, two, and three
+  dimensional evaluation grids. A tight dose criterion with a large distance
+  criterion, such as 0.2%/4 mm, or a steep dose gradient raises the bound,
+  and needs a smaller step.
+- Nearer the edge of the evaluation grid, and on a grid narrower than the
+  search step, the overestimate can exceed the bound, enough to report a
+  passing point as failing, as the :ref:`examples <gamma-search-near-the-edge>`
+  show.
 - The default step has been measured against the exact minimum of the same
   interpolated dose. On the published test images of Agnew and McGarry, a
   head and neck VMAT case and a prostate IMRT case at 1 mm and 0.25 mm
@@ -126,6 +133,105 @@ each shell.
 - ``skip_once_passed=True`` stops the search for a point once its gamma is
   below 1. Which points pass is unchanged, but the gamma values of passing
   points are then upper bounds, not minima.
+
+.. _gamma-search-bound:
+
+The bound on the overestimate
+=============================
+
+Write :math:`f` for ``search_step_fraction``, :math:`\Delta d` for the
+distance criterion, :math:`\Delta D` for the dose criterion as a dose, and
+:math:`h = f\,\Delta d` for the search step. Neighbouring shells are at most
+:math:`h` apart, and neighbouring points on a shell are less than :math:`h`
+apart measured along the shell. Every point between the first and last
+shells lies within :math:`c_n h` of a point the search samples, where
+:math:`n` is the number of evaluation axes with more than one value and
+
+.. math::
+
+    c_1 = \tfrac{1}{2}, \qquad
+    c_2 = \tfrac{\sqrt{10}}{4} \approx 0.791, \qquad
+    c_3 = \tfrac{\sqrt{19}}{4} \approx 1.090.
+
+Where no evaluation axis has more than one value, gamma is exact.
+
+Moving a distance :math:`\rho` changes the distance term of gamma by at most
+:math:`\rho / \Delta d`, and the dose term by at most
+:math:`L \rho / \lvert \Delta D \rvert`, where the evaluation dose changes
+with position at a rate of at most :math:`L`. Points the search
+samples outside the evaluation grid are not used. So where a point of the
+exact minimum lies at least :math:`c_n h` inside every edge of the
+evaluation grid,
+
+.. math::
+
+    0 \le \gamma_{\mathrm{reported}} - \gamma \le c_n f \sqrt{1 + G^2},
+    \qquad G = \frac{L\,\Delta d}{\lvert \Delta D \rvert},
+
+to within rounding, where :math:`L` is the largest rate of change of the
+interpolated evaluation dose within :math:`c_n h` of that point. :math:`G` is
+the change in the evaluation dose across one distance criterion, in dose
+criteria. With local normalisation, :math:`\Delta D`, and so :math:`G`,
+belong to each reference point. The bound does not apply where
+``skip_once_passed=True`` stopped the search early, or where the reported
+value is ``gamma_cap``.
+
+The points of the exact minimum lie within :math:`\gamma\,\Delta d` of the
+reference point. So the condition holds for every reference point that lies
+at least :math:`\gamma_{\mathrm{reported}}\,\Delta d + c_n h` inside every
+edge of the evaluation grid. The bound is a worst case, and on smooth doses
+the overestimate is usually a small fraction of it.
+
+.. _gamma-search-near-the-edge:
+
+Near the edge of the evaluation grid
+====================================
+
+Within :math:`c_n h` of the grid's edge, the nearest sample that is used can
+be farther from the minimum than :math:`c_n h`, and the overestimate can
+then exceed the bound. This includes reference points less than one search
+step outside the grid, which raise no warning. On a grid narrower than the
+search step, every point is that close to an edge.
+
+In a search for the worst cases with linear doses, the overestimate
+reached about twice the bound near the end of a one-dimensional grid, 1.8
+times the bound at a corner of a two-dimensional grid, 1.5 times at a corner
+of a three-dimensional grid, and three times on a grid narrower than the
+search step. These are the largest values found, not limits. Along one edge
+of a two-dimensional grid, away from its corners, the overestimate exceeded
+the bound by at most 8%, and near the faces and edges of a three-dimensional
+grid, away from its corners, it stayed within the bound. The reported values
+depend on the order of the evaluation axes. Near the edge, that order can
+decide whether the bound is exceeded, but no order avoids the excess
+everywhere.
+
+For example, take an evaluation grid at 1 mm spacing over
+:math:`0 \le x, y \le 5` mm, with the dose :math:`99.5 - 5\sqrt{2}\,(x + y)`
+at each grid point, and a single reference point of dose 100 at
+:math:`(0.0705, 0.0705)` mm. At 1%/1 mm with the default step, :math:`G = 10`
+and the bound is 0.795. The exact minimum is 0.510, at the grid's corner.
+The reference point is 0.0997 mm from the corner, less than one search step,
+so every sample on the corner's side of the reference point lies outside the
+grid, and the best sample is the reference point itself. Gamma is reported
+as 1.497 in either order of the axes, and the point, which passes, is
+reported as failing.
+
+On a grid narrower than the search step, the axis order decides what is
+found. Compare a single reference point of dose 100 at the origin with an
+evaluation grid that is 0.02 mm wide along :math:`x`, at
+:math:`x = \pm 0.01` mm, and spans :math:`-2 \le y \le 2` mm at 1 mm
+spacing, with the dose :math:`102.3375 - 4y` at each grid point. At 1%/1 mm
+with the default step, :math:`G = 4` and the bound is 0.326. The exact
+minimum is 0.567, at :math:`(0, 0.55)` mm, inside the grid but 0.01 mm from
+two of its edges.
+
+- With :math:`x` as the first axis of the evaluation grid, gamma is reported
+  as 1.176, an overestimate of 0.609, nearly twice the bound.
+- With :math:`y` as the first axis, gamma is reported as 0.603, within the
+  bound, because each shell's samples start along the first axis, here
+  towards the minimum.
+- With the dose :math:`102.3375 + 4y` instead, the minimum is at
+  :math:`(0, -0.55)` mm, and both orders report 1.176.
 
 
 **************
