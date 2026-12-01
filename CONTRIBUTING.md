@@ -151,7 +151,7 @@ when reporting a suspected vulnerability.
 
 ## Coordinates, dimensions, and grids
 
-Code, tests, and documentation that handle coordinates, array dimensions, or grids follow one convention for their order and one meaning for each word that names them. Read [Coordinates, dimensions, and grids](https://docs.pymedphys.com/en/latest/contrib/info/grid-convention-design.html) before you change such code: it gives the three rules and the vocabulary, with the examples that show why they matter. [`AGENTS.md`](https://github.com/pymedphys/pymedphys/blob/main/AGENTS.md#coordinates-dimensions-and-grids) gives the same rules as a checklist.
+Code, tests, and documentation that handle coordinates, array dimensions, or grids follow one convention for their order and one meaning for each word that names them. Read [Coordinates, dimensions, and grids](https://docs.pymedphys.com/en/latest/contrib/info/grid-convention-design.html) before you write or change such code: it gives the three rules and the vocabulary, with the examples that show why they matter. [`AGENTS.md`](https://github.com/pymedphys/pymedphys/blob/main/AGENTS.md#coordinates-dimensions-and-grids) repeats the rules and the vocabulary for coding agents.
 
 ## Language
 
