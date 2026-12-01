@@ -222,12 +222,11 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     Parameters
     ----------
     axes_known : tuple of np.ndarray
-        The two coordinate axes of the grid as a tuple of 1D arrays,
+        The two coordinate axes of the grid as a tuple of 1D float64 arrays,
         ``(x, y)``: ``x`` for dimension 0 of `values` and ``y`` for
         dimension 1. Each axis must be finite, strictly ascending and evenly
         spaced, with at least two values. Pass a tuple, not a list. The
-        arrays of a tuple may differ in being read-only, in memory layout
-        and in dtype.
+        arrays of a tuple may differ in being read-only and in memory layout.
     values : np.ndarray
         The known values on the grid, with shape ``(x.size, y.size)``.
     points_interp : np.ndarray
@@ -256,11 +255,12 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
 
     Notes
     -----
-    No other requirement is checked, and breaking one raises no error. A
-    descending axis gives the fill value at every point, and an unevenly
-    spaced axis can give wrong values. If `values` is smaller than the axes
-    describe, or `points_interp` has fewer than two columns, memory outside
-    the arrays is read.
+    No other requirement is checked, and breaking one need not raise an
+    error. A descending axis gives the fill value at every point, and an
+    unevenly spaced axis can give wrong values. An axis of another dtype or
+    byte order is either refused by Numba or can give wrong values. If
+    `values` is smaller than the axes describe, or `points_interp` has fewer
+    than two columns, memory outside the arrays is read.
     """
     _interp_linear_2d = _get_interp_linear_2d()
     if extrap_fill_value is None:
@@ -370,12 +370,12 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     Parameters
     ----------
     axes_known : tuple of np.ndarray
-        The three coordinate axes of the grid as a tuple of 1D arrays,
-        ``(x, y, z)``: ``x`` for dimension 0 of `values`, ``y`` for
+        The three coordinate axes of the grid as a tuple of 1D float64
+        arrays, ``(x, y, z)``: ``x`` for dimension 0 of `values`, ``y`` for
         dimension 1 and ``z`` for dimension 2. Each axis must be finite,
         strictly ascending and evenly spaced, with at least two values. Pass
         a tuple, not a list. The arrays of a tuple may differ in being
-        read-only, in memory layout and in dtype.
+        read-only and in memory layout.
     values : np.ndarray
         The known values on the grid, with shape
         ``(x.size, y.size, z.size)``.
@@ -405,11 +405,13 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
 
     Notes
     -----
-    No other requirement is checked, and breaking one raises no error. A
-    descending axis gives the fill value at every point, and an unevenly
-    spaced axis can give wrong values. If `values` is smaller than the axes
-    describe, or `points_interp` has fewer than three columns, memory
-    outside the arrays is read. Axes after the third are ignored.
+    No other requirement is checked, and breaking one need not raise an
+    error. A descending axis gives the fill value at every point, and an
+    unevenly spaced axis can give wrong values. An axis of another dtype or
+    byte order is either refused by Numba or can give wrong values. If
+    `values` is smaller than the axes describe, or `points_interp` has fewer
+    than three columns, memory outside the arrays is read. Axes after the
+    third are ignored.
     """
     _interp_linear_3d = _get_interp_linear_3d()
     if extrap_fill_value is None:
@@ -522,9 +524,10 @@ def interp(
         finiteness and spacing are still validated because the interpolation
         kernels require them. The skipped checks also copy the axes into new
         float64 arrays. Without that copy the axes reach the compiled kernels
-        as they are, so pass `axes_known` as a tuple: its arrays may then
-        differ in being read-only, in memory layout and in dtype, whereas a
-        list of such arrays raises ``TypeError``. Default is False.
+        as they are, so pass float64 arrays, and pass them as a tuple: the
+        arrays of a tuple may differ in being read-only and in memory
+        layout, whereas a list of such arrays raises ``TypeError``. Default
+        is False.
 
     Returns
     -------
