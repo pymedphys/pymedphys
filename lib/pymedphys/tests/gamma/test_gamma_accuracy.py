@@ -26,6 +26,7 @@ both together.
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
+from pymedphys._imports import scipy
 
 import pymedphys
 
@@ -374,11 +375,11 @@ def test_nearly_even_axes_can_pass_a_failing_point_with_the_default_interpolator
         )
 
     default = gamma_at_the_third_grid_point()
-    scipy = gamma_at_the_third_grid_point(interpolator="scipy")
+    with_scipy = gamma_at_the_third_grid_point(interpolator="scipy")
 
     assert default.settings.interpolator == "pymedphys"
     np.testing.assert_allclose(default.gamma, [0.999996], atol=5e-10)
-    np.testing.assert_allclose(scipy.gamma, [1.000005], atol=5e-10)
+    np.testing.assert_allclose(with_scipy.gamma, [1.000005], atol=5e-10)
 
 
 def test_the_absolute_tolerance_dominates_on_a_fine_axis():
@@ -403,8 +404,152 @@ def test_the_absolute_tolerance_dominates_on_a_fine_axis():
         )
 
     default = gamma_at_the_third_grid_point()
-    scipy = gamma_at_the_third_grid_point(interpolator="scipy")
+    with_scipy = gamma_at_the_third_grid_point(interpolator="scipy")
 
     assert default.settings.interpolator == "pymedphys"
     np.testing.assert_allclose(default.gamma, [0.35], atol=5e-10)
-    np.testing.assert_allclose(scipy.gamma, [1.25], atol=5e-10)
+    np.testing.assert_allclose(with_scipy.gamma, [1.25], atol=5e-10)
+
+
+def test_nearly_even_axes_compound_in_two_dimensions():
+    # Both axes have spacings of 1e-8, 1.9e-8, and 1e-8 mm. The middle cell
+    # is 9e-9 mm wider than the first, within the absolute tolerance, so
+    # r = 0.9 along both axes, and the doses at its corners form a
+    # chequerboard of 100 and 99. At its far corner, a grid point whose dose
+    # is 100, both weights are 1.9 instead of 1, and the default interpolator
+    # gives 103.42: a departure of 3.42, the stated limit, and more than the
+    # 0.9 + 0.9 that each axis gives alone.
+    axis = np.array([0.0, 1e-8, 2.9e-8, 3.9e-8])
+    dose = np.full((4, 4), 100.0)
+    dose[1, 2] = dose[2, 1] = 99.0
+
+    def gamma_at_the_far_corner(**options):
+        return pymedphys.gamma(
+            (axis[2:3], axis[2:3]),
+            np.array([[104.0]]),
+            (axis, axis),
+            dose,
+            1,
+            1e-8,
+            normalisation_dose=100,
+            lower_dose_cutoff_percent=0,
+            **options,
+        )
+
+    default = gamma_at_the_far_corner()
+    with_scipy = gamma_at_the_far_corner(interpolator="scipy")
+
+    assert default.settings.interpolator == "pymedphys"
+    np.testing.assert_allclose(default.gamma, [[0.58]], atol=5e-10)
+    np.testing.assert_allclose(with_scipy.gamma, [[4.0]], atol=5e-10)
+
+
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_the_stated_limit_on_the_default_interpolators_departure(dimensions):
+    # The reference page limits the departure from linear interpolation to
+    # half the range of dose at a cell's corners times
+    # ((1 + 2 r_1)(1 + 2 r_2)... - 1), where r_k is the size of the
+    # difference between the cell's width along axis k and the spacing
+    # between that axis's two lowest coordinates, as a fraction of that
+    # spacing. Fine axes test it hardest: at a spacing of 1e-8 the absolute
+    # tolerance admits r up to about 1, and these axes draw r up to 0.9,
+    # with cells both wider and narrower than the first.
+    rng = np.random.default_rng(2849 + dimensions)
+    first_spacing = 1e-8
+    axes = tuple(
+        np.concatenate(
+            [
+                [0.0, first_spacing],
+                first_spacing + np.cumsum(first_spacing + rng.uniform(-9e-9, 9e-9, 5)),
+            ]
+        )
+        for _ in range(dimensions)
+    )
+    for axis in axes:
+        assert np.allclose(np.diff(axis), axis[1] - axis[0])
+    shape = tuple(axis.size for axis in axes)
+
+    def departure_and_limit(dose, points):
+        default = pymedphys.interpolate.interp(axes, dose, points_interp=points)
+        linear = scipy.interpolate.RegularGridInterpolator(axes, dose)(points)
+        # The kernel's cell: a point on a boundary takes the cell below it.
+        cells = [
+            np.clip(np.searchsorted(axis, points[:, k]) - 1, 0, axis.size - 2)
+            for k, axis in enumerate(axes)
+        ]
+        relative = [
+            np.abs(np.diff(axis)[cell] / (axis[1] - axis[0]) - 1)
+            for axis, cell in zip(axes, cells)
+        ]
+        corners = np.stack(
+            [
+                dose[tuple(cell + offset for cell, offset in zip(cells, corner))]
+                for corner in np.ndindex(*(2,) * dimensions)
+            ]
+        )
+        dose_range = corners.max(axis=0) - corners.min(axis=0)
+        limit = dose_range / 2 * (np.prod([1 + 2 * r for r in relative], axis=0) - 1)
+        return np.abs(default - linear), limit
+
+    # Random doses at random points stay within the limit.
+    departure, limit = departure_and_limit(
+        rng.uniform(90.0, 110.0, size=shape),
+        np.column_stack([rng.uniform(axis[0], axis[-1], 20000) for axis in axes]),
+    )
+    assert np.all(departure <= limit + 1e-9)
+
+    # A chequerboard of doses reaches it at the far corner of every cell
+    # that is wider than the first spacing along every axis, where all the
+    # cross terms of the product add.
+    chequerboard = 100.0 + np.where(np.indices(shape).sum(axis=0) % 2 == 0, 1, -1)
+    nodes = np.stack(
+        np.meshgrid(*(axis[1:] for axis in axes), indexing="ij"), axis=-1
+    ).reshape(-1, dimensions)
+    departure, limit = departure_and_limit(chequerboard, nodes)
+    assert np.all(departure <= limit + 1e-9)
+    wider = np.all(
+        [
+            np.diff(axis)[np.searchsorted(axis, nodes[:, k]) - 1] > axis[1] - axis[0]
+            for k, axis in enumerate(axes)
+        ],
+        axis=0,
+    )
+    assert np.count_nonzero(wider) >= 3
+    np.testing.assert_allclose(departure[wider], limit[wider], rtol=1e-9)
+
+
+def test_nearly_even_axes_can_fail_a_passing_point_beyond_the_bound():
+    # The cell from 1e-8 to 2.9e-8 mm is 0.9 of the first spacing wider than
+    # it. Weighted by the first spacing, the default interpolator's dose
+    # reaches 105 only at 1.5e-8 mm, 1.4 distance criteria from the
+    # reference point, and gives 119 at the reference point itself. With
+    # linear interpolation the slope is 10 / 1.9 dose criteria per distance
+    # criterion, and the exact gamma, a pass, is 5 / sqrt(1 + (10 / 1.9)**2).
+    axis = np.array([0.0, 1e-8, 2.9e-8, 3.9e-8, 4.9e-8])
+    dose = np.array([100.0, 100.0, 110.0, 110.0, 110.0])
+
+    def gamma_at_the_third_grid_point(**options):
+        return pymedphys.gamma(
+            axis[2:3],
+            np.array([105.0]),
+            axis,
+            dose,
+            1,
+            1e-8,
+            normalisation_dose=100,
+            lower_dose_cutoff_percent=0,
+            **options,
+        )
+
+    default = gamma_at_the_third_grid_point()
+    with_scipy = gamma_at_the_third_grid_point(interpolator="scipy")
+
+    slope = 10 / 1.9
+    exact = 5 / np.sqrt(1 + slope**2)
+    bound = _bound(1, 0.1, slope)
+    np.testing.assert_allclose([exact, bound], [0.933303, 0.267866], atol=5e-7)
+    assert default.settings.interpolator == "pymedphys"
+    np.testing.assert_allclose(with_scipy.gamma, [0.937684], atol=5e-7)
+    assert exact <= with_scipy.gamma[0] <= exact + bound
+    np.testing.assert_allclose(default.gamma, [1.4], atol=5e-10)
+    assert default.gamma[0] - exact > bound

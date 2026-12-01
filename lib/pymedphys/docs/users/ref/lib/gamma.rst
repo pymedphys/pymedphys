@@ -281,17 +281,44 @@ default interpolator does on evenly spaced axes. The default interpolator
 also accepts an axis whose spacings match the spacing between its two lowest
 coordinates only to within the default tolerances of ``numpy.allclose``,
 relative 1e-5 and absolute 1e-8. It finds each point's cell from the
-coordinates given, but weights the dose within the cell by that lowest
-spacing. Where the spacings differ, its dose departs from linear
-interpolation by up to the relative difference between a cell's width and
-that spacing, times the range of dose in the cell, for each such axis, and
-jumps by as much across cell boundaries along that axis. That relative
-difference can reach 1e-5 plus 1e-8 divided by the lowest spacing, in the
-units of the coordinates. So it depends on the spacing: it is at most about
-1e-5 on an axis with a spacing of 1 mm given in mm, about 1.4e-5 for 2.5 mm
-given in metres, and about 1e-2 for a spacing of 1e-6 in any unit. Gamma can
-then come out below the exact minimum, and a failing point can be reported
-as passing.
+coordinates given, but weights the dose within the cell by that spacing, so
+the weight at the far side of a cell is the ratio of the cell's width to
+that spacing instead of 1. A point on a boundary between cells, a grid point
+included, takes the cell below it. Write :math:`s_k` for the spacing between
+the two lowest coordinates of axis :math:`k`,
+:math:`r_k = \lvert h_k - s_k \rvert / s_k` for a cell of width :math:`h_k`
+along that axis, and :math:`R` for the largest minus the smallest dose at
+the cell's corners. Within the cell, the default interpolator's dose departs
+from linear interpolation between the coordinates given by at most
+
+.. math::
+
+    \tfrac{R}{2} \left[ \prod_k \left( 1 + 2 r_k \right) - 1 \right],
+
+to within rounding, and the dose jumps across the cell's upper boundaries
+by at most as much.
+
+Where only one axis has cells of another width, the limit is :math:`r_k R`,
+and the dose jumps only across cell boundaries along that axis. Where
+several axes do, their weights multiply. To first order in the
+:math:`r_k`, the limit is the sum of the single-axis limits :math:`r_k R`.
+Where a cell is wider than :math:`s_k` along two or more axes, the departure
+can exceed that sum, by up to :math:`2 r_j r_k R` for two axes, which
+matters where the :math:`r_k` are large. The limit is reached at the far
+corner of a cell whose corner doses alternate between two values, as on a
+chequerboard, where the cell is wider than :math:`s_k` along each axis with
+:math:`r_k > 0`, or where only one axis has :math:`r_k > 0`.
+
+:math:`r_k` can reach 1e-5 plus 1e-8 divided by :math:`s_k`, in the units of
+the coordinates. So it depends on the spacing: it is at most about 1e-5 on an
+axis with a spacing of 1 mm given in mm, about 1.4e-5 for 2.5 mm given in
+metres, and about 1e-2 for a spacing of 1e-6 in any unit.
+
+Gamma at each sample then differs from its value under linear interpolation
+by at most the departure there divided by the dose criterion, as a dose. So
+the reported value can lie that far below the exact minimum, and a failing
+point can be reported as passing, or that far above it beyond the bound on
+the search's overestimate, and a passing point can be reported as failing.
 
 For example, take evaluation coordinates of 0, 1, 2.000009, and 3.000009 mm
 with doses of 98, 99, 100, and 100, and a reference dose of 101.000005 at

@@ -318,17 +318,27 @@ def gamma(
         the spacing between its two lowest coordinates within the default
         tolerances of ``numpy.allclose``, relative 1e-5 and absolute 1e-8.
         "pymedphys" finds each point's cell from the coordinates given, but
-        weights the dose within the cell by that lowest spacing. Where the
-        spacings differ, its dose departs from linear interpolation between
-        the coordinates given by up to the relative difference between a
-        cell's width and that spacing, times the range of dose in the cell,
-        for each such axis, and jumps by as much across cell boundaries
-        along that axis. That relative difference can reach 1e-5 plus 1e-8
-        divided by the lowest spacing, in the units of the coordinates, so
-        it is larger on finer axes: about 1e-5 for a spacing of 1 mm given
-        in mm, but about 1e-2 for a spacing of 1e-6. Gamma can then come out
-        below the exact minimum, and a failing point can be reported as
-        passing. "scipy" interpolates with the actual spacings.
+        weights the dose within the cell by the spacing between the axis's
+        two lowest coordinates, ``s``. Write ``r`` for the difference between
+        a cell's width along an axis and ``s``, as a fraction of ``s``,
+        without its sign. Where only one axis has cells of another width,
+        the dose departs from linear interpolation between the coordinates
+        given by up to ``r`` times the range of dose at the cell's corners,
+        and jumps by up to as much across cell boundaries along that axis.
+        Where several axes do, the weights multiply, and where a cell is
+        wider than ``s`` along two or more axes, the departure can exceed
+        the sum over the axes of ``r`` times that range, by an amount that
+        matters where ``r`` is large, as
+        :ref:`Nearly evenly spaced evaluation axes <gamma-search-nearly-even-axes>`
+        shows. ``r`` can reach 1e-5 plus 1e-8 divided by ``s``, in the units
+        of the coordinates, so it is larger on finer axes: about 1e-5 for a
+        spacing of 1 mm given in mm, but about 1e-2 for a spacing of 1e-6.
+        Each sampled gamma value then moves by up to the departure divided
+        by the dose criterion, as a dose: below the exact minimum, so that a
+        failing point can be reported as passing, or above it by more than
+        the bound given under ``search_step_fraction``, so that a passing
+        point can be reported as failing. "scipy" interpolates with the
+        actual spacings.
     memory_budget_bytes : int, optional
         A budget for the search's working memory, used to split the work
         into chunks. It does not change results and is not a limit on the
