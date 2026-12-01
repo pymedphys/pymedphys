@@ -137,7 +137,7 @@ def _isocentre(value: object) -> tuple[float, float, float]:
         )
     values: tuple[object, ...]
     try:
-        values = tuple(cast("Iterable[object]", value))
+        values = tuple(cast(Iterable[object], value))
     except TypeError:  # not iterable, such as a single number
         values = (value,)
     if len(values) != 3:

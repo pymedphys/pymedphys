@@ -95,8 +95,12 @@ def test_values_are_stored_as_floats():
         table_top_roll_angle=1.5,
     )
     assert setup.isocentre == (1.0, 2.0, 3.0)
+    # Exact types, as NumPy's float64 is a subclass of float, so isinstance
+    # would pass a NumPy scalar that was stored as given.
+    # pylint: disable-next = unidiomatic-typecheck
     assert all(type(value) is float for value in setup.isocentre)
     for name in ANGLES:
+        # pylint: disable-next = unidiomatic-typecheck
         assert type(getattr(setup, name)) is float
     assert setup.patient_support_angle == 90.0
     assert setup.table_top_pitch_angle == 2.0
@@ -158,7 +162,8 @@ def test_angles_are_real_numbers(name, value):
 
 def test_the_setup_is_keyword_only():
     with pytest.raises(TypeError):
-        PatientSetup("HFS", (1.0, 2.0, 3.0))  # pylint: disable=too-many-function-args
+        # pylint: disable-next = too-many-function-args, missing-kwoa
+        PatientSetup("HFS", (1.0, 2.0, 3.0))
 
 
 def test_the_setup_is_frozen():
