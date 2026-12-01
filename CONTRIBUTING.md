@@ -87,12 +87,15 @@ through review.
   record the order you propose in the related issue or tracking issue. If you
   already have more than five ready, move the rest to draft; maintainers may
   also move them for you. Flag urgent findings promptly in the issue, so
-  maintainers can reprioritise. CI does not run on draft pull requests, and
-  marking one ready for review starts it. This limit, and keeping stacked
-  pull requests in draft, protect the maintainers' review time, so the
-  maintainers may set a different pace for their own work in its tracking
-  issue. Write access to the repository alone does not make someone a
-  maintainer.
+  maintainers can reprioritise; report a suspected security vulnerability
+  privately instead, as the
+  [security policy](https://github.com/pymedphys/pymedphys/blob/main/SECURITY.md#reporting-a-vulnerability)
+  describes. The CI and Security Scan workflows skip their jobs on draft pull
+  requests, and marking one ready for review starts both. This limit, and
+  keeping stacked pull requests in draft, protect the maintainers' review
+  time, so the maintainers may set a different pace for their own work in its
+  tracking issue. Write access to the repository alone does not make someone
+  a maintainer.
 - **Documentation and evidence.** Ship relevant tests and evidence with the
   change: NumPy-style docstrings for new or changed public functions, classes,
   and CLI options (behaviour, failure modes, and any standard clause they
@@ -108,15 +111,18 @@ through review.
   Before merge, a second person familiar with the workflow checks the
   evidence and confirms the expected result in the pull request. Their review
   should say what they checked and which inputs or devices their conclusion
-  covers. An automated or AI review is welcome but does not replace this
-  check, except on a maintainer's own pull request. There, an AI review
-  counts if it states its model and reasoning level and runs at a high
-  reasoning level on, as of December 2026, Claude's Opus or Codex's Sol
-  model or newer, with Fable or Astra preferred. The maintainers update this
-  floor as models change. If you cannot find such a person, say so in the
-  pull request, and a maintainer will arrange the check or keep the question
-  open in the issue or draft pull request until someone with that experience
-  can answer it.
+  covers. AI reviews are welcome on all pull requests, but on a
+  contributor's pull request they do not replace this check. On a
+  maintainer's own pull request, an AI review can perform the same evidence
+  check. To count, it must confirm the independently established expected
+  result in the pull request, describe what it checked and which inputs or
+  devices its conclusion covers, and state its model and reasoning level. As
+  of December 2026, use high reasoning on Claude's Opus or Codex's Sol model,
+  or a newer model of at least that tier, with Fable or Astra preferred. The
+  maintainers update this floor as models change. If you cannot find a
+  suitable person, say so in the pull request, and a maintainer will arrange
+  the check or keep the question open in the issue or draft pull request
+  until someone with that experience can answer it.
 - **Changelog.** Consolidate related entries made on the same branch: update
   the existing entry to describe the final effect rather than the sequence of
   edits. File each entry under the section for its main effect; a change that
@@ -147,11 +153,12 @@ through review.
   values, counterexamples, and configurations that CI does not exercise.
 - **Stacked pull requests.** When a change depends on another open pull
   request, open it against that pull request's branch and name the parent in
-  the description. Keep the child in draft while the parent is open. Merge
-  (do not rebase) the parent's changes into it before review and before merge,
-  and retarget it to `main` once the parent merges. If the parent's branch
-  is in a fork and cannot be targeted here, keep the child on a branch in
-  your fork until the parent merges.
+  the description. Keep the child in draft while the parent is open, unless
+  the maintainer exception under **Pace** applies. Merge (do not rebase) the
+  parent's changes into it before review and before merge, and retarget it to
+  `main` once the parent merges. If the parent's branch is in a fork and
+  cannot be targeted here, keep the child on a branch in your fork until the
+  parent merges.
 - **Deprecation.** Do not deprecate an interface until its replacement and
   migration guidance are released. Until then, disclose known limitations or
   risks in the documentation, and with runtime warnings that are not
