@@ -213,8 +213,9 @@ def test_1d_vs_scipy(setup_interp):
     ],
 )
 def test_axis_structure_is_checked_even_when_skipping_checks(axis, message):
-    # Checking an axis is O(n) and the kernels silently return fill values
-    # or wrong weights (or read out of bounds) when these assumptions fail.
+    # Checking an axis is O(n). The kernels silently return fill values (or
+    # read out of bounds) for an axis that is not ascending or has fewer
+    # than two values, and interp also requires even spacing.
     values = np.arange(axis.size, dtype=float)
 
     with pytest.raises(ValueError, match=message):

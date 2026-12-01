@@ -115,7 +115,6 @@ def _get_interp_linear_1d():
     @nb.njit(parallel=True, fastmath=True, cache=True)
     def _interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=np.nan):
         values_interp = np.zeros(points_interp.shape[0], dtype=np.float64)
-        diff = axis_known[1] - axis_known[0]
 
         # pylint: disable=not-an-iterable
         for i in nb.prange(points_interp.shape[0]):
@@ -125,15 +124,20 @@ def _get_interp_linear_1d():
                 values_interp[i] = extrap_fill_value
                 continue
 
-            x1_idx = np.searchsorted(axis_known, xpi)
-            x0_idx = x1_idx - 1
+            # The point's cell starts at the last coordinate at or below it,
+            # so a point on a coordinate lies in the cell above, with a
+            # weight of 0. The last coordinate has no cell above it and
+            # takes the cell below, with a weight of 1. The bounds test
+            # above already keeps the index at 0 or more; the lower clamp
+            # only guards it.
+            x0_idx = min(
+                max(np.searchsorted(axis_known, xpi, side="right") - 1, 0),
+                axis_known.size - 2,
+            )
+            x1_idx = x0_idx + 1
 
-            if x0_idx < 0:
-                x0_idx = 0
-            if x1_idx >= axis_known.size:
-                x1_idx = axis_known.size - 1
-
-            wx = (xpi - axis_known[x0_idx]) / diff
+            # Weight by the width of this cell, not of any other.
+            wx = (xpi - axis_known[x0_idx]) / (axis_known[x1_idx] - axis_known[x0_idx])
 
             values_interp[i] = values[x0_idx] * (1 - wx) + values[x1_idx] * wx
 
@@ -166,9 +170,6 @@ def _get_interp_linear_2d():
         x, y = axes_known
 
         values_interp = np.zeros((points_interp.shape[0]), dtype=np.float64)
-        diffs = np.zeros(2)
-        diffs[0] = x[1] - x[0]
-        diffs[1] = y[1] - y[0]
 
         # pylint: disable=not-an-iterable
         for i in nb.prange(points_interp.shape[0]):
@@ -178,28 +179,21 @@ def _get_interp_linear_2d():
                 values_interp[i] = extrap_fill_value
                 continue
 
-            # Find the indices of the surrounding grid points
-            x1_idx = np.searchsorted(x, xpi)
-            x0_idx = x1_idx - 1
-            y1_idx = np.searchsorted(y, ypi)
-            y0_idx = y1_idx - 1
-
-            if x0_idx < 0:
-                x0_idx = 0
-            if y0_idx < 0:
-                y0_idx = 0
-            if x1_idx >= x.size:
-                x1_idx = x.size - 1
-            if y1_idx >= y.size:
-                y1_idx = y.size - 1
+            # Find the cell that holds the point along each axis, as in
+            # _interp_linear_1d.
+            x0_idx = min(max(np.searchsorted(x, xpi, side="right") - 1, 0), x.size - 2)
+            x1_idx = x0_idx + 1
+            y0_idx = min(max(np.searchsorted(y, ypi, side="right") - 1, 0), y.size - 2)
+            y1_idx = y0_idx + 1
 
             c00 = values[x0_idx, y0_idx]
             c01 = values[x0_idx, y1_idx]
             c10 = values[x1_idx, y0_idx]
             c11 = values[x1_idx, y1_idx]
 
-            wx = (xpi - x[x0_idx]) / diffs[0]
-            wy = (ypi - y[y0_idx]) / diffs[1]
+            # Weight by the widths of this cell.
+            wx = (xpi - x[x0_idx]) / (x[x1_idx] - x[x0_idx])
+            wy = (ypi - y[y0_idx]) / (y[y1_idx] - y[y0_idx])
 
             c0 = c00 * (1 - wx) + c10 * wx
             c1 = c01 * (1 - wx) + c11 * wx
@@ -224,9 +218,10 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     axes_known : tuple of np.ndarray
         The two coordinate axes of the grid as a tuple of 1D float64 arrays,
         ``(x, y)``: ``x`` for dimension 0 of `values` and ``y`` for
-        dimension 1. Each axis must be finite, strictly ascending and evenly
-        spaced, with at least two values. Pass a tuple, not a list. The
-        arrays of a tuple may differ in being read-only and in memory layout.
+        dimension 1. Each axis must be finite and strictly ascending, with
+        at least two values, and its spacing may vary. Pass a tuple, not a
+        list. The arrays of a tuple may differ in being read-only and in
+        memory layout.
     values : np.ndarray
         The known values on the grid, with shape ``(x.size, y.size)``.
     points_interp : np.ndarray
@@ -256,12 +251,15 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
 
     Notes
     -----
-    No other requirement is checked, and breaking one need not raise an
-    error. A descending axis gives the fill value at every point, and an
-    unevenly spaced axis can give wrong values. An axis of another dtype or
-    byte order is either refused by Numba or can give wrong values. If
-    `values` is smaller than the axes describe, or `points_interp` has fewer
-    than two columns, memory outside the arrays is read. The kernel is
+    Each point is weighted within its cell by the cell's own widths, so the
+    values are those of linear interpolation between the coordinates given,
+    however the spacing of an axis varies.
+
+    No requirement is checked, and breaking one need not raise an error. A
+    descending axis gives the fill value at every point. An axis of another
+    dtype or byte order is either refused by Numba or can give wrong values.
+    If `values` is smaller than the axes describe, or `points_interp` has
+    fewer than two columns, memory outside the arrays is read. The kernel is
     compiled with fast-math, which assumes that no operand is NaN or
     infinite, so the result for a query coordinate that is not finite is not
     defined.
@@ -290,11 +288,6 @@ def _get_interp_linear_3d():
             dtype=np.float64,
         )
 
-        diffs = np.zeros(3)
-        diffs[0] = x[1] - x[0]
-        diffs[1] = y[1] - y[0]
-        diffs[2] = z[1] - z[0]
-
         # pylint: disable=not-an-iterable
         for i in nb.prange(points_interp.shape[0]):
             xpi, ypi, zpi = (
@@ -311,31 +304,19 @@ def _get_interp_linear_3d():
                 values_interp[i] = extrap_fill_value
                 continue
 
-            # Find the indices of the surrounding grid points
-            x1_idx = np.searchsorted(x, xpi)
-            x0_idx = x1_idx - 1
-            y1_idx = np.searchsorted(y, ypi)
-            y0_idx = y1_idx - 1
-            z1_idx = np.searchsorted(z, zpi)
-            z0_idx = z1_idx - 1
+            # Find the cell that holds the point along each axis, as in
+            # _interp_linear_1d.
+            x0_idx = min(max(np.searchsorted(x, xpi, side="right") - 1, 0), x.size - 2)
+            x1_idx = x0_idx + 1
+            y0_idx = min(max(np.searchsorted(y, ypi, side="right") - 1, 0), y.size - 2)
+            y1_idx = y0_idx + 1
+            z0_idx = min(max(np.searchsorted(z, zpi, side="right") - 1, 0), z.size - 2)
+            z1_idx = z0_idx + 1
 
-            if x0_idx < 0:
-                x0_idx = 0
-            if y0_idx < 0:
-                y0_idx = 0
-            if z0_idx < 0:
-                z0_idx = 0
-            if x1_idx >= x.size:
-                x1_idx = x.size - 1
-            if y1_idx >= y.size:
-                y1_idx = y.size - 1
-            if z1_idx >= z.size:
-                z1_idx = z.size - 1
-
-            # Compute interpolation weights
-            wx = (xpi - x[x0_idx]) / diffs[0]
-            wy = (ypi - y[y0_idx]) / diffs[1]
-            wz = (zpi - z[z0_idx]) / diffs[2]
+            # Weight by the widths of this cell.
+            wx = (xpi - x[x0_idx]) / (x[x1_idx] - x[x0_idx])
+            wy = (ypi - y[y0_idx]) / (y[y1_idx] - y[y0_idx])
+            wz = (zpi - z[z0_idx]) / (z[z1_idx] - z[z0_idx])
 
             # Extract values values at corner points
             c000 = values[x0_idx, y0_idx, z0_idx]
@@ -376,10 +357,10 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     axes_known : tuple of np.ndarray
         The three coordinate axes of the grid as a tuple of 1D float64
         arrays, ``(x, y, z)``: ``x`` for dimension 0 of `values`, ``y`` for
-        dimension 1 and ``z`` for dimension 2. Each axis must be finite,
-        strictly ascending and evenly spaced, with at least two values. Pass
-        a tuple, not a list. The arrays of a tuple may differ in being
-        read-only and in memory layout.
+        dimension 1 and ``z`` for dimension 2. Each axis must be finite and
+        strictly ascending, with at least two values, and its spacing may
+        vary. Pass a tuple, not a list. The arrays of a tuple may differ in
+        being read-only and in memory layout.
     values : np.ndarray
         The known values on the grid, with shape
         ``(x.size, y.size, z.size)``.
@@ -410,15 +391,18 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
 
     Notes
     -----
-    No other requirement is checked, and breaking one need not raise an
-    error. A descending axis gives the fill value at every point, and an
-    unevenly spaced axis can give wrong values. An axis of another dtype or
-    byte order is either refused by Numba or can give wrong values. If
-    `values` is smaller than the axes describe, or `points_interp` has fewer
-    than three columns, memory outside the arrays is read. Axes after the
-    third are ignored. The kernel is compiled with fast-math, which assumes
-    that no operand is NaN or infinite, so the result for a query coordinate
-    that is not finite is not defined.
+    Each point is weighted within its cell by the cell's own widths, so the
+    values are those of linear interpolation between the coordinates given,
+    however the spacing of an axis varies.
+
+    No requirement is checked, and breaking one need not raise an error. A
+    descending axis gives the fill value at every point. An axis of another
+    dtype or byte order is either refused by Numba or can give wrong values.
+    If `values` is smaller than the axes describe, or `points_interp` has
+    fewer than three columns, memory outside the arrays is read. Axes after
+    the third are ignored. The kernel is compiled with fast-math, which
+    assumes that no operand is NaN or infinite, so the result for a query
+    coordinate that is not finite is not defined.
     """
     _interp_linear_3d = _get_interp_linear_3d()
     if extrap_fill_value is None:
@@ -528,13 +512,12 @@ def interp(
         `bounds_error` is False. Default is None, which results in using np.nan.
     skip_checks : bool, optional
         If True, skip shape, dtype and bounds checks. Axis length, order,
-        finiteness and spacing are still validated because the interpolation
-        kernels require them. The skipped checks also copy the axes into new
-        float64 arrays. Without that copy the axes reach the compiled kernels
-        as they are, so pass float64 arrays, and pass them as a tuple: the
-        arrays of a tuple may differ in being read-only and in memory
-        layout, whereas a list of such arrays raises ``TypeError``. Default
-        is False.
+        finiteness and spacing are still validated. The skipped checks also
+        copy the axes into new float64 arrays. Without that copy the axes
+        reach the compiled kernels as they are, so pass float64 arrays, and
+        pass them as a tuple: the arrays of a tuple may differ in being
+        read-only and in memory layout, whereas a list of such arrays raises
+        ``TypeError``. Default is False.
 
     Returns
     -------
@@ -580,8 +563,8 @@ def interp(
         )
 
     # Always checked, even with skip_checks: it is O(n) per axis, and the
-    # kernels assume it, silently returning fill values or wrong weights
-    # (or reading out of bounds) when it does not hold.
+    # kernels assume finite, ascending axes of at least two values, silently
+    # returning fill values (or reading out of bounds) for other axes.
     _check_axes_structure(axes_known)
 
     if extrap_fill_value is None:
