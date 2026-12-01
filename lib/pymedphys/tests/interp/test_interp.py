@@ -16,7 +16,7 @@
 
 import itertools
 
-from pymedphys._imports import numpy as np, pytest
+from pymedphys._imports import numba as nb, numpy as np, pytest
 
 from pymedphys._interp import interp
 
@@ -338,6 +338,17 @@ def test_dimension_specific_functions_take_mixed_coordinates(pattern):
     result = interp_linear(axes, values, points, extrap_fill_value=np.inf)
 
     np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
+
+
+def test_interp_linear_2d_rejects_a_third_axis():
+    # The 2D function must not interpolate on the first two of three axes.
+    # Today Numba raises when it compiles the unpacking of the tuple; a
+    # check written in Python would raise ValueError.
+    axes, values, points, _ = _multilinear_case(2)
+    third_axis = np.arange(4.0)
+
+    with pytest.raises((nb.errors.TypingError, ValueError)):
+        interp.interp_linear_2d((*axes, third_axis), values, points)
 
 
 @pytest.mark.parametrize("dimensions", [2, 3])
