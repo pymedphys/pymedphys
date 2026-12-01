@@ -262,6 +262,47 @@ def test_values_keep_their_dtype(dtype):
     assert Grid(values, {"y": [0, 1], "x": [0, 1, 2]}).values.dtype == dtype
 
 
+def _dtype_details(dtype):
+    """What NumPy's dtype equality ignores, beside the dtype itself."""
+    return dtype, dtype.type, dtype.char, dtype.metadata, dtype.isalignedstruct
+
+
+DTYPES_WITH_DETAILS = {
+    "record": np.rec.array([(1.0, 2), (3.0, 4)], dtype=[("dose", "f8"), ("n", "i4")]),
+    "metadata": np.ones(2, dtype=np.dtype("f8", metadata={"unit": "Gy"})),
+    "aligned": np.zeros(2, dtype=np.dtype([("a", "f8"), ("b", "f8")], align=True)),
+    "longlong": np.ones(2, dtype=np.longlong),
+}
+
+
+@pytest.mark.parametrize(
+    "values", DTYPES_WITH_DETAILS.values(), ids=DTYPES_WITH_DETAILS
+)
+@pytest.mark.parametrize(
+    "duplicate",
+    [
+        lambda obj: obj,
+        copy.copy,
+        copy.deepcopy,
+        lambda obj: pickle.loads(pickle.dumps(obj)),
+    ],
+    ids=["original", "copy", "deepcopy", "pickle"],
+)
+def test_values_keep_every_detail_of_their_dtype(values, duplicate):
+    grid = duplicate(Grid(values, {"x": [0, 1]}))
+    # NumPy's own pickle of an array of longlong gives int64.
+    expected = _dtype_details(duplicate(values).dtype)
+
+    assert _dtype_details(grid.values.dtype) == expected
+    assert _dtype_details(grid._values.dtype) == expected
+
+
+def test_values_from_a_record_array_keep_their_fields_as_attributes():
+    values = DTYPES_WITH_DETAILS["record"]
+
+    assert Grid(values, {"x": [0, 1]}).values[1].dose == 3.0
+
+
 def test_values_may_be_a_nested_list():
     grid = Grid([[1, 2, 3], [4, 5, 6]], {"y": [0, 1], "x": [0, 1, 2]})
 

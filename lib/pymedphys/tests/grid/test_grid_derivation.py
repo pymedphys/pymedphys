@@ -27,6 +27,7 @@ one method, and moves each array with the description it receives.
 
 import copy
 import dataclasses
+import functools
 import pickle
 import re
 
@@ -232,6 +233,37 @@ class _RefersToItself(Grid):
         object.__setattr__(self, "_itself", self)
 
 
+def _unmangled():
+    """A subclass named only with underscores, so its private slot is not mangled."""
+    cls = type("_", (Grid,), {"__slots__": ("__x",)})
+    grid = cls(np.zeros(2), {"x": [0, 1]})
+    object.__setattr__(grid, "__x", 1)
+    return grid
+
+
+def _slots_from_an_iterator():
+    """A subclass whose __slots__ is an iterator, used up when it was made."""
+    cls = type("_IterSlots", (Grid,), {"__slots__": iter(["label"])})
+    grid = cls(np.zeros(2), {"x": [0, 1]})
+    object.__setattr__(grid, "label", "a")
+    return grid
+
+
+class _Renamed(Grid):
+    """A subclass renamed after it was made, as a decorator might."""
+
+    __slots__ = ("__secret",)
+
+
+_Renamed.__name__ = "_Dose"
+
+
+def _renamed():
+    grid = _Renamed(np.zeros(2), {"x": [0, 1]})
+    object.__setattr__(grid, "_Renamed__secret", "kept")
+    return grid
+
+
 SUBCLASSES_WITH_STATE = [
     (
         lambda: _WithDifference(stored_values(), {"z": Z, "y": Y, "x": X}, label="a"),
@@ -243,9 +275,12 @@ SUBCLASSES_WITH_STATE = [
     ),
     (
         lambda: _Dose(np.arange(3.0), {"x": [0, 1, 2]}, unit="Gy", fraction=5),
-        "'unit', 'fraction'",
+        "'fraction', 'unit'",
     ),
     (lambda: _RefersToItself(np.zeros(2), {"x": [0, 1]}), "'_itself'"),
+    (_unmangled, "'__x'"),
+    (_slots_from_an_iterator, "'label'"),
+    (_renamed, "'_Renamed__secret'"),
 ]
 
 
@@ -256,6 +291,87 @@ def test_copying_a_subclass_with_state_of_its_own_is_refused(make, names, duplic
 
     with pytest.raises(TypeError, match=f"attributes of its own: {re.escape(names)}"):
         duplicate(grid)
+
+
+class _Remembers(Grid):
+    """A subclass that copies and pickles its state through its own __reduce__."""
+
+    __slots__ = ("_label",)
+    _label: str
+
+    def __reduce__(self):
+        return (*super().__reduce__(), {"_label": self._label})
+
+    def __setstate__(self, state):
+        for name, value in state.items():
+            object.__setattr__(self, name, value)
+
+
+@dataclasses.dataclass(frozen=True, slots=True, init=False, eq=False, repr=False)
+class _RemembersDose(Grid):
+    """A frozen, slotted dataclass whose own __reduce__ adds its fields."""
+
+    unit: str
+
+    def __reduce__(self):
+        # Zero-argument super() fails in a slotted dataclass before Python 3.14.
+        return (*Grid.__reduce__(self), self.__getstate__())
+
+
+def _with_state(cls, **state):
+    grid = cls._from_parts(
+        values=stored_values(),
+        coords={"z": Z, "y": Y, "x": X},
+        fixed_coords={"t": 12.5},
+        coordinate_system="IEC fixed",
+    )
+    for name, value in state.items():
+        object.__setattr__(grid, name, value)
+    return grid
+
+
+@pytest.mark.parametrize(
+    "cls, state", [(_Remembers, {"_label": "a"}), (_RemembersDose, {"unit": "Gy"})]
+)
+@pytest.mark.parametrize(
+    "duplicate",
+    [copy.copy, copy.deepcopy, lambda grid: pickle.loads(pickle.dumps(grid))],
+    ids=["copy", "deepcopy", "pickle"],
+)
+def test_a_subclass_with_its_own_reduce_adds_its_state_to_the_grids(
+    cls, state, duplicate
+):
+    grid = _with_state(cls, **state)
+    copied = duplicate(grid)
+
+    assert type(copied) is cls
+    assert {name: getattr(copied, name) for name in state} == state
+    assert dict(copied._fixed_coords) == {"t": 12.5}
+    assert copied.coordinate_system == "IEC fixed"
+    assert np.array_equal(copied.values, expected_values(copied))
+    assert not copied.values.flags.writeable
+
+
+class _Cached(Grid):
+    """A subclass with no state of its own, but a cached property."""
+
+    @functools.cached_property
+    def maximum(self):
+        return float(self.values.max())
+
+
+@pytest.mark.parametrize(
+    "duplicate",
+    [copy.copy, copy.deepcopy, lambda grid: pickle.loads(pickle.dumps(grid))],
+    ids=["copy", "deepcopy", "pickle"],
+)
+def test_a_cached_property_is_left_out_of_copies_and_computed_again(duplicate):
+    grid = make_grid(cls=_Cached)
+    maximum = grid.maximum
+    copied = duplicate(grid)
+
+    assert "maximum" not in vars(copied)
+    assert copied.maximum == maximum
 
 
 def test_a_subclass_that_does_not_override_the_hook_fails_loudly():

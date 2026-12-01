@@ -30,10 +30,11 @@ copied or pickled.
 from __future__ import annotations
 
 import collections
+import functools
 import math
 import numbers
-from collections.abc import Mapping, Sequence
-from types import MappingProxyType
+from collections.abc import Buffer, Mapping, Sequence
+from types import MappingProxyType, MemberDescriptorType
 from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
 
 from pymedphys._imports import numpy as np
@@ -85,10 +86,12 @@ class Grid:
         dtype and memory layout unchanged. A later write to the caller's
         array changes the grid's values too, so pass a copy of an array
         that will change. A masked array is refused, because the view would
-        drop its mask, and so is a sequence that holds one, or an object
-        that NumPy converts to one. So is an
-        array of NumPy's variable-width ``StringDType``, of which NumPy
-        cannot give a view that stays read-only.
+        drop its mask, and so are a list, tuple, or other
+        ``collections.abc.Sequence`` that holds one at any depth, and an
+        object that NumPy converts to one. A mask inside any other object
+        is not looked for, and NumPy drops it. An array of NumPy's
+        variable-width ``StringDType`` is refused too, because NumPy cannot
+        give a view of it that stays read-only.
     coords : Mapping[str, array_like]
         The coordinates along each dimension, keyed by the dimension's name,
         in the order of the dimensions of ``values``, such as
@@ -98,8 +101,8 @@ class Grid:
         real, finite, and strictly ascending or strictly descending, with
         one coordinate for each point along it. Their spacing need not be
         even, and a dimension can have a single coordinate. The grid holds
-        a float64 copy of them. Masked coordinates are refused, and so is a
-        list or tuple that holds ``numpy.ma.masked``.
+        a float64 copy of them. Masked coordinates are refused as masked
+        values are.
     coordinate_system : str, optional
         The coordinate system the coordinates are in, such as
         ``"DICOM patient"`` or ``"IEC fixed"``. None, the default, means
@@ -150,7 +153,9 @@ class Grid:
     values, and so does a grid loaded from a pickle, unless pickle protocol
     5 passed the values out of band. A shallow copy shares them. Copying or
     pickling a subclass that holds attributes of its own raises
-    ``TypeError``, unless the subclass defines ``__reduce__``.
+    ``TypeError``, unless the subclass defines ``__reduce__``. A value
+    cached by ``functools.cached_property`` is not counted: copies leave it
+    out, and compute it again.
 
     Examples
     --------
@@ -272,9 +277,10 @@ class Grid:
         ``values[i, j, k]`` is the value at the coordinates
         ``coords[dims[0]][i]``, ``coords[dims[1]][j]``, and
         ``coords[dims[2]][k]``. ``grid.values.copy()`` gives an array that
-        can be changed. Each access gives a new view, whose ``base`` is not
-        an array, so changing the shape, strides, or dtype of the array
-        returned changes nothing in the grid.
+        can be changed. Each access gives a new view, with the dtype of the
+        array the grid was made from, and no array that its ``base`` leads
+        to is one the grid holds, so changing the shape, strides, or dtype
+        of the array returned, or of its base, changes nothing in the grid.
         """
         return _public_view(self._values)
 
@@ -445,7 +451,11 @@ class Grid:
         Copies and pickles do not carry a subclass's own attributes, which
         could refer back to the grid: copying or pickling a subclass that
         has any raises ``TypeError``, so such a subclass defines
-        ``__reduce__`` for itself.
+        ``__reduce__`` for itself. That method adds the subclass's state to
+        the result of ``super().__reduce__()``, which carries the grid's
+        own parts, and the subclass's ``__setstate__`` sets that state with
+        ``object.__setattr__``. A subclass of that subclass inherits its
+        ``__reduce__``, and so extends it if it has state of its own.
 
         Parameters
         ----------
@@ -514,14 +524,17 @@ class Grid:
     # Read-only flags do not survive pickling or copying, so a grid is rebuilt
     # with every check by a bound class method, which pickle stores by name,
     # Streamlit's cache can hash, and skips a subclass's __init__.
+    # A subclass that defines __reduce__ adds its own state to this result.
     def __reduce__(self) -> tuple[Any, ...]:
         own = self._own_attributes()
-        if own:
+        if own and type(self).__reduce__ is Grid.__reduce__:
             name = type(self).__name__
             raise TypeError(
                 f"Grid cannot copy or pickle this {name}, because it holds "
                 f"attributes of its own: {_names(own)}. Give {name} a "
-                "__reduce__ method that rebuilds them."
+                "__reduce__ method that adds them to the result of "
+                "super().__reduce__(), and a __setstate__ method that sets "
+                "them."
             )
 
         return (
@@ -550,26 +563,27 @@ class Grid:
         )
 
     def _own_attributes(self) -> list[str]:
-        """The names of the attributes that a subclass has set on this grid."""
+        """The names of the attributes that a subclass has set on this grid.
+
+        Slots are found by their descriptors, which carry the names Python
+        gave them. A value that ``functools.cached_property`` cached is left
+        out, since it is computed again from the grid.
+        """
         names: list[str] = []
         for cls in type(self).__mro__:
-            if cls is Grid or cls is object:
+            if cls is Grid:
                 continue
-            slots: object = cls.__dict__.get("__slots__", ())
-            for slot in (
-                (slots,) if isinstance(slots, str) else cast("tuple[str]", slots)
-            ):
-                if slot in ("__dict__", "__weakref__"):
-                    continue
-                if slot.startswith("__") and not slot.endswith("__"):
-                    slot = f"_{cls.__name__.lstrip('_')}{slot}"
-                try:
-                    object.__getattribute__(self, slot)
-                except AttributeError:
-                    continue
-                names.append(slot)
+            for descriptor in vars(cls).values():
+                if isinstance(descriptor, MemberDescriptorType):
+                    try:
+                        descriptor.__get__(self, cls)
+                    except AttributeError:
+                        continue
+                    names.append(descriptor.__name__)
+        attributes = cast("dict[str, object]", getattr(self, "__dict__", {}))
+        names += [name for name in attributes if not _cached(type(self), name)]
 
-        return names + list(cast("dict[str, object]", getattr(self, "__dict__", {})))
+        return list(dict.fromkeys(names))
 
     def __setattr__(self, name: str, value: object) -> NoReturn:
         raise AttributeError(_cannot_change(name))
@@ -664,19 +678,33 @@ def _read_only_view(values: object) -> NDArray[Any]:
     return _frozen(np.asarray(array), "values")
 
 
+_SCALARS = frozenset({bool, int, float, complex})
+
+
 def _holds_masked(value: object) -> bool:
     """Whether a sequence holds a masked array, at any depth.
 
     NumPy drops the mask of a masked array nested in a sequence without a
-    warning. An array, text, and bytes are not searched, so an ndarray
+    warning. Text, a range, and an object with the buffer protocol, such as
+    an ndarray, cannot hold one, so they are not searched, and an ndarray
     stays a view.
     """
     if isinstance(value, np.ma.MaskedArray):
         return True
-    if isinstance(value, np.ndarray | str | bytes | bytearray | memoryview):
+    if isinstance(value, str | range | Buffer) or not isinstance(value, Sequence):
         return False
-    if isinstance(value, Sequence):
-        return any(_holds_masked(item) for item in cast("Sequence[object]", value))
+
+    return any(
+        type(item) not in _SCALARS and _holds_masked(item)
+        for item in cast("Sequence[object]", value)
+    )
+
+
+def _cached(cls: type, name: str) -> bool:
+    """Whether the class gives an attribute by ``functools.cached_property``."""
+    for owner in cls.__mro__:
+        if name in vars(owner):
+            return isinstance(vars(owner)[name], functools.cached_property)
 
     return False
 
@@ -704,8 +732,9 @@ class _Memory:
 def _public_view(array: NDArray[Any]) -> NDArray[Any]:
     view: NDArray[Any] = np.asarray(_Memory(array))
 
-    # The interface can describe a structured dtype less fully.
-    return view if view.dtype == array.dtype else view.view(array.dtype)
+    # The interface does not carry every detail of a dtype, such as its
+    # metadata or a record type, which dtype equality ignores.
+    return view if view.dtype is array.dtype else view.view(array.dtype)
 
 
 def _read_only_copy(array: NDArray[np.float64]) -> NDArray[np.float64]:
