@@ -35,7 +35,10 @@ When the grid is made, each dimension must have one coordinate for each point
 along it, so coordinates listed in the wrong order are refused unless the
 dimensions they confuse have the same length, such as the rows and columns of
 a square slice. Names cannot catch that mislabelling: they move the statement
-of what each dimension is to the one place where the grid is made.
+of what each dimension is to the one place where the grid is made. Values with
+named fields, of a structured dtype, are refused, so make a grid of each field,
+such as ``pymedphys.Grid(table["dose"], coords)``, which views the field
+without copying it.
 
 **A grid is not an array.** Unpacking, iterating, or indexing a grid,
 NumPy functions, arithmetic, and ``numpy.asarray`` all raise ``TypeError``,
@@ -43,12 +46,13 @@ with a message that points to ``grid.values``. Unpacking ``grid.coords``
 gives the names of the dimensions, not their coordinates:
 ``z, y, x = dose.coords`` gives ``"z"``, ``"y"``, and ``"x"``.
 
-**A grid cannot be changed.** Its values are a read-only view of the array it
-was made from, which is not copied, so a later write to that array shows
-through the grid. Pass a copy of an array that will change. The coordinates
-are copied as read-only float64 arrays. Each access to ``values`` gives a new
-read-only view, and each access to ``coords`` gives new copies, so changing
-the shape of an array they return changes nothing in the grid.
+**A grid is read-only, and shares its values.** Nothing can be set on a grid,
+and its values are a read-only view of the array it was made from. That array
+is not copied, so a later write to it shows through the grid: pass a copy of
+an array that will change. The coordinates are copied as read-only float64
+arrays. Each access to ``values`` gives a new read-only view, and each access
+to ``coords`` gives new copies, so changing the shape of an array they return
+changes nothing in the grid.
 
 NumPy's write flag does not stop every write. On NumPy 2.5, the ``ufunc.at``
 methods, such as ``numpy.add.at``, write into a read-only array, and so into

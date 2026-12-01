@@ -86,12 +86,14 @@ class Grid:
         dtype and memory layout unchanged. A later write to the caller's
         array changes the grid's values too, so pass a copy of an array
         that will change. A masked array is refused, because the view would
-        drop its mask, and so are a list, tuple, or other
-        ``collections.abc.Sequence`` that holds one at any depth, and an
-        object that NumPy converts to one. A mask inside any other object
-        is not looked for, and NumPy drops it. An array of NumPy's
-        variable-width ``StringDType`` is refused too, because NumPy cannot
-        give a view of it that stays read-only.
+        drop its mask, and so are an object that NumPy converts to one and
+        a list, tuple, or other ``collections.abc.Sequence`` that holds
+        either at any depth. A mask inside any other object is not looked
+        for, and NumPy drops it. Values with named fields, of a structured
+        dtype, are refused, because a grid holds one value at each point:
+        make a grid of each field instead. So is an array of NumPy's
+        variable-width ``StringDType``, because NumPy cannot give a view of
+        it that stays read-only.
     coords : Mapping[str, array_like]
         The coordinates along each dimension, keyed by the dimension's name,
         in the order of the dimensions of ``values``, such as
@@ -117,8 +119,9 @@ class Grid:
         if a name, or ``coordinate_system``, is not a string; if the
         coordinates along a dimension are not real numbers; if ``values``,
         or the coordinates along a dimension, are a masked array or hold
-        one; or if ``values`` has a dtype of which NumPy cannot give a view
-        that stays read-only, such as ``StringDType``.
+        one; if ``values`` has named fields; or if ``values`` has a dtype of
+        which NumPy cannot give a view that stays read-only, such as
+        ``StringDType``.
     ValueError
         If ``values`` has no dimensions, or does not have one for each name;
         if a name, or ``coordinate_system``, is an empty string; or if the
@@ -661,8 +664,9 @@ def _read_only_view(values: object) -> NDArray[Any]:
         )
     if _holds_masked(values):
         raise TypeError(
-            "values holds a masked array, or numpy.ma.masked, and a grid "
-            "would drop its mask. Fill the masked points first with a value "
+            "values holds a masked array, numpy.ma.masked, or an object that "
+            "NumPy converts to a masked array, and a grid would drop its "
+            "mask. Fill the masked points first with a value "
             "of each array's dtype, such as with .filled(numpy.nan) on each "
             "floating-point masked array it holds, or with "
             ".astype(float).filled(numpy.nan) on each one of integers or "
@@ -673,6 +677,14 @@ def _read_only_view(values: object) -> NDArray[Any]:
         raise TypeError(
             "values gives a masked array when NumPy converts it, and a grid "
             "would drop its mask. Fill the masked points first."
+        )
+    if array.dtype.names is not None:
+        # Renaming the fields of any array that shares the dtype, even a
+        # copy, renames them in place, which would change the grid.
+        raise TypeError(
+            f"values has named fields, {_names(list(array.dtype.names))}, "
+            "and a grid holds one value at each point. Make a grid of each "
+            f"field instead, such as of values[{array.dtype.names[0]!r}]."
         )
 
     return _frozen(np.asarray(array), "values")
@@ -685,19 +697,31 @@ def _holds_masked(value: object) -> bool:
     """Whether a sequence holds a masked array, at any depth.
 
     NumPy drops the mask of a masked array nested in a sequence without a
-    warning. Text, a range, and an object with the buffer protocol, such as
-    an ndarray, cannot hold one, so they are not searched, and an ndarray
-    stays a view.
+    warning, and so of an object in it that NumPy converts to one. Text, a
+    range, and an object with the buffer protocol, such as an ndarray,
+    cannot hold one, so they are not searched, and an ndarray stays a view.
     """
-    if isinstance(value, np.ma.MaskedArray):
-        return True
     if isinstance(value, str | range | Buffer) or not isinstance(value, Sequence):
         return False
 
     return any(
-        type(item) not in _SCALARS and _holds_masked(item)
+        type(item) not in _SCALARS and _is_masked(item)
         for item in cast("Sequence[object]", value)
     )
+
+
+def _is_masked(item: object) -> bool:
+    """Whether NumPy takes a masked array from an entry of a sequence."""
+    if isinstance(item, np.ma.MaskedArray):
+        return True
+    if isinstance(item, np.ndarray):
+        return False
+    # NumPy converts an object with __array__ that way, before it would
+    # treat the object as a sequence.
+    if hasattr(type(item), "__array__"):
+        return isinstance(np.asanyarray(item), np.ma.MaskedArray)
+
+    return _holds_masked(item)
 
 
 def _cached(cls: type, name: str) -> bool:
@@ -733,7 +757,7 @@ def _public_view(array: NDArray[Any]) -> NDArray[Any]:
     view: NDArray[Any] = np.asarray(_Memory(array))
 
     # The interface does not carry every detail of a dtype, such as its
-    # metadata or a record type, which dtype equality ignores.
+    # metadata, which dtype equality ignores.
     return view if view.dtype is array.dtype else view.view(array.dtype)
 
 
@@ -771,9 +795,9 @@ def _coordinates(
         )
     if _holds_masked(coordinates):
         raise TypeError(
-            f"coords[{name!r}] holds a masked array, or numpy.ma.masked, and "
-            "a grid would drop its mask. Coordinates need a value at every "
-            "point."
+            f"coords[{name!r}] holds a masked array, numpy.ma.masked, or an "
+            "object that NumPy converts to a masked array, and a grid would "
+            "drop its mask. Coordinates need a value at every point."
         )
     raw = np.asanyarray(coordinates)
     if isinstance(raw, np.ma.MaskedArray):

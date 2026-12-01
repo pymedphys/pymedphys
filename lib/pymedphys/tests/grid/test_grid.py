@@ -26,6 +26,7 @@ import enum
 import operator
 import pathlib
 import pickle
+import sys
 import warnings
 from collections.abc import Mapping
 
@@ -268,10 +269,9 @@ def _dtype_details(dtype):
 
 
 DTYPES_WITH_DETAILS = {
-    "record": np.rec.array([(1.0, 2), (3.0, 4)], dtype=[("dose", "f8"), ("n", "i4")]),
     "metadata": np.ones(2, dtype=np.dtype("f8", metadata={"unit": "Gy"})),
-    "aligned": np.zeros(2, dtype=np.dtype([("a", "f8"), ("b", "f8")], align=True)),
     "longlong": np.ones(2, dtype=np.longlong),
+    "big-endian": np.ones(2, dtype=">f8"),
 }
 
 
@@ -297,10 +297,31 @@ def test_values_keep_every_detail_of_their_dtype(values, duplicate):
     assert _dtype_details(grid._values.dtype) == expected
 
 
-def test_values_from_a_record_array_keep_their_fields_as_attributes():
-    values = DTYPES_WITH_DETAILS["record"]
+STRUCTURED = {
+    "structured": np.array(
+        [(1.25, 0.05), (8.0, 0.10)], dtype=[("dose", "f8"), ("uncertainty", "f8")]
+    ),
+    "record": np.rec.array([(1.0, 2), (3.0, 4)], dtype=[("dose", "f8"), ("n", "i4")]),
+    "aligned": np.zeros(2, dtype=np.dtype([("dose", "f8"), ("n", "i4")], align=True)),
+}
 
-    assert Grid(values, {"x": [0, 1]}).values[1].dose == 3.0
+
+@pytest.mark.parametrize("values", STRUCTURED.values(), ids=STRUCTURED)
+def test_values_with_named_fields_are_refused(values):
+    # Renaming the fields of any array that shares the dtype, even a copy,
+    # renames them in place, so a grid of such values could change.
+    with pytest.raises(TypeError, match=r"named fields.*values\['dose'\]"):
+        Grid(values, {"x": [0, 1]})
+
+
+def test_a_grid_holds_one_field_of_structured_values():
+    values = STRUCTURED["structured"].copy()
+    grid = Grid(values["dose"], {"x": [0, 1]})
+    renamed = values.copy()
+    renamed.dtype.names = ("uncertainty", "dose")
+
+    assert np.array_equal(grid.values, [1.25, 8.0])
+    assert np.shares_memory(grid.values, values)
 
 
 def test_values_may_be_a_nested_list():
@@ -530,6 +551,13 @@ def test_masked_coordinates_are_refused():
         Grid(np.zeros(2), {"x": coordinates})
 
 
+class _GivesAMaskedArray:
+    """An array-like object whose NumPy conversion gives a masked array."""
+
+    def __array__(self, *_args, **_kwargs):
+        return np.ma.array([1.0, 999.0], mask=[False, True])
+
+
 @pytest.mark.parametrize(
     "values, coords",
     [
@@ -537,6 +565,8 @@ def test_masked_coordinates_are_refused():
             [np.ma.array([1.0, 999.0], mask=[False, True]), np.array([3.0, 4.0])],
             {"y": [0, 1], "x": [0, 1]},
         ),
+        ([_GivesAMaskedArray(), np.array([3.0, 4.0])], {"y": [0, 1], "x": [0, 1]}),
+        (([[1.0, 2.0]], [_GivesAMaskedArray()]), {"z": [0, 1], "y": [0], "x": [0, 1]}),
         (([1.0, np.ma.masked], (3.0, 4.0)), {"y": [0, 1], "x": [0, 1]}),
         ([[[1.0, 2.0], [3.0, np.ma.masked]]], {"z": [0], "y": [0, 1], "x": [0, 1]}),
         (
@@ -556,13 +586,6 @@ def test_masked_coordinates_are_refused():
 def test_masked_entries_inside_a_sequence_are_refused(values, coords):
     with pytest.raises(TypeError, match="values holds a masked array"):
         Grid(values, coords)
-
-
-class _GivesAMaskedArray:
-    """An array-like object whose NumPy conversion gives a masked array."""
-
-    def __array__(self, *_args, **_kwargs):
-        return np.ma.array([1.0, 999.0], mask=[False, True])
 
 
 def test_an_object_that_converts_to_a_masked_array_is_refused():
@@ -942,31 +965,22 @@ def test_grid_is_public():
     assert Grid.__module__ == "pymedphys._grid.grid"
 
 
-def test_the_grid_package_holds_the_modules_checked_here():
-    assert [path.name for path in GRID_MODULES] == [
-        "__init__.py",
-        "grid.py",
-        "rearrangement.py",
-    ]
-
-
 @pytest.mark.parametrize("path", GRID_MODULES, ids=lambda path: path.name)
-def test_the_grid_modules_depend_on_numpy_only(path):
+def test_the_grid_modules_import_only_numpy_and_the_standard_library(path):
+    # Imports relative to pymedphys._grid stay within the package.
     tree = ast.parse(path.read_text(encoding="utf-8"))
     imported = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             imported.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            imported.update(f"{module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            imported.update(f"{node.module}.{alias.name}" for alias in node.names)
 
-    forbidden = ("pymedphys._gamma", "pymedphys._dicom", "pymedphys._coordinate")
-    assert not [name for name in imported if name.startswith(forbidden)]
+    allowed = sys.stdlib_module_names | {"__future__", "numpy"}
     assert not [
         name
         for name in imported
-        if name.startswith("pymedphys._imports.") and name != "pymedphys._imports.numpy"
+        if name.partition(".")[0] not in allowed and name != "pymedphys._imports.numpy"
     ]
 
 
