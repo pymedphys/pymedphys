@@ -158,11 +158,15 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
 def _get_interp_linear_2d():
     @nb.njit(parallel=True, fastmath=True, cache=True)
     def _interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=np.nan):
+        # Index the tuple; never iterate it. Numba iterates a tuple only when
+        # its items share one type, and axes that differ in being read-only
+        # or in memory layout have different types.
+        x, y = axes_known[0], axes_known[1]
+
         values_interp = np.zeros((points_interp.shape[0]), dtype=np.float64)
         diffs = np.zeros(2)
-        for i, axis in enumerate(axes_known):
-            diffs[i] = axis[1] - axis[0]
-        x, y = axes_known
+        diffs[0] = x[1] - x[0]
+        diffs[1] = y[1] - y[0]
 
         # pylint: disable=not-an-iterable
         for i in nb.prange(points_interp.shape[0]):
@@ -222,6 +226,7 @@ def _get_interp_linear_3d():
     @nb.njit(parallel=True, fastmath=True, cache=True)
     # pylint: disable=invalid-name
     def _interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=np.nan):
+        # Index the tuple; never iterate it (see _interp_linear_2d).
         x, y, z = axes_known[0], axes_known[1], axes_known[2]
 
         values_interp = np.zeros(
@@ -230,8 +235,9 @@ def _get_interp_linear_3d():
         )
 
         diffs = np.zeros(3)
-        for i, axis in enumerate(axes_known):
-            diffs[i] = axis[1] - axis[0]
+        diffs[0] = x[1] - x[0]
+        diffs[1] = y[1] - y[0]
+        diffs[2] = z[1] - z[0]
 
         # pylint: disable=not-an-iterable
         for i in nb.prange(points_interp.shape[0]):
