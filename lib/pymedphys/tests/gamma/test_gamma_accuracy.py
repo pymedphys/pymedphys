@@ -156,9 +156,70 @@ def test_the_bound_holds_inside_the_grid(
     excess = found - exact
     assert np.all(excess >= -1e-12), excess.min()
     assert np.all(excess <= bound + 1e-12), np.max(excess / bound)
-    # For a linear dose, gamma squared rises quadratically from the minimum,
-    # so the reported value is also at most sqrt(gamma**2 + bound**2).
+    # The dose is affine everywhere, so within c * h of the minimum gamma
+    # squared rises quadratically from it, and the reported value is also at
+    # most sqrt(gamma**2 + bound**2).
     assert np.all(found <= np.sqrt(exact**2 + bound**2) + 1e-12)
+
+
+def test_a_bend_near_the_minimum_can_exceed_the_quadratic_ceiling():
+    # The dose is linear in the cell from 0.04 to 0.06 mm, which holds the
+    # minimum, but bends at both ends of it, within c * h = 0.05 mm of the
+    # minimum. The best sample is the reference point itself, in the cell
+    # to the left, so the reported value exceeds sqrt(gamma**2 + bound**2),
+    # though not the bound.
+    axis = np.array([-1.0, 0.04, 0.06, 1.0])
+    dose = np.array([102.0305, 100.9905, 100.9895, 101.9295])
+    found = pymedphys.gamma(
+        np.array([0.0]),
+        np.array([100.0]),
+        axis,
+        dose,
+        1,
+        1,
+        normalisation_dose=100,
+        interpolator="scipy",
+    ).gamma[0]
+
+    # In the central cell the dose difference is 0.9925 - 0.05 x, in dose
+    # criteria, so gamma squared is x**2 + (0.9925 - 0.05 x)**2. Its minimum
+    # lies inside the cell, and the nearer ends of the outer cells are
+    # farther from the reference point in gamma.
+    minimiser = 0.9925 * 0.05 / (1 + 0.05**2)
+    assert 0.04 < minimiser < 0.06
+    exact = 0.9925 / np.sqrt(1 + 0.05**2)
+    # The steepest slope within 0.05 mm of the minimum is that of the outer
+    # cells, 1 dose criterion per distance criterion.
+    bound = _bound(1, 0.1, 1.0)
+
+    np.testing.assert_allclose([exact, bound], [0.991262, 0.070711], atol=5e-7)
+    np.testing.assert_allclose(found, 1.0305, atol=5e-10)
+    assert found - exact <= bound
+    assert found > np.sqrt(exact**2 + bound**2) + 0.03
+
+
+@pytest.mark.parametrize("search_step_fraction", [0.1, 0.01])
+def test_an_early_stop_can_exceed_the_bound(search_step_fraction):
+    # The reference point itself gives 0.9, a pass, so the search stops
+    # there, at every step. The exact minimum is 0.9 / sqrt(5), well inside
+    # the grid.
+    x = np.linspace(-2.0, 2.0, 5)
+    found = pymedphys.gamma(
+        np.array([0.0]),
+        np.array([100.0]),
+        x,
+        100.9 + 2 * x,
+        1,
+        1,
+        skip_once_passed=True,
+        search_step_fraction=search_step_fraction,
+    ).gamma[0]
+
+    exact = 0.9 / np.sqrt(5)
+    np.testing.assert_allclose(
+        [exact, _bound(1, 0.1, 2.0)], [0.402492, 0.111803], atol=5e-7
+    )
+    np.testing.assert_allclose(found, 0.9, atol=5e-10)
 
 
 def test_the_bound_can_fail_at_the_end_of_a_line():
@@ -318,3 +379,32 @@ def test_nearly_even_axes_can_pass_a_failing_point_with_the_default_interpolator
     assert default.settings.interpolator == "pymedphys"
     np.testing.assert_allclose(default.gamma, [0.999996], atol=5e-10)
     np.testing.assert_allclose(scipy.gamma, [1.000005], atol=5e-10)
+
+
+def test_the_absolute_tolerance_dominates_on_a_fine_axis():
+    # The spacings are 1e-6 and 1.009e-6 mm, which differ by 9e-9 mm, within
+    # the absolute tolerance of 1e-8 that counts the axis as evenly spaced,
+    # though they differ by 0.9 per cent. Weighted by the lowest spacing,
+    # the dose at the third grid point is 100.9, not 100.
+    axis = np.array([0.0, 1e-6, 2.009e-6, 3.009e-6])
+    dose = np.array([0.0, 0.0, 100.0, 100.0])
+
+    def gamma_at_the_third_grid_point(**options):
+        return pymedphys.gamma(
+            axis[2:3],
+            np.array([101.25]),
+            axis,
+            dose,
+            1,
+            1e-6,
+            normalisation_dose=100,
+            lower_dose_cutoff_percent=0,
+            **options,
+        )
+
+    default = gamma_at_the_third_grid_point()
+    scipy = gamma_at_the_third_grid_point(interpolator="scipy")
+
+    assert default.settings.interpolator == "pymedphys"
+    np.testing.assert_allclose(default.gamma, [0.35], atol=5e-10)
+    np.testing.assert_allclose(scipy.gamma, [1.25], atol=5e-10)

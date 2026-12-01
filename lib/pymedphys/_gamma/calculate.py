@@ -320,11 +320,15 @@ def gamma(
         "pymedphys" finds each point's cell from the coordinates given, but
         weights the dose within the cell by that lowest spacing. Where the
         spacings differ, its dose departs from linear interpolation between
-        the coordinates given by up to about 1e-5 of the range of dose in a
-        cell for each such axis, and jumps by as much across cell
-        boundaries along that axis. Gamma can then come out below the exact
-        minimum, and a failing point can be reported as passing. "scipy"
-        interpolates with the actual spacings.
+        the coordinates given by up to the relative difference between a
+        cell's width and that spacing, times the range of dose in the cell,
+        for each such axis, and jumps by as much across cell boundaries
+        along that axis. That relative difference can reach 1e-5 plus 1e-8
+        divided by the lowest spacing, in the units of the coordinates, so
+        it is larger on finer axes: about 1e-5 for a spacing of 1 mm given
+        in mm, but about 1e-2 for a spacing of 1e-6. Gamma can then come out
+        below the exact minimum, and a failing point can be reported as
+        passing. "scipy" interpolates with the actual spacings.
     memory_budget_bytes : int, optional
         A budget for the search's working memory, used to split the work
         into chunks. It does not change results and is not a limit on the

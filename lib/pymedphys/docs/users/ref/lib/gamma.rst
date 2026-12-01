@@ -204,11 +204,16 @@ reference point. So the condition holds for every reference point that lies
 at least :math:`\gamma_{\mathrm{reported}}\,\Delta d + c_n h` inside every
 edge of the evaluation grid along those axes.
 
-The bound is a worst case. Where the evaluation dose is linear around the
-minimum, gamma squared rises quadratically away from it, and the reported
+The bound is a worst case. Under the same conditions, where the
+interpolated evaluation dose is also affine in position throughout the
+region within :math:`c_n h` of the point of the exact minimum, gamma squared
+rises quadratically away from that point across the region, and the reported
 value is at most :math:`\sqrt{\gamma^2 + b^2}`, where
 :math:`b = c_n f \sqrt{1 + G^2}` is the bound. Near :math:`\gamma = 1`, the
-overestimate is then at most about :math:`b^2 / 2`.
+overestimate is then at most about :math:`b^2 / 2`. Linearity in the cell of
+the evaluation grid that holds the minimum is not enough: where the dose
+bends within :math:`c_n h` of the minimum, the nearest sample can lie beyond
+the bend, and the overestimate can exceed this, though not the bound.
 
 .. _gamma-search-near-the-edge:
 
@@ -278,10 +283,15 @@ coordinates only to within the default tolerances of ``numpy.allclose``,
 relative 1e-5 and absolute 1e-8. It finds each point's cell from the
 coordinates given, but weights the dose within the cell by that lowest
 spacing. Where the spacings differ, its dose departs from linear
-interpolation by up to about 1e-5 of the range of dose in a cell for each
-such axis, and jumps by as much across cell boundaries along that axis.
-Gamma can then come out below the exact minimum, and a failing point can be
-reported as passing.
+interpolation by up to the relative difference between a cell's width and
+that spacing, times the range of dose in the cell, for each such axis, and
+jumps by as much across cell boundaries along that axis. That relative
+difference can reach 1e-5 plus 1e-8 divided by the lowest spacing, in the
+units of the coordinates. So it depends on the spacing: it is at most about
+1e-5 on an axis with a spacing of 1 mm given in mm, about 1.4e-5 for 2.5 mm
+given in metres, and about 1e-2 for a spacing of 1e-6 in any unit. Gamma can
+then come out below the exact minimum, and a failing point can be reported
+as passing.
 
 For example, take evaluation coordinates of 0, 1, 2.000009, and 3.000009 mm
 with doses of 98, 99, 100, and 100, and a reference dose of 101.000005 at
