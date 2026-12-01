@@ -91,9 +91,10 @@ class PatientSetup:
     Raises
     ------
     TypeError
-        If ``patient_position`` is not a string, or the isocentre or an angle
-        is not a real number. A bool, and a NumPy duration (timedelta64),
-        are not accepted as numbers.
+        If ``patient_position`` is not a string, the isocentre is given as
+        text or bytes, or the isocentre or an angle is not a real number. A
+        bool, and a NumPy duration (timedelta64), are not accepted as
+        numbers.
     ValueError
         If ``patient_position`` is not one of the eight supported terms, the
         isocentre does not hold three values, or the isocentre or an angle is
@@ -141,6 +142,13 @@ def _isocentre(value: object) -> tuple[float, float, float]:
         raise ValueError(
             "isocentre must hold three values, the x, y, and z of the "
             "isocentre in DICOM patient coordinates in mm, not None."
+        )
+    if isinstance(value, (str, bytes, bytearray)):
+        # Iterating text gives characters, or for bytes their codes.
+        raise TypeError(
+            "isocentre must hold three real numbers, the x, y, and z of the "
+            "isocentre in DICOM patient coordinates in mm, not "
+            f"{type(value).__name__}."
         )
     values: tuple[object, ...]
     try:

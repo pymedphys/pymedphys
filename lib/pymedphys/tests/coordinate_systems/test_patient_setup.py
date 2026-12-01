@@ -116,6 +116,15 @@ def test_the_isocentre_has_three_values(isocentre):
         _setup(isocentre=isocentre)
 
 
+@pytest.mark.parametrize(
+    "isocentre", [b"123", bytearray(b"123"), "123"], ids=["bytes", "bytearray", "str"]
+)
+def test_text_is_not_an_isocentre(isocentre):
+    # Iterating b"123" gives its character codes, (49, 50, 51).
+    with pytest.raises(TypeError, match="isocentre"):
+        _setup(isocentre=isocentre)
+
+
 def test_a_missing_isocentre_is_named_as_missing():
     # An empty or absent Isocenter Position (300A,012C) reads as None.
     with pytest.raises(ValueError, match="three values.*not None"):

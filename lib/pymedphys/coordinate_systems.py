@@ -22,12 +22,14 @@ is fixed. Between "IEC fixed", which is fixed in the treatment room, and
 either patient system, a :class:`PatientSetup` says where the patient is:
 the Patient Position, the isocentre, and the table angles.
 
-The two patient systems share the origin of "DICOM patient", because DICOM
-relates them by a rotation alone; data in a patient frame centred elsewhere
-need that frame's origin subtracted, as :func:`convert_points` shows. A
-conversion between "IEC fixed" and either patient system takes the
-isocentre to the origin of "IEC fixed", so the points and the isocentre must
-be in the same patient frame.
+The module's "IEC patient" has the origin of "DICOM patient", following the
+relation in the note to DICOM PS3.3 C.8.8, a rotation with no offset. For an
+IEC patient frame centred elsewhere, :func:`convert_points` shows how to
+apply the offset: add the frame's origin, converted to "IEC patient", to
+the frame's coordinates before converting them, and subtract it to express
+converted points in that frame. A conversion between "IEC fixed" and either
+patient system takes the isocentre to the origin of "IEC fixed", so the
+points and the isocentre must be in the same patient frame.
 
 The reference page states each system's definition and its source, the
 points that DICOM's text does not settle and that are not yet verified

@@ -40,13 +40,15 @@ constants:
 Points have (x, y, z) along their last dimension, and any number of leading
 dimensions. The examples in the API section below run as tests.
 
-Two preconditions hold for every conversion. The two patient systems share
-the origin of "DICOM patient", so data in an IEC patient frame centred
-elsewhere need that origin subtracted. A conversion between "IEC fixed" and
-either patient system takes the setup's isocentre to the origin of
-"IEC fixed", so the points and the isocentre must be in the same patient
-frame, and the setup must be that of the beam and control point the points
-are wanted for. `Origins`_ says how to meet both.
+Two preconditions apply, each to some conversions. First, the module's
+"IEC patient" has the origin of "DICOM patient", so coordinates in an IEC
+patient frame centred elsewhere need an offset: the frame's origin,
+converted to "IEC patient", added before converting them, or subtracted to
+express converted points in that frame. Second, a conversion between
+"IEC fixed" and either patient system takes the setup's isocentre to the
+origin of "IEC fixed", so the points and the isocentre must be in the same
+patient frame, and the setup must be that of the beam and control point the
+points are wanted for. `Origins`_ says how to meet both.
 
 The definitions on this page come from DICOM PS3.3 (2026e) where it states
 them. IEC 61217, which defines the IEC systems, was not available when the
@@ -90,6 +92,11 @@ The three systems
       - The isocentre
       - PS3.3 C.8.8.25.6.1 for y and z; the rest not verified
 
+The patient axes are those of DICOM's biped convention, which PS3.3
+C.7.6.2.1.1 gives for an Anatomical Orientation Type (0010,2210) that is
+absent or BIPED. The module receives bare coordinates, so it cannot tell a
+QUADRUPED frame, whose axes differ, from a biped one.
+
 "DICOM patient" and "IEC patient" are related by the equation of the note to
 PS3.3 C.8.8,
 :math:`(X, Y, Z)_{\mathrm{DICOM}} = (X, -Z, Y)_{\mathrm{IEC}}`.
@@ -100,15 +107,21 @@ Origins
 The note to PS3.3 C.8.8 relates the two patient systems by a rotation alone:
 "Rotating the IEC PATIENT Coordinate System described in IEC 62C/269/CDV
 (1999) by 90 degrees counter-clockwise (in the negative direction) about the
-x-axis yields the DICOM Patient-Based Coordinate System". The module
-therefore gives "IEC patient" the origin of "DICOM patient", and a conversion
-between the two turns the axes and moves no point.
+x-axis yields the DICOM Patient-Based Coordinate System", with
+:math:`(X, Y, Z)_{\mathrm{DICOM}} = (X, -Z, Y)_{\mathrm{IEC}}` and no offset.
+That places the IEC PATIENT origin of the 1999 draft at the DICOM origin. The
+module follows it: its "IEC patient" has the origin of "DICOM patient", and a
+conversion between the two turns the axes and moves no point. Whether the
+current IEC 61217 definition keeps the origin there is among the points
+`Not yet verified against IEC 61217`_.
 
 Coordinates in an IEC patient frame whose origin is elsewhere, such as a
 point chosen when the data were exported, are not in the module's
 "IEC patient" until that origin is accounted for. With the frame's origin
-known in "DICOM patient" coordinates, convert the origin as a point and
-subtract it:
+known in "DICOM patient" coordinates, convert the origin to "IEC patient" as
+a point, as ``shift``. Subtract ``shift`` after converting points to express
+them in the frame, and add it to the frame's coordinates before converting
+them:
 
 .. code-block:: python
 
@@ -118,7 +131,7 @@ subtract it:
     # From "DICOM patient" to the frame: the origin itself becomes (0, 0, 0).
     in_frame = cs.convert_points(points, cs.DICOM_PATIENT, cs.IEC_PATIENT) - shift
 
-    # From the frame back to "DICOM patient".
+    # From the frame to "DICOM patient", or with a setup to "IEC fixed".
     in_dicom = cs.convert_points(in_frame + shift, cs.IEC_PATIENT, cs.DICOM_PATIENT)
 
 Equally, the module does not relate one Frame of Reference (0020,0052) to
@@ -137,6 +150,9 @@ either patient system takes the setup's isocentre to that origin. So:
 - the result places the patient as the plan does, with the planned isocentre
   at the machine's isocentre and the patient lying as the Patient Position
   says.
+
+The reverse conversion, from "IEC fixed", gives patient points in the frame
+of the supplied isocentre.
 
 What each conversion needs
 ==========================
@@ -158,10 +174,16 @@ in the room depends on:
   `Not yet verified against IEC 61217`_).
 
 In an RT Plan, the Patient Position is in an item of the Patient Setup
-Sequence (300A,0180). A beam names its item with Referenced Patient Setup
-Number (300C,006A), which is optional (Type 3), so a beam may name none, and
-its setup must then be identified another way, for example as the plan's only
-item.
+Sequence (300A,0180). It is Type 1C there: an item may give only Patient
+Additional Position (300A,0184), a user-defined description, and the defined
+term must then be found another way (PS3.3 C.8.8.12). A beam names its item
+with Referenced Patient Setup Number (300C,006A), which is optional (Type 3),
+so a beam may name none, and its setup must then be identified another way,
+for example as the plan's only item.
+
+The points must be in the same frame of reference as the plan's isocentre;
+points from another frame of reference must first be registered to it (see
+`Origins`_).
 
 The isocentre and the angles are in the beam's control points. All applicable
 values are given at control point 0, and a value that changes at any control
@@ -283,14 +305,28 @@ the module is relied on:
    Z-axes defined, the X-axis of IEC FIXED is also given". That x points to
    the right of an observer who faces the gantry assumes a right-handed
    system. That the origin is the isocentre is IEC 61217's definition, not
-   stated in the text read.
+   stated in the text read. Two sources agree, without settling it: DICOM's
+   Figure C.8.8.25-2b, a view from above, draws +x to the right of an
+   observer who faces the gantry, as read from the drawing; and the report of
+   AAPM Task Group 11, `Information transfer from beam data acquisition
+   systems <https://www.aapm.org/pubs/reports/or_01.pdf>`__, summarising
+   IEC 1217 (1996), says that all its coordinate systems "are right-handed
+   Cartesian systems", with Xf "directed to the viewer’s right when facing
+   the gantry", Yf "from the isocenter toward the gantry", and Zf "upwards
+   from the isocenter".
 2. **Head first means the head toward the gantry.** DICOM defines head first
    as "the patient's head being positioned toward the front of the imaging
    equipment".
 3. **The sense of the Patient Support Angle.** It is read from example c of
    PS3.3 C.8.8.14.8, which names a "Table Angle" and refers the direction of
    increase to IEC 61217. It matters for every Patient Support Angle that is
-   not a multiple of 180 degrees.
+   not a multiple of 180 degrees. Two sources agree, without settling it:
+   DICOM's Figure C.8.8.25-2b draws the angle from the fixed y axis to the
+   patient support's, with the patient support's x axis turned toward the
+   fixed y axis, which is counter-clockwise seen from above; and the AAPM
+   Task Group 11 report cited in item 1 says that the patient support
+   rotation "increases from 0° to 359° with counter-clockwise rotation as
+   viewed from above".
 4. **The sense of the Table Top Eccentric Angle.** DICOM states that its
    rotation direction, like the Patient Support Angle's, is seen from above,
    and no example or definition says in which sense it increases. Until that
@@ -301,10 +337,11 @@ the module is relied on:
    relates DICOM's system to the IEC PATIENT system of a 1999 draft amendment
    to IEC 61217 (IEC 62C/269/CDV), and adds "Refer to the latest IEC
    documentation for the current definition of the IEC PATIENT Coordinate
-   System". The note relates the two systems by a rotation and says nothing
-   of where the IEC PATIENT origin is. Whether IEC 61217 lets that origin be
-   chosen elsewhere is not settled by the text read here, which is why the
-   shared origin is stated as a precondition (see `Origins`_).
+   System". The note's equation has no offset, so it places the IEC PATIENT
+   origin of the 1999 draft at the DICOM origin. Whether the current
+   definition keeps it there, or lets it be chosen elsewhere, is not settled
+   by the text read here, which is why the shared origin is stated as a
+   precondition (see `Origins`_).
 
 The Patient Position is nominal. DICOM says of it: "This Attribute is intended
 for annotation purposes only. It does not provide an exact mathematical
@@ -327,6 +364,8 @@ Not covered
   are refused, with the eight listed.
 - **A measured position.** The module takes the nominal Patient Position
   only, not a measured registration of the patient to the room.
+- **Quadrupeds.** The patient axes are DICOM's biped axes. A frame whose
+  Anatomical Orientation Type (0010,2210) is QUADRUPED is not covered.
 
 ***
 API

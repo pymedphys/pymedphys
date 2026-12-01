@@ -35,8 +35,11 @@ never from the module's output:
   isocentre is the origin of IEC fixed (IEC 61217's, not verified here).
 """
 
+import collections
 import itertools
 import math
+import sys
+import warnings
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
@@ -113,6 +116,19 @@ def _rotation_of(matrix):
 
 def _points(seed, shape=(50, 3)):
     return np.random.default_rng(seed).uniform(-200.0, 200.0, size=shape)
+
+
+class _BoolArrayLike:
+    """An array-like, not an ndarray, whose values are bools."""
+
+    def __array__(self, dtype=None, copy=None):
+        del copy  # NumPy may pass it; a new array is made either way.
+        return np.array([True, False, True], dtype=dtype)
+
+
+def _longdouble_is_wider_than_float64():
+    with np.errstate(over="ignore"):
+        return bool(np.isfinite(np.longdouble(sys.float_info.max) * 4))
 
 
 class TestPublicInterface:
@@ -672,14 +688,69 @@ class TestConvertPoints:
             [[1.0, 2.0, 3.0], [0.0, False, 0.0]],
             (np.True_, 2, 3),
             [np.array([1.0, 2.0, 3.0]), np.array([True, False, True])],
+            # A 0-d bool array, such as np.squeeze(np.array([True])) gives.
+            [np.array(True), 2.0, 3.0],
+            [[1.0, 2.0, 3.0], [np.array(False), 5.0, 6.0]],
+            [_BoolArrayLike(), np.array([1.0, 2.0, 3.0])],
         ],
-        ids=["in-a-list", "in-a-nested-list", "numpy-bool-in-a-tuple", "bool-array"],
+        ids=[
+            "in-a-list",
+            "in-a-nested-list",
+            "numpy-bool-in-a-tuple",
+            "bool-array",
+            "0d-bool-array",
+            "0d-bool-array-nested",
+            "bool-array-like",
+        ],
     )
     def test_a_bool_among_numbers_is_refused(self, points):
         # NumPy reads a bool among numbers as 0 or 1, which would give a
         # plausible but wrong point.
         with pytest.raises(TypeError, match="bool"):
             convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    @pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.uint64, np.int8])
+    def test_integers_of_any_width_are_accepted(self, dtype):
+        converted = convert_points(
+            np.array([[1, 2, 3]], dtype=dtype), DICOM_PATIENT, IEC_PATIENT
+        )
+        np.testing.assert_array_equal(converted, [[1.0, 3.0, -2.0]])
+
+    @pytest.mark.parametrize(
+        "points",
+        [bytearray(b"123"), [bytearray(b"123")], (b"123",)],
+        ids=["bytearray", "bytearray-in-a-list", "bytes-in-a-tuple"],
+    )
+    def test_bytes_are_refused(self, points):
+        # NumPy reads a bytearray as its character codes: b"123" would be the
+        # point (49, 50, 51).
+        with pytest.raises(TypeError, match="bytes"):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    def test_a_list_that_holds_itself_is_refused(self):
+        points: list[object] = [1.0, 2.0]
+        points.append(points)
+        points.append(points)
+        with pytest.raises(ValueError):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    @pytest.mark.skipif(
+        not _longdouble_is_wider_than_float64(),
+        reason="longdouble is no wider than float64 here",
+    )
+    def test_a_finite_value_beyond_float64_is_named_as_such(self):
+        points = np.array([1.0, 2.0, 3.0], dtype=np.longdouble)
+        points[1] = np.longdouble(sys.float_info.max) * 4
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(ValueError, match="range of a float64"):
+                convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    def test_a_structured_array_is_refused_by_its_dtype(self):
+        dtype = [("x", float), ("y", float), ("z", float)]
+        masked = np.ma.array(np.zeros(2, dtype=dtype))
+        with pytest.raises(TypeError, match="real numbers.*not an array of dtype"):
+            convert_points(masked, DICOM_PATIENT, IEC_PATIENT)
 
     def test_a_sequence_of_numbers_is_accepted(self):
         converted = convert_points(
@@ -697,18 +768,47 @@ class TestConvertPoints:
             [np.ma.array([1.0, 2.0, 3.0], mask=[False, True, False])],
             [[np.ma.array([1.0, 2.0, 3.0], mask=[True, False, False])]],
             [1.0, np.ma.masked, 3.0],
+            (np.ma.array([1.0, 2.0, 3.0], mask=[False, True, False]),),
+            (1.0, np.ma.masked, 3.0),
+            collections.deque([np.ma.array([1.0, 2.0, 3.0], mask=[0, 1, 0])]),
+            collections.UserList([np.ma.array([1.0, 2.0, 3.0], mask=[0, 1, 0])]),
+            [collections.deque([np.ma.array([1.0, 2.0, 3.0], mask=[1, 0, 0])])],
         ],
-        ids=["array", "2d-array", "in-a-list", "in-a-nested-list", "masked-constant"],
+        ids=[
+            "array",
+            "2d-array",
+            "in-a-list",
+            "in-a-nested-list",
+            "masked-constant",
+            "in-a-tuple",
+            "masked-constant-in-a-tuple",
+            "in-a-deque",
+            "in-a-user-list",
+            "in-a-deque-in-a-list",
+        ],
     )
     def test_masked_values_are_refused(self, points):
-        # NumPy would give the data beneath the mask, a plausible but wrong
-        # coordinate.
+        # NumPy gives the data beneath a masked array's mask, a plausible but
+        # wrong coordinate, and turns the masked constant into NaN with a
+        # warning. Either way the error should name the mask.
         with pytest.raises(ValueError, match="masked"):
             convert_points(points, DICOM_PATIENT, IEC_PATIENT)
 
-    def test_a_masked_array_with_nothing_masked_is_accepted(self):
-        points = np.ma.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+    @pytest.mark.parametrize(
+        "points",
+        [
+            np.ma.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
+            # An explicit mask that masks nothing, as masked_invalid gives.
+            np.ma.masked_invalid(np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])),
+            [np.ma.array([1.0, 2.0, 3.0], mask=[0, 0, 0]), (4.0, 5.0, 6.0)],
+        ],
+        ids=["no-mask", "all-false-mask", "in-a-list"],
+    )
+    def test_masked_values_with_nothing_masked_are_accepted(self, points):
         converted = convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        # Exactly an ndarray: a MaskedArray is a subclass, so isinstance
+        # would not show that the mask was dropped.
+        # pylint: disable-next = unidiomatic-typecheck
         assert type(converted) is np.ndarray
         np.testing.assert_array_equal(converted, [[1.0, 3.0, -2.0], [4.0, 6.0, -5.0]])
 
