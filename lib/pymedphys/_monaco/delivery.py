@@ -45,8 +45,16 @@ def delivery_from_tel_plan_contents(tel_contents):
     )
     iec_coll_angle = np.array([float(result[3]) for result in all_controlpoint_results])
 
+    # Angles are converted over runs of control points. A run ends where the
+    # cumulative MU does not increase. A static segment ("2,2") is a run of its
+    # own, so that the static beams of a plan do not influence one another: a
+    # lone beam at 180 degrees is 180, not the sign of the beams beside it.
+    # Dynamic records ("1,1") keep their runs, so that an arc stays continuous.
+    is_static = np.array(
+        [result[1] == "2,2" for result in all_controlpoint_results], dtype=bool
+    )
     diff_mu = np.diff(mu)
-    new_beam_cps = np.where(diff_mu == 0)[0] + 1
+    new_beam_cps = np.where((diff_mu == 0) | is_static[1:] | is_static[:-1])[0] + 1
     new_beam_cps = np.concatenate([[0], new_beam_cps, [None]])
 
     bipolar_gantry_angles = []

@@ -62,3 +62,140 @@ def _compare_tel_to_dicom(tel_path, dcm_path):
     assert np.allclose(delivery_monaco.collimator, delivery_dcm.collimator, atol=0.01)
     assert np.allclose(delivery_monaco.mlc, delivery_dcm.mlc, atol=0.1)
     assert np.allclose(delivery_monaco.jaw, delivery_dcm.jaw, atol=0.01)
+
+
+def _tel_record(gantry, monitor_units, collimator=0.0, static=True):
+    leaf_rows = "\n".join([",".join(["0.00"] * 10)] * 16)
+    flag_rows = "\n".join([",".join(["2"] * 6)] * 13)
+
+    return "\n".join(
+        [
+            leaf_rows,
+            flag_rows,
+            "2,2" if static else "1,1",
+            f"0.0,{gantry:.1f}",
+            f"{collimator:.1f}",
+            "0.0,0.0,0.0,0.0",
+            f"{monitor_units:.1f},0.0,0.0,0.0",
+            "0.0,10.0,0.0,0.0",
+        ]
+    )
+
+
+def _delivery_from_records(tmp_path, records):
+    tel_path = tmp_path / "tel.1"
+    tel_path.write_text("\n".join(records), encoding="utf-8")
+
+    return pymedphys.Delivery.from_monaco(tel_path)
+
+
+def test_static_four_field_box(tmp_path):
+    # A single static segment at 180 between beams on either side used to
+    # raise, as its neighbours disagreed on the sign.
+    delivery = _delivery_from_records(
+        tmp_path, [_tel_record(angle, 50.0) for angle in (0.0, 90.0, 180.0, 270.0)]
+    )
+
+    assert np.array_equal(
+        delivery.gantry, [0.0, 0.0, 90.0, 90.0, 180.0, 180.0, -90.0, -90.0]
+    )
+
+
+def test_static_two_segment_beam_at_180_between_90_and_270(tmp_path):
+    # Both segments of the beam at 180 used to read 180 then -180.
+    delivery = _delivery_from_records(
+        tmp_path,
+        [
+            _tel_record(90.0, 50.0),
+            _tel_record(180.0, 25.0),
+            _tel_record(180.0, 25.0),
+            _tel_record(270.0, 50.0),
+        ],
+    )
+
+    assert np.array_equal(
+        delivery.gantry, [90.0, 90.0, 180.0, 180.0, 180.0, 180.0, -90.0, -90.0]
+    )
+
+
+def test_static_three_segment_beam_at_180_between_90_and_270(tmp_path):
+    # The middle segment is as near the beam at 90 as the one at 270, so the
+    # conversion used to raise.
+    delivery = _delivery_from_records(
+        tmp_path,
+        [
+            _tel_record(90.0, 50.0),
+            _tel_record(180.0, 20.0),
+            _tel_record(180.0, 20.0),
+            _tel_record(180.0, 20.0),
+            _tel_record(270.0, 50.0),
+        ],
+    )
+
+    assert np.array_equal(
+        delivery.gantry,
+        [90.0, 90.0, 180.0, 180.0, 180.0, 180.0, 180.0, 180.0, -90.0, -90.0],
+    )
+
+
+def test_dynamic_beam_at_gantry_180_before_a_static_beam(tmp_path):
+    # The dynamic beam used to share a run with the static beam after it and
+    # read -180.
+    records = [_tel_record(180.0, 10.0 * number, static=False) for number in (1, 2, 3)]
+    records.append(_tel_record(270.0, 50.0))
+    delivery = _delivery_from_records(tmp_path, records)
+
+    assert np.array_equal(delivery.gantry, [180.0, 180.0, 180.0, -90.0, -90.0])
+
+
+def test_dynamic_beam_at_collimator_180_before_a_static_beam(tmp_path):
+    records = [
+        _tel_record(0.0, 10.0 * number, collimator=180.0, static=False)
+        for number in (1, 2, 3)
+    ]
+    records.append(_tel_record(0.0, 50.0, collimator=270.0))
+    delivery = _delivery_from_records(tmp_path, records)
+
+    assert np.array_equal(delivery.collimator, [180.0, 180.0, 180.0, -90.0, -90.0])
+
+
+def test_static_collimator_at_180_between_90_and_270(tmp_path):
+    delivery = _delivery_from_records(
+        tmp_path,
+        [_tel_record(0.0, 50.0, collimator=angle) for angle in (90.0, 180.0, 270.0)],
+    )
+
+    assert np.array_equal(delivery.collimator, [90.0, 90.0, 180.0, 180.0, -90.0, -90.0])
+
+
+def test_static_beam_at_180_alone(tmp_path):
+    # Control, unchanged.
+    delivery = _delivery_from_records(tmp_path, [_tel_record(180.0, 50.0)])
+
+    assert np.array_equal(delivery.gantry, [180.0, 180.0])
+
+
+def test_arc_through_zero_stays_continuous(tmp_path):
+    # Control, unchanged: dynamic records are converted as one run.
+    delivery = _delivery_from_records(
+        tmp_path,
+        [
+            _tel_record(angle, 10.0 * number, static=False)
+            for number, angle in enumerate((350.0, 355.0, 0.0, 5.0, 10.0))
+        ],
+    )
+
+    assert np.array_equal(delivery.gantry, [-10.0, -5.0, 0.0, 5.0, 10.0])
+
+
+def test_static_beam_at_180_after_an_arc(tmp_path):
+    # The arc is converted on its own, and the static beam at 180 after it
+    # reads 180, not -180 from the arc's last angle.
+    records = [
+        _tel_record(angle, 10.0 * number, static=False)
+        for number, angle in enumerate((190.0, 200.0, 210.0), start=1)
+    ]
+    records.append(_tel_record(180.0, 50.0))
+    delivery = _delivery_from_records(tmp_path, records)
+
+    assert np.array_equal(delivery.gantry, [-170.0, -160.0, -150.0, 180.0, 180.0])
