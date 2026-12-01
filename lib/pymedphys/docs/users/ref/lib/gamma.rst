@@ -161,7 +161,7 @@ Moving a distance :math:`\rho` changes the distance term of gamma by at most
 with position at a rate of at most :math:`L`. Points the search
 samples outside the evaluation grid are not used. So where a point of the
 exact minimum lies at least :math:`c_n h` inside every edge of the
-evaluation grid,
+evaluation grid, along each of its axes with more than one value,
 
 .. math::
 
@@ -174,13 +174,20 @@ the change in the evaluation dose across one distance criterion, in dose
 criteria. With local normalisation, :math:`\Delta D`, and so :math:`G`,
 belong to each reference point. The bound does not apply where
 ``skip_once_passed=True`` stopped the search early, or where the reported
-value is ``gamma_cap``.
+value is ``gamma_cap``, which can be below the exact minimum.
+
+Here :math:`\gamma` is the exact minimum for the evaluation dose as
+interpolated. On axes that are evenly spaced only to within the tolerance
+given under ``interpolator`` in :func:`pymedphys.gamma`, the "pymedphys"
+interpolator places grid points slightly away from their coordinates, and
+gamma can then come out slightly below the minimum for the coordinates
+given.
 
 The points of the exact minimum lie within :math:`\gamma\,\Delta d` of the
 reference point. So the condition holds for every reference point that lies
 at least :math:`\gamma_{\mathrm{reported}}\,\Delta d + c_n h` inside every
-edge of the evaluation grid. The bound is a worst case, and on smooth doses
-the overestimate is usually a small fraction of it.
+edge of the evaluation grid along those axes. The bound is a worst case,
+and on smooth doses the overestimate is usually a small fraction of it.
 
 .. _gamma-search-near-the-edge:
 

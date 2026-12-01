@@ -276,12 +276,16 @@ def gamma(
         overestimate gamma, so too coarse a step reports passing points as
         failing, never the reverse. Where a point of the exact minimum lies
         at least ``c`` search steps inside the edges of the evaluation grid,
-        gamma is overestimated by at most
+        along each of its axes with more than one value, gamma is
+        overestimated by at most
         ``c * search_step_fraction * sqrt(1 + G**2)``. ``G`` is the steepest
         slope of the evaluation dose within ``c`` search steps of that
         point, in dose criteria per distance criterion, and ``c`` is 0.5,
         0.791, or 1.090 for an evaluation grid with 1, 2, or 3 axes of more
-        than one value. Nearer the grid's edge, and on a grid narrower than
+        than one value. The bound does not apply where
+        ``skip_once_passed=True`` stopped the search early, or to a value
+        reported as ``gamma_cap``, which can be below the exact minimum.
+        Nearer the grid's edge, and on a grid narrower than
         the search step, the overestimate can be larger, enough to report a
         passing point as failing, as
         :ref:`Accuracy of the search <gamma-search-accuracy>` shows. Lower
@@ -294,7 +298,14 @@ def gamma(
         or "scipy" where the evaluation axes are unevenly spaced, without a
         warning, and the result records which was used in
         ``result.settings.interpolator``. Asking for "pymedphys" with
-        unevenly spaced evaluation axes raises ``ValueError``.
+        unevenly spaced evaluation axes raises ``ValueError``. An axis
+        counts as evenly spaced when each of its spacings matches the first
+        within the default tolerances of ``numpy.allclose``, relative 1e-5
+        and absolute 1e-8. "pymedphys" then uses the first spacing along the
+        whole axis, so a grid point can be placed up to about 1e-5 of its
+        distance from the first grid point away from its coordinate, and
+        gamma can come out slightly below the minimum for the coordinates
+        given.
     memory_budget_bytes : int, optional
         A budget for the search's working memory, used to split the work
         into chunks. It does not change results and is not a limit on the
