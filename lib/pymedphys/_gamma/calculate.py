@@ -239,9 +239,10 @@ def gamma(
         point. It is calculated in float64, as ``dose_reference`` is. A
         masked array's mask is honoured only by the check for NaN and
         infinite doses, which skips masked values. The search interpolates
-        the values under the mask, and raises ``RuntimeError`` if it reaches
-        a NaN or infinite one. Where evaluation dose is missing, crop the
-        evaluation grid to the region with valid dose.
+        the values under the mask, so a masked NaN or infinity that it
+        reaches can change gamma, or raise ``RuntimeError`` if gamma cannot
+        then be found for an analysed reference point. Where evaluation dose
+        is missing, crop the evaluation grid to the region with valid dose.
     dose_criterion_percent : float or list of float
         The dose-difference criterion, in percent of ``normalisation_dose``
         for global normalisation, or of each reference point's dose for
@@ -360,9 +361,8 @@ def gamma(
         NaN, local normalisation meets an analysed reference point of zero
         dose, or another option is outside its documented range.
     RuntimeError
-        If the search reaches a NaN or infinite value under the mask of
-        ``dose_evaluation``, so that gamma cannot be found for an analysed
-        reference point.
+        If gamma cannot be found for an analysed reference point because the
+        search reached NaN or infinity under the mask of ``dose_evaluation``.
 
     Warns
     -----
