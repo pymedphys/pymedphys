@@ -20,8 +20,8 @@ by at most ``c * search_step_fraction * sqrt(1 + G**2)``. ``G`` is the
 steepest slope of the evaluation dose near the minimum, in dose criteria per
 distance criterion, and ``c`` depends on the number of axes searched. Nearer
 the edge the overestimate can be larger. The "Accuracy of the search" section
-of the gamma reference page quotes the numbers of the corner and narrow-grid
-examples below; change both together.
+of the gamma reference page quotes the numbers of the examples below; change
+both together.
 """
 
 from pymedphys._imports import numpy as np
@@ -156,6 +156,9 @@ def test_the_bound_holds_inside_the_grid(
     excess = found - exact
     assert np.all(excess >= -1e-12), excess.min()
     assert np.all(excess <= bound + 1e-12), np.max(excess / bound)
+    # For a linear dose, gamma squared rises quadratically from the minimum,
+    # so the reported value is also at most sqrt(gamma**2 + bound**2).
+    assert np.all(found <= np.sqrt(exact**2 + bound**2) + 1e-12)
 
 
 def test_the_bound_can_fail_at_the_end_of_a_line():
@@ -170,19 +173,18 @@ def test_the_bound_can_fail_at_the_end_of_a_line():
 
     exact = np.hypot(0.099, 0.5)
     bound = _bound(1, 0.1, 20.0)
+    np.testing.assert_allclose([exact, bound], [0.509707, 1.001249], atol=5e-7)
     np.testing.assert_allclose(found, [0.5 + 20 * 0.099], rtol=1e-12)
     assert (found[0] - exact) / bound > 1.96
 
 
-@pytest.mark.parametrize("first_axis", ["x", "y"])
-def test_the_bound_can_fail_at_a_corner(first_axis):
+def test_the_bound_can_fail_at_a_corner():
     # The reference point is 0.0997 mm from the corner of an ordinary grid,
     # less than one 0.1 mm search step, so every sample on the corner's side
     # of it lies outside the grid and the best sample is the reference point
-    # itself. The point passes, but is reported as failing in either order.
+    # itself. The point passes, but is reported as failing.
     axis = np.linspace(0.0, 5.0, 6)
-    dose_xy = 99.5 - 5 * np.sqrt(2) * np.add.outer(axis, axis)
-    dose = dose_xy if first_axis == "x" else dose_xy.T
+    dose = 99.5 - 5 * np.sqrt(2) * np.add.outer(axis, axis)
     reference_axes = (np.array([0.0705]), np.array([0.0705]))
     found = pymedphys.gamma(
         reference_axes, np.array([[100.0]]), (axis, axis), dose, 1, 1
@@ -202,8 +204,8 @@ def test_the_bound_can_fail_on_a_grid_narrower_than_the_search_step():
     # along y, so G = 4 at 1%/1 mm. The exact minimum, 2.3375 / sqrt(17), is
     # at (0, 0.55) mm, inside the grid but 0.01 mm from two of its edges.
     # Few samples land on so narrow a grid, and which ones do depends on
-    # which axis comes first, because each shell's samples start along the
-    # first axis.
+    # which axis comes first, because in two dimensions the first sample of
+    # each shell lies in the positive direction of the first axis.
     x = np.array([-0.01, 0.01])
     y = np.linspace(-2.0, 2.0, 5)
     dose_xy = np.tile(102.3375 - 4 * y, (x.size, 1))
@@ -224,10 +226,27 @@ def test_the_bound_can_fail_on_a_grid_narrower_than_the_search_step():
     assert 0 <= y_first - exact <= bound
 
 
+def test_a_steeper_dose_on_a_narrow_grid_exceeds_the_bound_threefold():
+    # The narrow grid again, with the dose falling by 40% per mm, so G = 40.
+    # The exact minimum is again at y = 0.55 mm.
+    x = np.array([-0.01, 0.01])
+    y = np.linspace(-2.0, 2.0, 5)
+    dose_xy = np.tile(122.01375 - 40 * y, (x.size, 1))
+
+    exact = 22.01375 / np.sqrt(1 + 40**2)
+    bound = _bound(2, 0.1, 40.0)
+    np.testing.assert_allclose([exact, bound], [0.550172, 3.163266], atol=5e-7)
+
+    x_first = _narrow_grid_gamma(x, y, dose_xy, first_axis="x")
+    np.testing.assert_allclose(x_first, 10.018243, atol=5e-7)
+    assert x_first - exact > 2.99 * bound
+
+
 @pytest.mark.parametrize("first_axis", ["x", "y"])
 def test_no_axis_order_avoids_the_failure_on_a_narrow_grid(first_axis):
     # The same grid with the dose rising along y puts the minimum at
-    # (0, -0.55) mm, away from where the shells start, in either order.
+    # (0, -0.55) mm, in the negative direction of either axis, where few
+    # shells have a sample.
     x = np.array([-0.01, 0.01])
     y = np.linspace(-2.0, 2.0, 5)
     dose_xy = np.tile(102.3375 + 4 * y, (x.size, 1))
@@ -244,3 +263,58 @@ def _narrow_grid_gamma(x, y, dose_xy, first_axis):
     else:
         axes, dose = (y, x), dose_xy.T
     return pymedphys.gamma(origin, reference, axes, dose, 1, 1).gamma[0, 0]
+
+
+def test_the_same_result_at_two_steps_can_be_wrong():
+    # The points sampled change with the step, so gamma at a point can rise
+    # as the step falls. Here the exact gamma is 5 / sqrt(101), and two steps
+    # agree on a fail.
+    x = np.linspace(-2.0, 2.0, 5)
+    found = {
+        step: pymedphys.gamma(
+            np.array([0.0]),
+            np.array([100.0]),
+            x,
+            95 + 10 * x,
+            1,
+            1,
+            search_step_fraction=step,
+        ).gamma[0]
+        for step in (0.5, 0.4, 0.25, 0.2, 0.1)
+    }
+
+    np.testing.assert_allclose(5 / np.sqrt(101), 0.497519, atol=5e-7)
+    np.testing.assert_allclose(
+        [found[step] for step in (0.5, 0.4, 0.25, 0.2, 0.1)],
+        [0.5, 1.077033, 0.5, 1.077033, 0.5],
+        atol=5e-7,
+    )
+
+
+def test_nearly_even_axes_can_pass_a_failing_point_with_the_default_interpolator():
+    # The second spacing is 9e-6 wider than the first, within the tolerance
+    # that counts the axis as evenly spaced. The default interpolator finds
+    # the cell from the coordinates but weights within it by the lowest
+    # spacing, so it gives 100.000009 at the third grid point, where linear
+    # interpolation between the coordinates gives 100.
+    axis = np.array([0.0, 1.0, 2.000009, 3.000009])
+    dose = np.array([98.0, 99.0, 100.0, 100.0])
+
+    def gamma_at_the_third_grid_point(**options):
+        return pymedphys.gamma(
+            axis[2:3],
+            np.array([101.000005]),
+            axis,
+            dose,
+            1,
+            1,
+            normalisation_dose=100,
+            **options,
+        )
+
+    default = gamma_at_the_third_grid_point()
+    scipy = gamma_at_the_third_grid_point(interpolator="scipy")
+
+    assert default.settings.interpolator == "pymedphys"
+    np.testing.assert_allclose(default.gamma, [0.999996], atol=5e-10)
+    np.testing.assert_allclose(scipy.gamma, [1.000005], atol=5e-10)

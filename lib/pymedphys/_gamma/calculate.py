@@ -272,40 +272,59 @@ def gamma(
         The step between search shells, and between the points sampled on
         each shell, as a fraction of the distance criterion. It must be
         greater than 0 and at most 1, and defaults to 0.1. A smaller step
-        finds gamma more accurately and takes longer. The search can only
-        overestimate gamma, so too coarse a step reports passing points as
-        failing, never the reverse. Where a point of the exact minimum lies
-        at least ``c`` search steps inside the edges of the evaluation grid,
-        along each of its axes with more than one value, gamma is
-        overestimated by at most
-        ``c * search_step_fraction * sqrt(1 + G**2)``. ``G`` is the steepest
-        slope of the evaluation dose within ``c`` search steps of that
-        point, in dose criteria per distance criterion, and ``c`` is 0.5,
-        0.791, or 1.090 for an evaluation grid with 1, 2, or 3 axes of more
-        than one value. The bound does not apply where
-        ``skip_once_passed=True`` stopped the search early, or to a value
-        reported as ``gamma_cap``, which can be below the exact minimum.
-        Nearer the grid's edge, and on a grid narrower than
-        the search step, the overestimate can be larger, enough to report a
-        passing point as failing, as
-        :ref:`Accuracy of the search <gamma-search-accuracy>` shows. Lower
-        the step where a tight dose criterion meets a large distance
-        criterion or a steep dose gradient, until the percentage passed
-        stops changing.
+        lowers the bound given below and usually takes longer, but it
+        samples different points, so it can raise some gamma values.
+
+        Where the evaluation dose is interpolated linearly between the
+        coordinates given, the search can only overestimate gamma, apart
+        from values reported as ``gamma_cap``, so too coarse a step reports
+        passing points as failing, never the reverse. ``interpolator``
+        describes when the default interpolator departs from this. For such
+        a dose, where a point of the exact minimum lies at least ``c``
+        search steps inside the edges of the evaluation grid, along each of
+        its axes with more than one value, gamma is overestimated by at most
+        ``c * search_step_fraction * sqrt(1 + G**2)``, to within rounding.
+        That holds for every reference point at least
+        ``gamma * distance_criterion_mm`` plus ``c`` search steps inside
+        those edges, with ``gamma`` the reported value. ``G`` is the
+        steepest slope of the evaluation dose, in any direction, within
+        ``c`` search steps of the minimum, in dose criteria per distance
+        criterion, and ``c`` is 0.5, 0.791, or 1.090 for an evaluation grid
+        with 1, 2, or 3 axes of more than one value. The bound does not
+        apply to values below 1 with ``skip_once_passed=True``, whose search
+        may have stopped early, or to values reported as ``gamma_cap``,
+        which can be below the exact minimum. Nearer the grid's edge, and on
+        a grid narrower than the search step, the overestimate can be
+        larger, enough to report a passing point as failing, as
+        :ref:`Accuracy of the search <gamma-search-accuracy>` shows.
+
+        Where the bound applies, a step of at most
+        ``e / (c * sqrt(1 + G**2))`` keeps the overestimate to at most ``e``.
+        Lower the step where ``G`` is large, as where a tight dose criterion
+        meets a large distance criterion or the dose gradient is steep, and
+        where many points have gamma near 1. To check a result, compare
+        several smaller steps and look at points with gamma near 1: the
+        percentage passed can be the same at two steps and still be wrong.
     interpolator : {"pymedphys", "scipy"}, optional
         The implementation that interpolates the evaluation dose. Both
-        interpolate linearly. By default the calculation uses "pymedphys",
-        or "scipy" where the evaluation axes are unevenly spaced, without a
-        warning, and the result records which was used in
-        ``result.settings.interpolator``. Asking for "pymedphys" with
-        unevenly spaced evaluation axes raises ``ValueError``. An axis
-        counts as evenly spaced when each of its spacings matches the first
-        within the default tolerances of ``numpy.allclose``, relative 1e-5
-        and absolute 1e-8. "pymedphys" then uses the first spacing along the
-        whole axis, so a grid point can be placed up to about 1e-5 of its
-        distance from the first grid point away from its coordinate, and
-        gamma can come out slightly below the minimum for the coordinates
-        given.
+        interpolate linearly, except as described below for "pymedphys". By
+        default the calculation uses "pymedphys", or "scipy" where the
+        evaluation axes are unevenly spaced, without a warning, and the
+        result records which was used in ``result.settings.interpolator``.
+        Asking for "pymedphys" with unevenly spaced evaluation axes raises
+        ``ValueError``.
+
+        An axis counts as evenly spaced when each of its spacings matches
+        the spacing between its two lowest coordinates within the default
+        tolerances of ``numpy.allclose``, relative 1e-5 and absolute 1e-8.
+        "pymedphys" finds each point's cell from the coordinates given, but
+        weights the dose within the cell by that lowest spacing. Where the
+        spacings differ, its dose departs from linear interpolation between
+        the coordinates given by up to about 1e-5 of the range of dose in a
+        cell for each such axis, and jumps by as much across cell
+        boundaries along that axis. Gamma can then come out below the exact
+        minimum, and a failing point can be reported as passing. "scipy"
+        interpolates with the actual spacings.
     memory_budget_bytes : int, optional
         A budget for the search's working memory, used to split the work
         into chunks. It does not change results and is not a limit on the
