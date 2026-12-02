@@ -25,6 +25,7 @@ GitHub: https://github.com/antica1
 """
 
 import math
+from decimal import Decimal
 from enum import Enum
 from .head_neck_constraints import HEAD_NECK_CONSTRAINTS, REIRRADIATION_REGIMENS
 
@@ -75,10 +76,7 @@ def bed(dose_per_fx: float, n_fractions: int, alpha_beta: float) -> float:
         count is not a positive whole number, or alpha/beta is not a
         positive finite number.
     """
-    if not _is_valid_number(dose_per_fx) or dose_per_fx < 0:
-        raise ValueError(
-            f"dose_per_fx must be a finite non-negative number of Gy, got {dose_per_fx!r}"
-        )
+    _require_dose(dose_per_fx, "dose_per_fx")
     if (
         isinstance(n_fractions, bool)
         or not _is_valid_number(n_fractions)
@@ -153,6 +151,15 @@ def ser_adjusted_dose(physical_dose: float, ser: float = 1.0) -> float:
     float
         SER-adjusted dose in Gy.
 
+    Raises
+    ------
+    ValueError
+        If the physical dose is not a finite non-negative number (zero is
+        accepted), or the ratio is not a finite positive number. Both
+        inputs are validated before they are multiplied, so a negative
+        dose and a negative ratio can no longer cancel into a positive
+        result and a ratio of 0 can no longer return 0 Gy.
+
     Notes
     -----
     No prospective clinical data establish a general SER for ADCs or
@@ -160,6 +167,8 @@ def ser_adjusted_dose(physical_dose: float, ser: float = 1.0) -> float:
     must not be applied to normal-tissue BED without tissue-specific
     evidence. Callers should state which assumption they are using.
     """
+    _require_dose(physical_dose, "physical_dose")
+    _require_ser(ser)
     return physical_dose * ser
 
 
@@ -196,9 +205,10 @@ def cumulative_bed(
     ------
     ValueError
         If ``regimens`` is empty or holds tuples of another length than
-        three, a SER is not a positive finite number, the dose per fraction
-        or fraction count is out of domain (see ``bed``), or the gap is
-        negative or not finite.
+        three, a dose per fraction is not a finite non-negative number, a
+        SER is not a positive finite number, the fraction count is out of
+        domain (see ``bed``), or the gap is negative or not finite. Dose
+        and SER are validated before any multiplication.
 
     Notes
     -----
@@ -216,9 +226,10 @@ def cumulative_bed(
                 "each regimen must be a (dose_per_fx, n_fractions, ser) tuple; "
                 f"the SER is required explicitly (1.0 for none), got {item!r}"
             )
-        ser = item[2]
-        if not _is_valid_number(ser) or ser <= 0:
-            raise ValueError(f"ser must be a finite positive number, got {ser!r}")
+        # Validate before multiplying: dose and SER are checked separately
+        # so that (True, 30, 1.0) or (-4, 30, -1.0) never reach bed().
+        _require_dose(item[0], "dose_per_fx")
+        _require_ser(item[2])
     if not _is_valid_number(gap_years) or gap_years < 0:
         raise ValueError(
             f"gap_years must be a finite non-negative number of years, got {gap_years!r}"
@@ -260,6 +271,43 @@ def _is_valid_number(value) -> bool:
     )
 
 
+def _require_dose(value, name: str) -> None:
+    """Finite, real, non-negative Gy (bool/NaN/inf/str/negative rejected)."""
+    if not _is_valid_number(value) or value < 0:
+        raise ValueError(
+            f"{name} must be a finite non-negative number of Gy, got {value!r}"
+        )
+
+
+def _require_ser(value, name: str = "ser") -> None:
+    """Finite, real, positive ratio (bool/NaN/inf/zero/negative rejected)."""
+    if not _is_valid_number(value) or value <= 0:
+        raise ValueError(f"{name} must be a finite positive number, got {value!r}")
+
+
+def _exact_excess_pct(measured: float, limit: float) -> Decimal:
+    """Exact decimal excess in percent; the grading decision uses this."""
+    m, lim = Decimal(repr(float(measured))), Decimal(repr(float(limit)))
+    return (m - lim) / lim * 100
+
+
+def _grading_policy(constraint: dict, modality: Modality) -> str:
+    """Local grading for the modality actually checked.
+
+    A departmental departure from the source role is named only for the
+    modality it describes; every other modality gets the organ's own grade.
+    """
+    note = constraint.get("grading_notes", {}).get(modality.value)
+    if note:
+        return note
+    if constraint["level"] == "hard":
+        return "hard-level (departmental policy): any exceedance fails the plan"
+    return (
+        "soft-level (departmental policy): graded by excess over the limit; "
+        "more than 30% escalates to a hard failure"
+    )
+
+
 def check_constraint(
     oar_name: str, modality: Modality, metrics: dict[str, float]
 ) -> dict:
@@ -280,25 +328,38 @@ def check_constraint(
     Returns
     -------
     dict
-        With keys ``oar``, ``level``, ``violations``, ``overall``,
-        ``source``, ``source_role`` (the role the cited source gives to the
-        checked number) and ``grading_policy`` (the local hard/soft
-        grading, named as departmental where it departs from that role);
-        ``structure`` is added when the cited source prescribes
-        which anatomical structure must be measured (e.g. cord PRV vs
-        bony canal); ``missing`` is added when a required metric was absent
-        or invalid, and ``reason``/``error`` for not-evaluated/unknown OARs.
+        For an evaluated check: ``oar``, ``level``, ``violations``,
+        ``overall``, ``source``, ``source_role`` (the role the cited source
+        gives to the checked number) and ``grading_policy`` (the local
+        hard/soft grading; a departmental departure from the source role
+        is named only for the modality it describes, other modalities get
+        the organ's own grade). ``structure`` is added when the cited
+        source prescribes which anatomical structure must be measured
+        (e.g. cord PRV vs bony canal) and ``missing`` when a required
+        metric was absent or invalid. A ``not_evaluated`` result carries
+        ``oar``, ``level``, an empty ``violations`` list, ``overall``,
+        ``reason``, ``source`` and ``source_role`` - and no
+        ``grading_policy``, because nothing was graded. An unknown OAR
+        returns ``oar``, ``error`` and ``overall`` only.
         ``overall`` is one of:
 
-        - ``hard_fail``: ANY exceedance of a hard-level constraint, or >30%
-          over a soft-level limit.
-        - ``soft_fail``: 10-30% over a soft-level limit.
-        - ``near_limit``: <10% over a soft-level limit.
+        - ``hard_fail``: ANY exceedance of a hard-level constraint, or
+          more than 30% over a soft-level limit.
+        - ``soft_fail``: 10% or more, up to and including 30%, over a
+          soft-level limit.
+        - ``near_limit``: any positive excess below 10% over a soft-level
+          limit.
         - ``incomplete``: a required metric was missing or not a finite
           number (e.g. NaN). An incomplete check is never a pass.
         - ``not_evaluated``: no limit is defined for this modality.
         - ``error``: unknown OAR name.
         - ``pass``: all supplied values within limits.
+
+        Every violation carries ``excess_pct`` (the excess over the limit
+        in percent, rounded to two decimals for display) and ``level``.
+        The level is decided on the exact ratio of excess to limit, not
+        on the displayed number, and every positive excess is classified
+        (there is no display tolerance).
     """
     if oar_name not in HEAD_NECK_CONSTRAINTS:
         return {"oar": oar_name, "error": "unknown OAR", "overall": "error"}
@@ -339,22 +400,22 @@ def check_constraint(
             missing.append(f"{metric_key} (out of range: {measured!r})")
             continue
         if measured > limit_value:
-            # The category is decided on the rounded percentage so that it
-            # never disagrees with the reported excess_pct (a raw 9.999...
-            # would otherwise print as 10.0 yet be graded near_limit).
-            excess_pct = round((measured - limit_value) / limit_value * 100, 1)
+            # The category is decided on the exact ratio of excess to
+            # limit (decimal arithmetic on the supplied values); the
+            # reported excess_pct is that ratio rounded for display only.
+            exact = _exact_excess_pct(measured, limit_value)
+            excess_pct = float(round(exact, 2))
             if is_hard_oar:
                 # Any exceedance of a hard constraint is a hard fail; the
                 # percentage over the limit is still reported as info.
                 level = ViolationLevel.HARD_FAIL
-            elif excess_pct > 30:
+            elif exact > 30:
                 level = ViolationLevel.HARD_FAIL
-            elif excess_pct >= 10:
+            elif exact >= 10:
                 level = ViolationLevel.SOFT_FAIL
-            elif excess_pct > 0:
-                level = ViolationLevel.NEAR_LIMIT
             else:
-                level = ViolationLevel.PASS
+                # measured > limit_value guarantees exact > 0
+                level = ViolationLevel.NEAR_LIMIT
             violations.append(
                 {
                     "metric": metric_key,
@@ -387,9 +448,7 @@ def check_constraint(
         "overall": overall,
         "source": constraint["source"],
         "source_role": constraint.get("source_role", {}).get(modality.value),
-        "grading_policy": constraint.get(
-            "grading_note", f"{constraint['level']}-level (departmental policy)"
-        ),
+        "grading_policy": _grading_policy(constraint, modality),
     }
     structure = constraint.get("required_structure", {}).get(modality.value)
     if structure is not None:
@@ -440,11 +499,7 @@ def _check_parotid_pair_quantec(metrics: dict[str, dict[str, float]]) -> dict | 
     }
 
 
-def check_plan(
-    modality: Modality,
-    metrics: dict[str, dict[str, float]],
-    corrections: dict | None = None,
-) -> dict:
+def check_plan(modality: Modality, metrics: dict[str, dict[str, float]]) -> dict:
     """Check caller-supplied dose-volume measurements against head & neck constraints.
 
     Parameters
@@ -455,14 +510,12 @@ def check_plan(
         Measured values per OAR, e.g.
         {"spinal_cord": {"dmax": 43.0}, "brainstem": {"dmax": 52.0}}. Only
         the organs supplied by the caller are checked, and a pass covers
-        only those supplied measurements.
-    corrections : dict, optional
-        NOT SUPPORTED: passing any value raises ValueError. (The argument
-        used to be accepted and silently ignored.) Measurements must be
-        the physical dose or volume defined by each source's limit (for
-        example physical D0.035 cc in Gy or V60 in percent); do not pass
-        BED- or fractionation-adjusted values. Use ``bed`` / ``eqd2`` for
-        biological calculations separately.
+        only those supplied measurements. Measurements must be the
+        physical dose or volume defined by each source's limit (for
+        example physical D0.035 cc in Gy or V60 in percent), never BED- or
+        fractionation-adjusted values; the function takes no correction
+        or adjustment argument. Use ``bed`` / ``eqd2`` for biological
+        calculations separately.
 
     Returns
     -------
@@ -490,11 +543,6 @@ def check_plan(
         conventional ~1.8-2 Gy/fx - and when either gland is missing or
         out of domain (a negative mean is invalid; zero is valid).
 
-    Raises
-    ------
-    ValueError
-        If ``corrections`` is not None.
-
     Example
     -------
     >>> metrics = {"spinal_cord": {"dmax": 47.0}, "brainstem": {"dmax": 53.0},
@@ -508,14 +556,6 @@ def check_plan(
     >>> check_plan(Modality.CONVENTIONAL, {})["plan_status"]
     'incomplete'
     """
-    if corrections is not None:
-        raise ValueError(
-            "check_plan() does not support 'corrections'; supply the "
-            "physical dose or volume measurements defined by each "
-            "limit's source (not BED- or fractionation-adjusted values), "
-            "and use bed()/eqd2() for biological calculations."
-        )
-
     if not metrics:
         # Nothing was checked, so nothing can be certified as passing.
         return {
@@ -623,11 +663,12 @@ def compare_reirradiation_eqd2(
     -----
     Assumptions, and the direction in which each can err:
 
-    - The prior course is assumed to deliver its prescription dose to the
-      organs at risk. A prescription dose is usually higher than most organ
-      doses, so the prior-course term tends to be overestimated; where the
-      new fields overlap only part of a prior field, the true overlap dose
-      can instead be lower than assumed. Actual organ doses and old/new
+    - The prior course is assumed to have delivered its prescription dose
+      to the organ at risk. Whether that over- or underestimates the prior
+      term depends on the prior dose distribution in the region the new
+      fields cover: for a nominal 60 Gy prescription, a region that
+      received 66 Gy contributes more than the estimate assumes, a region
+      that received 20 Gy contributes less. Actual organ doses and old/new
       field overlap are not known to this function and must be judged
       separately per organ.
     - Prior-course gap repair (late tissue) uses cumulative_bed():
@@ -641,8 +682,10 @@ def compare_reirradiation_eqd2(
       PMID 42372755) recommends cumulative assessment from organ doses and
       additive treatment of high-risk organ doses where recovery evidence
       is lacking; treat this comparison as a first-order number only.
-    - No recovery is credited within or after the new course, which
-      overestimates the long-term cumulative EQD2.
+    - No recovery is credited within or after the new course. Relative to
+      a calculation that credits positive recovery, with the other
+      assumptions fixed, this gives a larger cumulative estimate; whether
+      recovery occurs, and how much, is not assessed here.
     - The LQ calculation assumes complete sublethal damage repair between
       fractions. For twice-daily options (Quad-Shot: 3.7 Gy BID, >=6 h
       apart) incomplete repair raises the biological effect, so the
@@ -654,6 +697,9 @@ def compare_reirradiation_eqd2(
     - ``reference_eqd2`` values are departmental references, not
       organ-specific tolerance limits - e.g. spinal cord and brainstem
       re-irradiation tolerances differ and must be checked separately.
+      They are illustrative: the listed three-cycle Quad-Shot course
+      alone contributes about 59.5 Gy EQD2, so its flag is False against
+      the 50 Gy departmental reference at every gap.
     - alpha/beta = 3 Gy is fixed here. The choice is debatable: QUANTEC's
       spinal cord review (Kirkpatrick 2010) fitted alpha/beta ~0.87 Gy and
       Nieder et al. 2006 used 2 Gy for cervical/thoracic cord, and it

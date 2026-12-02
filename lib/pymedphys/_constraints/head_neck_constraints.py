@@ -1,8 +1,11 @@
-# Copyright (C) 2026 pymedphys contributors
+# Copyright (C) 2026 Guopei Zhu
+#
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
+#
 #     http://www.apache.org/licenses/LICENSE-2.0
+#
 # Unless required by applicable law or agreed to in writing, software
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -21,8 +24,9 @@ calculation logic in ``head_neck_dvh``. Each organ carries
   being checked (mandatory limit, optimal target, recommended value, or
   a departmental selection), so the published role and the local grading
   are read separately.
-- ``grading_note`` where the two differ: the departmental policy that
-  departs from the source role.
+- ``grading_notes`` where the two differ: the departmental policy that
+  departs from the source role, keyed by the modality it describes. Other
+  modalities of the same organ use the organ's own ``level``.
 
 Re-irradiation options carry ``reference_eqd2`` values and gap filters
 that are departmental references for a nominal comparison, not validated
@@ -33,6 +37,32 @@ UK SABR 2022 (PMID 35272913) Tables 5-6 give an optimal and a mandatory
 column per fraction count; where both exist this table uses the mandatory
 column and records that in ``source_role``.
 """
+
+# UK SABR 2022 spinal constraints (Table 5): the SBRT cord limit applies to
+# the cord PRV for spinal targets at the level of the cord, and to the bony
+# canal without a PRV for non-spinal targets.
+_CORD_SVRT_STRUCTURE = (
+    "spinal targets at the cord level: spinal cord contoured on the "
+    "co-registered MRI with a PRV whose margin the centre defines "
+    "(typically 1-3 mm), limit applied to the cord PRV; non-spinal "
+    "targets: bony canal along the whole spine as the cord/cauda equina "
+    "surrogate, neural foraminae excluded, no PRV (UK SABR 2022 spinal "
+    "constraints, Table 5)"
+)
+
+_OPTIC_STRUCTURE = (
+    "the complete optic apparatus as defined by the applicable protocol - "
+    "optic nerves from the posterior globes, chiasm and, where that "
+    "definition includes them, the proximal optic tracts - contoured and "
+    "measured as one structure (UK SABR 2022 Table 6 names the 'optic "
+    "pathway'; Milano et al. 2021 section 3)"
+)
+
+_PLEXUS_SBRT_GRADING = (
+    "departmental policy grades the TG-101 suggested maximum as soft: a "
+    "point maximum above the listed value is reported as exceeded while "
+    "the plan may still pass"
+)
 
 HEAD_NECK_CONSTRAINTS: dict = {
     "spinal_cord": {
@@ -66,9 +96,9 @@ HEAD_NECK_CONSTRAINTS: dict = {
         },
         "required_structure": {
             "conventional": "spinal cord (anatomical cord, full cross-section)",
-            "sbrt_1fx": "cord PRV (spinal targets) or bony canal (non-spinal targets)",
-            "sbrt_3fx": "cord PRV (spinal targets) or bony canal (non-spinal targets)",
-            "sbrt_5fx": "cord PRV (spinal targets) or bony canal (non-spinal targets)",
+            "sbrt_1fx": _CORD_SVRT_STRUCTURE,
+            "sbrt_3fx": _CORD_SVRT_STRUCTURE,
+            "sbrt_5fx": _CORD_SVRT_STRUCTURE,
         },
     },
     "brainstem": {
@@ -80,12 +110,21 @@ HEAD_NECK_CONSTRAINTS: dict = {
         "sbrt_5fx": {"d0_035cc": 31.0},
         "source": (
             "conventional 54 Gy: QUANTEC 2010 brainstem (Mayo et al., PMID "
-            "20171516), Dmax <54 Gy for <1% risk; SBRT 15/23.1/31 Gy: UK SABR "
+            "20171516) section 8 - 'the entire brainstem may be treated to 54 Gy "
+            "using conventional fractionation with limited risk of severe or "
+            "permanent neurological effects'; the check compares a supplied "
+            "maximum dose with 54 Gy and passes at equality. The '<1%' figure in "
+            "section 6 belongs to an illustrative change of LKB model "
+            "parameters, not to a recommendation. SBRT 15/23.1/31 Gy: UK SABR "
             "2022 (PMID 35272913) Table 6, D0.035 cc, 'Brainstem (not medulla)', "
             "mandatory column"
         ),
         "source_role": {
-            "conventional": "QUANTEC 2010 recommended Dmax",
+            "conventional": (
+                "QUANTEC 2010 recommendation, section 8 (whole-brainstem 54 Gy, "
+                "conventional fractionation, limited risk of severe or permanent "
+                "neurological effects)"
+            ),
             "sbrt_1fx": "mandatory limit (UK SABR 2022 Table 6; optimal column 10 Gy not used)",
             "sbrt_3fx": "mandatory limit (UK SABR 2022 Table 6; optimal column 18 Gy not used)",
             "sbrt_5fx": "mandatory limit (UK SABR 2022 Table 6; optimal column 23 Gy not used)",
@@ -98,7 +137,7 @@ HEAD_NECK_CONSTRAINTS: dict = {
         },
     },
     "optic_pathway": {
-        "name": "Optic pathway (nerves and chiasm together)",
+        "name": "Optic pathway (whole optic apparatus)",
         "level": "hard",
         "sbrt_1fx": {"d0_035cc": 10.0},
         "sbrt_3fx": {"d0_035cc": 20.0},
@@ -107,8 +146,10 @@ HEAD_NECK_CONSTRAINTS: dict = {
             "SBRT 10/20/25 Gy: UK SABR 2022 (PMID 35272913) Table 6, D0.035 cc "
             "for 'Optic pathway', mandatory column (optimal column 8/15/22.5 Gy). "
             "The HyTEC analysis behind it (Milano et al., PMID 29534899) reports "
-            "point-dose tolerance for the entire optic apparatus, which may be "
-            "delineated as separate components."
+            "point-dose tolerance for the optic apparatus; its section 3 notes "
+            "variation in how the apparatus is contoured and the ESTRO-ACROP "
+            "suggestion to include the start of the optic nerves anteriorly and "
+            "the optic tracts posteriorly."
         ),
         "note": (
             "D0.035 cc of the combined pathway cannot be reconstructed from "
@@ -123,9 +164,9 @@ HEAD_NECK_CONSTRAINTS: dict = {
             "sbrt_5fx": "mandatory limit (UK SABR 2022 Table 6; optimal column 22.5 Gy not used)",
         },
         "required_structure": {
-            "sbrt_1fx": "optic pathway (optic nerves and chiasm as one structure; UK SABR 2022 Table 6)",
-            "sbrt_3fx": "optic pathway (optic nerves and chiasm as one structure; UK SABR 2022 Table 6)",
-            "sbrt_5fx": "optic pathway (optic nerves and chiasm as one structure; UK SABR 2022 Table 6)",
+            "sbrt_1fx": _OPTIC_STRUCTURE,
+            "sbrt_3fx": _OPTIC_STRUCTURE,
+            "sbrt_5fx": _OPTIC_STRUCTURE,
         },
     },
     "optic_chiasm": {
@@ -173,16 +214,17 @@ HEAD_NECK_CONSTRAINTS: dict = {
             "conventional": "departmental limit",
             "sbrt_1fx": "optimal target (UK SABR 2022 Table 6; mandatory column blank)",
         },
-        "grading_note": (
-            "departmental policy enforces the UK SABR optimal target as a hard "
-            "limit: 1.6 Gy in one fraction fails the plan although the source "
-            "sets no mandatory value"
-        ),
+        "grading_notes": {
+            "sbrt_1fx": (
+                "departmental policy enforces the UK SABR optimal target as a "
+                "hard limit: 1.6 Gy in one fraction fails the plan although the "
+                "source sets no mandatory value"
+            ),
+        },
     },
     "parotid_contralateral": {
         "name": "Parotid (contralateral)",
         "level": "soft",
-        "soft_limit_pct": 10.0,
         "conventional": {"dmean": 26.0, "unit": "Gy"},
         "source": "Departmental H&N IMRT planning target (not a QUANTEC value)",
         "source_role": {"conventional": "departmental planning target"},
@@ -196,7 +238,6 @@ HEAD_NECK_CONSTRAINTS: dict = {
     "parotid_ipsilateral": {
         "name": "Parotid (ipsilateral)",
         "level": "soft",
-        "soft_limit_pct": 10.0,
         "conventional": {"dmean": 30.0, "unit": "Gy"},
         "source": "Departmental H&N IMRT planning target (not a QUANTEC value)",
         "source_role": {"conventional": "departmental planning target"},
@@ -208,7 +249,6 @@ HEAD_NECK_CONSTRAINTS: dict = {
     "cochlea": {
         "name": "Cochlea",
         "level": "soft",
-        "soft_limit_pct": 10.0,
         "conventional": {"dmean": 45.0, "unit": "Gy"},
         "source": (
             "QUANTEC 2010 hearing (Bhandare et al., PMID 20171518): mean dose "
@@ -221,7 +261,6 @@ HEAD_NECK_CONSTRAINTS: dict = {
     "mandible": {
         "name": "Mandible",
         "level": "soft",
-        "soft_limit_pct": 10.0,
         "conventional": {"dmax": 70.0, "v60": 30.0, "unit": "Gy"},
         "source": (
             "Departmental H&N protocol (ORN literature; the QUANTEC 2010 "
@@ -232,7 +271,6 @@ HEAD_NECK_CONSTRAINTS: dict = {
     "pharyngeal_constrictors": {
         "name": "Pharyngeal constrictors",
         "level": "soft",
-        "soft_limit_pct": 10.0,
         "conventional": {"dmean": 50.0, "unit": "Gy"},
         "source": "Departmental H&N IMRT target; cf. QUANTEC larynx/pharynx 2010 (Rancati et al.)",
         "source_role": {"conventional": "departmental planning target"},
@@ -240,7 +278,6 @@ HEAD_NECK_CONSTRAINTS: dict = {
     "lacrimal_gland": {
         "name": "Lacrimal gland",
         "level": "soft",
-        "soft_limit_pct": 10.0,
         "conventional": {"dmean": 25.0, "unit": "Gy"},
         "source": "Departmental target (Shanghai Ninth People's Hospital)",
         "source_role": {"conventional": "departmental planning target"},
@@ -248,7 +285,6 @@ HEAD_NECK_CONSTRAINTS: dict = {
     "brachial_plexus": {
         "name": "Brachial plexus",
         "level": "soft",
-        "soft_limit_pct": 10.0,
         "conventional": {"dmax": 66.0, "unit": "Gy"},
         "sbrt_1fx": {"dmax": 17.5},
         "sbrt_3fx": {"dmax": 24.0},
@@ -268,16 +304,15 @@ HEAD_NECK_CONSTRAINTS: dict = {
             "sbrt_3fx": "suggested maximum point dose (AAPM TG-101 Table III; separate 3 cc criterion not checked)",
             "sbrt_5fx": "suggested maximum point dose (AAPM TG-101 Table III; separate 3 cc criterion not checked)",
         },
-        "grading_note": (
-            "departmental policy grades exceedance as soft: a one-fraction "
-            "point maximum above 17.5 Gy is reported as exceeded while the "
-            "plan may still pass"
-        ),
+        "grading_notes": {
+            "sbrt_1fx": _PLEXUS_SBRT_GRADING,
+            "sbrt_3fx": _PLEXUS_SBRT_GRADING,
+            "sbrt_5fx": _PLEXUS_SBRT_GRADING,
+        },
     },
     "oral_cavity": {
         "name": "Oral cavity",
         "level": "soft",
-        "soft_limit_pct": 10.0,
         "conventional": {"dmean": 40.0, "unit": "Gy"},
         "source": "Departmental H&N IMRT protocol (not a QUANTEC value)",
         "source_role": {"conventional": "departmental planning target"},
@@ -285,7 +320,6 @@ HEAD_NECK_CONSTRAINTS: dict = {
     "larynx": {
         "name": "Larynx",
         "level": "soft",
-        "soft_limit_pct": 10.0,
         "conventional": {"dmean": 45.0, "unit": "Gy"},
         "source": (
             "Departmental target 45 Gy; QUANTEC 2010 larynx (Rancati et al.) "
@@ -306,26 +340,29 @@ REIRRADIATION_REGIMENS: dict = {
     "quad_shot_io": {
         "name": "Quad-Shot + Pembrolizumab",
         "prescription": (
-            "14.8 Gy in 4 fractions per cycle (3.7 Gy BID, >=6 h apart, over 2 "
-            "consecutive days); up to 3 cycles = 44.4 Gy in 12 fx, placed between "
-            "pembrolizumab cycles 2-3, 6-7 and 11-12 (never on ICI infusion day); "
-            "later cycles at the treating radiation oncologist's discretion "
-            "(NCT04454489 v2023-06-26, sections 4.3.3/4.3.6)"
+            "3.7 Gy per fraction, twice daily (>=6 h apart) over 2 consecutive "
+            "days = 14.8 Gy in 4 fractions per cycle; up to 3 cycles = 44.4 Gy "
+            "in 12 fractions (NCT04454489 protocol, sections 4.3.3 and 4.3.6)"
         ),
         "dose_per_fx": 3.7,
         "fractions_per_cycle": 4,
         "cycles": 3,
         "evidence": (
-            "Schedule: NCT04454489 protocol v2023-06-26 sections 4.3.3/4.3.6; "
-            "fraction dose and twice-daily delivery also in JAMA Otolaryngol "
-            "2026 (PMID 42313403). The >=3-year display filter is a departmental "
-            "choice: the trial excludes radiotherapy to the target region within "
-            "30 days and prior head & neck radiotherapy precluding safe delivery "
-            "per physician judgment (sections 3.2.1-3.2.2), with no three-year "
-            "minimum"
+            "Schedule: NCT04454489 protocol (version 26 June 2023), sections "
+            "4.3.3 and 4.3.6; fraction dose and twice-daily delivery also in "
+            "JAMA Otolaryngol 2026 (PMID 42313403). The >=3-year display filter "
+            "is a departmental rule, stricter than the trial's selection "
+            "criteria: section 3.2.1 excluded radiation therapy to the planned "
+            "target region within 30 days of registration, and section 3.2.2 "
+            "required the treating radiation oncologist to judge prior head and "
+            "neck radiotherapy compatible with safe delivery"
         ),
         "min_gap_years": 3.0,
-        "gap_basis": "departmental display filter (>=3 years); the trial protocol sets no minimum interval",
+        "gap_basis": (
+            "departmental display filter (>=3 years), stricter than the trial's "
+            "30-day exclusion and clinician assessment (NCT04454489 sections "
+            "3.2.1-3.2.2)"
+        ),
         "reference_eqd2": 50.0,
     },
     "q3w_io": {
@@ -341,11 +378,15 @@ REIRRADIATION_REGIMENS: dict = {
     },
     "conventional": {
         "name": "Conventional 2 Gy/fx",
-        "prescription": "2 Gy x 15 fx (typical starting course)",
+        "prescription": "2 Gy x 15 fx (local illustrative prescription)",
         "dose_per_fx": 2.0,
         "fractions_per_cycle": 15,
         "cycles": 1,
-        "evidence": "Standard clinical practice",
+        "evidence": (
+            "Local illustrative prescription (Shanghai Ninth People's Hospital) "
+            "for the worked comparison; not a published recommendation or a "
+            "standard of care"
+        ),
         "min_gap_years": 0.0,
         "gap_basis": "no gap filter - shown for every gap; not an eligibility statement",
         "reference_eqd2": 60.0,

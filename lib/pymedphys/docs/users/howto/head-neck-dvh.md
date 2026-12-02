@@ -46,21 +46,30 @@ then.
   volume criterion for the same organ. Supply the point dose for the
   `dmax` key.
 * For the **optic pathway under SBRT**, the UK SABR 2022 limit (Table 6,
-  D0.035 cc) is defined on the **whole optic pathway** — optic nerves
-  and chiasm together. Supply the combined structure's D0.035 cc under
-  the `optic_pathway` key. The `optic_nerve` and `optic_chiasm` rows
-  carry only the conventional target and return `not_evaluated` for
-  SBRT: the D0.035 cc of the combined pathway cannot be reconstructed
-  from component values. With 0.020 cc at 28 Gy in each of two disjoint
-  components and 20 Gy elsewhere, each component's D0.035 cc reads
-  20 Gy, while the pathway's D0.035 cc is 28 Gy and exceeds the 25 Gy
-  five-fraction limit.
-* For spinal cord under SBRT, the cited UK consensus applies the limit to
-  the **cord planning organ-at-risk volume (PRV)** for spinal targets, or
-  the **bony canal** for non-spinal targets. Under conventional
-  fractionation the limit applies to the anatomical cord. Each check
-  reports which structure it expects in the result's `structure` field;
-  supply the measurement for that structure.
+  D0.035 cc) is defined on the **optic pathway** as one structure. Supply
+  a single D0.035 cc measurement for the **complete optic apparatus as
+  the applicable protocol defines it** — optic nerves from the posterior
+  globes, the chiasm and, where that definition includes them, the
+  proximal optic tracts — under the `optic_pathway` key. The scalar
+  checker cannot establish the contour's extent; the contour is the
+  caller's responsibility (the HyTEC analysis behind the row, Milano et
+  al. 2021 section 3, notes variation in how the apparatus is contoured).
+  The `optic_nerve` and `optic_chiasm` rows carry only the conventional
+  target and return `not_evaluated` for SBRT: the D0.035 cc of the
+  combined pathway cannot be reconstructed from component values. With
+  0.020 cc at 28 Gy in each of two disjoint components and 20 Gy
+  elsewhere, each component's D0.035 cc reads 20 Gy, while the pathway's
+  D0.035 cc is 28 Gy and exceeds the 25 Gy five-fraction limit.
+* For spinal cord under SBRT, the cited UK consensus (2022 spinal
+  constraints, Table 5) applies the limit to the **cord PRV** for spinal
+  targets at the level of the cord — the cord contoured on the
+  co-registered MRI, with a PRV whose margin the centre defines
+  (typically 1-3 mm) — and to the **bony canal** along the whole spine
+  for non-spinal targets, with the **neural foraminae excluded and no
+  PRV**. Under conventional fractionation the limit applies to the
+  anatomical cord. Each check reports which structure it expects in the
+  result's `structure` field; supply the measurement for that structure,
+  because the qualifiers change the sampled 0.035 cc.
 * For brainstem under SBRT, the cited UK SABR 2022 row applies to the
   **brainstem excluding the medulla**; under conventional fractionation it
   applies to the whole brainstem. This is likewise reported in the
@@ -192,14 +201,27 @@ same:
 * `grading_policy` is the local grading: whether an exceedance fails the
   plan (`hard`) or is graded by percentage and may still pass
   (`soft`). Where the department departs from the source role, the
-  policy is named: the UK SABR optimal lens target is enforced as a hard
-  limit, and the TG-101 suggested maximum point dose for the brachial
-  plexus is graded soft, so a one-fraction point maximum of 20 Gy is
-  reported as exceeded while the plan still passes.
+  policy is named **for the modality it describes**: the one-fraction
+  lens result says the UK SABR optimal target is enforced as a hard
+  limit, and the SBRT brachial plexus results say the TG-101 suggested
+  maximum point dose is graded soft, so a one-fraction point maximum of
+  20 Gy is reported as exceeded while the plan still passes. A
+  conventional lens check reports the departmental 10 Gy hard grade
+  instead, with no reference to the UK SABR policy.
 
 Every violation carries `source_criterion: "exceeded"` alongside its
 local `level`, so a soft-graded exceedance is visible as an exceedance
 of the source number even when `plan_pass` is `True`.
+
+An evaluated result carries `oar`, `level`, `violations`, `overall`,
+`source`, `source_role` and `grading_policy`, plus `structure` when the
+source prescribes a contour and `missing` when a required metric was
+absent or invalid. A `not_evaluated` result carries `oar`, `level`, an
+empty `violations` list, `overall`, `reason`, `source` and
+`source_role` — and no `grading_policy`, because nothing was graded; the
+five-fraction lens result is an example. `check_plan` takes only the
+modality and the measurements; it has no correction or adjustment
+argument.
 
 ## One entry from `all_results`
 
@@ -218,7 +240,7 @@ print(entry["source_role"])
 print(entry["violations"])
 # spinal_cord hard_fail spinal cord (anatomical cord, full cross-section)
 # departmental selection (QUANTEC 2010 cord review: 50 Gy Dmax about 0.2% myelopathy)
-# [{'metric': 'dmax', 'limit': 45.0, 'value': 47.0, 'excess_pct': 4.4, 'level': 'hard_fail', 'source_criterion': 'exceeded'}]
+# [{'metric': 'dmax', 'limit': 45.0, 'value': 47.0, 'excess_pct': 4.44, 'level': 'hard_fail', 'source_criterion': 'exceeded'}]
 ```
 
 `entry["source"]` names the publication and table for a published limit,
@@ -226,8 +248,14 @@ or labels it as a departmental planning target; `entry["structure"]`
 states which contour the cited source applies to; and
 `entry["violations"]` lists each exceeded metric with its limit, value,
 percentage above the limit, severity and the source-criterion outcome.
-The category (`near_limit`, `soft_fail`, `hard_fail`) follows the
-reported, rounded `excess_pct`, so the two never disagree.
+The category (`near_limit`, `soft_fail`, `hard_fail`) is decided on the
+**exact** ratio of excess to limit; `excess_pct` is that ratio rounded to
+two decimals for display only. Exactly 10% over a soft limit is
+`soft_fail`, exactly 30% over is `soft_fail`, anything above 30% is a
+hard failure, and every positive excess below 10% is `near_limit`. No
+display tolerance is applied: 33.81 Gy against the 26 Gy contralateral
+parotid target is 30.038% over and fails the plan, 33.80 Gy does not,
+and 26.01 Gy is `near_limit`.
 
 ## Worked example: the re-irradiation comparison
 
@@ -248,9 +276,10 @@ year ago. Reading the example:
   after the departmental gap repair for a 1-year interval (50% of
   60 Gy EQD2), and each new course is counted in full from the dose and
   fractions it lists.
-* The conventional option lists 30 Gy in 15 fractions of 2 Gy, which adds
-  30 Gy EQD2, so the cumulative estimate is exactly 60.0 Gy EQD2 against
-  a departmental reference of 60.0 Gy. `below_reference_eqd2` is
+* The conventional option lists 30 Gy in 15 fractions of 2 Gy (a local
+  illustrative prescription, not a standard), which adds 30 Gy EQD2, so
+  the cumulative estimate is exactly 60.0 Gy EQD2 against a departmental
+  reference of 60.0 Gy. `below_reference_eqd2` is
   **False at equality**: the comparison is strictly "below" and uses the
   unrounded value.
 * Only two options are returned at a 1-year gap. The Quad-Shot option is
@@ -261,6 +290,9 @@ year ago. Reading the example:
   reference value the same way.
 * The comparison uses a fixed alpha/beta of 3 Gy. For any other value,
   calculate the doses with the separate `bed()` / `eqd2()` helpers.
+* The reference values are illustrative. The listed three-cycle Quad-Shot
+  course alone contributes about 59.5 Gy EQD2, so its flag is False
+  against the 50 Gy departmental reference at every gap.
 
 ## Sources and assumptions
 
@@ -288,11 +320,17 @@ main sources behind the table are:
   Tolerances of the Optic Pathways.* Int J Radiat Oncol Biol Phys.
   2021;110(1):87-99.
   [PMID:29534899](https://pubmed.ncbi.nlm.nih.gov/29534899/) — the
-  point-dose analysis of the whole optic apparatus behind the UK SABR
-  optic pathway row.
+  point-dose analysis of the optic apparatus behind the UK SABR optic
+  pathway row; section 3 discusses contouring variation and the
+  ESTRO-ACROP suggestion to include the proximal nerves and tracts.
 * **QUANTEC 2010** (Int J Radiat Oncol Biol Phys 76 suppl):
   spinal cord ([PMID:20171517](https://pubmed.ncbi.nlm.nih.gov/20171517/)),
-  brainstem ([PMID:20171516](https://pubmed.ncbi.nlm.nih.gov/20171516/)),
+  brainstem ([PMID:20171516](https://pubmed.ncbi.nlm.nih.gov/20171516/) —
+  section 8: "the entire brainstem may be treated to 54 Gy using
+  conventional fractionation with limited risk of severe or permanent
+  neurological effects"; the check passes at equality, and the "<1%"
+  figure in section 6 is an illustrative model-parameter change, not a
+  risk estimate),
   salivary glands ([PMID:20171519](https://pubmed.ncbi.nlm.nih.gov/20171519/)),
   hearing loss ([PMID:20171518](https://pubmed.ncbi.nlm.nih.gov/20171518/)).
 
@@ -303,11 +341,13 @@ under the assumptions below, not a clinical eligibility or screening
 decision and not a safety determination. The direction in which each
 assumption can err is stated so the reader can judge the number:
 
-* The prior course is assumed to deliver its **prescription** dose to the
-  organs at risk. This usually overestimates the prior-course term; where
-  new fields overlap only part of a prior field it can instead
-  underestimate the overlap dose. Actual organ doses and old/new overlap
-  are unknown to the function and must be judged per organ.
+* The prior course is assumed to have delivered its **prescription**
+  dose to the organ at risk. Whether that over- or underestimates the
+  prior term depends on the prior dose distribution in the region the
+  new fields cover: for a nominal 60 Gy prescription, a region that
+  received 66 Gy contributes more than the estimate assumes, a region
+  that received 20 Gy contributes less. Actual organ doses and old/new
+  overlap are unknown to the function and must be judged per organ.
 * **Gap repair** for the prior course is a departmental heuristic
   (<6 months 0%, 6 to <12 months 30%, 1 to <2 years 50%, >=2 years 70%)
   without clinical validation, and it moves the result materially: the
@@ -320,8 +360,10 @@ assumption can err is stated so the reader can judge the number:
   cumulative assessment from organ doses and additive treatment of
   high-risk organ doses where recovery evidence is lacking; treat this
   comparison as a first-order number only.
-* No recovery is credited within or after the new course, which
-  overestimates the long-term cumulative EQD2.
+* No recovery is credited within or after the new course. Relative to a
+  calculation that credits positive recovery, with the other assumptions
+  fixed, this gives a larger cumulative estimate; whether recovery
+  occurs, and how much, is not assessed here.
 * The linear-quadratic calculation assumes **complete sublethal damage
   repair between fractions**. For twice-daily options (Quad-Shot: 3.7 Gy
   twice daily at least 6 h apart) incomplete repair raises the
@@ -339,13 +381,19 @@ assumption can err is stated so the reader can judge the number:
   re-irradiation tolerances differ and must be checked separately.
 * The gap filters that decide which options are displayed are
   departmental rules. The SBRT option is shown from 2 years inclusive,
-  although Tham JLM, Ng SP, Khor R, et al. *J Clin Med*. 2024;13(11):3020.
-  2024;13(11):3020.
-  [PMID:38892731](https://pubmed.ncbi.nlm.nih.gov/38892731/), section
-  5.1) prefer more than two years counted from the initial radiotherapy
-  and weigh other selection factors; the Quad-Shot display filter of 3
-  years has no basis in the trial protocol (NCT04454489), which sets no
-  minimum interval.
+  although Tham JLM, Ng SP, Khor R, et al. (*J Clin Med*.
+  2024;13(11):3020. [PMID:38892731](https://pubmed.ncbi.nlm.nih.gov/38892731/),
+  section 5.1) prefer more than two years counted from the initial
+  radiotherapy and weigh other selection factors. The Quad-Shot option
+  is displayed from 3 years; that filter is a departmental rule,
+  stricter than the trial's selection criteria — NCT04454489 (protocol
+  version 26 June 2023) section 3.2.1 excluded radiation therapy to the
+  planned target region within 30 days of registration, and section
+  3.2.2 required the treating radiation oncologist to judge prior head
+  and neck radiotherapy compatible with safe delivery. The dose facts
+  returned for the option (3.7 Gy twice daily at least 6 h apart,
+  14.8 Gy per cycle, up to 44.4 Gy in three cycles; sections 4.3.3 and
+  4.3.6) are what enters the calculation; immunotherapy timing does not.
 * Cumulative EQD2 uses alpha/beta = 3 Gy; see the function docstring for
   the discussion of alternative values (QUANTEC cord fitted about
   0.87 Gy, Nieder 2006 used 2 Gy) and how to calculate with them.
@@ -353,6 +401,10 @@ assumption can err is stated so the reader can judge the number:
   `(dose_per_fx, n_fractions, ser)` tuple with an explicit SER, and the
   gap repair is applied once to their combined BED. `ser_adjusted_dose`
   applies a caller-supplied SER that is a research assumption, not
-  clinical guidance. The helpers reject negative or non-finite doses,
-  non-whole fraction counts, a non-positive SER and a negative or
-  non-finite gap with `ValueError`.
+  clinical guidance. The helpers validate their inputs before any
+  arithmetic and raise `ValueError` for a negative or non-finite dose,
+  a non-whole fraction count, a non-positive SER and a negative or
+  non-finite gap; `ser_adjusted_dose` checks the dose and the ratio
+  before multiplying them, so a negative dose and a negative ratio can
+  no longer cancel and a zero ratio can no longer return 0 Gy. Zero
+  physical dose is accepted.
