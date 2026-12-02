@@ -115,9 +115,10 @@ def _get_interp_linear_1d():
     # No fast-math in these kernels. It lets LLVM fold the division by the
     # cell's width into the blend, as (v1 - v0) * (x - x0) / width + v0. That
     # overflows for values or cells near the float64 limit, gives NaN at a
-    # grid point whose neighbouring value has the opposite sign and is that
-    # large, and is not exact at the highest coordinate. Without it, the
-    # weights are formed first and are exactly 0 or 1 at a grid point.
+    # grid point whose value differs from the next value up by more than the
+    # largest float64, such as 1e308 beside -1e308, and is not exact at the
+    # highest coordinate. Without it, the weights are formed first and are
+    # exactly 0 or 1 at a grid point.
     @nb.njit(parallel=True, cache=True)
     def _interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=np.nan):
         values_interp = np.zeros(points_interp.shape[0], dtype=np.float64)
@@ -164,8 +165,9 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     ----------
     axis_known : np.ndarray
         The coordinate axis of the grid as a 1D float64 array. It must be
-        finite and strictly ascending, with at least two values, and its
-        spacing may vary.
+        finite and strictly ascending, with at least two values, and no two
+        neighbouring values may differ by more than the largest float64,
+        about 1.8e308. Its spacing may otherwise vary.
     values : np.ndarray
         The known values on the grid, with shape ``(axis_known.size,)``.
     points_interp : np.ndarray
@@ -195,10 +197,11 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     -----
     Each point is weighted within its cell by the cell's own width, so the
     values are those of linear interpolation between the coordinates given,
-    however the spacing of the axis varies. A point on a coordinate gets the
-    value there exactly where the values of its cell are finite. The kernel
-    is compiled without fast-math, so a query coordinate that is NaN or
-    infinite lies outside the grid and gets the fill value.
+    however the spacing of the axis varies. A point on a coordinate lies in
+    the cell above it, or at the highest coordinate in the cell below it,
+    and gets the value there exactly where the values of that cell are
+    finite. The kernel is compiled without fast-math, so a query coordinate
+    that is NaN or infinite lies outside the grid and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -282,9 +285,10 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
         The two coordinate axes of the grid as a tuple of 1D float64 arrays,
         ``(x, y)``: ``x`` for dimension 0 of `values` and ``y`` for
         dimension 1. Each axis must be finite and strictly ascending, with
-        at least two values, and its spacing may vary. Pass a tuple, not a
-        list. The arrays of a tuple may differ in being read-only and in
-        memory layout.
+        at least two values, and no two neighbouring values may differ by
+        more than the largest float64, about 1.8e308. Its spacing may
+        otherwise vary. Pass a tuple, not a list. The arrays of a tuple may
+        differ in being read-only and in memory layout.
     values : np.ndarray
         The known values on the grid, with shape ``(x.size, y.size)``.
     points_interp : np.ndarray
@@ -318,10 +322,12 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     -----
     Each point is weighted within its cell by the cell's own widths, so the
     values are those of linear interpolation between the coordinates given,
-    however the spacing of an axis varies. A grid point gets its value
-    exactly where the values at the corners of its cell are finite. The
-    kernel is compiled without fast-math, so a point with a coordinate that
-    is NaN or infinite lies outside the grid and gets the fill value.
+    however the spacing of an axis varies. A grid point lies in the cell
+    above it along each axis, or below it at an axis's highest coordinate,
+    and gets its value exactly where the values at the corners of that cell
+    are finite. The kernel is compiled without fast-math, so a point with a
+    coordinate that is NaN or infinite lies outside the grid and gets the
+    fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -427,8 +433,9 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
         The three coordinate axes of the grid as a tuple of 1D float64
         arrays, ``(x, y, z)``: ``x`` for dimension 0 of `values`, ``y`` for
         dimension 1 and ``z`` for dimension 2. Each axis must be finite and
-        strictly ascending, with at least two values, and its spacing may
-        vary. Pass a tuple, not a list. The arrays of a tuple may differ in
+        strictly ascending, with at least two values, and no two neighbouring
+        values may differ by more than the largest float64, about 1.8e308.
+        Its spacing may otherwise vary. Pass a tuple, not a list. The arrays of a tuple may differ in
         being read-only and in memory layout.
     values : np.ndarray
         The known values on the grid, with shape
@@ -464,10 +471,12 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     -----
     Each point is weighted within its cell by the cell's own widths, so the
     values are those of linear interpolation between the coordinates given,
-    however the spacing of an axis varies. A grid point gets its value
-    exactly where the values at the corners of its cell are finite. The
-    kernel is compiled without fast-math, so a point with a coordinate that
-    is NaN or infinite lies outside the grid and gets the fill value.
+    however the spacing of an axis varies. A grid point lies in the cell
+    above it along each axis, or below it at an axis's highest coordinate,
+    and gets its value exactly where the values at the corners of that cell
+    are finite. The kernel is compiled without fast-math, so a point with a
+    coordinate that is NaN or infinite lies outside the grid and gets the
+    fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -619,6 +628,10 @@ def interp(
     point-based interpolation (using `points_interp`).
 
     The input axes must be monotonically increasing and evenly spaced.
+    Neighbouring coordinates must also differ by no more than the largest
+    float64, about 1.8e308. An axis that does not, which needs coordinates
+    beyond about 9e307 in magnitude, passes the checks and gives wrong
+    values, including NaN at its highest coordinate.
     """
     if axes_interp is not None and points_interp is None:
         mgrids = np.meshgrid(*axes_interp, indexing="ij")
