@@ -19,6 +19,7 @@ grid searches each sequence before NumPy reads it, and gives NumPy only the
 entries it searched.
 """
 
+import array
 import collections
 import collections.abc
 
@@ -357,11 +358,11 @@ def test_a_sequence_that_can_be_read_only_once_is_accepted():
     assert grid.coords["x"].tolist() == [0.0, 1.0, 2.0]
 
 
-class _MasksTheRowBeside(collections.UserList):
-    """A row read through the buffer protocol, whose reading masks the next row."""
+class _MasksTheRowBeside:
+    """A row that NumPy reads through the buffer protocol, which masks the next row."""
 
     def __init__(self, data, beside):
-        super().__init__(data)
+        self.data = data
         self.beside = beside
 
     def __buffer__(self, _flags):
@@ -376,6 +377,213 @@ def test_numpy_stacks_the_rows_searched_even_if_reading_another_changes_them():
     )
 
     assert grid.values.tolist() == [[1.0, 2.0], [3.0, 4.0]]
+
+
+class _DeclinesItsBuffer(_RowsOnSecondPass):
+    """Rows that offer the buffer protocol, then decline NumPy's request.
+
+    Given these rows, NumPy would read them entry by entry, a second time.
+    """
+
+    def __buffer__(self, _flags):
+        raise BufferError("Only a simple buffer is offered.")
+
+
+class _ShowsOtherValues(_RowsOnSecondPass):
+    """Rows that hold an array of values other than their entries, to show NumPy."""
+
+    def __init__(self):
+        super().__init__()
+        self.shown = np.array([[1.0, 999.0], [3.0, 4.0]])
+
+
+class _OffersAnInterface(_ShowsOtherValues):
+    """Rows that show NumPy other values through the array interface."""
+
+    @property
+    def __array_interface__(self):
+        return self.shown.__array_interface__
+
+
+class _OffersAStruct(_ShowsOtherValues):
+    """Rows that show NumPy other values through the array interface's C struct."""
+
+    @property
+    def __array_struct__(self):
+        return self.shown.__array_struct__
+
+
+class _OffersAnArray(_ShowsOtherValues):
+    """Rows that show NumPy other values through __array__."""
+
+    def __array__(self, *_args, **_kwargs):
+        return self.shown
+
+
+class _OffersTwoWays(_DeclinesItsBuffer, _OffersAnArray):
+    """Rows that offer the buffer protocol and __array__."""
+
+
+class _OffersEveryWay(_OffersAnInterface, _OffersTwoWays):
+    """Rows that offer the buffer protocol, __array__, and the array interface."""
+
+
+@pytest.mark.parametrize(
+    "make_rows, ways",
+    [
+        (_DeclinesItsBuffer, "the buffer protocol"),
+        (_OffersAnInterface, "the array interface"),
+        (_OffersAStruct, "the array interface"),
+        (_OffersAnArray, "__array__"),
+        (_OffersTwoWays, "the buffer protocol and __array__"),
+        (_OffersEveryWay, "the buffer protocol, __array__, and the array interface"),
+    ],
+)
+def test_a_sequence_that_numpy_could_also_read_whole_is_refused(make_rows, ways):
+    rows = make_rows()
+    with pytest.raises(TypeError) as raised:
+        Grid(rows, {"y": [0, 1], "x": [0, 1]})
+
+    assert str(raised.value).startswith(
+        f"values is a sequence of type {make_rows.__name__!r} that also offers "
+        f"NumPy {ways}, "
+    )
+    assert rows.passes == 1
+
+
+# A sequence entry with __array__ is refused before it is read, by
+# test_an_entry_that_numpy_converts_is_refused_before_conversion.
+@pytest.mark.parametrize(
+    "make_rows", [_DeclinesItsBuffer, _OffersAnInterface, _OffersAStruct]
+)
+def test_a_held_sequence_that_numpy_could_also_read_whole_is_refused(make_rows):
+    rows = make_rows()
+    with pytest.raises(TypeError) as raised:
+        Grid([rows], {"z": [0], "y": [0, 1], "x": [0, 1]})
+
+    assert str(raised.value).startswith(
+        f"values holds a sequence of type {make_rows.__name__!r} that also "
+        "offers NumPy "
+    )
+    assert rows.passes == 1
+
+
+def test_a_buffer_backed_sequence_of_plain_rows_is_refused():
+    with pytest.raises(
+        TypeError, match=r"of type '_BufferBacked' that also offers NumPy the buffer"
+    ):
+        Grid(_BufferBacked([[1.0, 2.0], [3.0, 4.0]]), {"y": [0, 1], "x": [0, 1]})
+
+
+class _EntriesBehind:
+    """Entries kept beside the numbers of a subclass of a built-in sequence.
+
+    The subclass declines NumPy's buffer request, so that NumPy would read
+    these entries in its place.
+    """
+
+    entries: list
+
+    def __buffer__(self, _flags):
+        raise BufferError("Only a simple buffer is offered.")
+
+    def __len__(self):
+        return len(self.entries)
+
+    def __getitem__(self, index):
+        return self.entries[index]
+
+    def __iter__(self):
+        return iter(self.entries)
+
+
+class _EntriesInAnArray(_EntriesBehind, array.array):
+    """A subclass of array.array that gives other entries than its numbers."""
+
+    def __new__(cls, entries):
+        self = super().__new__(cls, "d")
+        self.entries = entries
+        return self
+
+
+class _EntriesInABytearray(_EntriesBehind, bytearray):
+    """A subclass of bytearray that gives other entries than its bytes."""
+
+    def __init__(self, entries):
+        super().__init__()
+        self.entries = entries
+
+
+_SUBCLASSES_OF_BUILT_IN_SEQUENCES = [_EntriesInAnArray, _EntriesInABytearray]
+
+
+@pytest.mark.parametrize("make_rows", _SUBCLASSES_OF_BUILT_IN_SEQUENCES)
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_subclass_of_a_built_in_sequence_is_searched(make_rows, nested):
+    rows = make_rows(_masked_and_plain_rows())
+    with pytest.raises(TypeError, match="values holds a masked array"):
+        if nested:
+            Grid([rows], {"z": [0], "y": [0, 1], "x": [0, 1]})
+        else:
+            Grid(rows, {"y": [0, 1], "x": [0, 1]})
+
+
+@pytest.mark.parametrize("make_coordinates", _SUBCLASSES_OF_BUILT_IN_SEQUENCES)
+def test_coordinates_in_a_subclass_of_a_built_in_sequence_are_searched(
+    make_coordinates,
+):
+    coordinates = make_coordinates([0.0, np.ma.array(999.0, mask=True), 1000.0])
+    with pytest.raises(TypeError, match=r"coords\['x'\] holds a masked array"):
+        Grid(np.zeros(3), {"x": coordinates})
+
+
+class _Doubles(array.array):
+    """A subclass of array.array that changes nothing."""
+
+
+class _Bytes(bytearray):
+    """A subclass of bytearray that changes nothing."""
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        _EntriesInAnArray([[1.0, 2.0], [3.0, 4.0]]),
+        _EntriesInABytearray([[1, 2], [3, 4]]),
+        [_EntriesInAnArray([1.0, 2.0]), [3.0, 4.0]],
+        [_Doubles("d", [1.0, 2.0]), [3.0, 4.0]],
+        [_Bytes([1, 2]), [3, 4]],
+    ],
+)
+def test_a_subclass_of_a_built_in_sequence_of_plain_entries_is_refused(values):
+    with pytest.raises(TypeError, match="that also offers NumPy the buffer protocol"):
+        Grid(values, {"y": [0, 1], "x": [0, 1]})
+
+
+@pytest.mark.parametrize(
+    "values, coordinates, expected",
+    [
+        (array.array("d", [1.0, 2.0]), array.array("i", [0, 1]), [1.0, 2.0]),
+        (bytearray([1, 2]), bytearray([0, 1]), [1, 2]),
+        (
+            memoryview(np.array([1.0, 2.0])),
+            memoryview(np.array([0.0, 1.0])),
+            [1.0, 2.0],
+        ),
+        (range(1, 3), range(2), [1, 2]),
+        ([array.array("d", [1.0, 2.0])], range(2), [[1.0, 2.0]]),
+    ],
+)
+def test_numpy_reads_built_in_sequences_of_numbers_itself(
+    values, coordinates, expected
+):
+    coords = {"x": coordinates}
+    if np.ndim(expected) == 2:
+        coords = {"y": [0], **coords}
+    grid = Grid(values, coords)
+
+    assert grid.values.tolist() == expected
+    assert grid.coords["x"].tolist() == [0.0, 1.0]
 
 
 def test_a_sequence_deeper_than_numpy_allows_is_refused():

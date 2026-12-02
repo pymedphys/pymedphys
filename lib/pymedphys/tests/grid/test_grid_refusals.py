@@ -86,6 +86,7 @@ BINARY_OPERATORS = [
     operator.truediv,
     operator.floordiv,
     operator.mod,
+    divmod,
     operator.pow,
     operator.matmul,
     operator.lt,
@@ -101,11 +102,22 @@ BINARY_OPERATORS = [
 
 
 @pytest.mark.parametrize("operation", BINARY_OPERATORS)
-@pytest.mark.parametrize("other", ["number", "array", "grid"])
 @pytest.mark.parametrize("grid_first", [True, False])
-def test_arithmetic_and_ordering_are_refused(operation, other, grid_first):
+def test_each_operator_and_its_reflection_is_refused(operation, grid_first):
+    operands = (make_grid(), 2) if grid_first else (2, make_grid())
+
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        operation(*operands)
+
+
+# NumPy dispatches an operation with an array through the same ufunc hook for
+# every operator, so a few stand for the rest.
+@pytest.mark.parametrize("operation", [operator.add, operator.lt, operator.matmul])
+@pytest.mark.parametrize("other", ["array", "grid"])
+@pytest.mark.parametrize("grid_first", [True, False])
+def test_operations_with_an_array_or_a_grid_are_refused(operation, other, grid_first):
     grid = make_grid()
-    operand = {"number": 2, "array": np.ones((2, 3, 4)), "grid": make_grid()}[other]
+    operand = {"array": np.ones((2, 3, 4)), "grid": make_grid()}[other]
     operands = (grid, operand) if grid_first else (operand, grid)
 
     with pytest.raises(TypeError, match=r"grid\.values"):

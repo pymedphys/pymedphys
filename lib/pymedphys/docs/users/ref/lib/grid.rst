@@ -55,20 +55,26 @@ a structured dtype are refused, so make a grid of each field, such as
 ``pymedphys.Grid(table["dose"], coords)``, which views the field without
 copying it.
 
-**What a grid accepts.** Values and coordinates are best passed as NumPy
-arrays. Any other object that NumPy converts with ``numpy.asanyarray`` is
-converted once. A masked array is refused, since the grid would drop its mask,
-and so is an object that NumPy converts to one. Where nothing in a masked array
-is masked, the message names ``numpy.ma.getdata``, which gives its plain array.
-A list, tuple, or other ``collections.abc.Sequence`` is read once and searched
-at any depth before NumPy stacks it, and NumPy is given the entries searched,
-unless it reads the sequence whole, as through the buffer protocol. The
-sequence is refused if it holds a masked array, or ``numpy.ma.masked``, or
-holds an object, other than a number or an ndarray, that has ``__array__``,
-such as a tensor, a table column, or a grid. NumPy would convert such an object
-as it stacks the sequence, after any check of its mask, so pass an ndarray in
-its place, such as ``grid.values`` for a grid. A mask inside any other kind of
-object is not looked for, and NumPy drops it.
+**What a grid accepts.** Values and coordinates are best passed as NumPy arrays.
+Any other object that NumPy converts with ``numpy.asanyarray`` is converted
+once. A masked array is refused, since the grid would drop its mask, and so is
+an object that NumPy converts to one. Where nothing in a masked array is masked,
+the message names ``numpy.ma.getdata``, which gives its plain array. A list,
+tuple, or other ``collections.abc.Sequence`` is read once and searched at any
+depth before NumPy stacks it, and NumPy stacks the entries searched. The
+sequence is refused if it holds a masked array, or ``numpy.ma.masked``, or holds
+an object, other than a number or an ndarray, that has ``__array__``, such as a
+tensor, a table column, or a grid. NumPy would convert such an object as it
+stacks the sequence, after any check of its mask, so pass an ndarray in its
+place, such as ``grid.values`` for a grid. A sequence that also offers NumPy
+``__array__``, the buffer protocol, or the array interface is refused too, a
+subclass of list or tuple included, since these could give other values than the
+entries searched: pass an ndarray or a list in its place. Text, bytes, a
+``bytearray``, a ``memoryview``, a ``range``, and an ``array.array`` are neither
+searched nor refused: NumPy reads them itself, as it reads an ndarray. A
+subclass of ``bytearray`` or ``array.array`` is searched as any other sequence
+is. A mask inside any other kind of object is not looked for, and NumPy drops
+it.
 
 **A grid is not an array.** Unpacking, iterating, or indexing a grid,
 NumPy functions, arithmetic, and ``numpy.asarray`` all raise ``TypeError``,

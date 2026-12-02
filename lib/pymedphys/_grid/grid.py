@@ -82,25 +82,30 @@ class Grid:
     Parameters
     ----------
     values : array_like
-        The values, with one dimension for each entry of ``coords``. An
-        array is not copied: the grid holds a read-only view of it, with its
-        dtype and memory layout unchanged. A later write to the caller's
-        array changes the grid's values too, so pass a copy of an array
-        that will change. Any other object is converted once, by
-        ``numpy.asanyarray``. A masked array is refused, because the view
-        would drop its mask, and so is an object that NumPy converts to one.
-        A list, tuple, or other ``collections.abc.Sequence`` is read once
-        and searched at any depth, and NumPy is given the entries searched,
-        unless NumPy reads the sequence whole, as through the buffer
-        protocol. It is refused if it holds a masked array, or ``numpy.ma.masked``, or
-        holds an object, other than a number or an ndarray, that has
-        ``__array__``: NumPy would convert such an object as it stacks the
-        sequence, after any check of its mask, so pass an ndarray in its
-        place. A mask inside any other object is not looked for, and NumPy
-        drops it. A structured dtype is refused, because a grid holds one
-        value at each point: make a grid of each field instead. So is
-        NumPy's variable-width ``StringDType``, because NumPy cannot give a
-        view of it that stays read-only.
+        The values, with one dimension for each entry of ``coords``. An array is
+        not copied: the grid holds a read-only view of it, with its dtype and
+        memory layout unchanged. A later write to the caller's array changes the
+        grid's values too, so pass a copy of an array that will change. Any
+        other object is converted once, by ``numpy.asanyarray``. A masked array
+        is refused, because the view would drop its mask, and so is an object
+        that NumPy converts to one. A list, tuple, or other
+        ``collections.abc.Sequence`` is read once and searched at any depth, and
+        NumPy stacks the entries searched. It is refused if it holds a masked
+        array, or ``numpy.ma.masked``, or holds an object, other than a number
+        or an ndarray, that has ``__array__``: NumPy would convert such an
+        object as it stacks the sequence, after any check of its mask, so pass
+        an ndarray in its place. A sequence that also offers NumPy
+        ``__array__``, the buffer protocol, or the array interface is refused
+        too, a subclass of list or tuple included, since these could give other
+        values than the entries searched: pass an ndarray or a list in its
+        place. Text, bytes, a ``bytearray``, a ``memoryview``, a ``range``, and
+        an ``array.array`` are neither searched nor refused: NumPy reads them
+        itself, as it reads an ndarray. A subclass of ``bytearray`` or
+        ``array.array`` is searched as any other sequence is. A mask inside any
+        other object is not looked for, and NumPy drops it. A structured dtype
+        is refused, because a grid holds one value at each point: make a grid of
+        each field instead. So is NumPy's variable-width ``StringDType``,
+        because NumPy cannot give a view of it that stays read-only.
     coords : Mapping[str, array_like]
         The coordinates along each dimension, keyed by the dimension's name,
         in the order of the dimensions of ``values``, such as
@@ -110,9 +115,8 @@ class Grid:
         real, finite, and strictly ascending or strictly descending, with
         one coordinate for each point along it. Their spacing need not be
         even, and a dimension can have a single coordinate. The grid holds
-        a float64 copy of them. Masked coordinates, and sequences that hold
-        a mask or an object with ``__array__``, are refused as such values
-        are.
+        a float64 copy of them. Coordinates are searched for masks as values
+        are, and refused in the same cases.
     coordinate_system : str, optional
         The coordinate system the coordinates are in, such as
         ``"DICOM patient"`` or ``"IEC fixed"``. None, the default, means
@@ -127,10 +131,11 @@ class Grid:
         if a name, or ``coordinate_system``, is not a string; if the
         coordinates along a dimension are not real numbers; if ``values``,
         or the coordinates along a dimension, are a masked array or hold
-        one, or are a sequence that holds an object, other than a number or
-        an ndarray, that has ``__array__``; if ``values`` has a structured
-        dtype; or if ``values`` has a dtype of which NumPy cannot give a
-        view that stays read-only, such as ``StringDType``.
+        one, are a sequence that holds an object, other than a number or an
+        ndarray, that has ``__array__``, or are or hold a sequence that
+        NumPy could also read whole; if ``values`` has a structured dtype;
+        or if ``values`` has a dtype of which NumPy cannot give a view that
+        stays read-only, such as ``StringDType``.
     ValueError
         If ``values`` has no dimensions, or does not have one for each name;
         if ``values``, or the coordinates along a dimension, are a sequence

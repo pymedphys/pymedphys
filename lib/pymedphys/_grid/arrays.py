@@ -44,10 +44,13 @@ _FILL_VALUES = (
 )
 _FILL_COORDINATES = "Coordinates need a value at every point."
 
-# None of these can hold a masked array, so none is searched for one: text,
-# bytes, a range, and an array of C numbers. Nor is an ndarray, which stays a
-# view; it is tested for where it is met, since NumPy loads only when used.
-_LEAVES = (str, bytes, bytearray, memoryview, range, array.array)
+# NumPy reads these types itself, as it reads an ndarray, and stacks no entry
+# of theirs whose mask it could drop: text, bytes, a range, and buffers. A
+# subclass of bytearray or array.array can give NumPy other entries, so it is
+# searched as any other sequence is. NumPy reads a subclass of str or bytes as
+# text, and an ndarray stays a view; these are tested for where they are met,
+# since NumPy loads only when used.
+_LEAVES = frozenset({str, bytes, bytearray, memoryview, range, array.array})
 _SCALARS = frozenset({bool, int, float, complex})
 _CONTAINERS = frozenset({list, tuple})
 
@@ -176,10 +179,10 @@ def _searched(value: object, what: str, fill: str, depth: int) -> object:
     mask of a masked array among them, so a sequence that holds one at any
     depth is refused. So is an entry that has ``__array__``, which NumPy
     would convert itself while it stacks the sequence, after any check of
-    what it gives. Each sequence is read once, here: one that NumPy would
-    read entry by entry is replaced by a list of the entries searched, so
-    NumPy stacks exactly those. One that NumPy reads whole, through the
-    buffer protocol or the array interface, is searched and kept.
+    what it gives. Each sequence is read once, here, and replaced by a list
+    of the entries searched, so NumPy stacks exactly those. A sequence that
+    also offers NumPy another way to read it is refused, since that way
+    could give other values than the entries searched.
     """
     if not _searchable(value):
         return value
@@ -202,12 +205,20 @@ def _searched(value: object, what: str, fill: str, depth: int) -> object:
                 raise TypeError(_converted_entry_refused(entry, what, fill))
         entries[index] = _searched(entry, what, fill, depth + 1)
 
-    return value if _read_whole(value) else entries
+    whole = _whole_reads(value)
+    if whole:
+        raise TypeError(_whole_read_refused(value, whole, what, depth))
+
+    return entries
 
 
 def _searchable(value: object) -> bool:
     """Whether a value is a sequence whose entries could hold a masked array."""
-    return isinstance(value, Sequence) and not isinstance(value, (*_LEAVES, np.ndarray))
+    kind = type(value)
+    if kind in _LEAVES or issubclass(kind, (str, bytes, np.ndarray)):
+        return False
+
+    return isinstance(value, Sequence)
 
 
 def _stacked_as_it_is(entry: object) -> bool:
@@ -222,14 +233,38 @@ def _stacked_as_it_is(entry: object) -> bool:
     return isinstance(entry, np.ndarray) and not isinstance(entry, np.ma.MaskedArray)
 
 
-def _read_whole(value: object) -> bool:
-    """Whether NumPy reads a sequence whole, rather than entry by entry."""
-    return type(value) not in _CONTAINERS and (
-        isinstance(value, Buffer)
-        or hasattr(value, "__array__")
-        or hasattr(value, "__array_interface__")
-        or hasattr(value, "__array_struct__")
+def _whole_reads(value: object) -> list[str]:
+    """The ways, other than entry by entry, that NumPy could read a sequence."""
+    if type(value) in _CONTAINERS:
+        return []
+    ways = {
+        "the buffer protocol": isinstance(value, Buffer),
+        "__array__": hasattr(value, "__array__"),
+        "the array interface": hasattr(value, "__array_interface__")
+        or hasattr(value, "__array_struct__"),
+    }
+
+    return [way for way, offered in ways.items() if offered]
+
+
+def _whole_read_refused(value: object, ways: list[str], what: str, depth: int) -> str:
+    sequence = f"a sequence of type {type(value).__name__!r}"
+    where = f"{what} is {sequence}" if depth == 0 else f"{what} holds {sequence}"
+
+    return (
+        f"{where} that also offers NumPy {_listed(ways)}, which could give other "
+        "values than the entries that a grid checks for masks. Pass an "
+        "ndarray in its place, with any masked points filled, or a list of "
+        "its entries."
     )
+
+
+def _listed(items: list[str]) -> str:
+    """Items in an English list, with a comma before the last of three or more."""
+    if len(items) < 3:
+        return " and ".join(items)
+
+    return f"{', '.join(items[:-1])}, and {items[-1]}"
 
 
 def _converted_entry_refused(entry: object, what: str, fill: str) -> str:
