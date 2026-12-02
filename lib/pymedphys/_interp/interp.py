@@ -209,14 +209,17 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     values are those of linear interpolation between the coordinates given,
     however the spacing of the axis varies. The weight of the cell's end
     farther from the point is formed from the point's distance to the nearer
-    end, and the nearer end's weight as its complement, so each weight is
-    correct to within a few roundings relative to its size, and a large
-    value at the far end keeps its share. A point on a coordinate lies in
-    the cell above it, or at the highest coordinate in the cell below it,
-    and gets the value there exactly, as float64, where the values of that
-    cell are finite. The kernel is compiled without fast-math, so a query
-    coordinate that is NaN or infinite lies outside the grid and gets the
-    fill value.
+    end, and the nearer end's weight as its complement, so a large value at
+    the far end keeps its share. Each weight is correct to within a few
+    roundings relative to its size, unless it is below about 2.2e-308, the
+    smallest normal float64: a smaller weight is rounded to a multiple of
+    about 4.9e-324, or to 0, which moves the result by at most about
+    2.5e-324 times the largest magnitude of the cell's values. A point on a
+    coordinate lies in the cell above it, or at the highest coordinate in
+    the cell below it, and gets the value there exactly, as float64, where
+    the values of that cell are finite. The kernel is compiled without
+    fast-math, so a query coordinate that is NaN or infinite lies outside
+    the grid and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -352,12 +355,12 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     values are those of linear interpolation between the coordinates given,
     however the spacing of an axis varies. Along each axis, the weights are
     formed as in :func:`interp_linear_1d`, so each is correct to within a
-    few roundings relative to its size. A grid point lies in the cell
-    above it along each axis, or below it at an axis's highest coordinate,
-    and gets its value exactly, as float64, where the values at the corners
-    of that cell are finite. The kernel is compiled without fast-math, so a
-    point with a coordinate that is NaN or infinite lies outside the grid
-    and gets the fill value.
+    few roundings relative to its size unless it is below about 2.2e-308, as
+    described there. A grid point lies in the cell above it along each axis,
+    or below it at an axis's highest coordinate, and gets its value exactly,
+    as float64, where the values at the corners of that cell are finite. The
+    kernel is compiled without fast-math, so a point with a coordinate that
+    is NaN or infinite lies outside the grid and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -522,12 +525,12 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     values are those of linear interpolation between the coordinates given,
     however the spacing of an axis varies. Along each axis, the weights are
     formed as in :func:`interp_linear_1d`, so each is correct to within a
-    few roundings relative to its size. A grid point lies in the cell
-    above it along each axis, or below it at an axis's highest coordinate,
-    and gets its value exactly, as float64, where the values at the corners
-    of that cell are finite. The kernel is compiled without fast-math, so a
-    point with a coordinate that is NaN or infinite lies outside the grid
-    and gets the fill value.
+    few roundings relative to its size unless it is below about 2.2e-308, as
+    described there. A grid point lies in the cell above it along each axis,
+    or below it at an axis's highest coordinate, and gets its value exactly,
+    as float64, where the values at the corners of that cell are finite. The
+    kernel is compiled without fast-math, so a point with a coordinate that
+    is NaN or infinite lies outside the grid and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
