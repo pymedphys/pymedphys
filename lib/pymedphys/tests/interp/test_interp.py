@@ -204,18 +204,24 @@ def test_1d_vs_scipy(setup_interp):
     assert np.allclose(values_interp, values_interp_linear_scipy)
 
 
+@pytest.mark.parametrize("skip_checks", [False, True])
 @pytest.mark.parametrize(
     "axis, message",
     [
         (np.array([3.0, 2.0, 1.0, 0.0]), "ascending"),
         (np.array([0.0, 1.0, 3.0, 4.0]), "evenly spaced"),
         (np.array([0.0]), "at least two"),
+        (np.array([-1e308, 1e308]), "too large for float64"),
     ],
 )
-def test_axis_structure_is_checked_even_when_skipping_checks(axis, message):
+def test_axis_structure_is_checked_even_when_skipping_checks(
+    axis, message, skip_checks
+):
     # Checking an axis is O(n). The kernels silently return fill values (or
     # read out of bounds) for an axis that is not ascending or has fewer
-    # than two values, and interp also requires even spacing.
+    # than two values, and wrong values for a spacing that overflows
+    # float64, whose width is then infinite. interp also requires even
+    # spacing.
     values = np.arange(axis.size, dtype=float)
 
     with pytest.raises(ValueError, match=message):
@@ -224,7 +230,7 @@ def test_axis_structure_is_checked_even_when_skipping_checks(axis, message):
             values,
             points_interp=np.array([[0.5]]),
             bounds_error=False,
-            skip_checks=True,
+            skip_checks=skip_checks,
         )
 
 
