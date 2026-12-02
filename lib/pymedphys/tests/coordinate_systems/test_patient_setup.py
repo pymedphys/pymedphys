@@ -264,9 +264,39 @@ def test_an_isocentre_array_is_read_by_its_values():
 
 
 def test_a_missing_isocentre_is_named_as_missing():
-    # An empty or absent Isocenter Position (300A,012C) reads as None.
-    with pytest.raises(ValueError, match="three values.*not None"):
+    # pydicom reads an empty Isocenter Position (300A,012C), whose value is
+    # unknown, as None, and Dataset.get gives None for an absent one, which
+    # at a later control point is unchanged from control point 0.
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"three values.*not None\. .*Isocenter Position \(300A,012C\)"
+            r".*absent from a later control point.*control point 0"
+            r".*empty.*unknown.*verified source in the same frame of reference"
+        ),
+    ):
         _setup(isocentre=None)
+
+
+def test_a_dataclass_subclass_is_checked_too():
+    @dataclasses.dataclass(frozen=True, kw_only=True)
+    class _Labelled(PatientSetup):
+        label: str = ""
+
+    labelled = _Labelled(patient_position="HFS", isocentre=[1, 2, 3], label="a")
+    assert labelled.isocentre == (1.0, 2.0, 3.0)
+    assert labelled.label == "a"
+    with pytest.raises(ValueError, match="three values"):
+        _Labelled(patient_position="HFS", isocentre=None)  # type: ignore[arg-type]
+
+
+def test_replace_checks_the_new_values():
+    setup = _setup(isocentre=[1, 2, 3], table_top_pitch_angle=2)
+    replaced = dataclasses.replace(setup, isocentre=np.array([4, 5, 6]))
+    assert replaced.isocentre == (4.0, 5.0, 6.0)
+    assert replaced.table_top_pitch_angle == 2.0
+    with pytest.raises(ValueError, match="finite"):
+        dataclasses.replace(setup, patient_support_angle=math.nan)
 
 
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])

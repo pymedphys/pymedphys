@@ -255,7 +255,9 @@ def convert_points(
         ``.to_numpy(dtype=float)``, after dealing with any missing values:
         some can give NumPy their values in a way that drops a mask. Convert
         a :class:`decimal.Decimal` or a :class:`fractions.Fraction` with
-        :func:`float`.
+        :func:`float`. Each sequence is read once, and the items it gave
+        are those converted. A NumPy array among them is checked as it is
+        just before the conversion.
     source : {"DICOM patient", "IEC patient", "IEC fixed"}
         The coordinate system that the points are in, as for
         :func:`transform`.
@@ -458,19 +460,27 @@ def _checked_array(points: object) -> NDArray[Any]:
     codes, and none of these shows in the dtype of the array it returns.
     Other array-likes can give NumPy their values in more than one way, not
     all of which keep a mask, so they are refused, and the caller converts
-    them. The sequences are searched level by level, each once. The types
-    of a level are found in one pass at C speed, which is all that a level
-    of plain numbers costs; anything else costs a Python step for each.
+    them. The sequences are searched level by level, and each is read once:
+    NumPy converts a copy of the items read, as a sequence might give other
+    items if read again. An array among them is checked again just before
+    the conversion, as reading a later sequence could have changed it. The
+    types of a level are found in one pass at C speed, which is all that a
+    level of plain numbers costs; anything else costs a Python step for each.
     """
     if np.ndarray in type(points).__mro__:
         return np.asarray(_checked_ndarray(points, nested=False))
     real_scalar_types = _real_scalar_types()
     level: list[object] = [points]
-    # The ids of the sequences found so far. Each sequence is also kept
-    # alive, as a sequence may build new ones when read, and a freed one's
-    # id could otherwise be given to another.
+    # The ids of the sequences found so far.
     seen: set[int] = set()
-    kept: list[dict[int, object]] = []
+    # The items that each sequence gave when read, by the sequence's id, and
+    # the ids of the sequences at each depth. During the search, holding the
+    # items keeps alive any sequence built when its parent was read, so that
+    # its id is not given to another.
+    contents: dict[int, list[object]] = {}
+    depths: list[list[int]] = []
+    # The arrays among the points, each with whether it is nested.
+    arrays: list[tuple[object, bool]] = []
     for depth in range(_MAX_DIMENSIONS + 1):
         nested = depth > 0
         all_kinds = set(map(type, level))
@@ -494,6 +504,7 @@ def _checked_array(points: object) -> NDArray[Any]:
             for item in level:
                 if type(item) in array_kinds:
                     _checked_ndarray(item, nested=nested)
+                    arrays.append((item, nested))
         sequence_kinds = {kind for kind, role in roles.items() if role == "sequence"}
         if not sequence_kinds:
             break
@@ -511,20 +522,45 @@ def _checked_array(points: object) -> NDArray[Any]:
                 "sequence at two depths."
             )
         seen.update(unique)
-        kept.append(unique)
         # A list or a tuple cannot carry an array attribute of its own.
         other_sequence_kinds = sequence_kinds - {list, tuple}
         if other_sequence_kinds:
             for item in unique.values():
                 if type(item) in other_sequence_kinds:
                     _check_no_array_attributes(item)
-        level = list(
-            itertools.chain.from_iterable(
-                cast("Iterable[Iterable[object]]", unique.values())
-            )
-        )
-    # Deeper than any array can be, so np.asarray refuses it.
-    return np.asarray(cast("ArrayLike", points))
+        read = list(map(list, cast("Iterable[Iterable[object]]", unique.values())))
+        contents.update(zip(unique, read))
+        depths.append(list(unique))
+        level = list(itertools.chain.from_iterable(read))
+    as_read = _as_read(points, contents, depths)
+    # Reading the sequences could have changed an array searched before
+    # them, such as by masking a value. No code of the caller's runs between
+    # this check and the conversion.
+    for item, nested in arrays:
+        _checked_ndarray(item, nested=nested)
+    # Deeper than any array can be if the loop ran out, so np.asarray
+    # refuses it then.
+    return np.asarray(cast("ArrayLike", as_read))
+
+
+def _as_read(
+    points: object, contents: dict[int, list[object]], depths: list[list[int]]
+) -> object:
+    """The points with each sequence in them replaced by the items it gave.
+
+    The deepest sequences hold no sequences that were read. Each level above
+    takes the lists of the level below, built first, in place of the
+    sequences it holds. Each id looked up is that of an item read during the
+    search, when every sequence read was alive, so it is the id of a
+    sequence only if the item is that sequence. A sequence built when its
+    parent was read may be freed here once the parent is rebuilt, but its
+    id is not looked up again.
+    """
+    for ids in reversed(depths[:-1]):
+        for sequence_id in ids:
+            items = contents[sequence_id]
+            contents[sequence_id] = list(map(contents.get, map(id, items), items))
+    return contents.get(id(points), points)
 
 
 def _role(kind: type) -> _Role:
@@ -587,8 +623,9 @@ def _refused(item: object, *, nested: bool) -> TypeError:
 
 def _check_no_buffer(kind: type) -> None:
     # NumPy reads a sequence whose type gives a buffer from that buffer, not
-    # item by item. An array.array's buffer holds the items that iterating
-    # it gives, unless a subclass changes how they are read.
+    # item by item, so the sequence could stand for two sets of values. An
+    # array.array's buffer holds the items that iterating it gives, unless a
+    # subclass changes how they are read.
     if inspect.getattr_static(kind, "__buffer__", None) is None:
         return
     if all(
@@ -600,8 +637,8 @@ def _check_no_buffer(kind: type) -> None:
 
 
 def _check_no_array_attributes(item: object) -> None:
-    # np.asarray would read a sequence with any of these as an array, not
-    # item by item.
+    # np.asarray reads a sequence with any of these as an array, not item
+    # by item, so the sequence could stand for two sets of values.
     for name in _ARRAY_ATTRIBUTES:
         if hasattr(item, name):
             raise _gives_an_array(type(item), name)

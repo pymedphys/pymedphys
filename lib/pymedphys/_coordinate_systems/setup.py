@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Final, Literal, cast, get_args
 from pymedphys._imports import numpy as np
 
 if TYPE_CHECKING:
-    from typing import Any
+    from typing import Any, Self
 
     from numpy.typing import NDArray
 
@@ -50,7 +50,10 @@ _ANGLES: Final = (
 )
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
+# The constructor is written out, as it takes the isocentre as any sequence or
+# array of three numbers, and stores it as a tuple. The checks stay in
+# __post_init__, which the constructor of a dataclass subclass also calls.
+@dataclass(frozen=True, slots=True, kw_only=True, init=False)
 class PatientSetup:
     """Where the patient lies relative to the treatment machine, nominally.
 
@@ -76,7 +79,10 @@ class PatientSetup:
         Isocenter Position (300A,012C) gives it, as a sequence, such as a
         list or a tuple, or as a NumPy array of shape (3,). It is stored as
         a tuple of floats. It is the origin of "IEC fixed", so it must be in
-        the same patient frame as the points converted with this setup.
+        the same patient frame as the points converted with this setup, and
+        must be known. Isocenter Position is Type 2C, and may be empty when
+        its value is unknown; pydicom reads an empty value as None, which is
+        refused with a ValueError.
     patient_support_angle : float, optional
         Patient Support Angle (300A,0122), in degrees. It is read as
         increasing counter-clockwise, seen from above. Default 0.
@@ -99,20 +105,21 @@ class PatientSetup:
     Raises
     ------
     TypeError
-        If ``patient_position`` is not a string; if the isocentre is not a
-        sequence, such as a list or a tuple, or a NumPy array; if it is given
-        as text or bytes, whose items would be read as characters or their
-        codes, or as a memoryview, which is a buffer (convert a buffer to a
-        list or a NumPy array first); or if an item of the isocentre or an
-        angle is not a real number. A bool, a NumPy duration (timedelta64),
+        If ``patient_position`` is not a string; if the isocentre is neither
+        None nor a sequence, such as a list or a tuple, or a NumPy array; if
+        it is given as text or bytes, whose items would be read as characters
+        or their codes, or as a memoryview, which is a buffer (convert a
+        buffer to a list or a NumPy array first); or if an item of the
+        isocentre or an angle is not a real number. A bool, a NumPy duration (timedelta64),
         and a :class:`decimal.Decimal`, such as pydicom gives with its
         ``use_DS_decimal`` option, are not accepted as numbers; convert a
         Decimal with :func:`float` first.
     ValueError
         If ``patient_position`` is not one of the eight supported terms; if
-        the isocentre does not hold three values, or is an array not of
-        shape (3,); or if the isocentre or an angle is masked, is not finite,
-        or is beyond the range of a float.
+        the isocentre is None, as pydicom gives for an empty Isocenter
+        Position, or does not hold three values, or is an array not of shape
+        (3,); or if the isocentre or an angle is masked, is not finite, or is
+        beyond the range of a float.
 
     Notes
     -----
@@ -131,11 +138,47 @@ class PatientSetup:
     table_top_pitch_angle: float = 0.0
     table_top_roll_angle: float = 0.0
 
+    def __init__(
+        self,
+        *,
+        patient_position: PatientPosition,
+        isocentre: Sequence[float] | NDArray[Any],
+        patient_support_angle: float = 0.0,
+        table_top_eccentric_angle: float = 0.0,
+        table_top_pitch_angle: float = 0.0,
+        table_top_roll_angle: float = 0.0,
+    ) -> None:
+        given = {
+            "patient_position": patient_position,
+            "isocentre": isocentre,
+            "patient_support_angle": patient_support_angle,
+            "table_top_eccentric_angle": table_top_eccentric_angle,
+            "table_top_pitch_angle": table_top_pitch_angle,
+            "table_top_roll_angle": table_top_roll_angle,
+        }
+        for name, value in given.items():
+            object.__setattr__(self, name, value)
+        self.__post_init__()
+
     def __post_init__(self) -> None:
         _check_position(self.patient_position)
         object.__setattr__(self, "isocentre", _isocentre(self.isocentre))
         for name in _ANGLES:
             object.__setattr__(self, name, _finite_real(getattr(self, name), name))
+
+    if TYPE_CHECKING:
+        # Type checkers do not make one for a dataclass without its own
+        # constructor; dataclasses makes it at run time (Python 3.13+).
+        def __replace__(  # pylint: disable = unused-argument
+            self,
+            *,
+            patient_position: PatientPosition = ...,
+            isocentre: Sequence[float] | NDArray[Any] = ...,
+            patient_support_angle: float = ...,
+            table_top_eccentric_angle: float = ...,
+            table_top_pitch_angle: float = ...,
+            table_top_roll_angle: float = ...,
+        ) -> Self: ...
 
 
 def _check_position(position: object) -> None:
@@ -201,9 +244,19 @@ def _isocentre(value: object) -> tuple[float, float, float]:
 
 
 def _not_three(count: object) -> ValueError:
+    # Isocenter Position is Type 2C, so may be present but empty.
+    unknown = (
+        " pydicom reads an empty Isocenter Position (300A,012C) as None, and "
+        "Dataset.get gives None for an absent one. One absent from a later "
+        "control point is unchanged from control point 0: take it from there. "
+        "An empty one means that the isocentre is unknown: take it from a "
+        "verified source in the same frame of reference as the points."
+        if count is None
+        else ""
+    )
     return ValueError(
         "isocentre must hold three values, the x, y, and z of the "
-        f"isocentre in DICOM patient coordinates in mm, not {count}."
+        f"isocentre in DICOM patient coordinates in mm, not {count}.{unknown}"
     )
 
 

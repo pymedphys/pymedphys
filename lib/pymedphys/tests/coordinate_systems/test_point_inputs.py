@@ -104,6 +104,44 @@ class _LazyRows(collections.abc.Sequence):
         return _LazyRows(value) if isinstance(value, list) else value
 
 
+class _ChangesOnItsSecondRead(collections.abc.Sequence):
+    """A sequence whose items change from its second read on.
+
+    So might a view of data that is refreshed between two reads. A read
+    starts at the first item.
+    """
+
+    def __init__(self, first, later):
+        self._first = first
+        self._later = later
+        self.reads = 0
+
+    def __len__(self):
+        return len(self._first)
+
+    def __getitem__(self, index):
+        if index == 0:
+            self.reads += 1
+        return (self._first if self.reads <= 1 else self._later)[index]
+
+
+class _ActsOnItsFirstRead(collections.abc.Sequence):
+    """A sequence that calls ``action`` when its first item is first read."""
+
+    def __init__(self, items, action):
+        self._items = items
+        self._action = action
+
+    def __len__(self):
+        return len(self._items)
+
+    def __getitem__(self, index):
+        if index == 0 and self._action is not None:
+            action, self._action = self._action, None
+            action()
+        return self._items[index]
+
+
 class _IntegerName(enum.IntEnum):
     ONE = 1
     FOUR = 4
@@ -387,6 +425,37 @@ class TestPointInputs:
         with pytest.raises((TypeError, ValueError), match="masked|bool"):
             convert_points(points, DICOM_PATIENT, IEC_PATIENT)
 
+    @pytest.mark.parametrize(
+        "changed",
+        [_masked_point(180.0), [1.0, True, 3.0]],
+        ids=["masked", "bool"],
+    )
+    @pytest.mark.parametrize("where", ["points", "row"])
+    def test_the_values_searched_are_the_values_converted(self, changed, where):
+        # Read again, the sequence would give a row that is refused: a masked
+        # row with 180 beneath its mask, a masked element, or a bool that
+        # NumPy reads as 1.
+        if where == "points":
+            sequence = _ChangesOnItsSecondRead([[1.0, 2.0, 3.0]], [changed])
+            points = sequence
+        else:
+            sequence = _ChangesOnItsSecondRead([1.0, 2.0, 3.0], changed)
+            points = [sequence]
+        converted = convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        np.testing.assert_array_equal(converted, [[1.0, 3.0, -2.0]])
+        assert sequence.reads == 1
+
+    def test_an_array_masked_after_it_was_searched_is_refused(self):
+        # The second row, read after the first was searched, masks it.
+        row = np.ma.array([1.0, 180.0, 3.0], mask=[False, False, False])
+
+        def mask_the_first_row():
+            row[1] = np.ma.masked
+
+        points = [row, _ActsOnItsFirstRead([4.0, 5.0, 6.0], mask_the_first_row)]
+        with pytest.raises(ValueError, match="masked"):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
     @pytest.mark.skipif(
         not _longdouble_is_wider_than_float64(),
         reason="longdouble is no wider than float64 here",
@@ -493,12 +562,6 @@ class TestPointInputs:
         assert type(converted) is np.ndarray
         np.testing.assert_array_equal(converted, TWO_POINTS_IN_IEC_PATIENT)
 
-    def test_an_integer_too_large_for_numpy_is_refused(self):
-        # Python integers beyond the range of NumPy's integer types make an
-        # object array, as no coordinate in millimetres needs them.
-        with pytest.raises(TypeError, match="object"):
-            convert_points([10**20, 0, 0], DICOM_PATIENT, IEC_PATIENT)
-
 
 class TestRefusalMessages:
     """Each refusal names what was refused and, where it can, how to convert it."""
@@ -539,6 +602,8 @@ class TestRefusalMessages:
         ids=["object-array", "object-array-in-a-list", "integer-beyond-64-bits"],
     )
     def test_an_object_array_is_refused_with_how_to_convert_it(self, points):
+        # Python integers beyond the range of NumPy's integer types also make
+        # an object array, and no coordinate in millimetres needs them.
         with pytest.raises(
             TypeError, match=r"dtype object.*asarray\(points, dtype=float\)"
         ):

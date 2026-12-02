@@ -39,8 +39,10 @@ constants:
 
 Points have (x, y, z) along their last dimension, and any number of leading
 dimensions. They are a NumPy array, or a sequence, such as a list or a tuple,
-of real numbers, of NumPy arrays, or of such sequences. Convert other
-array-likes to a NumPy array of floats first, such as a pandas DataFrame with
+of real numbers, of NumPy arrays, or of such sequences. Each sequence is read
+once, and the items it gave are those converted. A NumPy array among them is
+checked as it is just before the conversion. Convert other array-likes to a
+NumPy array of floats first, such as a pandas DataFrame with
 ``.to_numpy(dtype=float)``, after dealing with any missing values: some can
 give NumPy their values in a way that drops a mask. Convert a Decimal, such as
 pydicom gives with its ``use_DS_decimal`` option, with :func:`float`. The
@@ -180,7 +182,8 @@ in the room depends on:
 - the Patient Position (0018,5100), which says how the patient lies on the
   table top;
 - the isocentre, in "DICOM patient" coordinates as Isocenter Position
-  (300A,012C) gives it, which becomes the origin of "IEC fixed";
+  (300A,012C) gives it, which becomes the origin of "IEC fixed", and must be
+  known;
 - the Patient Support Angle (300A,0122), Table Top Pitch Angle (300A,0140),
   and Table Top Roll Angle (300A,0144), which turn the table top in the room;
 - the Table Top Eccentric Angle (300A,0125), whose supported domain is zero
@@ -208,6 +211,20 @@ if the treatment delivery device requires them (PS3.3 C.8.8.14), so their
 absence does not by itself say that they are zero. The defaults of
 :class:`~pymedphys.coordinate_systems.PatientSetup`, by contrast, state that
 each angle is zero.
+
+Isocenter Position is Type 2C in the control points (PS3.3 C.8.8.14). It is
+required at control point 0, and at every control point if it changes during
+the beam, but where required it may be empty, with no value, when the value
+is unknown (PS3.5 7.4.3 and 7.4.4). An empty value at control point 0 leaves
+nothing for a later control point to inherit. A conversion between
+"IEC fixed" and either patient system needs the isocentre of the beam and
+control point to be known, as three coordinates in the same frame of
+reference as the points. Where the plan leaves it unknown, take it from a
+verified source in that frame, or do not make the conversion. Do not put the
+DICOM origin in its place, which would move every converted point by the
+isocentre's distance from that origin. pydicom reads an empty Isocenter
+Position as None, which :class:`~pymedphys.coordinate_systems.PatientSetup`
+refuses.
 
 The gantry and collimator angles are not needed, because none of the three
 systems turns with the gantry or the collimator. The table's lateral,
