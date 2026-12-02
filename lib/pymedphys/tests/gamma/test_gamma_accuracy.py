@@ -420,6 +420,27 @@ def test_the_default_interpolator_is_exact_on_nearly_even_axes(grid):
     np.testing.assert_allclose(default.gamma.ravel(), [exact], atol=5e-10)
 
 
+def test_a_large_dose_keeps_its_share_near_the_other_end_of_its_cell():
+    # On [-1e150, 1] mm with doses [1e150, 20], the dose is 21 - x to float64
+    # precision near 0 mm, so within 0.1 mm of a reference dose of 20 there
+    # it is at least 0.9 above it, 9 dose criteria at 1% of 10. Gamma is
+    # therefore above the cap of 2. Had the lower end's weight been formed as
+    # 1 - w, it would have been 0 near 0 mm, the dose there 20, and gamma 0.
+    result = pymedphys.gamma(
+        np.array([0.0]),
+        np.array([20.0]),
+        np.array([-1e150, 1.0]),
+        np.array([1e150, 20.0]),
+        1,
+        0.1,
+        normalisation_dose=10,
+        gamma_cap=2,
+    )
+
+    assert result.settings.interpolator == "pymedphys"
+    np.testing.assert_array_equal(result.gamma, [2.0])
+
+
 def test_the_default_interpolator_keeps_the_bound_on_a_nearly_even_axis():
     # The cell from 1e-8 to 2.9e-8 mm is 0.9 of the first spacing wider than
     # it. With linear interpolation the slope there is 10 / 1.9 dose criteria

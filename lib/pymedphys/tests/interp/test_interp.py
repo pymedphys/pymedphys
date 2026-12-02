@@ -573,6 +573,45 @@ def test_a_cell_nearly_as_wide_as_float64_allows_is_interpolated(dimensions):
     np.testing.assert_allclose(result, [60.0 * dimensions], rtol=1e-15, atol=0)
 
 
+@pytest.mark.parametrize(
+    "dimensions, axis_index", [(1, 0), (2, 0), (2, 1), (3, 0), (3, 1), (3, 2)]
+)
+def test_a_point_just_below_a_cells_upper_end_keeps_the_lower_ends_share(
+    dimensions, axis_index
+):
+    # One float64 step below 1 on [-1, 1], the lower end's weight is 2**-54.
+    # Formed as 1 - w, with w rounded to 1, it would be 0. Here the lower
+    # end's value of 2**54 contributes 1, the whole exact result.
+    axes = (np.array([-1.0, 1.0]),) * dimensions
+    values = np.zeros((2,) * dimensions)
+    lower_end = [slice(None)] * dimensions
+    lower_end[axis_index] = 0
+    values[tuple(lower_end)] = 2.0**54
+    point = np.zeros((1, dimensions))
+    point[0, axis_index] = np.nextafter(1.0, 0.0)
+
+    result = _interp_linear(axes, values, point)
+
+    np.testing.assert_array_equal(result, [1.0])
+
+
+@pytest.mark.parametrize("skip_checks", [False, True])
+def test_interp_keeps_a_large_values_share_near_the_other_end_of_its_cell(
+    skip_checks,
+):
+    # At 0 on [-1e150, 1], the lower end's weight is about 1e-150, so its
+    # value of 1e150 contributes about 1 and the result is 21 to float64
+    # precision. Formed as 1 - w, that weight would be 0, giving 20.
+    result = interp.interp(
+        (np.array([-1e150, 1.0]),),
+        np.array([1e150, 20.0]),
+        points_interp=np.array([[0.0]]),
+        skip_checks=skip_checks,
+    )
+
+    np.testing.assert_allclose(result, [21.0], rtol=1e-15, atol=0)
+
+
 # Axes that interp counts as evenly spaced, because each spacing matches the
 # first within the default tolerances of np.allclose, relative 1e-5 and
 # absolute 1e-8, though the cells differ in width by the fraction of the
