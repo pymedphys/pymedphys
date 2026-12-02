@@ -12,10 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
 from functools import cache
 from typing import Sequence
 
 from pymedphys._imports import numba as nb, numpy as np, plt, scipy
+
+# The smallest normal float64, np.finfo(np.float64).tiny. A weight below it
+# has fewer significant bits, and one below about half of 4.9e-324 is 0.
+_SMALLEST_NORMAL_FLOAT64 = 2.2250738585072014e-308
 
 
 def plot_interp_comparison_heatmap(
@@ -156,7 +161,28 @@ def _get_interp_linear_1d():
                 wx0 = (x1 - xpi) / (x1 - x0)
                 wx1 = 1.0 - wx0
 
-            values_interp[i] = values[x0_idx] * wx0 + values[x1_idx] * wx1
+            # A smaller weight below the smallest normal float64 loses
+            # precision, or is 0, though the far end's share, its value times
+            # the weight, can be far larger. Where the point is not on the
+            # nearer end, hold that weight instead as a fraction in
+            # (0.25, 1) times 2**e, and apply 2**e only after multiplying by
+            # the value. The larger weight is then exactly 1.
+            ex0 = ex1 = 0
+            if wx1 < _SMALLEST_NORMAL_FLOAT64 and xpi > x0:
+                md, ed = math.frexp(xpi - x0)
+                mw, ew = math.frexp(x1 - x0)
+                wx1, ex1 = 0.5 * md / mw, ed - ew + 1
+            elif wx0 < _SMALLEST_NORMAL_FLOAT64 and x1 > xpi:
+                md, ed = math.frexp(x1 - xpi)
+                mw, ew = math.frexp(x1 - x0)
+                wx0, ex0 = 0.5 * md / mw, ed - ew + 1
+
+            if ex0 == 0 and ex1 == 0:
+                values_interp[i] = values[x0_idx] * wx0 + values[x1_idx] * wx1
+            else:
+                share0 = math.ldexp(values[x0_idx] * wx0, ex0)
+                share1 = math.ldexp(values[x1_idx] * wx1, ex1)
+                values_interp[i] = share0 + share1
 
         return values_interp
 
@@ -210,16 +236,18 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     however the spacing of the axis varies. The weight of the cell's end
     farther from the point is formed from the point's distance to the nearer
     end, and the nearer end's weight as its complement, so a large value at
-    the far end keeps its share. Each weight is correct to within a few
-    roundings relative to its size, unless it is below about 2.2e-308, the
-    smallest normal float64: a smaller weight is rounded to a multiple of
-    about 4.9e-324, or to 0, which moves the result by at most about
-    2.5e-324 times the largest magnitude of the cell's values. A point on a
-    coordinate lies in the cell above it, or at the highest coordinate in
-    the cell below it, and gets the value there exactly, as float64, where
-    the values of that cell are finite. The kernel is compiled without
-    fast-math, so a query coordinate that is NaN or infinite lies outside
-    the grid and gets the fill value.
+    the far end keeps its share. Where that weight would be below about
+    2.2e-308, the smallest normal float64, and the point is not on the
+    nearer end, it is held as a fraction times a power of two, which is
+    applied only after the far end's value is multiplied by the fraction, so
+    the weight cannot round to 0. Each end's share, its value times its
+    weight, is therefore correct to within a few roundings relative to its
+    size, or to within about 4.9e-324 where it is below about 2.2e-308. A
+    point on a coordinate lies in the cell above it, or at the highest
+    coordinate in the cell below it, and gets the value there exactly, as
+    float64, where the values of that cell are finite. The kernel is
+    compiled without fast-math, so a query coordinate that is NaN or
+    infinite lies outside the grid and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -292,10 +320,37 @@ def _get_interp_linear_2d():
                 wy0 = (y1 - ypi) / (y1 - y0)
                 wy1 = 1.0 - wy0
 
-            c0 = c00 * wx0 + c10 * wx1
-            c1 = c01 * wx0 + c11 * wx1
+            # Hold a smaller weight below the smallest normal float64 as a
+            # fraction times 2**e, as in _interp_linear_1d.
+            ex0 = ex1 = 0
+            if wx1 < _SMALLEST_NORMAL_FLOAT64 and xpi > x0:
+                md, ed = math.frexp(xpi - x0)
+                mw, ew = math.frexp(x1 - x0)
+                wx1, ex1 = 0.5 * md / mw, ed - ew + 1
+            elif wx0 < _SMALLEST_NORMAL_FLOAT64 and x1 > xpi:
+                md, ed = math.frexp(x1 - xpi)
+                mw, ew = math.frexp(x1 - x0)
+                wx0, ex0 = 0.5 * md / mw, ed - ew + 1
+            ey0 = ey1 = 0
+            if wy1 < _SMALLEST_NORMAL_FLOAT64 and ypi > y0:
+                md, ed = math.frexp(ypi - y0)
+                mw, ew = math.frexp(y1 - y0)
+                wy1, ey1 = 0.5 * md / mw, ed - ew + 1
+            elif wy0 < _SMALLEST_NORMAL_FLOAT64 and y1 > ypi:
+                md, ed = math.frexp(y1 - ypi)
+                mw, ew = math.frexp(y1 - y0)
+                wy0, ey0 = 0.5 * md / mw, ed - ew + 1
 
-            values_interp[i] = c0 * wy0 + c1 * wy1
+            if ex0 == 0 and ex1 == 0 and ey0 == 0 and ey1 == 0:
+                c0 = c00 * wx0 + c10 * wx1
+                c1 = c01 * wx0 + c11 * wx1
+
+                values_interp[i] = c0 * wy0 + c1 * wy1
+            else:
+                c0 = math.ldexp(c00 * wx0, ex0) + math.ldexp(c10 * wx1, ex1)
+                c1 = math.ldexp(c01 * wx0, ex0) + math.ldexp(c11 * wx1, ex1)
+
+                values_interp[i] = math.ldexp(c0 * wy0, ey0) + math.ldexp(c1 * wy1, ey1)
 
         return values_interp
 
@@ -354,11 +409,12 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     Each point is weighted within its cell by the cell's own widths, so the
     values are those of linear interpolation between the coordinates given,
     however the spacing of an axis varies. Along each axis, the weights are
-    formed as in :func:`interp_linear_1d`, so each is correct to within a
-    few roundings relative to its size unless it is below about 2.2e-308, as
-    described there. A grid point lies in the cell above it along each axis,
-    or below it at an axis's highest coordinate, and gets its value exactly,
-    as float64, where the values at the corners of that cell are finite. The
+    formed, and the values blended, as in :func:`interp_linear_1d`, so each
+    share is correct to within a few roundings relative to its size, or to
+    within about 4.9e-324 where it is below about 2.2e-308, as described
+    there. A grid point lies in the cell above it along each axis, or below
+    it at an axis's highest coordinate, and gets its value exactly, as
+    float64, where the values at the corners of that cell are finite. The
     kernel is compiled without fast-math, so a point with a coordinate that
     is NaN or infinite lies outside the grid and gets the fill value.
 
@@ -445,6 +501,36 @@ def _get_interp_linear_3d():
                 wz0 = (z1 - zpi) / (z1 - z0)
                 wz1 = 1.0 - wz0
 
+            # Hold a smaller weight below the smallest normal float64 as a
+            # fraction times 2**e, as in _interp_linear_1d.
+            ex0 = ex1 = 0
+            if wx1 < _SMALLEST_NORMAL_FLOAT64 and xpi > x0:
+                md, ed = math.frexp(xpi - x0)
+                mw, ew = math.frexp(x1 - x0)
+                wx1, ex1 = 0.5 * md / mw, ed - ew + 1
+            elif wx0 < _SMALLEST_NORMAL_FLOAT64 and x1 > xpi:
+                md, ed = math.frexp(x1 - xpi)
+                mw, ew = math.frexp(x1 - x0)
+                wx0, ex0 = 0.5 * md / mw, ed - ew + 1
+            ey0 = ey1 = 0
+            if wy1 < _SMALLEST_NORMAL_FLOAT64 and ypi > y0:
+                md, ed = math.frexp(ypi - y0)
+                mw, ew = math.frexp(y1 - y0)
+                wy1, ey1 = 0.5 * md / mw, ed - ew + 1
+            elif wy0 < _SMALLEST_NORMAL_FLOAT64 and y1 > ypi:
+                md, ed = math.frexp(y1 - ypi)
+                mw, ew = math.frexp(y1 - y0)
+                wy0, ey0 = 0.5 * md / mw, ed - ew + 1
+            ez0 = ez1 = 0
+            if wz1 < _SMALLEST_NORMAL_FLOAT64 and zpi > z0:
+                md, ed = math.frexp(zpi - z0)
+                mw, ew = math.frexp(z1 - z0)
+                wz1, ez1 = 0.5 * md / mw, ed - ew + 1
+            elif wz0 < _SMALLEST_NORMAL_FLOAT64 and z1 > zpi:
+                md, ed = math.frexp(z1 - zpi)
+                mw, ew = math.frexp(z1 - z0)
+                wz0, ez0 = 0.5 * md / mw, ed - ew + 1
+
             # Extract values values at corner points
             c000 = values[x0_idx, y0_idx, z0_idx]
             c001 = values[x0_idx, y0_idx, z1_idx]
@@ -456,15 +542,33 @@ def _get_interp_linear_3d():
             c111 = values[x1_idx, y1_idx, z1_idx]
 
             # Perform trilinear interpolation
-            c00 = c000 * wx0 + c100 * wx1
-            c01 = c001 * wx0 + c101 * wx1
-            c10 = c010 * wx0 + c110 * wx1
-            c11 = c011 * wx0 + c111 * wx1
+            if (
+                ex0 == 0
+                and ex1 == 0
+                and ey0 == 0
+                and ey1 == 0
+                and ez0 == 0
+                and ez1 == 0
+            ):
+                c00 = c000 * wx0 + c100 * wx1
+                c01 = c001 * wx0 + c101 * wx1
+                c10 = c010 * wx0 + c110 * wx1
+                c11 = c011 * wx0 + c111 * wx1
 
-            c0 = c00 * wy0 + c10 * wy1
-            c1 = c01 * wy0 + c11 * wy1
+                c0 = c00 * wy0 + c10 * wy1
+                c1 = c01 * wy0 + c11 * wy1
 
-            values_interp[i] = c0 * wz0 + c1 * wz1
+                values_interp[i] = c0 * wz0 + c1 * wz1
+            else:
+                c00 = math.ldexp(c000 * wx0, ex0) + math.ldexp(c100 * wx1, ex1)
+                c01 = math.ldexp(c001 * wx0, ex0) + math.ldexp(c101 * wx1, ex1)
+                c10 = math.ldexp(c010 * wx0, ex0) + math.ldexp(c110 * wx1, ex1)
+                c11 = math.ldexp(c011 * wx0, ex0) + math.ldexp(c111 * wx1, ex1)
+
+                c0 = math.ldexp(c00 * wy0, ey0) + math.ldexp(c10 * wy1, ey1)
+                c1 = math.ldexp(c01 * wy0, ey0) + math.ldexp(c11 * wy1, ey1)
+
+                values_interp[i] = math.ldexp(c0 * wz0, ez0) + math.ldexp(c1 * wz1, ez1)
 
         return values_interp
 
@@ -524,11 +628,12 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     Each point is weighted within its cell by the cell's own widths, so the
     values are those of linear interpolation between the coordinates given,
     however the spacing of an axis varies. Along each axis, the weights are
-    formed as in :func:`interp_linear_1d`, so each is correct to within a
-    few roundings relative to its size unless it is below about 2.2e-308, as
-    described there. A grid point lies in the cell above it along each axis,
-    or below it at an axis's highest coordinate, and gets its value exactly,
-    as float64, where the values at the corners of that cell are finite. The
+    formed, and the values blended, as in :func:`interp_linear_1d`, so each
+    share is correct to within a few roundings relative to its size, or to
+    within about 4.9e-324 where it is below about 2.2e-308, as described
+    there. A grid point lies in the cell above it along each axis, or below
+    it at an axis's highest coordinate, and gets its value exactly, as
+    float64, where the values at the corners of that cell are finite. The
     kernel is compiled without fast-math, so a point with a coordinate that
     is NaN or infinite lies outside the grid and gets the fill value.
 
