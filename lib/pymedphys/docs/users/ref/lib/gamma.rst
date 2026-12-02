@@ -316,10 +316,33 @@ axis with a spacing of 1 mm given in mm, about 1.4e-5 for 2.5 mm given in
 metres, and about 1e-2 for a spacing of 1e-6 in any unit.
 
 Gamma at each sample then differs from its value under linear interpolation
-by at most the departure there divided by the dose criterion, as a dose. So
-the reported value can lie that far below the exact minimum, and a failing
-point can be reported as passing, or that far above it beyond the bound on
-the search's overestimate, and a passing point can be reported as failing.
+by at most the departure there divided by :math:`\lvert \Delta D \rvert`.
+Write :math:`E` for the largest departure anywhere within the evaluation
+grid's extent, not only at its points, divided by
+:math:`\lvert \Delta D \rvert`. The largest of the cells' limits above serves
+for that departure. With local normalisation, :math:`E`, like :math:`G`,
+belongs to each reference point, and is largest where the reference dose is
+lowest. Both interpolators sample the same points, and the rule that stops
+the search does not change the smallest value it finds. So, without
+``skip_once_passed=True``, the reported value lies within :math:`E` of the
+value that ``interpolator="scipy"`` reports, wherever the reference point
+lies. A value not reported as ``gamma_cap`` is at least :math:`\gamma - E`,
+with ``skip_once_passed=True`` as well, and, where the bound :math:`b` for
+linear interpolation applies, at most :math:`\gamma + b + E`. These hold to
+within rounding.
+
+The two directions differ. Below :math:`\gamma`, the error in a value not
+reported as ``gamma_cap`` is limited by the departure at the sample that
+gives the value: the value is at least :math:`\gamma` minus that departure
+divided by :math:`\lvert \Delta D \rvert`. So a failing point is reported as
+passing only where the dose departs from linear interpolation at that
+sample. In the example below, that sample is the reference point, and the
+error is the departure there divided by :math:`\lvert \Delta D \rvert`.
+Above :math:`\gamma`, there is no such limit. The default interpolator can
+raise the dose at the samples near the point of the exact minimum, so that
+another sample, where the dose is exact, gives the reported value. So a
+passing point can be reported as failing even where the default interpolator
+gives the exact dose at the sample that sets the reported value.
 
 For example, take evaluation coordinates of 0, 1, 2.000009, and 3.000009 mm
 with doses of 98, 99, 100, and 100, and a reference dose of 101.000005 at
