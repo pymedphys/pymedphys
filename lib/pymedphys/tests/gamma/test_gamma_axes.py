@@ -160,9 +160,10 @@ def test_evaluation_axes_may_mix_read_only_and_writable_arrays(read_only):
 
     # Whether an array can be written to says nothing about the doses or
     # where they are, so gamma must not change. Numba compiles the kernel
-    # separately for each mixture of array types, and with fastmath two such
-    # versions need not agree to the last bit, hence a tolerance in place of
-    # exact equality. It is far below the change that a wrong axis makes.
+    # separately for each mixture of array types. Without fast-math those
+    # versions should agree exactly, but a tolerance keeps this test about
+    # the axes, not code generation. It is far below the change that a wrong
+    # axis makes.
     np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
 
 
