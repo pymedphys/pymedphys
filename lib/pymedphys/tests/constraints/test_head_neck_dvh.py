@@ -627,6 +627,11 @@ class TestViolationLevels:
                 "parotid_contralateral", Modality.CONVENTIONAL, {"dmean": noisy}
             )
             assert noise["overall"] == "soft_fail"
+        # below the nine-decimal guard the value is not an exceedance at all
+        sub = check_constraint(
+            "parotid_contralateral", Modality.CONVENTIONAL, {"dmean": 26.0000000001}
+        )
+        assert sub["overall"] == "pass" and sub["violations"] == []
 
     def test_soft_over_30_percent_is_hard_fail(self):
         r = check_constraint(
@@ -769,8 +774,7 @@ class TestHelperInputDomain:
         ],
     )
     def test_ser_adjusted_dose_validates_before_multiplying(self, dose, ser, match):
-        """Round-7 P2: the standalone helper used to multiply first, so
-        (4.0, 0.0) gave 0 Gy and (-4.0, -1.0) gave +4 Gy."""
+        """Round-7 P2: the helper used to multiply first ((4.0, 0.0) gave 0 Gy)."""
         with pytest.raises(ValueError, match=match):
             ser_adjusted_dose(dose, ser)
 
@@ -806,10 +810,8 @@ class TestSourceAttributionRound3:
     """Round-3 review: schedule/gap provenance, SER ranges, brainstem contour."""
 
     def test_quad_shot_schedule_from_trial_protocol(self):
-        """The returned prescription carries the dose facts NCT04454489
-        sections 4.3.3/4.3.6 give (3.7 Gy BID >=6 h apart, 14.8 Gy per
-        cycle, up to 44.4 Gy); the immunotherapy windows are not part of
-        the dose calculation and are left out (round-7 P2)."""
+        """Prescription carries the NCT04454489 4.3.3/4.3.6 dose facts only
+        (3.7 Gy BID >=6 h, 14.8 Gy per cycle, up to 44.4 Gy); no IO windows."""
         quad = REIRRADIATION_REGIMENS["quad_shot_io"]
         p = quad["prescription"]
         assert "3.7 Gy per fraction" in p

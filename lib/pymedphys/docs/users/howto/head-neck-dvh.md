@@ -256,9 +256,10 @@ hard failure, and every positive excess below 10% is `near_limit`. No
 display tolerance is applied: 33.81 Gy against the 26 Gy contralateral
 parotid target is 30.038% over and fails the plan, 33.80 Gy does not,
 and 26.01 Gy is `near_limit`. The supplied values are rounded to nine
-decimal places before the ratio is formed, so floating-point noise at a
-boundary (33.800000000000004 is treated as 33.8) cannot flip the
-category; that is a numerical guard, not a clinical tolerance.
+decimal places before the exceedance test and the ratio are formed, so
+floating-point noise at a boundary (33.800000000000004 is treated as
+33.8) can flip neither the exceedance test nor the category; that is a
+numerical guard, not a clinical tolerance.
 
 ## Worked example: the re-irradiation comparison
 

@@ -368,10 +368,11 @@ def check_constraint(
         The level is decided on the exact ratio of excess to limit, not
         on the displayed number, and every positive excess is classified
         (there is no display tolerance). The supplied values are rounded
-        to nine decimal places before the ratio is formed, so floating-
-        point noise at a boundary (33.800000000000004 against 26 Gy) is
-        treated as 33.8 - a numerical guard applied to every comparison,
-        not a clinical tolerance.
+        to nine decimal places before the exceedance test and the ratio
+        are formed, so floating-point noise at a boundary
+        (33.800000000000004 against 26 Gy) is treated as 33.8 - a
+        numerical guard applied to every comparison, not a clinical
+        tolerance.
     """
     if oar_name not in HEAD_NECK_CONSTRAINTS:
         return {"oar": oar_name, "error": "unknown OAR", "overall": "error"}
@@ -411,11 +412,11 @@ def check_constraint(
         if _out_of_domain(metric_key, measured):
             missing.append(f"{metric_key} (out of range: {measured!r})")
             continue
-        if measured > limit_value:
-            # The category is decided on the exact ratio of excess to
-            # limit (decimal arithmetic on the supplied values); the
-            # reported excess_pct is that ratio rounded for display only.
-            exact = _exact_excess_pct(measured, limit_value)
+        # Both the exceedance test and the category use the exact decimal
+        # ratio of excess to limit; the reported excess_pct is that ratio
+        # rounded for display only.
+        exact = _exact_excess_pct(measured, limit_value)
+        if exact > 0:
             excess_pct = float(round(exact, 2))
             if is_hard_oar:
                 # Any exceedance of a hard constraint is a hard fail; the
@@ -426,7 +427,7 @@ def check_constraint(
             elif exact >= 10:
                 level = ViolationLevel.SOFT_FAIL
             else:
-                # measured > limit_value guarantees exact > 0
+                # exact > 0 here: any positive excess below 10%
                 level = ViolationLevel.NEAR_LIMIT
             violations.append(
                 {
