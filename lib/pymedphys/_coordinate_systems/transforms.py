@@ -438,7 +438,8 @@ def _roles() -> dict[int, _Role]:
     """
     roles: dict[int, _Role] = {id(list): "sequence", id(tuple): "sequence"}
     for kind in (int, float, *np.sctypeDict.values()):
-        tested: type = kind  # Tested through this name, so ``kind`` is not narrowed.
+        # Tested through this name, so ``kind`` is not narrowed.
+        tested = cast("type[Any]", kind)
         if issubclass(tested, (int, float, np.integer, np.floating)) and not issubclass(
             tested, np.timedelta64
         ):

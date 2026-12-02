@@ -137,6 +137,9 @@ class _Vec3:
         return self._values[index]
 
 
+_Point = collections.namedtuple("_Point", "x y z")
+
+
 class _Float64Subclass(np.float64):
     """A NumPy float subclass, which NumPy reads as the number."""
 
@@ -347,8 +350,8 @@ class TestPointInputs:
 
     def test_no_code_of_the_points_runs_while_they_are_converted(self):
         # NumPy would call this float's __float__ while it converts the
-        # points, after any check, and so mask the second row, leaving 180
-        # beneath the mask to be converted. A subclass of a number is
+        # points, after any check, and so mask the middle value of the
+        # second row, leaving 180 beneath the mask to be converted. A subclass of a number is
         # refused, and its code does not run.
         row = np.ma.array([1.0, 180.0, 3.0], mask=[False, False, False])
 
@@ -571,7 +574,7 @@ class TestRefusalMessages:
             [array.array("d", [1.0, 2.0, 3.0]), array.array("b", [4, 5, 6])],
             [range(1, 4), range(4, 7)],
             [_Vec3(1, 2, 3), _Vec3(4.0, 5.0, 6.0)],
-            [collections.namedtuple("Point", "x y z")(1, 2, 3), (4, 5, 6)],
+            [_Point(1, 2, 3), (4, 5, 6)],
             type("Rows", (list,), {})(TWO_POINTS),
         ],
         ids=[
