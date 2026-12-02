@@ -83,29 +83,38 @@ class Grid:
     ----------
     values : array_like
         The values, with one dimension for each entry of ``coords``. An array is
-        not copied: the grid holds a read-only view of it, with its dtype and
-        memory layout unchanged. A later write to the caller's array changes the
-        grid's values too, so pass a copy of an array that will change. Any
-        other object is converted once, by ``numpy.asanyarray``. A masked array
-        is refused, because the view would drop its mask, and so is an object
-        that NumPy converts to one. A list, tuple, or other
-        ``collections.abc.Sequence`` is read once and searched at any depth, and
-        NumPy stacks the entries searched. It is refused if it holds a masked
-        array, or ``numpy.ma.masked``, or holds an object, other than a number
-        or an ndarray, that has ``__array__``: NumPy would convert such an
-        object as it stacks the sequence, after any check of its mask, so pass
-        an ndarray in its place. A sequence that also offers NumPy
+        not copied: the grid holds a read-only view of it, with its dtype
+        unchanged and each value at the same place in memory. A later write to
+        the caller's array changes the grid's values too, so pass a copy of an
+        array that will change. Any other object is converted once, by
+        ``numpy.asanyarray``. A masked array is refused, because the view would
+        drop its mask, and so is an object that NumPy converts to one. A list,
+        tuple, or other ``collections.abc.Sequence`` is read once and searched
+        at any depth, and NumPy stacks the entries searched. It is refused if it
+        holds a masked array, or ``numpy.ma.masked``, or holds an object, other
+        than a number or an ndarray, that has ``__array__``: NumPy would convert
+        such an object as it stacks the sequence, after any check of its mask,
+        so pass an ndarray in its place. A sequence that also offers NumPy
         ``__array__``, the buffer protocol, or the array interface is refused
         too, a subclass of list or tuple included, since these could give other
         values than the entries searched: pass an ndarray or a list in its
         place. Text, bytes, a ``bytearray``, a ``memoryview``, a ``range``, and
-        an ``array.array`` are neither searched nor refused: NumPy reads them
-        itself, as it reads an ndarray. A subclass of ``bytearray`` or
-        ``array.array`` is searched as any other sequence is. A mask inside any
-        other object is not looked for, and NumPy drops it. A structured dtype
-        is refused, because a grid holds one value at each point: make a grid of
-        each field instead. So is NumPy's variable-width ``StringDType``,
-        because NumPy cannot give a view of it that stays read-only.
+        an ``array.array`` are not searched, and those that offer the buffer
+        protocol are not refused for it: NumPy reads them itself, as it reads an
+        ndarray. A memoryview of a masked array is refused, at any depth, since
+        NumPy would read it without the mask, unless the array's class defines
+        ``__buffer__`` in Python, which hides the array from the view. A
+        subclass of ``bytearray`` or ``array.array`` is searched as any other
+        sequence is, and then refused, since it offers the buffer protocol. A
+        mask inside any other object is not looked for, and NumPy drops it. A
+        structured dtype is refused, because a grid holds one value at each
+        point: make a grid of each field instead. So is NumPy's variable-width
+        ``StringDType``, because NumPy cannot give a view of it that stays
+        read-only. Values of dtype object, or that NumPy converts to it, are
+        refused too: a deep copy of the grid would not keep an element's
+        reference to the grid, and NumPy's write flag does not stop an element
+        from changing, so convert them first, such as with
+        ``numpy.asarray(values, dtype=float)``.
     coords : Mapping[str, array_like]
         The coordinates along each dimension, keyed by the dimension's name,
         in the order of the dimensions of ``values``, such as
@@ -127,25 +136,28 @@ class Grid:
     Raises
     ------
     TypeError
-        If ``coords`` is not a mapping, and so does not name the dimensions;
-        if a name, or ``coordinate_system``, is not a string; if the
-        coordinates along a dimension are not real numbers; if ``values``,
-        or the coordinates along a dimension, are a masked array or hold
-        one, are a sequence that holds an object, other than a number or an
-        ndarray, that has ``__array__``, or are or hold a sequence that
-        NumPy could also read whole; if ``values`` has a structured dtype;
-        or if ``values`` has a dtype of which NumPy cannot give a view that
-        stays read-only, such as ``StringDType``.
+        If ``coords`` is not a mapping, and so does not name the dimensions; if
+        a name, or ``coordinate_system``, is not a string; if the coordinates
+        along a dimension are not real numbers; if ``values``, or the
+        coordinates along a dimension, are a masked array, are converted by
+        NumPy to one, or hold one, are or hold a memoryview of a masked array,
+        are a sequence that holds an object, other than a number or an ndarray,
+        that has ``__array__``, or are or hold a sequence that NumPy could also
+        read whole; if ``values`` has, or NumPy converts it to, a structured
+        dtype or dtype object; if ``values`` has a dtype of which NumPy cannot
+        give a view that stays read-only, such as ``StringDType``; or if NumPy
+        cannot convert ``values`` or the coordinates, as for a
+        ``pymedphys.Grid`` passed in place of ``grid.values``.
     ValueError
-        If ``values`` has no dimensions, or does not have one for each name;
-        if ``values``, or the coordinates along a dimension, are a sequence
-        nested more deeply than the 64 dimensions NumPy allows, such as one
-        that holds itself; if a name, or ``coordinate_system``, is an empty
-        string; or if the coordinates along a dimension are not
-        one-dimensional, do not have one coordinate for each point along it,
-        are empty, are not finite, or are not strictly ascending or strictly
-        descending, including when two coordinates become equal on
-        conversion to float64.
+        If ``values`` has no dimensions, or does not have one for each name; if
+        ``values``, or the coordinates along a dimension, are a sequence nested
+        more deeply than the 64 dimensions NumPy allows, such as one that holds
+        itself; if NumPy cannot stack the entries of a sequence, as when they
+        differ in shape; if a name, or ``coordinate_system``, is an empty
+        string; or if the coordinates along a dimension are not one-dimensional,
+        do not have one coordinate for each point along it, are empty, are not
+        finite, or are not strictly ascending or strictly descending, including
+        when two coordinates become equal on conversion to float64.
 
     Notes
     -----
@@ -167,17 +179,15 @@ class Grid:
       does not copy, and with a write that gets past NumPy's write flag, as
       ``numpy.add.at`` does on NumPy 2.5. Copy an array before processing
       it in place.
-    - Python objects that the values refer to are shared, as NumPy shares
-      them. ``grid.values.copy()`` is a shallow copy, as NumPy's copies
-      are, so it shares the elements of an object array. Every array of the
-      dtype, a deep copy included, shares any mutable object inside the
-      dtype's metadata. Changing such an object changes what the grid gives.
+    - Every array of the dtype, ``grid.values.copy()`` and a deep copy
+      included, shares any mutable object inside the dtype's metadata, as
+      NumPy shares it. Changing such an object changes what the grid gives.
     - Two grids are equal only if they are the same object.
 
     Grids can be pickled and copied. A shallow copy shares the values. A
-    deep copy holds a copy of them, made by ``copy.deepcopy``, which copies
-    the elements of an object array too. A grid loaded from a pickle holds a
-    copy, unless pickle protocol 5 passed the values out of band.
+    deep copy holds a copy of them, made by ``copy.deepcopy``. A grid loaded
+    from a pickle holds a copy, unless pickle protocol 5 passed the values
+    out of band.
     ``grid.values`` keeps the dtype of the array the grid was made from, but
     the dtype of a copy, or of a grid loaded from a pickle, is the one that
     NumPy gives when it copies or pickles ``grid.values``: pickle protocols
@@ -311,9 +321,8 @@ class Grid:
         ``base`` leads to is one the grid holds, so assigning a new shape,
         strides, or dtype to the array returned, or to its base, changes
         nothing in the grid. ``grid.values.copy()`` gives separate numbers
-        that can be changed. It is a shallow copy, as in NumPy, so it shares
-        the elements of an object array, and any mutable object in the
-        dtype's metadata.
+        that can be changed. It shares any mutable object in the dtype's
+        metadata, as NumPy's copies do.
         """
         return public_view(self._values)
 

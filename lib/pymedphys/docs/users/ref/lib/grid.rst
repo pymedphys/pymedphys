@@ -44,16 +44,19 @@ the order in which the array happens to be stored.
     dose.transpose("x", "y", "z")  # the same grid, with its dimensions reordered
 
 A grid has one value for every combination of one coordinate from each
-dimension: ``dose.values[i, j, k]`` is the value at
-``dose.coords["z"][i]``, ``dose.coords["y"][j]``, and ``dose.coords["x"][k]``.
-When the grid is made, each dimension must have one coordinate for each point
-along it, so coordinates listed in the wrong order are refused unless the
-dimensions they confuse have the same length, such as the rows and columns of
-a square slice. Names cannot catch that mislabelling: they move the statement
-of what each dimension is to the one place where the grid is made. Values of
-a structured dtype are refused, so make a grid of each field, such as
-``pymedphys.Grid(table["dose"], coords)``, which views the field without
-copying it.
+dimension: ``dose.values[i, j, k]`` is the value at ``dose.coords["z"][i]``,
+``dose.coords["y"][j]``, and ``dose.coords["x"][k]``. When the grid is made,
+each dimension must have one coordinate for each point along it, so coordinates
+listed in the wrong order are refused unless the dimensions they confuse have
+the same length, such as the rows and columns of a square slice. Names cannot
+catch that mislabelling: they move the statement of what each dimension is to
+the one place where the grid is made. Values of a structured dtype are refused,
+so make a grid of each field, such as ``pymedphys.Grid(table["dose"], coords)``,
+which views the field without copying it. Values of dtype object, or that NumPy
+converts to it, are refused too, since a deep copy of the grid would not keep an
+element's reference to the grid, and NumPy's write flag does not stop an element
+from changing: convert them first, such as with ``numpy.asarray(values,
+dtype=float)``.
 
 **What a grid accepts.** Values and coordinates are best passed as NumPy arrays.
 Any other object that NumPy converts with ``numpy.asanyarray`` is converted
@@ -70,11 +73,14 @@ place, such as ``grid.values`` for a grid. A sequence that also offers NumPy
 ``__array__``, the buffer protocol, or the array interface is refused too, a
 subclass of list or tuple included, since these could give other values than the
 entries searched: pass an ndarray or a list in its place. Text, bytes, a
-``bytearray``, a ``memoryview``, a ``range``, and an ``array.array`` are neither
-searched nor refused: NumPy reads them itself, as it reads an ndarray. A
-subclass of ``bytearray`` or ``array.array`` is searched as any other sequence
-is. A mask inside any other kind of object is not looked for, and NumPy drops
-it.
+``bytearray``, a ``memoryview``, a ``range``, and an ``array.array`` are not
+searched, and those that offer the buffer protocol are not refused for it: NumPy
+reads them itself, as it reads an ndarray. A memoryview of a masked array is
+refused, at any depth, since NumPy would read it without the mask, unless the
+array's class defines ``__buffer__`` in Python, which hides the array from the
+view. A subclass of ``bytearray`` or ``array.array`` is searched as any other
+sequence is, and then refused, since it offers the buffer protocol. A mask
+inside any other kind of object is not looked for, and NumPy drops it.
 
 **A grid is not an array.** Unpacking, iterating, or indexing a grid,
 NumPy functions, arithmetic, and ``numpy.asarray`` all raise ``TypeError``,
@@ -83,23 +89,22 @@ gives the names of the dimensions, not their coordinates:
 ``z, y, x = dose.coords`` gives ``"z"``, ``"y"``, and ``"x"``.
 
 **A grid is read-only, and shares its values.** Nothing can be set on a grid,
-and its values are a read-only view of the array it was made from. That array
-is not copied, so a later write to it shows through the grid: pass a copy of
-an array that will change. The coordinates are copied as read-only float64
-arrays. Each access to ``values`` gives a new read-only view, and each access
-to ``coords`` gives new copies, so assigning a new shape, strides, or dtype to
-an array they return changes nothing in the grid. ``grid.values.copy()`` gives
-separate numbers that can be changed. It is a shallow copy, as NumPy's copies
-are, so it shares the elements of an object array. Every array of the dtype,
-a deep copy included, shares any mutable object in the dtype's metadata.
+and its values are a read-only view of the array it was made from. That array is
+not copied, so a later write to it shows through the grid: pass a copy of an
+array that will change. The coordinates are copied as read-only float64 arrays.
+Each access to ``values`` gives a new read-only view, and each access to
+``coords`` gives new copies, so assigning a new shape, strides, or dtype to an
+array they return changes nothing in the grid. ``grid.values.copy()`` gives
+separate numbers that can be changed. Every array of the dtype, a deep copy
+included, shares any mutable object in the dtype's metadata, as NumPy shares it.
 
-**Copies and pickles.** A shallow copy of a grid shares its values. A deep
-copy, by ``copy.deepcopy``, copies them, including the elements of an object
-array, and so does loading a pickle, unless pickle protocol 5 passed the values
-out of band. ``grid.values`` keeps the dtype of the array the grid was made
-from, but a copy or a pickle holds the dtype that NumPy gives when it copies or
-pickles ``grid.values``: pickle protocols 2 to 4, for one, give big-endian
-values back in native byte order on a little-endian machine.
+**Copies and pickles.** A shallow copy of a grid shares its values. A deep copy,
+by ``copy.deepcopy``, copies them, and so does loading a pickle, unless pickle
+protocol 5 passed the values out of band. ``grid.values`` keeps the dtype of the
+array the grid was made from, but a copy or a pickle holds the dtype that NumPy
+gives when it copies or pickles ``grid.values``: pickle protocols 2 to 4, for
+one, give big-endian values back in native byte order on a little-endian
+machine.
 
 NumPy's write flag does not stop every write. On NumPy 2.5, the ``ufunc.at``
 methods, such as ``numpy.add.at``, write into a read-only array, and so into

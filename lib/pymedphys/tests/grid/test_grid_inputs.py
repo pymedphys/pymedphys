@@ -22,6 +22,7 @@ entries it searched.
 import array
 import collections
 import collections.abc
+import decimal
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
@@ -583,6 +584,156 @@ def test_numpy_reads_built_in_sequences_of_numbers_itself(
     grid = Grid(values, coords)
 
     assert grid.values.tolist() == expected
+    assert grid.coords["x"].tolist() == [0.0, 1.0]
+
+
+_NUMBERS_AS_OBJECTS = [
+    np.array([1.0, 2.0], dtype=object),
+    [None, 1.0],
+    [decimal.Decimal("1.5"), decimal.Decimal("2.5")],
+    [2**64, 1],
+]
+_TEXT_AS_OBJECTS = [np.array(["air", "bone"], dtype=object)]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [*_NUMBERS_AS_OBJECTS, *_TEXT_AS_OBJECTS, np.array([{"plan": "A"}], dtype=object)],
+)
+def test_values_of_object_dtype_are_refused(values):
+    # A deep copy would not keep an element's reference to the grid, and
+    # NumPy's write flag does not stop an element from changing.
+    with pytest.raises(TypeError) as raised:
+        Grid(values, {"x": [0, 1][: len(values)]})
+
+    message = str(raised.value)
+    assert message.startswith(
+        "values is, or NumPy converts it to, an array of dtype object, "
+    )
+    assert "numpy.asarray(values, dtype=float) for numbers" in message
+    assert "numpy.asarray(values, dtype=str) for text" in message
+
+
+@pytest.mark.parametrize(
+    "values, dtype",
+    [*((values, float) for values in _NUMBERS_AS_OBJECTS)]
+    + [*((values, str) for values in _TEXT_AS_OBJECTS)],
+)
+def test_the_conversions_that_the_object_dtype_message_shows_work(values, dtype):
+    grid = Grid(np.asarray(values, dtype=dtype), {"x": [0, 1]})
+
+    assert grid.values.dtype.kind == ("f" if dtype is float else "U")
+
+
+class _ReportsFloat(np.ndarray):
+    """An array that reports float64 as its dtype, whatever it holds."""
+
+    @property
+    def dtype(self):
+        return np.dtype(float)
+
+
+@pytest.mark.parametrize(
+    "values, refusal",
+    [
+        (np.empty(2, dtype=object), "an array of dtype object"),
+        (np.zeros(2, dtype=[("dose", float), ("note", object)]), "named fields"),
+    ],
+)
+def test_the_dtype_checked_is_the_dtype_held(values, refusal):
+    with pytest.raises(TypeError, match=refusal):
+        Grid(values.view(_ReportsFloat), {"x": [0, 1]})
+
+
+def _released_view():
+    view = memoryview(np.array([1.0, 2.0]))
+    view.release()
+    return view
+
+
+def test_a_released_memoryview_is_refused_as_numpy_converts_it():
+    # NumPy converts a released view to an object, as it does any object
+    # without a buffer.
+    with pytest.raises(TypeError, match="array of dtype object"):
+        Grid([_released_view(), _released_view()], {"x": [0, 1]})
+    with pytest.raises(TypeError, match=r"coords\['x'\] must hold real numbers"):
+        Grid(np.zeros(1), {"x": _released_view()})
+
+
+def _masked_row():
+    return np.ma.array([1.0, 999.0], mask=[False, True])
+
+
+# MaskedArray.tofile raises NotImplementedError, which Pylint takes for an
+# abstract method.
+class _MaskedOfItsOwn(np.ma.MaskedArray):  # pylint: disable=abstract-method
+    """A masked array of a class of its own."""
+
+
+# Python keeps the array that a view was made from, as view.obj, through
+# views of views, casts, slices, and read-only views.
+@pytest.mark.parametrize(
+    "make_view",
+    [
+        memoryview,
+        lambda masked: memoryview(masked).toreadonly(),
+        lambda masked: memoryview(memoryview(masked)),
+        lambda masked: memoryview(masked).cast("B").cast("d"),
+        lambda masked: memoryview(masked)[:],
+        lambda masked: memoryview(masked.view(_MaskedOfItsOwn)),
+        lambda masked: memoryview(np.ma.array(masked.data, mask=False)),
+    ],
+)
+def test_a_memoryview_of_a_masked_array_is_refused(make_view):
+    with pytest.raises(TypeError) as raised:
+        Grid(make_view(_masked_row()), {"x": [0, 1]})
+
+    message = str(raised.value)
+    assert message.startswith("values is a memoryview of a masked array, ")
+    assert (
+        "Make the view from the array with its masked points filled, such as "
+        "from array.filled(numpy.nan) for floating-point values, or from "
+        "numpy.ma.getdata(array) if nothing in it is masked." in message
+    )
+
+
+@pytest.mark.parametrize(
+    "values, coords",
+    [
+        ([memoryview(_masked_row()), [3.0, 4.0]], {"y": [0, 1], "x": [0, 1]}),
+        (([memoryview(_masked_row())],), {"z": [0], "y": [0], "x": [0, 1]}),
+    ],
+)
+def test_a_held_memoryview_of_a_masked_array_is_refused(values, coords):
+    with pytest.raises(
+        TypeError,
+        match=r"^values holds a memoryview of a masked array, .* Make the view from",
+    ):
+        Grid(values, coords)
+
+
+def test_coordinates_in_a_memoryview_of_a_masked_array_are_refused():
+    masked = np.ma.array([0.0, 10.0, 20.0], mask=[False, True, False])
+
+    with pytest.raises(TypeError) as raised:
+        Grid(np.zeros(3), {"x": memoryview(masked)})
+
+    message = str(raised.value)
+    assert message.startswith("coords['x'] is a memoryview of a masked array, ")
+    assert message.endswith(
+        "Coordinates need a value at every point. Make the view from "
+        "numpy.ma.getdata(array) if nothing in the array is masked."
+    )
+
+
+def test_a_memoryview_of_a_masked_array_s_plain_values_is_accepted():
+    masked = np.ma.array([1.0, 2.0], mask=False)
+    grid = Grid(
+        memoryview(np.ma.getdata(masked)),
+        {"x": memoryview(np.ma.getdata(np.ma.array([0.0, 1.0])))},
+    )
+
+    assert grid.values.tolist() == [1.0, 2.0]
     assert grid.coords["x"].tolist() == [0.0, 1.0]
 
 

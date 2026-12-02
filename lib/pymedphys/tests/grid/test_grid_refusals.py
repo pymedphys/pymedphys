@@ -23,16 +23,14 @@ from pymedphys._imports import pytest
 from ._grid_fixtures import make_grid
 
 
-def test_iteration_and_unpacking_are_refused():
-    grid = make_grid()
+# Unpacking, list(), and a for loop all go through the same __iter__.
+def test_unpacking_is_refused_with_the_ways_to_the_names_and_the_values():
+    with pytest.raises(TypeError) as raised:
+        _z, _y, _x = make_grid()
 
-    with pytest.raises(TypeError, match=r"grid\.coords"):
-        _z, _y, _x = grid
-    with pytest.raises(TypeError, match=r"grid\.values"):
-        list(grid)
-    with pytest.raises(TypeError, match=r"grid\.values"):
-        for _ in grid:
-            pass
+    message = str(raised.value)
+    assert "unpacking grid.coords" in message
+    assert "grid.values gives the values" in message
 
 
 def test_membership_is_refused():

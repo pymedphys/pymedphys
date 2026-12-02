@@ -533,12 +533,11 @@ def test_variable_width_strings_are_refused_with_a_way_round():
     values = np.array(["air", "bone"], dtype="T")
 
     with pytest.raises(
-        TypeError,
-        match=r"StringDType.*values\.astype\(object\).*numpy\.array\(values\.tolist\(\)\)",
-    ):
+        TypeError, match=r"StringDType.*numpy\.array\(values\.tolist\(\)\)"
+    ) as raised:
         Grid(values, {"x": [0, 1]})
+    assert "astype(object)" not in str(raised.value)
     assert Grid(np.array(values.tolist()), {"x": [0, 1]}).values.dtype == "<U4"
-    assert Grid(values.astype(object), {"x": [0, 1]}).values[1] == "bone"
 
 
 def test_a_grid_is_not_accepted_as_values():
