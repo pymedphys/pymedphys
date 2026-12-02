@@ -194,12 +194,12 @@ along each of its axes with more than one value,
 
 to within rounding, where :math:`L` is the largest rate of change of the
 interpolated evaluation dose, in any direction, within :math:`c_n h` of that
-point. :math:`G` is the change in the evaluation dose across one distance
-criterion, in dose criteria. With local normalisation, :math:`\Delta D`, and
-so :math:`G`, belong to each reference point. The bound does not apply to
-values below 1 with ``skip_once_passed=True``, whose search may have stopped
-early, or to values reported as ``gamma_cap``, which can be below the exact
-minimum.
+point. :math:`G` is the largest change in the evaluation dose across one
+distance criterion, in multiples of :math:`\lvert \Delta D \rvert`. With
+local normalisation, :math:`\Delta D`, and so :math:`G`, belong to each
+reference point. The bound does not apply to values below 1 with
+``skip_once_passed=True``, whose search may have stopped early, or to values
+reported as ``gamma_cap``, which can be below the exact minimum.
 
 Here :math:`\gamma` is the exact minimum for the evaluation dose
 interpolated linearly between the coordinates given.
