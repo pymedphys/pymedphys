@@ -604,6 +604,45 @@ def test_a_point_just_below_a_cells_upper_end_keeps_the_lower_ends_share(
     np.testing.assert_array_equal(result, [1.0])
 
 
+@pytest.mark.parametrize("far_end", ["upper", "lower"])
+@pytest.mark.parametrize(
+    "dimensions, axis_index", [(1, 0), (2, 0), (2, 1), (3, 0), (3, 1), (3, 2)]
+)
+def test_a_far_ends_share_is_kept_where_its_weight_would_underflow(
+    dimensions, axis_index, far_end
+):
+    # A point 2**-576 from one end of a cell 2**500 wide gives the far end a
+    # weight of 2**-1076, which rounds to 0 in float64. The far end's value of
+    # 2**1023 contributes 2**-53, the whole exact result, which float64
+    # holds.
+    axis = np.array([0.0, 2.0**500] if far_end == "upper" else [-(2.0**500), 0.0])
+    axes = (axis,) * dimensions
+    values = np.zeros((2,) * dimensions)
+    far_face = [slice(None)] * dimensions
+    far_face[axis_index] = 1 if far_end == "upper" else 0
+    values[tuple(far_face)] = 2.0**1023
+    point = np.zeros((1, dimensions))
+    point[0, axis_index] = 2.0**-576 if far_end == "upper" else -(2.0**-576)
+
+    result = _interp_linear(axes, values, point)
+
+    np.testing.assert_array_equal(result, [2.0**-53])
+
+
+@pytest.mark.parametrize("skip_checks", [False, True])
+def test_interp_keeps_a_share_whose_weight_would_underflow(skip_checks):
+    # At 2**-576 on [0, 2**500], the upper end's weight is 2**-1076, below the
+    # smallest float64, and its value of 2**1023 contributes 2**-53.
+    result = interp.interp(
+        (np.array([0.0, 2.0**500]),),
+        np.array([0.0, 2.0**1023]),
+        points_interp=np.array([[2.0**-576]]),
+        skip_checks=skip_checks,
+    )
+
+    np.testing.assert_array_equal(result, [2.0**-53])
+
+
 @pytest.mark.parametrize("skip_checks", [False, True])
 def test_interp_keeps_a_large_values_share_near_the_other_end_of_its_cell(
     skip_checks,

@@ -472,6 +472,31 @@ def test_a_large_dose_keeps_its_share_near_the_other_end_of_its_cell():
     np.testing.assert_array_equal(result.gamma, [2.0])
 
 
+def test_a_dose_whose_weight_would_underflow_keeps_its_share():
+    # On [0, 2**500] mm with doses [0, 2**1023], the dose is 2**523 * x, so
+    # 2**-53 at x = 2**-576 mm, though the upper end's weight there, 2**-1076,
+    # is below the smallest float64. The dose criterion is 2**-56, 1% of
+    # 100 * 2**-56, and within two distance criteria, x / 64, of x the dose
+    # is at least 63 / 64 * 2**-53, 7.875 dose criteria, above a reference
+    # dose of 0. Gamma is therefore above the cap of 2. Had the weight been
+    # rounded to 0, the dose would have been 0 near x, and gamma 0.
+    x = 2.0**-576
+    result = pymedphys.gamma(
+        np.array([x]),
+        np.array([0.0]),
+        np.array([0.0, 2.0**500]),
+        np.array([0.0, 2.0**1023]),
+        1,
+        x / 128,
+        normalisation_dose=100 * 2.0**-56,
+        lower_dose_cutoff_percent=0,
+        gamma_cap=2,
+    )
+
+    assert result.settings.interpolator == "pymedphys"
+    np.testing.assert_array_equal(result.gamma, [2.0])
+
+
 def test_the_default_interpolator_keeps_the_bound_on_a_nearly_even_axis():
     # The cell from 1e-8 to 2.9e-8 mm is 0.9 of the first spacing wider than
     # it. With linear interpolation the slope there is 10 / 1.9 dose criteria
