@@ -497,7 +497,7 @@ def test_grid_points_keep_their_values_beside_extreme_values(dimensions, spacing
     # if their difference is formed, which a weight of 0 must not do.
     axes = {"even": EVEN_AXES, "uneven": UNEVEN_AXES}[spacing][:dimensions]
     indices = np.indices([axis.size for axis in axes]).sum(axis=0)
-    values = np.where(indices % 2 == 0, 1e308, -1e308)
+    values = 1e308 * (1 - 2 * (indices % 2))
 
     result = _interp_linear(axes, values, _grid_points(axes))
 
