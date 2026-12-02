@@ -234,6 +234,26 @@ def test_axis_structure_is_checked_even_when_skipping_checks(
         )
 
 
+def test_skipping_checks_tests_the_spacing_in_the_axis_dtype():
+    # With skip_checks=True the axis reaches the kernel uncast, so its width
+    # there is formed in float32 and overflows, though float64 holds it.
+    axis = np.array([-3e38, 3e38], dtype=np.float32)
+
+    with pytest.raises(ValueError, match="too large for float32"):
+        interp.interp(
+            (axis,),
+            np.array([20.0, 100.0]),
+            points_interp=np.array([[0.0]]),
+            skip_checks=True,
+        )
+    np.testing.assert_allclose(
+        interp.interp(
+            (axis,), np.array([20.0, 100.0]), points_interp=np.array([[0.0]])
+        ),
+        [60.0],
+    )
+
+
 def _read_only(array):
     read_only = np.array(array)
     read_only.flags.writeable = False
