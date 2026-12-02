@@ -35,10 +35,15 @@ isocentre to the origin of "IEC fixed", so the points and the isocentre must
 be in the same patient frame. Its supported domain of the Table Top
 Eccentric Angle is zero or a whole number of turns.
 
-Points are a NumPy array, or a sequence, such as a list or a tuple, of real
-numbers, of NumPy arrays, or of such sequences. Convert other array-likes to
-a NumPy array of floats first, such as a pandas DataFrame with
-``.to_numpy(dtype=float)``.
+Points are a NumPy array (a ``numpy.ndarray``, a ``numpy.memmap``, or a
+``numpy.ma.MaskedArray`` with no value masked), or a list or a tuple of real
+numbers, of NumPy arrays, or of such lists or tuples. A real number is a
+Python int or float, or a NumPy integer or floating-point scalar. Each of
+these types is accepted itself, not a subclass of it. Convert other
+sequences and array-likes to a NumPy array of floats first, such as with
+``numpy.asarray(points, dtype=float)``, or a pandas DataFrame with
+``.to_numpy(dtype=float)``, after dealing with any missing values, and a
+subclass of a number, such as pydicom's ``DSfloat``, with ``float()``.
 
 The reference page states each system's definition and its source, the
 points that DICOM's text does not settle and how far each was checked

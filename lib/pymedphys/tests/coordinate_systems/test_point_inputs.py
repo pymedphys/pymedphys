@@ -14,16 +14,17 @@
 
 """What ``convert_points`` accepts as points, and what it refuses.
 
-Points are a NumPy array, or a sequence (a list, a tuple, or another
-sequence, as Python's glossary defines one) of real numbers, of NumPy arrays,
-or of such sequences. np.asarray would turn some other inputs into plausible but wrong
-numbers: the data beneath a mask, a bool among numbers as 0 or 1, a bytearray as
-character codes, and a duration as its count of units. An array-like other
-than a NumPy array, such as a pandas DataFrame or an object with
-``__array__``, can expose its values to NumPy in ways that drop a mask, so
-it is refused, and the caller converts it. The expected coordinates follow
-the note to DICOM PS3.3 C.8.8, (X, Y, Z) of DICOM patient equals
-(X, -Z, Y) of IEC patient.
+Points are a NumPy array (a numpy.ndarray, a numpy.memmap, or a
+numpy.ma.MaskedArray), or a list or a tuple of real numbers of Python's or
+NumPy's own types, of such arrays, or of such lists or tuples. np.asarray
+would turn some other inputs into plausible but wrong numbers: the data
+beneath a mask, a bool among numbers as 0 or 1, a bytearray as character
+codes, and a duration as its count of units. Anything else is refused, and
+the caller converts it: another sequence can give other values each time it
+is read, a subclass of a number can run code while NumPy converts it, and an
+array-like such as a pandas DataFrame can expose its values to NumPy in ways
+that drop a mask. The expected coordinates follow the note to DICOM PS3.3
+C.8.8, (X, Y, Z) of DICOM patient equals (X, -Z, Y) of IEC patient.
 """
 
 import array
@@ -33,9 +34,8 @@ import datetime
 import decimal
 import enum
 import fractions
-import io
+import importlib
 import math
-import pickle
 import sys
 import warnings
 
@@ -90,20 +90,6 @@ class _SlotProxy:
         return getattr(self._target, name)
 
 
-class _LazyRows(collections.abc.Sequence):
-    """A sequence that builds a new view of each nested list when indexed."""
-
-    def __init__(self, data):
-        self._data = data
-
-    def __len__(self):
-        return len(self._data)
-
-    def __getitem__(self, index):
-        value = self._data[index]
-        return _LazyRows(value) if isinstance(value, list) else value
-
-
 class _ChangesOnItsSecondRead(collections.abc.Sequence):
     """A sequence whose items change from its second read on.
 
@@ -125,34 +111,9 @@ class _ChangesOnItsSecondRead(collections.abc.Sequence):
         return (self._first if self.reads <= 1 else self._later)[index]
 
 
-class _ActsOnItsFirstRead(collections.abc.Sequence):
-    """A sequence that calls ``action`` when its first item is first read."""
-
-    def __init__(self, items, action):
-        self._items = items
-        self._action = action
-
-    def __len__(self):
-        return len(self._items)
-
-    def __getitem__(self, index):
-        if index == 0 and self._action is not None:
-            action, self._action = self._action, None
-            action()
-        return self._items[index]
-
-
 class _IntegerName(enum.IntEnum):
     ONE = 1
     FOUR = 4
-
-
-class _ListWithABuffer(list):
-    """A list that also exposes a buffer, which NumPy reads in its place."""
-
-    def __buffer__(self, flags):
-        del flags  # The buffer is given as it is.
-        return memoryview(np.array([7.0, 8.0, 9.0]))
 
 
 class _ListWithAnArray(list):
@@ -192,37 +153,28 @@ class _FloatWithAnArray(float):
         return np.array(99.0)
 
 
-class _ArrayModuleSubclass(array.array):
-    """A subclass of array.array, whose buffer NumPy reads as its items."""
+class _ReusedRows(collections.abc.Sequence):
+    """A sequence that fills one buffer for each row it gives, and gives that."""
+
+    def __init__(self, rows):
+        self._rows = rows
+        self._buffer = np.empty(3)
+
+    def __len__(self):
+        return len(self._rows)
+
+    # Gives its one buffer, an array, for each row.
+    def __getitem__(self, index):  # pyright: ignore[reportIncompatibleMethodOverride]
+        self._buffer[...] = self._rows[index]
+        return self._buffer
 
 
-class _TenthsOfMm(array.array):
-    """An array.array of integer tenths of a mm that gives its items in mm.
-
-    NumPy reads its buffer, the tenths, not the items that iterating it gives.
-    """
-
-    def __new__(cls, mm):
-        return super().__new__(cls, "i", [round(value * 10) for value in mm])
-
-    def __getitem__(self, index):
-        return super().__getitem__(index) / 10
-
-    def __iter__(self):
-        return (value / 10 for value in super().__iter__())
+class _Millimetres(np.ndarray):
+    """A subclass of ndarray, such as a units library may give."""
 
 
-class _ListWithAHiddenBuffer(list):
-    """A list whose buffer is hidden from attribute lookup, but not from NumPy."""
-
-    def __buffer__(self, flags):
-        del flags  # The buffer is given as it is.
-        return memoryview(np.array([True, False, True]))
-
-    def __getattribute__(self, name):
-        if name == "__buffer__":
-            raise AttributeError(name)
-        return super().__getattribute__(name)
+class _MaskedMillimetres(np.ma.MaskedArray):  # pylint: disable=abstract-method
+    """A subclass of MaskedArray."""
 
 
 def _masked_point(hidden):
@@ -332,36 +284,19 @@ class TestPointInputs:
             [memoryview(np.array([1.0, 2.0, 3.0])), [4.0, 5.0, 6.0]],
             # Each of these would give a plausible but wrong point.
             _ArrayLike(_masked_point(180.0)),
-            _ArrayLike(_masked_point(-42.0)),
             [_ArrayLike(_masked_point(180.0)), [4.0, 5.0, 6.0]],
             _Proxy(_masked_point(180.0)),
             [_Proxy(_masked_point(180.0))],
             _SlotProxy(_ArrayLike(_masked_point(180.0))),
             memoryview(_masked_point(180.0)),
             [_ArrayLike(np.array([True, False, True])), [2.0, 4.0, 6.0]],
-            [memoryview(np.array([True, False, True])), [2.0, 4.0, 6.0]],
-            [_ArrayInterface(np.array([True, False, True])), [2.0, 4.0, 6.0]],
-            memoryview(b"123"),
-            [memoryview(bytearray(b"123")), [1.0, 2.0, 3.0]],
-            io.BytesIO(b"123").getbuffer(),
-            pickle.PickleBuffer(b"123"),
             # NumPy reads a mapping as an object, or its keys as numbers.
             {0: 12.5, 1: -3.0, 2: 40.0},
             collections.UserDict({0: 12.5, 1: -3.0, 2: 40.0}),
-            collections.ChainMap({0: 10.0, 1: 20.0, 2: 30.0}),
-            [[1.0, 2.0, 3.0], collections.UserDict({True: 9.0, False: 9.0, 2: 9.0})],
             {1.0, 2.0, 3.0},
-            # NumPy reads (7, 8, 9) from the buffer, not the list's items.
-            _ListWithABuffer([1.0, 2.0, 3.0]),
-            [_ListWithABuffer([1.0, 2.0, 3.0])],
             # NumPy reads (1, 180, 3) from __array__, and drops the mask.
             _ListWithAnArray([1.0, 2.0, 3.0]),
             [[4.0, 5.0, 6.0], _ListWithAnArray([1.0, 2.0, 3.0])],
-            # NumPy reads (1, 0, 1) from the buffer.
-            [[1.0, 2.0, 3.0], _ListWithAHiddenBuffer([4.0, 5.0, 6.0])],
-            # NumPy reads (100, -200, 300), the tenths, from the buffer.
-            _TenthsOfMm([10.0, -20.0, 30.0]),
-            [[1.0, 2.0, 3.0], _TenthsOfMm([10.0, -20.0, 30.0])],
         ],
         ids=[
             "array-like",
@@ -370,36 +305,134 @@ class TestPointInputs:
             "memoryview",
             "memoryview-beside-a-row",
             "array-like-hiding-180",
-            "array-like-hiding-minus-42",
             "masked-array-like-in-a-list",
             "proxy-of-a-masked-array",
             "proxy-in-a-list",
             "slotted-proxy",
             "memoryview-of-a-masked-array",
             "bool-array-like-beside-a-row",
-            "bool-buffer-beside-a-row",
-            "bool-array-interface-beside-a-row",
-            "memoryview-of-bytes",
-            "memoryview-of-a-bytearray-beside-a-row",
-            "bytes-io-buffer",
-            "pickle-buffer",
             "dict",
             "user-dict",
-            "chain-map",
-            "mapping-with-bool-keys-beside-a-row",
             "set",
-            "list-with-a-buffer",
-            "list-with-a-buffer-in-a-list",
             "list-with-an-array",
             "list-with-an-array-in-a-list",
-            "list-with-a-hidden-buffer",
-            "array-module-subclass-read-differently",
-            "array-module-subclass-read-differently-in-a-list",
         ],
     )
     def test_other_containers_and_array_likes_are_refused(self, points):
         with pytest.raises(TypeError, match="NumPy array"):
             convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    @pytest.mark.parametrize(
+        "points",
+        [
+            _ReusedRows(TWO_POINTS),
+            [_ReusedRows(TWO_POINTS)],
+            _ChangesOnItsSecondRead(TWO_POINTS, [_masked_point(180.0)] * 2),
+            [_ChangesOnItsSecondRead([1.0, 2.0, 3.0], [1.0, True, 3.0])],
+        ],
+        ids=[
+            "reused-buffer",
+            "reused-buffer-in-a-list",
+            "masked-when-read-again",
+            "bool-when-read-again",
+        ],
+    )
+    def test_a_sequence_that_gives_other_values_when_read_is_refused(self, points):
+        # A sequence that fills one buffer for each row would give the last
+        # row in place of each; one read again could give a masked value or
+        # a bool. Only lists and tuples, whose items do not change as they
+        # are read, are accepted.
+        with pytest.raises(TypeError, match="list or a tuple"):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    def test_no_code_of_the_points_runs_while_they_are_converted(self):
+        # NumPy would call this float's __float__ while it converts the
+        # points, after any check, and so mask the second row, leaving 180
+        # beneath the mask to be converted. A subclass of a number is
+        # refused, and its code does not run.
+        row = np.ma.array([1.0, 180.0, 3.0], mask=[False, False, False])
+
+        class MasksTheRow(float):
+            def __float__(self):
+                row[1] = np.ma.masked
+                return float.__float__(self)
+
+        with pytest.raises(TypeError, match=r"MasksTheRow.*float\(\)"):
+            convert_points(
+                [[MasksTheRow(1.0), 2.0, 3.0], row], DICOM_PATIENT, IEC_PATIENT
+            )
+        assert not np.ma.is_masked(row)
+
+    def test_a_mask_that_is_not_a_plain_bool_array_is_refused_unread(self):
+        # The mask is set as the caller could set it.
+        # pylint: disable = protected-access
+        # numpy.ma's own functions would call the mask's any(), which here
+        # masks the first row, after it was checked, and says that nothing
+        # is masked.
+        row = np.ma.array([1.0, 180.0, 3.0], mask=[False, False, False])
+        calls = []
+
+        class MasksTheRow(np.ndarray):
+            # Deliberately unlike ndarray's own any().
+            def any(self, *args, **kwargs):  # pyright: ignore[reportIncompatibleMethodOverride]  # pylint: disable=unused-argument
+                calls.append(1)
+                row[1] = np.ma.masked
+                return False
+
+        other = np.ma.array([4.0, 5.0, 6.0])
+        other._mask = np.zeros(3, dtype=bool).view(MasksTheRow)
+        with pytest.raises(TypeError, match="mask is not a NumPy array of bools"):
+            convert_points([row, other], DICOM_PATIENT, IEC_PATIENT)
+        assert not calls
+        assert not np.ma.is_masked(row)
+
+    def test_a_mask_that_says_nothing_is_masked_is_refused(self):
+        # The mask is set as the caller could set it.
+        # pylint: disable = protected-access
+        # Through numpy.ma's own constructor: it takes the mask from an
+        # array that has one.
+        class SaysNothingIsMasked(np.ndarray):
+            # Deliberately unlike ndarray's own any().
+            def any(self, *args, **kwargs):  # pyright: ignore[reportIncompatibleMethodOverride]  # pylint: disable=unused-argument
+                return False
+
+        class WithAMask(np.ndarray):
+            pass
+
+        values = np.array(TWO_POINTS).view(WithAMask)
+        values._mask = np.array(  # pylint: disable=attribute-defined-outside-init
+            [[True] * 3, [False] * 3]
+        ).view(SaysNothingIsMasked)
+        points = np.ma.array(values)
+        assert type(points) is np.ma.MaskedArray  # pylint: disable=unidiomatic-typecheck
+        with pytest.raises(TypeError, match="mask is not a NumPy array of bools"):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    def test_a_mask_of_objects_is_refused_unread(self):
+        # The mask is set as the caller could set it.
+        # pylint: disable = protected-access
+        calls = []
+
+        class Flag:
+            def __bool__(self):
+                calls.append(1)
+                return False
+
+        points = np.ma.array([1.0, 2.0, 3.0], mask=[True, False, False])
+        points._mask = np.array([Flag(), Flag(), Flag()], dtype=object)
+        with pytest.raises(TypeError, match="mask is not a NumPy array of bools"):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        assert not calls
+
+    @pytest.mark.parametrize("masked", [False, True], ids=["unmasked", "masked"])
+    def test_a_0d_masked_array_among_numbers_is_refused(self, masked):
+        # NumPy would convert it through numpy.ma's __float__, which reads
+        # attributes that the caller can set on the array, such as item.
+        value = np.ma.array(6.0, mask=masked)
+        value.item = lambda *args: 42.0
+        error = ValueError if masked else TypeError
+        with pytest.raises(error, match="masked"):
+            convert_points([4.0, 5.0, value], DICOM_PATIENT, IEC_PATIENT)
 
     def test_a_list_that_holds_itself_is_refused(self):
         points: list[object] = [1.0, 2.0]
@@ -412,49 +445,6 @@ class TestPointInputs:
         row = [1.0, 2.0, 3.0]
         converted = convert_points([row, row], DICOM_PATIENT, IEC_PATIENT)
         np.testing.assert_array_equal(converted, [[1.0, 3.0, -2.0]] * 2)
-
-    @pytest.mark.parametrize(
-        "hidden",
-        [_masked_point(180.0), np.array([True, False, True])],
-        ids=["masked", "bool"],
-    )
-    def test_rows_built_afresh_on_each_access_are_all_searched(self, hidden):
-        # Each view is made when indexed and freed after, so its memory, and
-        # so its id, can be reused by the next one.
-        points = _LazyRows([[[[[1.0, 2.0, 3.0]], [hidden]]]])
-        with pytest.raises((TypeError, ValueError), match="masked|bool"):
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
-
-    @pytest.mark.parametrize(
-        "changed",
-        [_masked_point(180.0), [1.0, True, 3.0]],
-        ids=["masked", "bool"],
-    )
-    @pytest.mark.parametrize("where", ["points", "row"])
-    def test_the_values_searched_are_the_values_converted(self, changed, where):
-        # Read again, the sequence would give a row that is refused: a masked
-        # row with 180 beneath its mask, a masked element, or a bool that
-        # NumPy reads as 1.
-        if where == "points":
-            sequence = _ChangesOnItsSecondRead([[1.0, 2.0, 3.0]], [changed])
-            points = sequence
-        else:
-            sequence = _ChangesOnItsSecondRead([1.0, 2.0, 3.0], changed)
-            points = [sequence]
-        converted = convert_points(points, DICOM_PATIENT, IEC_PATIENT)
-        np.testing.assert_array_equal(converted, [[1.0, 3.0, -2.0]])
-        assert sequence.reads == 1
-
-    def test_an_array_masked_after_it_was_searched_is_refused(self):
-        # The second row, read after the first was searched, masks it.
-        row = np.ma.array([1.0, 180.0, 3.0], mask=[False, False, False])
-
-        def mask_the_first_row():
-            row[1] = np.ma.masked
-
-        points = [row, _ActsOnItsFirstRead([4.0, 5.0, 6.0], mask_the_first_row)]
-        with pytest.raises(ValueError, match="masked"):
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
 
     @pytest.mark.skipif(
         not _longdouble_is_wider_than_float64(),
@@ -478,51 +468,47 @@ class TestPointInputs:
         "points",
         [
             [[1, 2.0, np.float32(3.0)], (np.int64(4), 5, 6.0)],
-            collections.deque([(1.0, 2.0, 3.0), collections.UserList([4, 5, 6])]),
+            ((1.0, 2.0, 3.0), [4, 5, 6]),
             [np.array([1.0, 2.0, 3.0]), [4.0, 5.0, 6.0]],
             [[np.array(1.0), 2.0, 3.0], [4.0, np.float16(5.0), np.uint64(6)]],
-            [array.array("d", [1.0, 2.0, 3.0]), array.array("b", [4, 5, 6])],
-            [_ArrayModuleSubclass("f", [1.0, 2.0, 3.0]), array.array("Q", [4, 5, 6])],
-            [
-                [_FloatWithAnArray(1.0), _Int64Subclass(2), 3],
-                [4, _Float64Subclass(5), 6],
-            ],
-            [_Vec3(1, 2, 3), _Vec3(4.0, 5.0, 6.0)],
-            [range(1, 4), range(4, 7)],
-            [[_IntegerName.ONE, 2, 3], [_IntegerName.FOUR, 5, 6]],
-            _LazyRows(TWO_POINTS),
+            [np.ma.array([1.0, 2.0, 3.0]), np.array([4, 5, 6], dtype=np.int8)],
         ],
         ids=[
             "lists-and-tuples",
-            "deque-and-user-list",
+            "a-tuple-of-rows",
             "array-rows",
             "numpy-scalars-and-0d-arrays",
-            "arrays-of-the-array-module",
-            "a-subclass-of-the-array-module-array",
-            "subclasses-of-numbers",
-            "a-sequence-by-its-protocol",
-            "ranges",
-            "int-enum-members",
-            "a-sequence-type",
+            "unmasked-and-integer-array-rows",
         ],
     )
-    def test_sequences_of_numbers_are_accepted(self, points):
+    def test_lists_and_tuples_of_numbers_and_arrays_are_accepted(self, points):
         converted = convert_points(points, DICOM_PATIENT, IEC_PATIENT)
         np.testing.assert_array_equal(converted, TWO_POINTS_IN_IEC_PATIENT)
+
+    def test_a_memmap_is_accepted(self, tmp_path):
+        path = tmp_path / "points.npy"
+        np.save(path, np.array(TWO_POINTS))
+        points = np.load(path, mmap_mode="r")
+        assert isinstance(points, np.memmap)
+        converted = convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        np.testing.assert_array_equal(converted, TWO_POINTS_IN_IEC_PATIENT)
+        rows = convert_points([points[0], points[1]], DICOM_PATIENT, IEC_PATIENT)
+        np.testing.assert_array_equal(rows, TWO_POINTS_IN_IEC_PATIENT)
 
     @pytest.mark.parametrize(
         "points",
         [
             np.ma.array([1.0, 2.0, 3.0], mask=[False, True, False]),
-            np.ma.array([[1, 2, 3], [4, 5, 6]], mask=[[0, 0, 0], [0, 0, 1]]),
+            np.ma.array(
+                [[1, 2, 3], [4, 5, 6]],
+                mask=[[False, False, False], [False, False, True]],
+            ),
             [np.ma.array([1.0, 2.0, 3.0], mask=[False, True, False])],
             [[np.ma.array([1.0, 2.0, 3.0], mask=[True, False, False])]],
             [1.0, np.ma.masked, 3.0],
             (np.ma.array([1.0, 2.0, 3.0], mask=[False, True, False]),),
             (1.0, np.ma.masked, 3.0),
-            collections.deque([np.ma.array([1.0, 2.0, 3.0], mask=[0, 1, 0])]),
-            collections.UserList([np.ma.array([1.0, 2.0, 3.0], mask=[0, 1, 0])]),
-            [collections.deque([np.ma.array([1.0, 2.0, 3.0], mask=[1, 0, 0])])],
+            [[1.0, 2.0, 3.0], [4.0, np.ma.array(5.0, mask=True), 6.0]],
         ],
         ids=[
             "array",
@@ -532,9 +518,7 @@ class TestPointInputs:
             "masked-constant",
             "in-a-tuple",
             "masked-constant-in-a-tuple",
-            "in-a-deque",
-            "in-a-user-list",
-            "in-a-deque-in-a-list",
+            "masked-0d-array",
         ],
     )
     def test_masked_values_are_refused(self, points):
@@ -550,7 +534,7 @@ class TestPointInputs:
             np.ma.array(TWO_POINTS),
             # An explicit mask that masks nothing, as masked_invalid gives.
             np.ma.masked_invalid(np.array(TWO_POINTS)),
-            [np.ma.array([1.0, 2.0, 3.0], mask=[0, 0, 0]), (4.0, 5.0, 6.0)],
+            [np.ma.array([1.0, 2.0, 3.0], mask=[False] * 3), (4.0, 5.0, 6.0)],
         ],
         ids=["no-mask", "all-false-mask", "in-a-list"],
     )
@@ -578,6 +562,130 @@ class TestRefusalMessages:
             frame.to_numpy(dtype=float), DICOM_PATIENT, IEC_PATIENT
         )
         np.testing.assert_array_equal(converted, TWO_POINTS_IN_IEC_PATIENT)
+
+    @pytest.mark.parametrize(
+        "points",
+        [
+            collections.deque([(1.0, 2.0, 3.0), (4, 5, 6)]),
+            [(1.0, 2.0, 3.0), collections.UserList([4, 5, 6])],
+            [array.array("d", [1.0, 2.0, 3.0]), array.array("b", [4, 5, 6])],
+            [range(1, 4), range(4, 7)],
+            [_Vec3(1, 2, 3), _Vec3(4.0, 5.0, 6.0)],
+            [collections.namedtuple("Point", "x y z")(1, 2, 3), (4, 5, 6)],
+            type("Rows", (list,), {})(TWO_POINTS),
+        ],
+        ids=[
+            "deque",
+            "user-list",
+            "array-module-arrays",
+            "ranges",
+            "a-sequence-by-its-protocol",
+            "named-tuple",
+            "list-subclass",
+        ],
+    )
+    def test_other_sequences_are_refused_with_how_to_convert_them(self, points):
+        with pytest.raises(
+            TypeError, match=r"list or a tuple.*asarray\(points, dtype=float\)"
+        ):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        converted = convert_points(
+            np.asarray(points, dtype=float), DICOM_PATIENT, IEC_PATIENT
+        )
+        np.testing.assert_array_equal(converted, TWO_POINTS_IN_IEC_PATIENT)
+
+    def test_a_pydicom_multi_value_is_refused_with_how_to_convert_it(self):
+        pydicom = pytest.importorskip("pydicom")
+        dataset = pydicom.Dataset()
+        dataset.ImagePositionPatient = ["1.0", "2", "3.0"]
+        point = dataset.ImagePositionPatient
+        with pytest.raises(
+            TypeError,
+            match=r"list or a tuple.*not MultiValue.*asarray\(points, dtype=float\)",
+        ):
+            convert_points(point, DICOM_PATIENT, IEC_PATIENT)
+        converted = convert_points(
+            np.asarray(point, dtype=float), DICOM_PATIENT, IEC_PATIENT
+        )
+        np.testing.assert_array_equal(converted, [1.0, 3.0, -2.0])
+
+    @pytest.mark.parametrize(
+        "points",
+        [
+            [[_IntegerName.ONE, 2, 3], [_IntegerName.FOUR, 5, 6]],
+            [[_FloatWithAnArray(1.0), 2, 3], [4, 5, 6]],
+            [[1, _Int64Subclass(2), 3], [4, _Float64Subclass(5), 6]],
+        ],
+        ids=["int-enum-members", "float-subclass", "numpy-scalar-subclasses"],
+    )
+    def test_subclasses_of_numbers_are_refused_with_how_to_convert_them(self, points):
+        # NumPy can run a subclass's code, such as __float__, while it
+        # converts the points.
+        with pytest.raises(TypeError, match=r"real numbers.*subclass.*float\(\)"):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        as_floats = [[float(value) for value in row] for row in points]
+        converted = convert_points(as_floats, DICOM_PATIENT, IEC_PATIENT)
+        np.testing.assert_array_equal(converted, TWO_POINTS_IN_IEC_PATIENT)
+
+    def test_pydicom_numbers_are_refused_with_how_to_convert_them(self):
+        valuerep = pytest.importorskip("pydicom.valuerep")
+        points = [valuerep.DSfloat("1.0"), valuerep.IS("2"), 3.0]
+        with pytest.raises(TypeError, match=r"not DSfloat.*float\(\)"):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        converted = convert_points(
+            [float(value) for value in points], DICOM_PATIENT, IEC_PATIENT
+        )
+        np.testing.assert_array_equal(converted, [1.0, 3.0, -2.0])
+
+    @pytest.mark.parametrize(
+        "points",
+        [
+            np.array(TWO_POINTS).view(_Millimetres),
+            [np.array([1.0, 2.0, 3.0]).view(_Millimetres), [4.0, 5.0, 6.0]],
+            _MaskedMillimetres(TWO_POINTS),
+            [_MaskedMillimetres([1.0, 2.0, 3.0]), [4.0, 5.0, 6.0]],
+        ],
+        ids=["subclass", "subclass-in-a-list", "masked-subclass", "masked-in-a-list"],
+    )
+    def test_other_subclasses_of_ndarray_are_refused(self, points):
+        # Such as a quantity whose values are in other units than mm.
+        with pytest.raises(
+            TypeError, match=r"NumPy array.*subclass.*plain NumPy array.*mm"
+        ):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    def test_a_record_array_is_refused_with_how_to_convert_it(self):
+        points = np.rec.fromarrays(np.array(TWO_POINTS).T, names=["x", "y", "z"])
+        with pytest.raises(
+            TypeError,
+            match=r"not recarray.*structured_to_unstructured\(numpy\.asarray\(points\)\)",
+        ):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        # As the message advises.
+        recfunctions = importlib.import_module("numpy.lib.recfunctions")
+        unstructured = recfunctions.structured_to_unstructured(np.asarray(points))
+        converted = convert_points(unstructured, DICOM_PATIENT, IEC_PATIENT)
+        np.testing.assert_array_equal(converted, TWO_POINTS_IN_IEC_PATIENT)
+
+    @pytest.mark.parametrize(
+        "make",
+        [lambda: (value for value in (1.0, 2.0, 3.0)), lambda: map(float, (1, 2, 3))],
+        ids=["generator", "map"],
+    )
+    def test_an_iterator_is_refused_with_how_to_convert_it(self, make):
+        with pytest.raises(TypeError, match=r"list or a tuple.*list\(\)"):
+            convert_points(make(), DICOM_PATIENT, IEC_PATIENT)
+        converted = convert_points(list(make()), DICOM_PATIENT, IEC_PATIENT)
+        np.testing.assert_array_equal(converted, [1.0, 3.0, -2.0])
+
+    @pytest.mark.parametrize(
+        "points",
+        [{"x": 1.0, "y": 2.0, "z": 3.0}, {1.0, 2.0, 3.0}],
+        ids=["mapping", "set"],
+    )
+    def test_a_mapping_or_a_set_is_refused_as_unordered(self, points):
+        with pytest.raises(TypeError, match=r"mapping or a set.*in order\.$"):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
 
     @pytest.mark.parametrize(
         "points",
@@ -613,6 +721,14 @@ class TestRefusalMessages:
             np.asarray(points, dtype=float), DICOM_PATIENT, IEC_PATIENT
         )
         assert converted.dtype == np.float64
+
+    def test_a_numpy_duration_is_named_as_such(self):
+        # NumPy counts timedelta64 among its integer types, so a duration
+        # among integers would otherwise make an array of durations.
+        with pytest.raises(
+            TypeError, match=r"real numbers.*not timedelta64 among them\.$"
+        ):
+            convert_points([np.timedelta64(1, "ns"), 2, 3], DICOM_PATIENT, IEC_PATIENT)
 
     @pytest.mark.parametrize(
         "points",

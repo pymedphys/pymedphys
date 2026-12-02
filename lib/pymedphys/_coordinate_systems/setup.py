@@ -21,6 +21,7 @@ from __future__ import annotations
 import collections
 import decimal
 import math
+import mmap
 import numbers
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -77,12 +78,14 @@ class PatientSetup:
     isocentre : sequence or numpy.ndarray of three floats
         The isocentre (x, y, z) in "DICOM patient" coordinates, in mm, as
         Isocenter Position (300A,012C) gives it, as a sequence, such as a
-        list or a tuple, or as a NumPy array of shape (3,). It is stored as
-        a tuple of floats. It is the origin of "IEC fixed", so it must be in
-        the same patient frame as the points converted with this setup, and
-        must be known. Isocenter Position is Type 2C, and may be empty when
-        its value is unknown; pydicom reads an empty value as None, which is
-        refused with a ValueError.
+        list or a tuple, or as a NumPy array of shape (3,). A sequence's
+        values are each read once, by index, and checked and kept as a float
+        before the next is read; an array's values are read together. It is
+        stored as a tuple of floats. It is the origin of "IEC fixed",
+        so it must be in the same patient frame as the points converted
+        with this setup, and must be known. Isocenter Position is Type 2C,
+        and may be empty when its value is unknown; pydicom reads an empty
+        value as None, which is refused with a ValueError.
     patient_support_angle : float, optional
         Patient Support Angle (300A,0122), in degrees. It is read as
         increasing counter-clockwise, seen from above. Default 0.
@@ -108,12 +111,15 @@ class PatientSetup:
         If ``patient_position`` is not a string; if the isocentre is neither
         None nor a sequence, such as a list or a tuple, or a NumPy array; if
         it is given as text or bytes, whose items would be read as characters
-        or their codes, or as a memoryview, which is a buffer (convert a
-        buffer to a list or a NumPy array first); or if an item of the
-        isocentre or an angle is not a real number. A bool, a NumPy duration (timedelta64),
-        and a :class:`decimal.Decimal`, such as pydicom gives with its
-        ``use_DS_decimal`` option, are not accepted as numbers; convert a
-        Decimal with :func:`float` first.
+        or their codes, or as a memoryview or an mmap, which are buffers
+        (convert a buffer to a list or a NumPy array first); if the
+        isocentre, an item of it, or an angle is a subclass of
+        numpy.ma.MaskedArray, or a masked array whose mask is neither
+        numpy.ma.nomask nor a NumPy array of bools of its shape; or if an
+        item of the isocentre or an angle is not a real number. A bool, a
+        NumPy duration (timedelta64), and a :class:`decimal.Decimal`, such
+        as pydicom gives with its ``use_DS_decimal`` option, are not
+        accepted as numbers; convert a Decimal with :func:`float` first.
     ValueError
         If ``patient_position`` is not one of the eight supported terms; if
         the isocentre is None, as pydicom gives for an empty Isocenter
@@ -201,11 +207,17 @@ def _isocentre(value: object) -> tuple[float, float, float]:
         raise _not_three(None)
     values: tuple[object, ...]
     if np.ndarray in type(value).__mro__:
-        array = cast("NDArray[Any]", value)
+        # The array's own shape and values, as NumPy holds them, whatever a
+        # subclass says of itself or gives when iterated.
+        array = plain(value)
         if array.ndim == 0:  # A single number, counted as one value.
             raise _not_three(1)
         if array.ndim != 1:
-            reshape = " Reshape it with .reshape(3) first." if array.size == 3 else ""
+            reshape = (
+                " Reshape it with numpy.asarray(isocentre).reshape(3) first."
+                if array.size == 3
+                else ""
+            )
             raise ValueError(
                 "isocentre must be an array of shape (3,), the x, y, and z of "
                 "the isocentre in DICOM patient coordinates in mm, not an "
@@ -213,20 +225,26 @@ def _isocentre(value: object) -> tuple[float, float, float]:
             )
         if len(array) != 3:
             raise _not_three(len(array))
-        if (
-            np.ma.MaskedArray in type(array).__mro__
-            and array.dtype.names is None
-            and np.ma.is_masked(array)
-        ):
+        if masked_values_in(value, "isocentre"):
             raise ValueError("isocentre must not be masked.")
-        # The array's own values, as NumPy reads them, whatever a subclass
-        # gives when iterated.
-        values = tuple(cast("Sequence[object]", np.asarray(array)))
+        # Read together: NumPy scalars, or an object array's own items.
+        values = tuple(cast("Sequence[object]", array))
     elif is_a_sequence_type(type(value)):
         sequence = cast("Sequence[object]", value)
-        if len(sequence) != 3:  # Checked before the items are read.
-            raise _not_three(len(sequence))
-        values = tuple(sequence)
+        count = len(sequence)
+        if count != 3:  # Checked before the items are read.
+            raise _not_three(count)
+        # Each value is read once, and checked and kept as a float before
+        # the next is read: a sequence may give one buffer, such as a 0-d
+        # array, that it fills again for each value.
+        kept: list[float] = []
+        for index in range(3):
+            try:
+                item = sequence[index]
+            except IndexError:  # A sequence whose length and items disagree.
+                raise _not_three(index) from None
+            kept.append(_finite_real(item, "isocentre"))
+        return (kept[0], kept[1], kept[2])
     else:
         # Iterating text gives characters, and iterating bytes, or a buffer
         # of them, their codes. A mapping gives its keys, a set an arbitrary
@@ -237,8 +255,6 @@ def _isocentre(value: object) -> tuple[float, float, float]:
             f"isocentre in DICOM patient coordinates in mm, not "
             f"{type(value).__name__}."
         )
-    if len(values) != 3:  # A sequence whose length and items disagree.
-        raise _not_three(len(values))
     x, y, z = (_finite_real(item, "isocentre") for item in values)
     return (x, y, z)
 
@@ -267,7 +283,8 @@ def is_a_sequence_type(kind: type) -> bool:
     a length, and not a mapping. A type with keys is a mapping, as dict()
     reads it, such as a dict, a pandas DataFrame, or a pydicom Dataset. Text
     and binary data are not read as sequences here, as their items would be
-    characters or their codes, nor is a memoryview, which is a buffer, nor a
+    characters or their codes, nor is a memoryview or an mmap, which are
+    buffers, nor a
     NumPy array or scalar, such as a structured record, which are read as
     themselves.
     """
@@ -280,6 +297,7 @@ def is_a_sequence_type(kind: type) -> bool:
             bytes,
             bytearray,
             memoryview,
+            mmap.mmap,
             np.ndarray,
             np.generic,
         ),
@@ -293,12 +311,12 @@ def is_a_sequence_type(kind: type) -> bool:
 
 def _finite_real(value: object, name: str) -> float:
     if np.ndarray in type(value).__mro__:
-        array = cast("NDArray[Any]", value)
+        array = plain(value)
         if array.ndim == 0:
             # A 0-d array is a number: its item, unless that is masked.
-            if np.ma.is_masked(array):
+            if masked_values_in(value, name):
                 raise ValueError(f"{name} must not be masked.")
-            value = np.asarray(array)[()]
+            value = array[()]
     # NumPy registers timedelta64 as an integer type, so numbers.Real admits
     # a duration, which float() would read as its count of units.
     type_name = type(value).__name__
@@ -321,3 +339,56 @@ def _finite_real(value: object, name: str) -> float:
     if not math.isfinite(result):
         raise ValueError(f"{name} must be finite, not {result}.")
     return result
+
+
+def plain(array: object) -> NDArray[Any]:
+    """A NumPy array as a plain ndarray of its own data, in NumPy's own code.
+
+    The view is made by ndarray's own method, so no code of a subclass, nor
+    an attribute that the caller set on the array, takes part.
+    """
+    return np.ndarray.view(cast("NDArray[Any]", array), np.ndarray)
+
+
+def masked_values_in(array: object, name: str) -> bool:
+    """Whether a NumPy array has a masked value, found without the caller's code.
+
+    numpy.ma's own functions, such as is_masked, call any() on the array's
+    mask, an attribute that the caller can replace with an object of their
+    own, and that could then say that nothing is masked, or change other
+    values while it is asked. So the mask is read from the array's own
+    attributes, and must be numpy.ma.nomask, or a NumPy array of bools of
+    the array's shape, which is how numpy.ma keeps it. A subclass of
+    MaskedArray could keep its mask elsewhere, so is refused. A structured
+    array is left for the check of its dtype, which refuses it.
+    """
+    kind = type(array)
+    if np.ma.MaskedArray not in kind.__mro__:
+        return False
+    # The masked constant's type is a subclass that numpy.ma makes itself.
+    masked_constant = type(np.ma.masked)
+    if kind is not np.ma.MaskedArray and kind is not masked_constant:
+        raise TypeError(
+            f"{name} must not be a subclass of numpy.ma.MaskedArray, such as "
+            f"{kind.__name__}. Convert it to a numpy.ma.MaskedArray or a plain "
+            "NumPy array first, after dealing with any masked values."
+        )
+    values = plain(array)
+    if values.dtype.names is not None:
+        return False
+    mask = vars(array).get("_mask", np.ma.nomask)
+    if mask is np.ma.nomask:
+        return False
+    # Exactly an ndarray, whose any() is NumPy's own.
+    if (
+        type(mask) is not np.ndarray  # pylint: disable = unidiomatic-typecheck
+        or mask.dtype != np.bool_
+        or mask.shape != values.shape
+    ):
+        raise TypeError(
+            f"{name} must not hold a masked array whose mask is not a NumPy "
+            "array of bools of its shape, as which of its values are masked "
+            "is then not known. Convert it to a plain NumPy array first, "
+            "after dealing with any masked values."
+        )
+    return bool(mask.any())

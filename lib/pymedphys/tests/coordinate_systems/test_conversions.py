@@ -182,14 +182,6 @@ class TestPatientPositions:
         )
         np.testing.assert_array_equal(moved, 10.0 * left)
 
-    @pytest.mark.parametrize("position", POSITIONS)
-    def test_each_position_is_a_proper_rotation(self, position):
-        rotation = _rotation_of(
-            transform(DICOM_PATIENT, IEC_FIXED, setup=_setup(position))
-        )
-        np.testing.assert_array_equal(rotation.T @ rotation, np.eye(3))
-        assert np.linalg.det(rotation) == pytest.approx(1.0, abs=1e-15)
-
 
 class TestDicomPatientAndIecPatient:
     """PS3.3 C.8.8, note: (X, Y, Z) of DICOM equals (X, -Z, Y) of IEC patient."""

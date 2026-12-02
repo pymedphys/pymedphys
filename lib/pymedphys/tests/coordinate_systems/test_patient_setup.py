@@ -20,7 +20,9 @@ import decimal
 import fractions
 import io
 import math
+import mmap
 import pickle
+import warnings
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
@@ -130,6 +132,12 @@ def test_text_is_not_an_isocentre(isocentre):
         _setup(isocentre=isocentre)
 
 
+def _mmap_of(data):
+    mapped = mmap.mmap(-1, len(data))
+    mapped.write(data)
+    return mapped
+
+
 @pytest.mark.parametrize(
     "isocentre",
     [
@@ -143,6 +151,7 @@ def test_text_is_not_an_isocentre(isocentre):
         # Iterating these gives character codes.
         memoryview(b"123"),
         io.BytesIO(b"123").getbuffer(),
+        _mmap_of(b"123"),
         # Iterating this gives the data beneath the mask.
         memoryview(np.ma.array([1.0, 180.0, 3.0], mask=[False, True, False])),
         # A number is not three of them.
@@ -158,6 +167,7 @@ def test_text_is_not_an_isocentre(isocentre):
         "generator",
         "memoryview-of-bytes",
         "bytes-io-buffer",
+        "mmap",
         "memoryview-of-a-masked-array",
         "float",
         "numpy-scalar",
@@ -258,9 +268,143 @@ def test_an_isocentre_array_is_read_by_its_values():
     # As NumPy reads it, so a subclass's iteration does not decide them.
     values = np.array([1.0, 2.0, 3.0]).view(_IteratesOtherValues)
     assert _setup(isocentre=values).isocentre == (1.0, 2.0, 3.0)
+    # A subclass of MaskedArray could keep its mask elsewhere.
     masked = np.ma.array([180.0, 2.0, 3.0], mask=[True, False, False])
-    with pytest.raises(ValueError, match="masked"):
+    with pytest.raises(TypeError, match="subclass of numpy.ma.MaskedArray"):
         _setup(isocentre=masked.view(_IteratesItsData))
+
+
+class _ClaimsThreeValues(np.ndarray):
+    """An array whose length says three, whatever it holds."""
+
+    def __len__(self):
+        return 3
+
+
+class _ClaimsOneDimension(np.ndarray):
+    """An array whose ndim says one, whatever its shape."""
+
+    @property
+    def ndim(self):  # pyright: ignore[reportIncompatibleVariableOverride]
+        return 1
+
+
+def test_an_isocentre_array_is_measured_by_its_own_shape():
+    with pytest.raises(ValueError, match="three values.*not 6"):
+        _setup(isocentre=np.arange(1.0, 7.0).view(_ClaimsThreeValues))
+    with pytest.raises(ValueError, match=r"shape \(3,\).*\(3, 1\)"):
+        _setup(isocentre=np.arange(1.0, 4.0).reshape(3, 1).view(_ClaimsOneDimension))
+
+
+def test_a_matrix_isocentre_is_refused_with_advice_that_works():
+    with warnings.catch_warnings():
+        # NumPy no longer recommends matrix, but it is still met.
+        warnings.simplefilter("ignore", PendingDeprecationWarning)
+        matrix = np.matrix([1.0, 2.0, 3.0])
+    with pytest.raises(ValueError, match=r"numpy\.asarray\(isocentre\)\.reshape\(3\)"):
+        _setup(isocentre=matrix)
+    assert _setup(isocentre=np.asarray(matrix).reshape(3)).isocentre == (1.0, 2.0, 3.0)
+
+
+def test_an_isocentre_mask_that_is_not_a_plain_bool_array_is_refused():
+    # The mask is set as the caller could set it.
+    # pylint: disable = protected-access
+    class SaysNothingIsMasked(np.ndarray):
+        # Deliberately unlike ndarray's own any().
+        def any(self, *args, **kwargs):  # pyright: ignore[reportIncompatibleMethodOverride]  # pylint: disable=unused-argument
+            return False
+
+    masked = np.ma.array([1.0, 180.0, 3.0], mask=[False, True, False])
+    masked._mask = masked._mask.view(SaysNothingIsMasked)
+    with pytest.raises(TypeError, match="mask is not a NumPy array of bools"):
+        _setup(isocentre=masked)
+    angle = np.ma.array(90.0, mask=True)
+    angle._mask = angle._mask.view(SaysNothingIsMasked)
+    with pytest.raises(TypeError, match="mask is not a NumPy array of bools"):
+        _setup(isocentre=(0.0, angle, 0.0))
+
+
+class _ReusedScalar(collections.abc.Sequence):
+    """A sequence that fills one 0-d array for each value it gives, and gives that."""
+
+    def __init__(self, values):
+        self._values = values
+        self._buffer = np.array(0.0)
+
+    def __len__(self):
+        return len(self._values)
+
+    def __getitem__(self, index):
+        self._buffer[...] = self._values[index]
+        return self._buffer
+
+
+def test_each_isocentre_value_is_kept_as_it_is_read():
+    # Read all at once, the three values would be the last one three times.
+    assert _setup(isocentre=_ReusedScalar([1.0, 2.0, 3.0])).isocentre == (
+        1.0,
+        2.0,
+        3.0,
+    )
+
+
+class _MasksWhatItGaveBefore(collections.abc.Sequence):
+    """A sequence that masks its second value when its third is read."""
+
+    def __init__(self):
+        self.second = np.ma.array(2.0, mask=False)
+
+    def __len__(self):
+        return 3
+
+    def __getitem__(self, index):
+        if index == 2:
+            self.second[...] = np.ma.masked
+        return (1.0, self.second, 3.0)[index]
+
+
+def test_each_isocentre_value_is_kept_as_it_was_when_read():
+    # Read all at once and then checked, the second value would be masked.
+    assert _setup(isocentre=_MasksWhatItGaveBefore()).isocentre == (1.0, 2.0, 3.0)
+
+
+def test_each_isocentre_value_is_checked_before_it_is_kept():
+    # The second value is masked while the first is converted, before the
+    # second is read.
+    second = np.ma.array(180.0, mask=False)
+
+    class MasksTheNext(float):
+        def __float__(self):
+            second[...] = np.ma.masked
+            return float.__float__(self)
+
+    with pytest.raises(ValueError, match="isocentre must not be masked"):
+        _setup(isocentre=(MasksTheNext(1.0), second, 3.0))
+
+
+class _ShorterThanItsLength(collections.abc.Sequence):
+    """A sequence whose length says three, but that holds two values."""
+
+    def __len__(self):
+        return 3
+
+    def __getitem__(self, index):
+        return (1.0, 2.0)[index]
+
+
+def test_an_isocentre_whose_length_and_values_disagree_is_refused():
+    with pytest.raises(ValueError, match="three values.*not 2"):
+        _setup(isocentre=_ShorterThanItsLength())
+
+
+def test_a_pydicom_isocenter_position_is_accepted_as_it_is():
+    pydicom = pytest.importorskip("pydicom")
+    control_point = pydicom.Dataset()
+    control_point.IsocenterPosition = ["1.5", "-2.25", "3"]
+    setup = _setup(isocentre=control_point.IsocenterPosition)
+    assert setup.isocentre == (1.5, -2.25, 3.0)
+    # pylint: disable-next = unidiomatic-typecheck
+    assert all(type(value) is float for value in setup.isocentre)
 
 
 def test_a_missing_isocentre_is_named_as_missing():

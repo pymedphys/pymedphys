@@ -38,13 +38,20 @@ constants:
     # [[0.0, 50.0, 0.0]]: 50 mm from the isocentre toward the gantry
 
 Points have (x, y, z) along their last dimension, and any number of leading
-dimensions. They are a NumPy array, or a sequence, such as a list or a tuple,
-of real numbers, of NumPy arrays, or of such sequences. Each sequence is read
-once, and the items it gave are those converted. A NumPy array among them is
-checked as it is just before the conversion. Convert other array-likes to a
-NumPy array of floats first, such as a pandas DataFrame with
-``.to_numpy(dtype=float)``, after dealing with any missing values: some can
-give NumPy their values in a way that drops a mask. Convert a Decimal, such as
+dimensions. They are a NumPy array (a ``numpy.ndarray``, a ``numpy.memmap``,
+or a ``numpy.ma.MaskedArray`` with no value masked), or a list or a tuple of
+real numbers, of NumPy arrays, or of such lists or tuples. A real number is a
+Python ``int`` or ``float``, or a NumPy integer or real floating-point scalar.
+Each of these types is accepted itself, not a subclass of it, and a masked
+array's mask is read as numpy.ma keeps it, so that no code of the caller's
+runs while the points are checked and converted, and the values checked are
+the values converted. Among other values, a masked array must have a
+dimension. Convert other sequences, such as a
+pydicom ``MultiValue``, and other array-likes to a NumPy array of floats
+first, such as with ``numpy.asarray(points, dtype=float)``, or a pandas
+DataFrame with ``.to_numpy(dtype=float)``, after dealing with any missing
+values: some can give NumPy their values in a way that drops a mask. Convert
+a subclass of a number, such as pydicom's ``DSfloat``, or a Decimal, such as
 pydicom gives with its ``use_DS_decimal`` option, with :func:`float`. The
 examples in the API section below run as tests.
 
