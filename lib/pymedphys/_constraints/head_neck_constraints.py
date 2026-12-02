@@ -113,7 +113,7 @@ HEAD_NECK_CONSTRAINTS: dict = {
             "20171516) section 8 - 'the entire brainstem may be treated to 54 Gy "
             "using conventional fractionation with limited risk of severe or "
             "permanent neurological effects'; the check compares a supplied "
-            "maximum dose with 54 Gy and passes at equality. The '<1%' figure in "
+            "maximum dose with 54 Gy and passes at equality. The sub-1% figure in "
             "section 6 belongs to an illustrative change of LKB model "
             "parameters, not to a recommendation. SBRT 15/23.1/31 Gy: UK SABR "
             "2022 (PMID 35272913) Table 6, D0.035 cc, 'Brainstem (not medulla)', "
