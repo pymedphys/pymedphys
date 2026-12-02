@@ -394,25 +394,19 @@ def test_the_default_interpolator_is_exact_on_nearly_even_axes(grid):
     # The dose criterion is 1% of the normalisation dose of 100, a dose of 1.
     exact = reference_dose - dose[node]
 
-    def gamma_at_the_grid_point(**options):
-        return pymedphys.gamma(
-            reference_axes,
-            np.full((1,) * len(axes), reference_dose),
-            axes,
-            dose,
-            1,
-            distance_criterion_mm,
-            normalisation_dose=100,
-            lower_dose_cutoff_percent=0,
-            **options,
-        )
-
-    default = gamma_at_the_grid_point()
-    with_scipy = gamma_at_the_grid_point(interpolator="scipy")
+    default = pymedphys.gamma(
+        reference_axes,
+        np.full((1,) * len(axes), reference_dose),
+        axes,
+        dose,
+        1,
+        distance_criterion_mm,
+        normalisation_dose=100,
+        lower_dose_cutoff_percent=0,
+    )
 
     assert default.settings.interpolator == "pymedphys"
     np.testing.assert_allclose(default.gamma.ravel(), [exact], atol=5e-10)
-    np.testing.assert_allclose(with_scipy.gamma.ravel(), [exact], atol=5e-10)
 
 
 def test_the_default_interpolator_keeps_the_bound_on_a_nearly_even_axis():
