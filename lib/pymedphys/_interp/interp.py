@@ -112,7 +112,13 @@ def __check_inputs(
 
 @cache
 def _get_interp_linear_1d():
-    @nb.njit(parallel=True, fastmath=True, cache=True)
+    # No fast-math in these kernels. It lets LLVM fold the division by the
+    # cell's width into the blend, as (v1 - v0) * (x - x0) / width + v0. That
+    # overflows for values or cells near the float64 limit, gives NaN at a
+    # grid point whose neighbouring value has the opposite sign and is that
+    # large, and is not exact at the highest coordinate. Without it, the
+    # weights are formed first and are exactly 0 or 1 at a grid point.
+    @nb.njit(parallel=True, cache=True)
     def _interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=np.nan):
         values_interp = np.zeros(points_interp.shape[0], dtype=np.float64)
 
@@ -164,7 +170,7 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
         The known values on the grid, with shape ``(axis_known.size,)``.
     points_interp : np.ndarray
         The points at which to interpolate, with shape ``(n, 1)``. Each row
-        holds the coordinate of one point, which must be finite.
+        holds the coordinate of one point.
     extrap_fill_value : float, optional
         The value given to each point that lies outside the grid. A point on
         the edge of the grid is inside it. Default is None, which gives
@@ -189,16 +195,19 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     -----
     Each point is weighted within its cell by the cell's own width, so the
     values are those of linear interpolation between the coordinates given,
-    however the spacing of the axis varies.
+    however the spacing of the axis varies. A point on a coordinate gets the
+    value there exactly where the values of its cell are finite. The kernel
+    is compiled without fast-math, so a query coordinate that is NaN or
+    infinite lies outside the grid and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
     dtype or byte order is either refused by Numba or can give wrong values.
     If the axis is empty, `values` is smaller than the axis describes, or
     `points_interp` has no columns, memory outside the arrays is read. An
-    axis of one value gives a result that is not defined at its coordinate.
-    The kernel is compiled with fast-math, which assumes that no operand is NaN or infinite, so the
-    result for a query coordinate that is not finite is not defined.
+    axis of one value gives a result that is not defined at its coordinate,
+    and a cell whose width overflows float64, which needs coordinates beyond
+    about 9e307 in magnitude, gives wrong values.
     """
     _interp_linear_1d = _get_interp_linear_1d()
     if extrap_fill_value is None:
@@ -213,7 +222,8 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
 
 @cache
 def _get_interp_linear_2d():
-    @nb.njit(parallel=True, fastmath=True, cache=True)
+    # No fast-math; see _get_interp_linear_1d.
+    @nb.njit(parallel=True, cache=True)
     def _interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=np.nan):
         # Unpack or index the tuple; do not loop over it. A for loop or
         # enumerate over a tuple needs every item to have one Numba type, and
@@ -279,8 +289,7 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
         The known values on the grid, with shape ``(x.size, y.size)``.
     points_interp : np.ndarray
         The points at which to interpolate, with shape ``(n, 2)``. Each row
-        holds the ``x`` and ``y`` coordinates of one point, which must be
-        finite.
+        holds the ``x`` and ``y`` coordinates of one point.
     extrap_fill_value : float, optional
         The value given to each point that lies outside the grid along
         either axis. A point on the edge of the grid is inside it. Default is
@@ -309,7 +318,10 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     -----
     Each point is weighted within its cell by the cell's own widths, so the
     values are those of linear interpolation between the coordinates given,
-    however the spacing of an axis varies.
+    however the spacing of an axis varies. A grid point gets its value
+    exactly where the values at the corners of its cell are finite. The
+    kernel is compiled without fast-math, so a point with a coordinate that
+    is NaN or infinite lies outside the grid and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -317,9 +329,8 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     If an axis is empty, `values` is smaller than the axes describe, or
     `points_interp` has fewer than two columns, memory outside the arrays is
     read. An axis of one value gives a result that is not defined at points
-    within the grid. The kernel is compiled with fast-math, which assumes that no operand is NaN or
-    infinite, so the result for a query coordinate that is not finite is not
-    defined.
+    within the grid, and a cell whose width overflows float64, which needs
+    coordinates beyond about 9e307 in magnitude, gives wrong values.
     """
     _interp_linear_2d = _get_interp_linear_2d()
     if extrap_fill_value is None:
@@ -334,7 +345,8 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
 
 @cache
 def _get_interp_linear_3d():
-    @nb.njit(parallel=True, fastmath=True, cache=True)
+    # No fast-math; see _get_interp_linear_1d.
+    @nb.njit(parallel=True, cache=True)
     # pylint: disable=invalid-name
     def _interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=np.nan):
         # Do not loop over the tuple (see _interp_linear_2d).
@@ -423,8 +435,7 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
         ``(x.size, y.size, z.size)``.
     points_interp : np.ndarray
         The points at which to interpolate, with shape ``(n, 3)``. Each row
-        holds the ``x``, ``y`` and ``z`` coordinates of one point, which
-        must be finite.
+        holds the ``x``, ``y`` and ``z`` coordinates of one point.
     extrap_fill_value : float, optional
         The value given to each point that lies outside the grid along any
         axis. A point on the edge of the grid is inside it. Default is None,
@@ -453,7 +464,10 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     -----
     Each point is weighted within its cell by the cell's own widths, so the
     values are those of linear interpolation between the coordinates given,
-    however the spacing of an axis varies.
+    however the spacing of an axis varies. A grid point gets its value
+    exactly where the values at the corners of its cell are finite. The
+    kernel is compiled without fast-math, so a point with a coordinate that
+    is NaN or infinite lies outside the grid and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -461,10 +475,9 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     If an axis is empty, `values` is smaller than the axes describe, or
     `points_interp` has fewer than three columns, memory outside the arrays
     is read. An axis of one value gives a result that is not defined at
-    points within the grid. Axes after
-    the third are ignored. The kernel is compiled with fast-math, which
-    assumes that no operand is NaN or infinite, so the result for a query
-    coordinate that is not finite is not defined.
+    points within the grid, and a cell whose width overflows float64, which
+    needs coordinates beyond about 9e307 in magnitude, gives wrong values.
+    Axes after the third are ignored.
     """
     _interp_linear_3d = _get_interp_linear_3d()
     if extrap_fill_value is None:
