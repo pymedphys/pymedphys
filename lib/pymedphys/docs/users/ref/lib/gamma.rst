@@ -101,10 +101,19 @@ evaluation dose interpolated linearly at points no farther apart on each
 shell. Both interpolators, ``"pymedphys"`` and ``"scipy"``, interpolate
 linearly between the coordinates given.
 
-- The search can only overestimate gamma, because every point it samples is
-  a candidate for the minimum, although values above ``gamma_cap`` are
-  reported as the cap. Too coarse a step therefore reports passing points
-  as failing, never the reverse.
+- In exact arithmetic, the search can only overestimate gamma, because
+  every point it samples is a candidate for the minimum, although values
+  above ``gamma_cap`` are reported as the cap. Too coarse a step therefore
+  reports passing points as failing, never the reverse.
+- In floating point, the interpolated doses and the values found from them
+  are also rounded, in either direction, by an amount that grows with the
+  magnitude of the doses relative to the dose criterion. So a gamma within
+  that amount of 1 can be reported on either side of 1. For example, with
+  an evaluation dose of 4.3 at 0, 1, 2, and 3 mm, the default interpolator
+  gives 4.300000000000001 at 0.41 mm. Against a reference dose of
+  5.300000000000001 there, at 1%/1 mm with a normalisation dose of 100 and
+  ``lower_dose_cutoff_percent=0``, gamma is reported as 1.0, a pass, though
+  its exact value for these float64 inputs is 1.0000000000000009, a fail.
 - Where the minimum lies well inside the evaluation grid, the overestimate
   has a bound, given :ref:`below <gamma-search-bound>`. At the default step,
   where the evaluation dose changes by one dose criterion across one distance

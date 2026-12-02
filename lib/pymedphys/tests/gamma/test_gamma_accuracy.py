@@ -24,6 +24,8 @@ of the gamma reference page quotes the numbers of the examples below; change
 both together.
 """
 
+import fractions
+
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
@@ -418,6 +420,35 @@ def test_the_default_interpolator_is_exact_on_nearly_even_axes(grid):
 
     assert default.settings.interpolator == "pymedphys"
     np.testing.assert_allclose(default.gamma.ravel(), [exact], atol=5e-10)
+
+
+def test_rounding_can_report_a_gamma_just_above_1_as_passing():
+    # The example in the gamma reference. In exact arithmetic the search can
+    # only overestimate gamma, but the dose interpolated from a constant 4.3
+    # rounds up to 4.300000000000001 at 0.41 mm, so gamma there is reported
+    # as 1.0, though its exact value for these float64 inputs is 1 + 2**-50.
+    axis = np.array([0.0, 1.0, 2.0, 3.0])
+    dose = np.full(4, 4.3)
+    reference_dose = 5.300000000000001
+    exact = float(fractions.Fraction(reference_dose) - fractions.Fraction(4.3))
+    assert exact == 1 + 2.0**-50
+
+    interpolated = pymedphys.interpolate.interp(
+        (axis,), dose, points_interp=np.array([[0.41]])
+    )
+    result = pymedphys.gamma(
+        np.array([0.41]),
+        np.array([reference_dose]),
+        axis,
+        dose,
+        1,
+        1,
+        normalisation_dose=100,
+        lower_dose_cutoff_percent=0,
+    )
+
+    np.testing.assert_array_equal(interpolated, [4.300000000000001])
+    np.testing.assert_array_equal(result.gamma, [1.0])
 
 
 def test_a_large_dose_keeps_its_share_near_the_other_end_of_its_cell():

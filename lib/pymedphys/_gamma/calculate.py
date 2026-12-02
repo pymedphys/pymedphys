@@ -277,12 +277,17 @@ def gamma(
         lowers the bound given below and usually takes longer, but it
         samples different points, so it can raise some gamma values.
 
-        The search can only overestimate gamma, apart from values reported
-        as ``gamma_cap``, so too coarse a step reports passing points as
-        failing, never the reverse. Where a point of the exact minimum lies
-        at least ``c`` search steps inside the edges of the evaluation grid,
-        along each of its axes with more than one value, gamma is
-        overestimated by at most
+        In exact arithmetic, the search can only overestimate gamma, apart
+        from values reported as ``gamma_cap``, so too coarse a step reports
+        passing points as failing, never the reverse. In floating point, the
+        interpolated doses and the values found from them are also rounded,
+        in either direction, by an amount that grows with the magnitude of
+        the doses relative to the dose criterion, so a gamma within that
+        amount of 1 can be reported on either side of 1.
+
+        Where a point of the exact minimum lies at least ``c`` search steps
+        inside the edges of the evaluation grid, along each of its axes with
+        more than one value, gamma is overestimated by at most
         ``c * search_step_fraction * sqrt(1 + G**2)``, to within rounding.
         That holds for every reference point at least
         ``gamma * distance_criterion_mm`` plus ``c`` search steps inside
