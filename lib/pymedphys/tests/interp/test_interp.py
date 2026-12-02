@@ -62,7 +62,9 @@ def test_3d_vs_scipy(setup_interp):
         axes_known, values, axes_interp=axes_interp
     )
 
-    assert np.allclose(values_interp, values_interp_linear_scipy)
+    np.testing.assert_allclose(
+        values_interp, values_interp_linear_scipy, rtol=1e-12, atol=0
+    )
 
 
 def test_keepdims(setup_interp):
@@ -189,7 +191,9 @@ def test_2d_vs_scipy(setup_interp):
         (x, y), values[:, :, 0], axes_interp=(xi, yi)
     )
 
-    assert np.allclose(values_interp, values_interp_linear_scipy)
+    np.testing.assert_allclose(
+        values_interp, values_interp_linear_scipy, rtol=1e-12, atol=0
+    )
 
 
 def test_1d_vs_scipy(setup_interp):
@@ -201,7 +205,9 @@ def test_1d_vs_scipy(setup_interp):
         (x,), values[:, 0, 0], axes_interp=(xi,)
     )
 
-    assert np.allclose(values_interp, values_interp_linear_scipy)
+    np.testing.assert_allclose(
+        values_interp, values_interp_linear_scipy, rtol=1e-12, atol=0
+    )
 
 
 @pytest.mark.parametrize("skip_checks", [False, True])
@@ -484,11 +490,14 @@ def test_each_cell_is_weighted_by_its_own_width(dimensions):
     )
 
 
-@pytest.mark.parametrize("spacing", ["even", "uneven"])
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
-def test_the_dimension_specific_functions_agree_with_scipy(dimensions, spacing):
-    rng = np.random.default_rng(10 * dimensions + (spacing == "uneven"))
-    axes = {"even": EVEN_AXES, "uneven": UNEVEN_AXES}[spacing][:dimensions]
+def test_the_dimension_specific_functions_agree_with_scipy_on_uneven_axes(
+    dimensions,
+):
+    # test_1d_vs_scipy, test_2d_vs_scipy, and test_3d_vs_scipy compare even
+    # axes.
+    rng = np.random.default_rng(10 * dimensions + 1)
+    axes = UNEVEN_AXES[:dimensions]
     values = rng.uniform(90.0, 110.0, [axis.size for axis in axes])
     points = _grid_points([_probe_coordinates(axis, rng) for axis in axes])
 
