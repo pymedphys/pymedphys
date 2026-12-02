@@ -438,8 +438,8 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
         dimension 1 and ``z`` for dimension 2. Each axis must be finite and
         strictly ascending, with at least two values, and no two neighbouring
         values may differ by more than the largest float64, about 1.8e308.
-        Its spacing may otherwise vary. Pass a tuple, not a list. The arrays of a tuple may differ in
-        being read-only and in memory layout.
+        Its spacing may otherwise vary. Pass a tuple, not a list. The arrays
+        of a tuple may differ in being read-only and in memory layout.
     values : np.ndarray
         The known values on the grid, with shape
         ``(x.size, y.size, z.size)``.
