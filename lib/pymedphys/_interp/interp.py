@@ -210,9 +210,9 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     If the axis is empty, `values` is smaller than the axis describes, or
     `points_interp` has no columns, memory outside the arrays is read. An
     axis of one value gives a result that is not defined at its coordinate,
-    and a cell whose width overflows float64, which needs coordinates beyond
-    about 9e307 in magnitude, gives wrong values; :func:`interp` rejects such
-    an axis.
+    and a cell whose width overflows float64, which needs a coordinate
+    beyond about 9e307 in magnitude, gives wrong values; :func:`interp`
+    rejects such an axis.
     """
     _interp_linear_1d = _get_interp_linear_1d()
     if extrap_fill_value is None:
@@ -338,7 +338,7 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     `points_interp` has fewer than two columns, memory outside the arrays is
     read. An axis of one value gives a result that is not defined at points
     within the grid, and a cell whose width overflows float64, which needs
-    coordinates beyond about 9e307 in magnitude, gives wrong values;
+    a coordinate beyond about 9e307 in magnitude, gives wrong values;
     :func:`interp` rejects such an axis.
     """
     _interp_linear_2d = _get_interp_linear_2d()
@@ -488,7 +488,7 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     `points_interp` has fewer than three columns, memory outside the arrays
     is read. An axis of one value gives a result that is not defined at
     points within the grid, and a cell whose width overflows float64, which
-    needs coordinates beyond about 9e307 in magnitude, gives wrong values;
+    needs a coordinate beyond about 9e307 in magnitude, gives wrong values;
     :func:`interp` rejects such an axis.
     Axes after the third are ignored.
     """
@@ -550,13 +550,18 @@ def _check_axes_structure(axes_known):
             raise ValueError(
                 f"axes_known[{i}] must have at least two points to interpolate"
             )
-        # Finite coordinates beyond about 9e307 in magnitude can be further
-        # apart than float64 holds. The spacing is then infinite, which passes
-        # the tests below and gives a weight of 0 in the whole cell.
+        # Two finite coordinates, one beyond about 9e307 in magnitude, can be
+        # further apart than float64 holds. The spacing is then infinite,
+        # which passes the tests below and gives wrong values in the cell: a
+        # weight of 0, or NaN where a point's offset from the cell's start
+        # overflows too. With skip_checks=True the axis is not cast, so the
+        # kernel forms its widths in the axis's own dtype, as np.diff does.
         with np.errstate(over="ignore"):
             diff = np.diff(axis)
         if not np.all(np.isfinite(diff)):
-            raise ValueError(f"axes_known[{i}] has a spacing too large for float64")
+            raise ValueError(
+                f"axes_known[{i}] has a spacing too large for {diff.dtype}"
+            )
         if not np.all(diff > 0):
             raise ValueError(f"axes_known[{i}] must be strictly ascending")
         if not np.allclose(diff, diff[0]):
@@ -626,7 +631,8 @@ def interp(
         If neither or both of `axes_interp` and `points_interp` are provided.
         If `keep_dims` is True but `axes_interp` is not provided.
         If the input axes are not monotonically increasing or evenly spaced,
-        or have a spacing too large for float64.
+        or have a spacing too large for float64, or for their own dtype with
+        ``skip_checks=True``.
     TypeError
         If `skip_checks` is True and `axes_known` is a list of two or three
         arrays that do not share one Numba type, such as a read-only array
@@ -640,9 +646,9 @@ def interp(
 
     The input axes must be monotonically increasing and evenly spaced.
     Neighbouring coordinates must also differ by no more than the largest
-    float64, about 1.8e308, which only coordinates beyond about 9e307 in
-    magnitude can break. These requirements are checked even with
-    ``skip_checks=True``.
+    float64, about 1.8e308, which only an axis with a coordinate beyond
+    about 9e307 in magnitude can break. These requirements are checked even
+    with ``skip_checks=True``.
     """
     if axes_interp is not None and points_interp is None:
         mgrids = np.meshgrid(*axes_interp, indexing="ij")

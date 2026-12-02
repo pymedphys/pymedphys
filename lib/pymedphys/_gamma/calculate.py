@@ -356,7 +356,7 @@ def gamma(
         If a criterion is not finite and greater than zero, a list of
         criteria is empty or repeats a value, the axes do not match the
         doses, an evaluation axis has a spacing too large for float64, which
-        needs coordinates beyond about 9e307 in magnitude, either dose grid
+        needs a coordinate beyond about 9e307 in magnitude, either dose grid
         contains infinite values, ``dose_evaluation`` contains NaN,
         ``dose_reference`` contains NaN (unless
         ``exclude_nan_reference=True``) or no finite values, local

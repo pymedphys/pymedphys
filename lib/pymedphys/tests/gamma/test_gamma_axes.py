@@ -394,9 +394,9 @@ def test_nonfinite_evaluation_axis_is_rejected(axis):
 @pytest.mark.parametrize("axis", [np.array([-1e308, 1e308]), np.array([1e308, -1e308])])
 def test_an_evaluation_axis_whose_spacing_overflows_is_rejected(axis, interpolator):
     # The spacing of these finite coordinates overflows float64 to infinity,
-    # which passes the test for even spacing and gives a weight of 0
-    # everywhere: gamma at 0 mm came out as 0 against a reference dose of 20,
-    # where the evaluation dose is 60.
+    # which passes the test for even spacing and gives a weight of 0, or NaN
+    # near the top of the cell: gamma at 0 mm came out as 0 against a
+    # reference dose of 20, where the evaluation dose is 60.
     with pytest.raises(ValueError, match="too large for float64"):
         pymedphys.gamma(
             np.array([0.0]),
