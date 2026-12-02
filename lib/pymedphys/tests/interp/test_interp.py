@@ -484,11 +484,67 @@ def test_each_grid_point_gives_its_own_value(dimensions, spacing):
 
     result = _interp_linear(axes, values, _grid_points(axes))
 
-    np.testing.assert_allclose(result, values.ravel(), rtol=1e-15, atol=0)
-    # The first grid point is the lowest corner, which lies in the first cell
-    # of each axis with a weight of 0. A cell of zero width there would give
-    # 0 / 0, so its value must be exact.
-    assert result[0] == values[(0,) * dimensions]
+    # A grid point lies in a cell with a weight of exactly 0 or 1 along each
+    # axis, so its value is exact. A cell of zero width at the lowest corner
+    # would give 0 / 0 there instead.
+    np.testing.assert_array_equal(result, values.ravel())
+
+
+@pytest.mark.parametrize("spacing", ["even", "uneven"])
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_grid_points_keep_their_values_beside_extreme_values(dimensions, spacing):
+    # Neighbouring values of opposite sign near the largest float64 overflow
+    # if their difference is formed, which a weight of 0 must not do.
+    axes = {"even": EVEN_AXES, "uneven": UNEVEN_AXES}[spacing][:dimensions]
+    indices = np.indices([axis.size for axis in axes]).sum(axis=0)
+    values = np.where(indices % 2 == 0, 1e308, -1e308)
+
+    result = _interp_linear(axes, values, _grid_points(axes))
+
+    np.testing.assert_array_equal(result, values.ravel())
+
+
+@pytest.mark.parametrize("skip_checks", [False, True])
+def test_interp_keeps_a_stored_value_beside_extreme_values(skip_checks):
+    result = interp.interp(
+        (np.array([0.0, 1.0, 2.0]),),
+        np.array([20.0, 1e308, -1e308]),
+        points_interp=np.array([[1.0]]),
+        skip_checks=skip_checks,
+    )
+
+    np.testing.assert_array_equal(result, [1e308])
+
+
+@pytest.mark.parametrize("coordinate", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_a_query_coordinate_that_is_not_finite_gets_the_fill_value(
+    dimensions, coordinate
+):
+    axes = EVEN_AXES[:dimensions]
+    values = np.ones([axis.size for axis in axes])
+    inside = [axis[1] for axis in axes]
+    points = np.array(
+        [inside[:k] + [coordinate] + inside[k + 1 :] for k in range(dimensions)]
+    )
+
+    result = _interp_linear(axes, values, points, extrap_fill_value=-7.0)
+
+    np.testing.assert_array_equal(result, np.full(dimensions, -7.0))
+
+
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_a_cell_nearly_as_wide_as_float64_allows_is_interpolated(dimensions):
+    # The cell from 1 to 1e308 is finite, but the product of its width and a
+    # difference of values overflows, so the weight must be formed first.
+    axes = (np.array([0.0, 1.0, 1e308]),) * dimensions
+    along_axis = np.array([18.0, 20.0, 100.0])
+    values = sum(np.ix_(*[along_axis] * dimensions))
+    midpoint = np.full((1, dimensions), 0.5 * 1e308)
+
+    result = _interp_linear(axes, values, midpoint)
+
+    np.testing.assert_allclose(result, [60.0 * dimensions], rtol=1e-15, atol=0)
 
 
 # Axes that interp counts as evenly spaced, because each spacing matches the
