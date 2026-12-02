@@ -354,12 +354,16 @@ def test_the_same_result_at_two_steps_can_be_wrong():
 # gamma, because each axis's spacings match its first spacing only within
 # the tolerances that count it as evenly spaced, relative 1e-5 and absolute
 # 1e-8. The second cell of each axis is wider than the first by 9e-6, 9e-3,
-# and 0.9 of the first spacing. In each, the reference point lies on a grid
-# point with an evaluation dose of 100, the highest anywhere on the grid,
-# and its dose is above that, so the exact gamma is the dose difference
-# there, in dose criteria. Weighted by the first spacing, the evaluation
-# dose at the reference point came out as 100.000009, 100.9, and 103.42,
-# and gamma as 0.999996, a pass, 0.35, and 0.58.
+# 0.9, and 0.9 of the first spacing. In each, the reference point lies on a
+# grid point with an evaluation dose of 100, the highest anywhere on the
+# grid, and its dose is above that, so the exact gamma is the dose
+# difference there, in dose criteria. Weighted by the first spacing, the
+# evaluation dose at the reference point came out as 100.000009, 100.9,
+# 103.42, and 109, and gamma as 0.999996, a pass, 0.35, 0.58, and
+# hypot(0.1, 1), a fail. In the last, the dose there overshot the reference
+# dose, so the reported value came from a sample 0.1 distance criteria
+# away, where the dose was right, and exceeded the exact 0.5 by more than
+# the bound on the search's overestimate.
 NEARLY_EVEN_GRIDS = {
     "9e-6 at a spacing of 1 mm": (
         (np.array([0.0, 1.0, 2.000009, 3.000009]),),
@@ -381,6 +385,13 @@ NEARLY_EVEN_GRIDS = {
         (2, 2),
         104.0,
         1e-8,
+    ),
+    "0.9 at a spacing of 1e-8 mm, where gamma was overestimated": (
+        (np.array([0.0, 1.0, 2.9, 3.9, 4.9]) * 1e-8,),
+        np.array([90.0, 90.0, 100.0, 90.0, 90.0]),
+        (2,),
+        100.5,
+        5e-9,
     ),
 }
 
