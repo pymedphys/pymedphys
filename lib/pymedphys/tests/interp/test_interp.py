@@ -260,22 +260,31 @@ def _multilinear(points):
     return values
 
 
+# Evenly spaced axes, off-centre, each with its own number of values,
+# spacing and range, so that coordinates taken in the wrong order cannot
+# agree.
+EVEN_AXES = (
+    -3.0 + 0.5 * np.arange(9),
+    10.0 + 2.0 * np.arange(7),
+    -20.0 + 1.25 * np.arange(6),
+)
+
+
+def _grid_points(axes):
+    """Every point of the grid that the axes describe, as rows of an (n, d) array."""
+    meshes = np.meshgrid(*axes, indexing="ij")
+    return np.column_stack([mesh.ravel() for mesh in meshes])
+
+
 def _multilinear_case(dimensions):
     """A grid, its values, query points and the values expected at them.
 
-    The grid is off-centre, and each dimension has its own length, spacing
-    and range, so coordinates taken in the wrong order cannot agree. The
-    last points are each outside the grid along one dimension alone, where
-    the fill value, here infinity, is expected.
+    The grid is the first axes of EVEN_AXES. The last points are each
+    outside the grid along one dimension alone, where the fill value, here
+    infinity, is expected.
     """
-    axes = (
-        -3.0 + 0.5 * np.arange(9),
-        10.0 + 2.0 * np.arange(7),
-        -20.0 + 1.25 * np.arange(6),
-    )[:dimensions]
-    nodes = np.column_stack(
-        [mesh.ravel() for mesh in np.meshgrid(*axes, indexing="ij")]
-    )
+    axes = EVEN_AXES[:dimensions]
+    nodes = _grid_points(axes)
     values = _multilinear(nodes).reshape([axis.size for axis in axes])
 
     lower = np.array([axis[0] for axis in axes])
@@ -414,12 +423,6 @@ def _interp_linear(axes, values, points, extrap_fill_value=None):
     return interp_linear(axes, values, points, extrap_fill_value)
 
 
-def _grid_points(axes):
-    """Every point of the grid that the axes describe, as rows of an (n, d) array."""
-    meshes = np.meshgrid(*axes, indexing="ij")
-    return np.column_stack([mesh.ravel() for mesh in meshes])
-
-
 def _probe_coordinates(axis, rng):
     """Coordinates that probe every cell of an axis.
 
@@ -432,15 +435,9 @@ def _probe_coordinates(axis, rng):
     return np.unique(np.concatenate([axis, inside.ravel()]))
 
 
-# Evenly spaced axes, and axes whose neighbouring cells differ in width by
-# factors of up to 2e9. The first cell of the first uneven axis is its
-# narrowest, and of the second its widest. Each axis of a grid has its own
-# number of values, so coordinates taken in the wrong order cannot agree.
-EVEN_AXES = (
-    -3.0 + 0.5 * np.arange(9),
-    10.0 + 2.0 * np.arange(7),
-    -20.0 + 1.25 * np.arange(6),
-)
+# Axes whose neighbouring cells differ in width by factors of up to 2e9. The
+# first cell of the first axis is its narrowest, and of the second its
+# widest. As in EVEN_AXES, each axis has its own number of values.
 UNEVEN_AXES = (
     np.array([-3.0, -3.0 + 1e-9, -1.0, 0.0, 0.5, 6.0]),
     np.array([10.0, 14.0, 14.0 + 2e-9, 14.5, 15.0]),
