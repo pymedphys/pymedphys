@@ -480,7 +480,10 @@ def test_the_dimension_specific_functions_agree_with_scipy(dimensions, spacing):
 def test_each_grid_point_gives_its_own_value(dimensions, spacing):
     rng = np.random.default_rng(20 * dimensions + (spacing == "uneven"))
     axes = {"even": EVEN_AXES, "uneven": UNEVEN_AXES}[spacing][:dimensions]
-    values = rng.uniform(90.0, 110.0, [axis.size for axis in axes])
+    shape = [axis.size for axis in axes]
+    # Magnitudes from 1e-20 to 1e20, so that arithmetic which is not exact at
+    # a grid point, such as fast-math's v0 + (v1 - v0) * w, shows up.
+    values = rng.uniform(-1.0, 1.0, shape) * 10.0 ** rng.uniform(-20.0, 20.0, shape)
 
     result = _interp_linear(axes, values, _grid_points(axes))
 
