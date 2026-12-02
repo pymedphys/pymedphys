@@ -24,6 +24,8 @@ of the gamma reference page quotes the numbers of the examples below; change
 both together.
 """
 
+import fractions
+
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 from pymedphys._imports import scipy
@@ -381,6 +383,81 @@ def test_nearly_even_axes_can_pass_a_failing_point_with_the_default_interpolator
     # The reference point is the sample that gives the default's value, so
     # the error there is the departure, 9e-6, over the dose criterion of 1.
     np.testing.assert_allclose(with_scipy.gamma - default.gamma, [9e-6], atol=1e-12)
+
+
+def test_e_is_largest_where_the_local_reference_dose_is_smallest_in_magnitude():
+    # The second spacing is 9e-6 wider than the first, so the default
+    # interpolator departs from linear interpolation by up to 9e-6 times the
+    # cell's dose range of 0.1. A negative cutoff analyses the reference dose
+    # of -1 as well. Under local normalisation at 1%, the dose criterion is
+    # then 0.01 there and 0.0025 at 0.25 in magnitude, so E is four times as
+    # large at 0.25: it is largest where the reference dose is smallest in
+    # magnitude, not where it is lowest.
+    axis = np.array([0.0, 1.0, 2.000009, 3.000009])
+    dose = np.array([0.14749955, 0.14749955, 0.24749955, 0.24749955])
+    reference_axis = np.array([0.0, 2.000009])
+    reference_dose = np.array([-1.0, 0.25])
+
+    def gamma_at_both_reference_points(**options):
+        return pymedphys.gamma(
+            reference_axis,
+            reference_dose,
+            axis,
+            dose,
+            1,
+            1,
+            normalisation="local",
+            normalisation_dose=1,
+            lower_dose_cutoff_percent=-100,
+            **options,
+        )
+
+    default = gamma_at_both_reference_points()
+    with_scipy = gamma_at_both_reference_points(interpolator="scipy")
+
+    largest_departure = 9e-6 * 0.1
+    departure_in_criteria = largest_departure / (0.01 * np.abs(reference_dose))
+    np.testing.assert_allclose(departure_in_criteria, [9e-5, 3.6e-4])
+
+    assert default.settings.interpolator == "pymedphys"
+    np.testing.assert_allclose(with_scipy.gamma[1], 1.00018, atol=5e-10)
+    np.testing.assert_allclose(default.gamma[1], 0.99982, atol=5e-10)
+    # A fail is reported as a pass, by the whole of E at 0.25, which is more
+    # than E at -1.
+    shift = with_scipy.gamma - default.gamma
+    np.testing.assert_allclose(shift[1], departure_in_criteria[1], rtol=1e-9)
+    assert shift[1] > departure_in_criteria[0]
+    assert np.all(np.abs(shift) <= departure_in_criteria * (1 + 1e-9))
+
+
+def test_rounding_can_report_a_gamma_just_above_1_as_passing():
+    # The example in the gamma reference. In exact arithmetic the search can
+    # only overestimate gamma, but the SciPy interpolator rounds a constant
+    # 4.3 up to 4.300000000000001 at 0.41 mm, so gamma there is reported as
+    # 1.0, though its exact value for these float64 inputs is 1 + 2**-50.
+    axis = np.array([0.0, 1.0, 2.0, 3.0])
+    dose = np.full(4, 4.3)
+    reference_dose = 5.300000000000001
+    exact = float(fractions.Fraction(reference_dose) - fractions.Fraction(4.3))
+    assert exact == 1 + 2.0**-50
+
+    interpolated = scipy.interpolate.RegularGridInterpolator((axis,), dose)(
+        np.array([[0.41]])
+    )
+    result = pymedphys.gamma(
+        np.array([0.41]),
+        np.array([reference_dose]),
+        axis,
+        dose,
+        1,
+        1,
+        normalisation_dose=100,
+        lower_dose_cutoff_percent=0,
+        interpolator="scipy",
+    )
+
+    np.testing.assert_array_equal(interpolated, [4.300000000000001])
+    np.testing.assert_array_equal(result.gamma, [1.0])
 
 
 def test_the_absolute_tolerance_dominates_on_a_fine_axis():

@@ -277,14 +277,21 @@ def gamma(
         lowers the bound given below and usually takes longer, but it
         samples different points, so it can raise some gamma values.
 
-        Where the evaluation dose is interpolated linearly between the
-        coordinates given, the search can only overestimate gamma, apart
-        from values reported as ``gamma_cap``, so too coarse a step reports
-        passing points as failing, never the reverse. ``interpolator``
-        describes when the default interpolator departs from this. For such
-        a dose, where a point of the exact minimum lies at least ``c``
-        search steps inside the edges of the evaluation grid, along each of
-        its axes with more than one value, gamma is overestimated by at most
+        In exact arithmetic, where the evaluation dose is interpolated
+        linearly between the coordinates given, the search can only
+        overestimate gamma, apart from values reported as ``gamma_cap``, so
+        too coarse a step reports passing points as failing, never the
+        reverse. ``interpolator`` describes when the default interpolator
+        departs from this. In floating point, the interpolated doses and the
+        values found from them are also rounded, in either direction, by an
+        amount that grows with the magnitude of the doses relative to the
+        dose criterion, so a gamma within that amount of 1 can be reported
+        on either side of 1.
+
+        For a dose interpolated linearly between the coordinates given,
+        where a point of the exact minimum lies at least ``c`` search steps
+        inside the edges of the evaluation grid, along each of its axes with
+        more than one value, gamma is overestimated by at most
         ``c * search_step_fraction * sqrt(1 + G**2)``, to within rounding.
         That holds for every reference point at least
         ``gamma * distance_criterion_mm`` plus ``c`` search steps inside
@@ -322,14 +329,16 @@ def gamma(
         "pymedphys" finds each point's cell from the coordinates given, but
         weights the dose within the cell by that spacing, not by the cell's
         own width. Where the widths differ, its dose departs from linear
-        interpolation between the coordinates given, by an amount that grows
-        on finer axes and compounds where several axes have such cells.
+        interpolation between the coordinates given, by an amount that can
+        be larger on finer axes, where the tolerance admits a larger
+        difference in width relative to the spacing, and that compounds
+        where a cell differs in width along several axes.
         Gamma can then come out below the exact minimum, so that a failing
         point is reported as passing, or above it by more than the bound
         given under ``search_step_fraction``, so that a passing point is
         reported as failing.
         :ref:`Nearly evenly spaced evaluation axes <gamma-search-nearly-even-axes>`
-        gives the limits and examples. "scipy" interpolates with the actual
+        gives the limits and an example. "scipy" interpolates with the actual
         spacings.
     memory_budget_bytes : int, optional
         A budget for the search's working memory, used to split the work
