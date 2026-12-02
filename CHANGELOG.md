@@ -428,6 +428,14 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 
 ### Contributor facing changes
 
+- **[Contributor facing only]** PyMedPhys has one written convention for the
+  order of coordinates and of array dimensions, and for the words that name
+  them, which new code follows. The design note *Coordinates, dimensions, and
+  grids* gives its three rules and its vocabulary, with examples that run in the
+  documentation build, the public names that still depart from it, and the
+  decisions behind it. `AGENTS.md` repeats the rules and the vocabulary for
+  coding agents, and `CONTRIBUTING.md` points to the note.
+  [PR #2846](https://github.com/pymedphys/pymedphys/pull/2846)
 - **[Contributor facing only]** The distribution verifier rejects TAR and wheel
   archives with duplicate or aliased member paths before reading metadata,
   including duplicate TAR entries involving links. This avoids accepting
