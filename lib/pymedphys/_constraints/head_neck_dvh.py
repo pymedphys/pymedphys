@@ -286,8 +286,16 @@ def _require_ser(value, name: str = "ser") -> None:
 
 
 def _exact_excess_pct(measured: float, limit: float) -> Decimal:
-    """Exact decimal excess in percent; the grading decision uses this."""
-    m, lim = Decimal(repr(float(measured))), Decimal(repr(float(limit)))
+    """Exact decimal excess in percent; the grading decision uses this.
+
+    Both values are first rounded to nine decimal places - far below any
+    measurement precision - so that floating-point noise at a boundary
+    (26 * 1.3 evaluates to 33.800000000000004) is treated as the 33.8 the
+    caller meant. This is a numerical guard, applied to every comparison,
+    not a clinical tolerance.
+    """
+    m = Decimal(repr(round(float(measured), 9)))
+    lim = Decimal(repr(round(float(limit), 9)))
     return (m - lim) / lim * 100
 
 
@@ -359,7 +367,11 @@ def check_constraint(
         in percent, rounded to two decimals for display) and ``level``.
         The level is decided on the exact ratio of excess to limit, not
         on the displayed number, and every positive excess is classified
-        (there is no display tolerance).
+        (there is no display tolerance). The supplied values are rounded
+        to nine decimal places before the ratio is formed, so floating-
+        point noise at a boundary (33.800000000000004 against 26 Gy) is
+        treated as 33.8 - a numerical guard applied to every comparison,
+        not a clinical tolerance.
     """
     if oar_name not in HEAD_NECK_CONSTRAINTS:
         return {"oar": oar_name, "error": "unknown OAR", "overall": "error"}

@@ -305,10 +305,8 @@ class TestOpticPathway:
         assert r_ok["plan_pass"] is True
 
     def test_optic_structure_asks_for_the_protocol_defined_apparatus(self):
-        """Round-7 P2: UK SABR Table 6 names the optic pathway and HyTEC
-        section 3 discusses contouring variation including proximal tracts;
-        the structure text asks for the complete protocol-defined
-        apparatus, not only 'nerves and chiasm'."""
+        """Round-7 P2: the structure asks for the complete protocol-defined
+        optic apparatus (HyTEC section 3: proximal tracts included)."""
         structure = HEAD_NECK_CONSTRAINTS["optic_pathway"]["required_structure"][
             "sbrt_5fx"
         ]
@@ -623,6 +621,12 @@ class TestViolationLevels:
         assert plan_small["plan_pass"] is True
         assert plan_small["plan_status"] == "pass"
         assert len(plan_small["near_limits"]) == 1
+        # floating-point noise at a boundary: 26 * 1.3 is 33.800000000000004
+        for noisy in (26 * 1.3, 26 * 1.1):
+            noise = check_constraint(
+                "parotid_contralateral", Modality.CONVENTIONAL, {"dmean": noisy}
+            )
+            assert noise["overall"] == "soft_fail"
 
     def test_soft_over_30_percent_is_hard_fail(self):
         r = check_constraint(
@@ -632,8 +636,7 @@ class TestViolationLevels:
 
     def test_no_unused_soft_limit_pct_field(self):
         """Round-7 simplification: shared severity thresholds; field dropped."""
-        for name, c in HEAD_NECK_CONSTRAINTS.items():
-            assert "soft_limit_pct" not in c, name
+        assert not any("soft_limit_pct" in c for c in HEAD_NECK_CONSTRAINTS.values())
 
 
 class TestSourceApplicability:
@@ -783,8 +786,7 @@ class TestHelperInputDomain:
     def test_cumulative_bed_validates_dose_and_ser_before_multiplying(
         self, regimen, match
     ):
-        """The cumulative path shares the guard: a bool dose that used to
-        become 1.0 after multiplication is rejected."""
+        """The cumulative path shares the guard before any multiplication."""
         with pytest.raises(ValueError, match=match):
             cumulative_bed([regimen], 1.0)
 
@@ -820,11 +822,9 @@ class TestSourceAttributionRound3:
         assert "pembrolizumab cycle" not in p  # no IO-window text
 
     def test_quad_shot_display_rule_is_distinct_from_trial_eligibility(self):
-        """Round-7 P2: the protocol excluded target-region irradiation
-        within 30 days of registration (3.2.1) and required clinician
-        assessment of prior head and neck radiotherapy (3.2.2); the
-        three-year display filter is departmental and stricter. No claim
-        that the trial 'set no minimum interval' remains."""
+        """Round-7 P2: protocol = 30-day exclusion (3.2.1) + clinician
+        assessment (3.2.2); the 3-year display filter is departmental and
+        stricter; no 'set no minimum interval' claim remains."""
         quad = REIRRADIATION_REGIMENS["quad_shot_io"]
         ev = quad["evidence"]
         assert "30 days" in ev
@@ -849,10 +849,8 @@ class TestSourceAttributionRound3:
         assert "Standard clinical practice" not in conv["evidence"]
 
     def test_brainstem_conventional_source_states_section_8_scope(self):
-        """Round-7 P2: Mayo et al. section 8 supports 54 Gy to the entire
-        brainstem with limited risk of severe/permanent effects; the <1%
-        figure belongs to an illustrative LKB parameter change in section
-        6 and is no longer presented as a risk estimate."""
+        """Round-7 P2: section 8 supports 54 Gy to the entire brainstem with
+        limited risk; the <1% figure is a section-6 LKB illustration."""
         bs = HEAD_NECK_CONSTRAINTS["brainstem"]
         assert "<1% risk" not in bs["source"]
         assert "entire brainstem may be treated to 54 Gy" in bs["source"]
