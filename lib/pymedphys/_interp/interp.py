@@ -142,11 +142,21 @@ def _get_interp_linear_1d():
                 axis_known.size - 2,
             )
             x1_idx = x0_idx + 1
+            x0, x1 = axis_known[x0_idx], axis_known[x1_idx]
 
-            # Weight by the width of this cell, not of any other.
-            wx = (xpi - axis_known[x0_idx]) / (axis_known[x1_idx] - axis_known[x0_idx])
+            # Weight by the width of this cell, not of any other. Form the
+            # smaller weight from the point's distance to the nearer end and
+            # the larger as its complement. Formed as 1 - w, where w rounds
+            # to 1, the smaller weight would be lost, and with it the share
+            # of a large value at the far end.
+            if xpi - x0 <= x1 - xpi:
+                wx1 = (xpi - x0) / (x1 - x0)
+                wx0 = 1.0 - wx1
+            else:
+                wx0 = (x1 - xpi) / (x1 - x0)
+                wx1 = 1.0 - wx0
 
-            values_interp[i] = values[x0_idx] * (1 - wx) + values[x1_idx] * wx
+            values_interp[i] = values[x0_idx] * wx0 + values[x1_idx] * wx1
 
         return values_interp
 
@@ -259,14 +269,26 @@ def _get_interp_linear_2d():
             c10 = values[x1_idx, y0_idx]
             c11 = values[x1_idx, y1_idx]
 
-            # Weight by the widths of this cell.
-            wx = (xpi - x[x0_idx]) / (x[x1_idx] - x[x0_idx])
-            wy = (ypi - y[y0_idx]) / (y[y1_idx] - y[y0_idx])
+            # Weight by the widths of this cell, as in _interp_linear_1d.
+            x0, x1 = x[x0_idx], x[x1_idx]
+            if xpi - x0 <= x1 - xpi:
+                wx1 = (xpi - x0) / (x1 - x0)
+                wx0 = 1.0 - wx1
+            else:
+                wx0 = (x1 - xpi) / (x1 - x0)
+                wx1 = 1.0 - wx0
+            y0, y1 = y[y0_idx], y[y1_idx]
+            if ypi - y0 <= y1 - ypi:
+                wy1 = (ypi - y0) / (y1 - y0)
+                wy0 = 1.0 - wy1
+            else:
+                wy0 = (y1 - ypi) / (y1 - y0)
+                wy1 = 1.0 - wy0
 
-            c0 = c00 * (1 - wx) + c10 * wx
-            c1 = c01 * (1 - wx) + c11 * wx
+            c0 = c00 * wx0 + c10 * wx1
+            c1 = c01 * wx0 + c11 * wx1
 
-            values_interp[i] = c0 * (1 - wy) + c1 * wy
+            values_interp[i] = c0 * wy0 + c1 * wy1
 
         return values_interp
 
@@ -391,10 +413,28 @@ def _get_interp_linear_3d():
             z0_idx = min(max(np.searchsorted(z, zpi, side="right") - 1, 0), z.size - 2)
             z1_idx = z0_idx + 1
 
-            # Weight by the widths of this cell.
-            wx = (xpi - x[x0_idx]) / (x[x1_idx] - x[x0_idx])
-            wy = (ypi - y[y0_idx]) / (y[y1_idx] - y[y0_idx])
-            wz = (zpi - z[z0_idx]) / (z[z1_idx] - z[z0_idx])
+            # Weight by the widths of this cell, as in _interp_linear_1d.
+            x0, x1 = x[x0_idx], x[x1_idx]
+            if xpi - x0 <= x1 - xpi:
+                wx1 = (xpi - x0) / (x1 - x0)
+                wx0 = 1.0 - wx1
+            else:
+                wx0 = (x1 - xpi) / (x1 - x0)
+                wx1 = 1.0 - wx0
+            y0, y1 = y[y0_idx], y[y1_idx]
+            if ypi - y0 <= y1 - ypi:
+                wy1 = (ypi - y0) / (y1 - y0)
+                wy0 = 1.0 - wy1
+            else:
+                wy0 = (y1 - ypi) / (y1 - y0)
+                wy1 = 1.0 - wy0
+            z0, z1 = z[z0_idx], z[z1_idx]
+            if zpi - z0 <= z1 - zpi:
+                wz1 = (zpi - z0) / (z1 - z0)
+                wz0 = 1.0 - wz1
+            else:
+                wz0 = (z1 - zpi) / (z1 - z0)
+                wz1 = 1.0 - wz0
 
             # Extract values values at corner points
             c000 = values[x0_idx, y0_idx, z0_idx]
@@ -407,15 +447,15 @@ def _get_interp_linear_3d():
             c111 = values[x1_idx, y1_idx, z1_idx]
 
             # Perform trilinear interpolation
-            c00 = c000 * (1 - wx) + c100 * wx
-            c01 = c001 * (1 - wx) + c101 * wx
-            c10 = c010 * (1 - wx) + c110 * wx
-            c11 = c011 * (1 - wx) + c111 * wx
+            c00 = c000 * wx0 + c100 * wx1
+            c01 = c001 * wx0 + c101 * wx1
+            c10 = c010 * wx0 + c110 * wx1
+            c11 = c011 * wx0 + c111 * wx1
 
-            c0 = c00 * (1 - wy) + c10 * wy
-            c1 = c01 * (1 - wy) + c11 * wy
+            c0 = c00 * wy0 + c10 * wy1
+            c1 = c01 * wy0 + c11 * wy1
 
-            values_interp[i] = c0 * (1 - wz) + c1 * wz
+            values_interp[i] = c0 * wz0 + c1 * wz1
 
         return values_interp
 
