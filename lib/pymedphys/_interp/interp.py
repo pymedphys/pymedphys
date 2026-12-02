@@ -199,9 +199,10 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     values are those of linear interpolation between the coordinates given,
     however the spacing of the axis varies. A point on a coordinate lies in
     the cell above it, or at the highest coordinate in the cell below it,
-    and gets the value there exactly where the values of that cell are
-    finite. The kernel is compiled without fast-math, so a query coordinate
-    that is NaN or infinite lies outside the grid and gets the fill value.
+    and gets the value there exactly, as float64, where the values of that
+    cell are finite. The kernel is compiled without fast-math, so a query
+    coordinate that is NaN or infinite lies outside the grid and gets the
+    fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -210,7 +211,8 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     `points_interp` has no columns, memory outside the arrays is read. An
     axis of one value gives a result that is not defined at its coordinate,
     and a cell whose width overflows float64, which needs coordinates beyond
-    about 9e307 in magnitude, gives wrong values.
+    about 9e307 in magnitude, gives wrong values; :func:`interp` rejects such
+    an axis.
     """
     _interp_linear_1d = _get_interp_linear_1d()
     if extrap_fill_value is None:
@@ -324,10 +326,10 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     values are those of linear interpolation between the coordinates given,
     however the spacing of an axis varies. A grid point lies in the cell
     above it along each axis, or below it at an axis's highest coordinate,
-    and gets its value exactly where the values at the corners of that cell
-    are finite. The kernel is compiled without fast-math, so a point with a
-    coordinate that is NaN or infinite lies outside the grid and gets the
-    fill value.
+    and gets its value exactly, as float64, where the values at the corners
+    of that cell are finite. The kernel is compiled without fast-math, so a
+    point with a coordinate that is NaN or infinite lies outside the grid
+    and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -336,7 +338,8 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     `points_interp` has fewer than two columns, memory outside the arrays is
     read. An axis of one value gives a result that is not defined at points
     within the grid, and a cell whose width overflows float64, which needs
-    coordinates beyond about 9e307 in magnitude, gives wrong values.
+    coordinates beyond about 9e307 in magnitude, gives wrong values;
+    :func:`interp` rejects such an axis.
     """
     _interp_linear_2d = _get_interp_linear_2d()
     if extrap_fill_value is None:
@@ -473,10 +476,10 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     values are those of linear interpolation between the coordinates given,
     however the spacing of an axis varies. A grid point lies in the cell
     above it along each axis, or below it at an axis's highest coordinate,
-    and gets its value exactly where the values at the corners of that cell
-    are finite. The kernel is compiled without fast-math, so a point with a
-    coordinate that is NaN or infinite lies outside the grid and gets the
-    fill value.
+    and gets its value exactly, as float64, where the values at the corners
+    of that cell are finite. The kernel is compiled without fast-math, so a
+    point with a coordinate that is NaN or infinite lies outside the grid
+    and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -485,7 +488,8 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     `points_interp` has fewer than three columns, memory outside the arrays
     is read. An axis of one value gives a result that is not defined at
     points within the grid, and a cell whose width overflows float64, which
-    needs coordinates beyond about 9e307 in magnitude, gives wrong values.
+    needs coordinates beyond about 9e307 in magnitude, gives wrong values;
+    :func:`interp` rejects such an axis.
     Axes after the third are ignored.
     """
     _interp_linear_3d = _get_interp_linear_3d()
@@ -546,7 +550,13 @@ def _check_axes_structure(axes_known):
             raise ValueError(
                 f"axes_known[{i}] must have at least two points to interpolate"
             )
-        diff = np.diff(axis)
+        # Finite coordinates beyond about 9e307 in magnitude can be further
+        # apart than float64 holds. The spacing is then infinite, which passes
+        # the tests below and gives a weight of 0 in the whole cell.
+        with np.errstate(over="ignore"):
+            diff = np.diff(axis)
+        if not np.all(np.isfinite(diff)):
+            raise ValueError(f"axes_known[{i}] has a spacing too large for float64")
         if not np.all(diff > 0):
             raise ValueError(f"axes_known[{i}] must be strictly ascending")
         if not np.allclose(diff, diff[0]):
@@ -615,7 +625,8 @@ def interp(
     ValueError
         If neither or both of `axes_interp` and `points_interp` are provided.
         If `keep_dims` is True but `axes_interp` is not provided.
-        If the input axes are not monotonically increasing or evenly spaced.
+        If the input axes are not monotonically increasing or evenly spaced,
+        or have a spacing too large for float64.
     TypeError
         If `skip_checks` is True and `axes_known` is a list of two or three
         arrays that do not share one Numba type, such as a read-only array
@@ -629,9 +640,9 @@ def interp(
 
     The input axes must be monotonically increasing and evenly spaced.
     Neighbouring coordinates must also differ by no more than the largest
-    float64, about 1.8e308. An axis that does not, which needs coordinates
-    beyond about 9e307 in magnitude, passes the checks and gives wrong
-    values, including NaN at its highest coordinate.
+    float64, about 1.8e308, which only coordinates beyond about 9e307 in
+    magnitude can break. These requirements are checked even with
+    ``skip_checks=True``.
     """
     if axes_interp is not None and points_interp is None:
         mgrids = np.meshgrid(*axes_interp, indexing="ij")
@@ -678,8 +689,9 @@ def _interp_validated(axes_known, values, points_interp, extrap_fill_value):
 
     Private reuse path for repeated interpolation of a fixed grid, such as
     gamma's search shells. Axes must be finite, ascending, evenly spaced
-    float64 arrays with at least two values. Grid shape and point dimensions
-    must agree, and values must be float64. Public calls use ``interp``.
+    float64 arrays with at least two values and finite spacings. Grid shape
+    and point dimensions must agree, and values must be float64. Public
+    calls use ``interp``.
     """
     if len(axes_known) == 1:
         return interp_linear_1d(axes_known[0], values, points_interp, extrap_fill_value)
