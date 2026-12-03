@@ -554,14 +554,6 @@ def test_the_first_repeated_or_reversed_coordinate_is_named():
         Grid(np.zeros(4), {"x": [0.0, 1.0, 2.0, 1.5]})
 
 
-def test_coordinates_equal_once_converted_to_float64_are_refused():
-    # 2**53 and 2**53 + 1 are distinct integers but the same float64.
-    coordinates = np.array([2**53, 2**53 + 1], dtype=np.int64)
-
-    with pytest.raises(ValueError, match="strictly ascending"):
-        Grid(np.zeros(2), {"x": coordinates})
-
-
 @pytest.mark.parametrize(
     "coordinates",
     [

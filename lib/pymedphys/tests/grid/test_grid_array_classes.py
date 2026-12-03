@@ -375,8 +375,8 @@ def test_values_excluded_beside_the_mask_of_a_masked_array_are_refused(held):
         assert _FILL_EACH_HELD in message
         assert "filled(numpy.nan) on each" not in message
         assert (
-            "For NumPy's own numpy.ma.MaskedArray, or numpy.ma.masked, "
-            ".filled(numpy.nan)" in message
+            "For each masked array, a, of NumPy's own class, numpy.ma.MaskedArray, "
+            "a.filled(numpy.nan)" in message
         )
     else:
         assert "filled(numpy.nan)" not in message
@@ -413,8 +413,8 @@ def test_held_values_of_masked_arrays_of_mixed_classes_are_refused(numpy_first):
     assert message.startswith(f"values holds {first}")
     assert _FILL_EACH_HELD in message
     assert (
-        "For NumPy's own numpy.ma.MaskedArray, or numpy.ma.masked, "
-        ".filled(numpy.nan)" in message
+        "For each masked array, a, of NumPy's own class, numpy.ma.MaskedArray, "
+        "a.filled(numpy.nan)" in message
     )
     # As the message says: each row filled with its own class's library.
     filled = [

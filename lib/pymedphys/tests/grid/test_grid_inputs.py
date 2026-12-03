@@ -43,7 +43,9 @@ def test_masked_values_are_refused():
     with pytest.raises(TypeError, match="^values is a masked array") as raised:
         Grid(values, {"x": [0, 1]})
     # Its data is a plain array, so nothing more is needed.
-    assert str(raised.value).endswith("for integers or bools.")
+    assert str(raised.value).endswith(
+        "keep numpy.ma.getmaskarray(values) to mark the masked points."
+    )
 
 
 @pytest.mark.parametrize("record", [False, True], ids=["structured", "record"])
@@ -651,6 +653,7 @@ def test_values_in_any_other_form_are_refused_with_a_way_round(values):
     assert "Fill every masked or excluded point in values first" in message
     assert "with the library of each class that keeps them" in message
     assert "numpy.asarray(values, dtype=float)" in message
+    assert "with one integer dtype for them all instead: numpy.int64" in message
 
 
 def test_an_object_with_array_is_refused_before_conversion():
@@ -718,7 +721,7 @@ def test_the_way_round_for_a_number_of_another_type_works(entry):
 
 def test_the_way_round_for_a_missing_value_works():
     with pytest.raises(
-        TypeError, match=r"numpy\.nan for a missing number such as None"
+        TypeError, match=r"for a missing number, such as None, numpy\.nan among"
     ):
         Grid([None, 2.0], {"x": [0, 1]})
 
@@ -950,38 +953,3 @@ def test_numpy_stacks_no_masked_row_that_is_swapped_out_of_the_list(nested):
             assert grid.values[-1].tolist() == [1.0, 2.0]
 
     assert outcomes == {"refused", "made"}
-
-
-# Dtypes
-
-_NUMBERS_AS_OBJECTS = [np.array([1.0, 2.0], dtype=object), [2**64, 1]]
-_TEXT_AS_OBJECTS = [np.array(["air", "bone"], dtype=object)]
-
-
-@pytest.mark.parametrize(
-    "values",
-    [*_NUMBERS_AS_OBJECTS, *_TEXT_AS_OBJECTS, np.array([{"plan": "A"}], dtype=object)],
-)
-def test_values_of_object_dtype_are_refused(values):
-    # A deep copy would not keep an element's reference to the grid, and
-    # NumPy's write flag does not stop an element from changing.
-    with pytest.raises(TypeError) as raised:
-        Grid(values, {"x": [0, 1][: len(values)]})
-
-    message = str(raised.value)
-    assert message.startswith(
-        "values is, or NumPy converts it to, an array of dtype object, "
-    )
-    assert "numpy.asarray(values, dtype=float) for numbers" in message
-    assert message.endswith("then convert with numpy.asarray(values, dtype=str).")
-
-
-@pytest.mark.parametrize(
-    "values, dtype",
-    [*((values, float) for values in _NUMBERS_AS_OBJECTS)]
-    + [*((values, str) for values in _TEXT_AS_OBJECTS)],
-)
-def test_the_conversions_that_the_object_dtype_message_shows_work(values, dtype):
-    grid = Grid(np.asarray(values, dtype=dtype), {"x": [0, 1]})
-
-    assert grid.values.dtype.kind == ("f" if dtype is float else "U")

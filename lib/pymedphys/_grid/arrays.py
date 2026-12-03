@@ -74,30 +74,107 @@ _EACH_HELD = (
     "exclusions or units of its own beside NumPy's mask, and NumPy's own "
     "functions, such as filled or numpy.ma.getmaskarray, read only NumPy's mask"
 )
+# float64 holds every integer of at most 2**53 in magnitude exactly, but
+# rounds some larger ones to their neighbours, so that a cast to float can
+# merge two distinct integers without a warning.
+_ROUNDED = (
+    "integers beyond 2**53 in magnitude, some of which float64 rounds to other integers"
+)
+# NumPy's integer dtypes stop at 64 bits, and neither holds both a negative
+# integer and one of 2**63 or more.
+_RANGES = (
+    "numpy.int64 for integers from -2**63 to 2**63 - 1, or numpy.uint64 for "
+    "integers from 0 to 2**64 - 1. No NumPy integer dtype holds an integer "
+    "outside both ranges, nor a set of integers that spans them, such as -1 "
+    "beside 2**63, so replace such integers with codes that one of them holds "
+    "first."
+)
+# A conversion to an integer dtype truncates any other number.
+_KEEP_APART = (
+    "keep such integers apart from numbers that are not integers, such as in "
+    "a grid of their own"
+)
+_INTEGER_DTYPE = (
+    f"Where values holds only integers, convert {_ROUNDED}, with one integer "
+    f"dtype for them all instead: {_RANGES} Where it holds other numbers too, "
+    f"which a conversion to an integer dtype truncates, {_KEEP_APART}."
+)
+# NumPy chooses the dtype of a stack from the dtypes of its entries, not from
+# their values, so integers that one integer dtype could hold can still be
+# stacked as float64.
+_STACKING = (
+    "NumPy stacks the entries of a list or tuple into one dtype: integers "
+    "beside floating-point or complex numbers as a floating-point or complex "
+    "dtype, and numpy.uint64 beside a signed integer dtype as float64, reading "
+    "a Python int from 2**63 to 2**64 - 1 as numpy.uint64 and one from -2**63 "
+    "to 2**63 - 1 as numpy.int64. So where values holds an integer beyond "
+    f"2**53 in magnitude, {_KEEP_APART}, and give every entry of integers the "
+    f"one integer dtype that holds them all first: {_RANGES} "
+    "numpy.asarray(entry, dtype=...) wraps a NumPy integer that the dtype does "
+    "not hold, without a warning."
+)
+# What marks a missing number among integers that float64 can round.
+_MISSING_CODE = (
+    "a code that no other entry holds, of the one integer dtype that holds "
+    "them all, such as numpy.uint64(code) among numpy.uint64 integers"
+)
+# What replaces a missing number among the others.
+_MISSING_AMONG = (
+    "numpy.nan among floating-point numbers or integers of at most 2**53 in "
+    "magnitude, which float64 holds exactly, or, among larger integers, "
+    f"{_MISSING_CODE}"
+)
+
+
+def _integer_fill(array: str, where: str) -> str:
+    """How to fill the masked points of the integers or bools in ``array``.
+
+    ``where`` names what must hold no integer that float64 rounds for NaN to
+    serve: the array itself, or all of values when values holds it.
+    """
+    return (
+        f"For bools and integers, where {where} of at most 2**53 in "
+        "magnitude, which float64 holds exactly, use "
+        f"{array}.astype(float).filled(numpy.nan). Where values holds "
+        f"{_ROUNDED}, keep the integer dtype of {array}, and either fill with a "
+        "code that no unmasked point of values holds, such as "
+        f"{array}.filled(code), or fill with any value of the dtype and keep "
+        f"numpy.ma.getmaskarray({array}) to mark the masked points."
+    )
+
+
 _VALUES_ADVICE = _Advice(
     masked=(
         "Fill every masked or excluded point first in each masked array that "
-        f"values holds, and convert any units, {_EACH_HELD}. For NumPy's own "
-        "numpy.ma.MaskedArray, or numpy.ma.masked, .filled(numpy.nan) fills "
-        "the points that NumPy's mask masks, for floating-point values, or "
-        ".astype(float).filled(numpy.nan) for integers or bools; where its "
-        "data is of a subclass of numpy.ndarray, such as numpy.memmap, so is "
-        "the filled array, which can keep a mask or units of its own beside "
-        "the array, to be dealt with in that class's own library. Then pass "
-        "each result through numpy.asarray."
+        f"values holds, and convert any units, {_EACH_HELD}. For each masked "
+        "array, a, of NumPy's own class, numpy.ma.MaskedArray, "
+        "a.filled(numpy.nan) fills the points that NumPy's mask masks, for "
+        "floating-point values. "
+        f"{_integer_fill('a', 'every integer that values holds is')} A bool "
+        "array holds no code beside True and False, so where values holds such "
+        "integers, keep numpy.ma.getmaskarray(a) for a of bools, or convert it "
+        "to the integers' dtype first. Where the data of a is of a subclass of "
+        "numpy.ndarray, such as numpy.memmap, so is the filled array, which "
+        "can keep a mask or units of its own beside the array, to be dealt "
+        "with in that class's own library. Then pass each result through "
+        "numpy.asarray. Replace each numpy.ma.masked, a float64 constant, "
+        f"with {_MISSING_AMONG}. {_STACKING}"
     ),
     other=(
-        "Fill every masked or excluded point in values first, and convert any "
-        f"units, {_EACH_HELD}. Then convert it to a NumPy array, such as with "
-        "numpy.asarray(values, dtype=float) for numbers, since numpy.asarray "
-        "drops a mask without a warning."
+        "Fill every masked or excluded point in values first, since "
+        "numpy.asarray drops a mask without a warning, and convert any units, "
+        f"{_EACH_HELD}. Replace each missing number, such as None, with "
+        f"{_MISSING_AMONG}. Then convert values to a NumPy array, such as with "
+        f"numpy.asarray(values, dtype=float) for numbers. {_INTEGER_DTYPE}"
     ),
     entry=(
         "Replace the entry first with one of those, such as float(entry) for a "
-        "number of another type, numpy.nan for a missing number such as None "
-        '(in a list of text, numpy.nan becomes the text "nan"), or a NumPy '
-        "array with every masked or excluded point filled, and any units "
-        f"converted, {_EACH_HELD}."
+        "number of another type, or int(entry) for an entry that is an "
+        "integer beyond 2**53 in magnitude, which float64 can round; for a "
+        f"missing number, such as None, {_MISSING_AMONG} (in a list of text, "
+        'numpy.nan becomes the text "nan"); or a NumPy array with every masked '
+        f"or excluded point filled, and any units converted, {_EACH_HELD}. "
+        f"{_STACKING}"
     ),
     subclass=(
         "numpy.asarray keeps neither a mask nor units, so fill any masked "
@@ -198,13 +275,15 @@ def read_only_values(values: object) -> NDArray[Any]:
         )
         raise TypeError(
             "values is a masked array, and a grid would drop its mask. Fill "
-            "the masked points first with a value of its dtype, such as "
-            "values.filled(numpy.nan) for floating-point values, or "
-            f"values.astype(float).filled(numpy.nan) for integers or bools.{kept}"
+            "the masked points first, such as with values.filled(numpy.nan) "
+            "for floating-point values, or with another value of its dtype for "
+            "other values that are not integers or bools. "
+            f"{_integer_fill('values', 'every integer that it holds is')}{kept}"
         )
     # Stacked by NumPy from entries, which the advice must reach one by one.
     stacked = kind is list or kind is tuple
-    plain = np.asarray(_checked_form(values, "values", _VALUES_ADVICE))
+    checked = _checked_form(values, "values", _VALUES_ADVICE)
+    plain = np.asarray(checked)
     fields = plain.dtype.names
     if fields is not None:
         # Renaming the fields of any array that shares the dtype, even a
@@ -240,8 +319,10 @@ def read_only_values(values: object) -> NDArray[Any]:
             "arrays, which numpy.asarray can read without their masks or "
             "exclusions, fill every "
             "masked or excluded point in each first, and convert any units, "
-            f"{_EACH_HELD}. Then convert them, such as with "
-            "numpy.asarray(values, dtype=float) for numbers. For text, first "
+            f"{_EACH_HELD}. Then replace each missing number, such as None, "
+            f"with {_MISSING_AMONG}, and convert values, such as with "
+            "numpy.asarray(values, dtype=float) for numbers. "
+            f"{_INTEGER_DTYPE} For text, first "
             "replace each NumPy array of variable-width text, "
             "StringDType, in values with the list its .tolist() gives, and each "
             "missing entry, such as None or NaN, with a label of your choosing, "
@@ -249,8 +330,182 @@ def read_only_values(values: object) -> NDArray[Any]:
             '"None" or "nan"; then convert with numpy.asarray(values, '
             "dtype=str)."
         )
+    if stacked:
+        _refuse_rounded_integers(plain, checked)
 
     return _frozen(plain, stacked)
+
+
+def _refuse_rounded_integers(stacked: NDArray[Any], entries: object) -> None:
+    """Refuse integers that NumPy can round as it stacks the checked entries.
+
+    NumPy chooses the dtype of a stack from the dtypes of its entries: it
+    stacks numpy.uint64 beside a signed integer dtype as float64, reading a
+    Python int from 2**63 to 2**64 - 1 as numpy.uint64 and one from -2**63 to
+    2**63 - 1 as numpy.int64, and integers beside floating-point or complex
+    numbers as a floating-point or complex dtype. float64 rounds some
+    integers beyond 2**53 in magnitude to other integers, without a warning.
+    """
+    if stacked.dtype.kind not in "fc":
+        return
+    # Every integer of at most this magnitude, 2 / eps, is held exactly.
+    # pylint cannot see the attributes of numpy.finfo.
+    exact = int(2 / np.finfo(stacked.dtype).eps)  # pylint: disable=no-member
+    # NumPy converts a Python int into a complex dtype through float64, which
+    # rounds some integers beyond 2**53 in magnitude even where the complex
+    # dtype, such as a long double one, holds them exactly.
+    exact_int = min(exact, 2**53) if stacked.dtype.kind == "c" else exact
+    # An integer beyond a limit becomes a finite value of at least the limit,
+    # and a complex value is at least as large as either part, so data that
+    # never reaches it needs no search of the entries.
+    reached = np.isfinite(stacked) & (np.abs(stacked) >= exact_int)
+    if not bool(reached.any()):
+        return
+    found = _integers_among(entries)
+    if abs(found.widest_int) > exact_int:
+        named, limit = found.widest_int, exact_int
+    elif abs(found.widest_numpy) > exact:
+        named, limit = found.widest_numpy, exact
+    else:
+        return
+    through = ", converting each Python int through float64" if limit < exact else ""
+    stated = (
+        f"values holds an integer beyond 2**{limit.bit_length() - 1} in "
+        f"magnitude, {named}, and NumPy stacks the entries of values as "
+        f"{stacked.dtype}{through}, which rounds some such integers to other "
+        "integers, without a warning."
+    )
+    rounding = (
+        "Where rounding them is acceptable, convert values first instead, such "
+        f"as with numpy.asarray(values, dtype=numpy.{stacked.dtype.name})."
+    )
+    if through:
+        # Every Python int that NumPy stacks as a number fits numpy.int64 or
+        # numpy.uint64, and so is at most 2**64 in magnitude, and the complex
+        # dtype holds both side by side.
+        raise ValueError(
+            f"{stated} {stacked.dtype} holds every integer of at most "
+            f"2**{exact.bit_length() - 1} in magnitude, and NumPy converts a "
+            "NumPy integer into it exactly, so give each such Python int the "
+            "NumPy integer dtype that holds it first: numpy.int64(entry) for "
+            "integers from -2**63 to 2**63 - 1, or numpy.uint64(entry) for "
+            f"those from 2**63 to 2**64 - 1. {rounding}"
+        )
+    if found.inexact:
+        raise ValueError(
+            f"{stated} values also holds floating-point or complex numbers. "
+            "Keep such integers apart from numbers that are not integers, such "
+            f"as in a grid of their own, with one integer dtype: {_RANGES} Where "
+            "numpy.nan marks a missing number among such integers, replace it "
+            f"with {_MISSING_CODE}. {rounding}"
+        )
+    # No example where no one NumPy integer dtype holds them all, since a
+    # cast to either would wrap some of them, as the ranges say.
+    example = found.example
+    such_as = (
+        f", such as with numpy.asarray(entry, dtype=numpy.{example})" if example else ""
+    )
+    raise ValueError(
+        f"{stated} Give every entry one integer dtype first{such_as}: "
+        f"{_RANGES} {rounding}"
+    )
+
+
+class _Integers(NamedTuple):
+    """What the checked entries of values hold that NumPy can round."""
+
+    widest_int: int
+    """The Python int of the greatest magnitude, or 0."""
+    widest_numpy: int
+    """The NumPy integer of the greatest magnitude, or 0."""
+    low: int
+    """The smallest integer, or 0 if none is negative."""
+    high: int
+    """The largest integer, or 0 if none is positive."""
+    inexact: bool
+    """Whether any entry is a floating-point or complex number, or an array of them."""
+
+    @property
+    def example(self) -> str | None:
+        """The NumPy integer dtype that holds every integer, if one does."""
+        if self.high < 2**63:
+            return "int64"
+        if self.low >= 0:
+            return "uint64"
+        return None
+
+
+def _integers_among(entries: object) -> _Integers:
+    """The integers, and any other numbers, among checked entries.
+
+    The entries are those that _checked_form returned: lists, NumPy arrays,
+    and plain numbers, text, or scalars of NumPy's own types. A
+    numpy.timedelta64 is a subclass of numpy.integer, but a list that holds
+    one never stacks as floating-point or complex numbers, and int() refuses
+    some of them, so the walk skips it.
+    """
+    widest_int = 0
+    widest_numpy = 0
+    low = 0
+    high = 0
+    inexact = False
+    pending: list[object] = [entries]
+    while pending:
+        entry = pending.pop()
+        kind = type(entry)
+        ends: tuple[int, ...] = ()
+        if kind is list:
+            pending.extend(cast("list[object]", entry))
+        elif kind is int:
+            value = cast(int, entry)
+            ends = (value,)
+            if abs(value) > abs(widest_int):
+                widest_int = value
+        elif kind is float or kind is complex:
+            inexact = True
+        elif issubclass(kind, np.timedelta64):
+            continue
+        elif issubclass(kind, np.integer):
+            ends = (int(cast("np.integer[Any]", entry)),)
+        elif issubclass(kind, np.inexact):
+            inexact = True
+        elif kind is np.ndarray:
+            array = cast("NDArray[Any]", entry)
+            if array.dtype.kind in "fc":
+                inexact = True
+            elif array.dtype.kind in "iu" and array.size:
+                ends = (int(array.min()), int(array.max()))
+        for end in ends:
+            low = min(low, end)
+            high = max(high, end)
+            if kind is not int and abs(end) > abs(widest_numpy):
+                widest_numpy = end
+    return _Integers(widest_int, widest_numpy, low, high, inexact)
+
+
+def _given_number(entry: object) -> int | float | None:
+    """A checked entry of coordinates as the Python number it holds exactly.
+
+    None for any entry that a Python int or float does not hold exactly, such
+    as a long double, whose digits beyond float64 a grid rounds anyway.
+    """
+    kind = type(entry)
+    if kind is np.ndarray:
+        array = cast("NDArray[Any]", entry)
+        entry = array[()] if array.ndim == 0 else None
+        kind = type(entry)
+    number: int | float | None = None
+    if kind is int or kind is float:
+        number = cast("int | float", entry)
+    elif kind is bool or issubclass(kind, np.bool_):
+        number = int(cast(bool, entry))
+    elif issubclass(kind, np.integer) and not issubclass(kind, np.timedelta64):
+        number = int(cast("np.integer[Any]", entry))
+    elif issubclass(kind, np.floating):
+        scalar = cast("np.floating[Any]", entry)
+        if scalar.itemsize <= 8:
+            number = float(scalar)
+    return number
 
 
 def checked_coordinates(
@@ -344,7 +599,8 @@ def checked_coordinates(
             "numpy.memmap."
         ),
     )
-    raw = np.asarray(_checked_form(coordinates, what, advice))
+    checked = _checked_form(coordinates, what, advice)
+    raw = np.asarray(checked)
     if raw.dtype.kind == "O":
         raise TypeError(
             f"{what} must hold real numbers, but has dtype object. "
@@ -369,8 +625,22 @@ def checked_coordinates(
             f"{what} is empty. Every dimension needs at least one coordinate."
         )
 
-    converted = np.array(raw, dtype=np.float64)
-    if not np.isfinite(converted).all():
+    # A long double beyond the range of float64 becomes infinite, and one
+    # below it becomes 0 or a subnormal, whatever NumPy's error settings.
+    with np.errstate(over="ignore", under="ignore"):
+        converted = np.array(raw, dtype=np.float64)
+    finite = np.isfinite(converted)
+    if not finite.all():
+        beyond = np.isfinite(raw) & ~finite
+        if beyond.any():
+            index = int(np.argmax(beyond))
+            raise ValueError(
+                # str, since format() reads a long double as a Python float.
+                f"{what} holds a coordinate beyond the range of float64, "
+                f"{raw[index]!s}, at index {index}, and a grid holds coordinates "
+                "as float64. Convert the coordinates to units in which they fit "
+                "first."
+            )
         raise ValueError(
             f"{what} must be finite, but holds NaN or infinity. {known_position}"
         )
@@ -381,10 +651,31 @@ def checked_coordinates(
     if not (ascending.all() or descending.all()):
         direction = ascending if ascending[0] else descending
         first = int(np.argmin(direction))
+        pair = raw[first : first + 2]
+        rounded = ""
+        if converted[first] == converted[first + 1]:
+            # Distinct as given, such as integers beyond 2**53 in magnitude or
+            # long doubles, but rounded to one float64, by the grid or, for a
+            # list or tuple, by NumPy as it stacked the entries.
+            given: tuple[object, object] | None = None
+            if pair[0] != pair[1]:
+                given = (pair[0].item(), pair[1].item())
+            elif kind is list or kind is tuple:
+                entries = cast("list[object]", checked)[first : first + 2]
+                numbers = [_given_number(entry) for entry in entries]
+                if None not in numbers and numbers[0] != numbers[1]:
+                    given = (numbers[0], numbers[1])
+            if given is not None:
+                rounded = (
+                    f" As given, they are {given[0]!r} and {given[1]!r}, which "
+                    "differ, but a grid holds coordinates as float64, which "
+                    "rounds both to one value."
+                )
         raise ValueError(
             f"{what} must be strictly ascending or strictly descending, but "
             f"coordinates {first} and {first + 1} are "
             f"{float(converted[first])!r} and {float(converted[first + 1])!r}."
+            f"{rounded}"
         )
 
     return read_only_copy(converted)

@@ -103,11 +103,14 @@ class Grid:
         ``numpy.ma.MaskedArray``, or the class of a masked array's data,
         excludes beside NumPy's mask, and convert any units, first, with the
         library of each class that keeps them, then convert the result with
-        ``numpy.asarray``. A missing number can be ``numpy.nan``. Values of a
-        structured dtype or of dtype object are refused too, as is NumPy's
-        variable-width ``StringDType``. The PyMedPhys reference page for
-        ``pymedphys.Grid`` lists each form that is refused and how to convert
-        it.
+        ``numpy.asarray``. A missing number can be ``numpy.nan``, in a
+        floating-point dtype; float64 rounds some integers beyond ``2**53`` in
+        magnitude to other integers, so keep the dtype of such integers, and
+        mark a missing one with a code that no other value holds, or with a
+        separate mask. Values of a structured dtype or of dtype object are
+        refused too, as is NumPy's variable-width ``StringDType``. The
+        PyMedPhys reference page for ``pymedphys.Grid`` lists each form that is
+        refused and how to convert it.
     coords : Mapping[str, numpy.ndarray | list | tuple]
         The coordinates along each dimension, keyed by the dimension's name, in
         the order of the dimensions of ``values``, such as ``{"z": z, "y": y,
@@ -118,14 +121,17 @@ class Grid:
         must be one-dimensional, real, finite, and strictly ascending or
         strictly descending, with one coordinate for each point along the
         dimension. Their spacing need not be even, and a dimension can have a
-        single coordinate. The grid holds a float64 copy of them. Pass
-        ``grid.coords[name]`` in place of a grid. Every point needs a known,
-        finite coordinate, so a missing coordinate cannot be ``numpy.nan``, as a
-        missing number in values can. A masked or excluded coordinate, including
-        one that a subclass of ``numpy.ma.MaskedArray``, or the class of a
-        masked array's data, excludes beside NumPy's mask, is one that cannot be
-        recovered: find every such coordinate before removing any. Where one
-        cannot be recovered, remove it, and its slice from ``values`` along that
+        single coordinate. The grid holds a float64 copy of them, which rounds
+        an integer beyond ``2**53`` in magnitude, or a long double, to the
+        nearest float64, and refuses a long double beyond the range of
+        float64. Pass ``grid.coords[name]`` in place of a grid. Every
+        point needs a known, finite coordinate, so a missing coordinate cannot
+        be ``numpy.nan``, as a missing number in values can. A masked or
+        excluded coordinate, including one that a subclass of
+        ``numpy.ma.MaskedArray``, or the class of a masked array's data,
+        excludes beside NumPy's mask, is one that cannot be recovered: find
+        every such coordinate before removing any. Where one cannot be
+        recovered, remove it, and its slice from ``values`` along that
         dimension, such as with ``numpy.delete(values, index, axis=n)``, where
         ``index`` is the coordinate's position and ``n`` is the dimension's
         position in ``coords``; the refusal gives ``n``. For coordinates of
@@ -163,11 +169,14 @@ class Grid:
         ``values``, or the coordinates along a dimension, are lists or tuples
         nested more deeply than the 64 dimensions NumPy allows, such as a list
         that holds itself; if NumPy cannot convert or stack the entries of a
-        list or tuple, as when they differ in shape; if a name, or
-        ``coordinate_system``, is an empty string, or a name repeats; or if the
-        coordinates along a dimension are not one-dimensional, do not have one
-        coordinate for each point along it, are empty, are not finite, or are
-        not strictly ascending or strictly descending, including when two
+        list or tuple, as when they differ in shape; if a list or tuple of
+        ``values`` holds an integer that NumPy can round as it stacks the
+        entries, as float64 or complex128 rounds some beyond ``2**53`` in
+        magnitude; if a name, or ``coordinate_system``, is an empty string, or a
+        name repeats; or if the coordinates along a dimension are not
+        one-dimensional, do not have one coordinate for each point along it, are
+        empty, are not finite, are beyond the range of float64, or are not
+        strictly ascending or strictly descending, including when two
         coordinates become equal on conversion to float64.
 
     Notes
