@@ -19,11 +19,13 @@ numpy.ma.MaskedArray), or a list or a tuple of real numbers of Python's or
 NumPy's own types, of such arrays, or of such lists or tuples. np.asarray
 would turn some other inputs into plausible but wrong numbers: the data
 beneath a mask, a bool among numbers as 0 or 1, a bytearray as character
-codes, and a duration as its count of units. Anything else is refused, and
-the caller converts it: another sequence can give other values each time it
-is read, a subclass of a number can run code while NumPy converts it, and an
-array-like such as a pandas DataFrame can expose its values to NumPy in ways
-that drop a mask. The expected coordinates follow the note to DICOM PS3.3
+codes, and a duration as its count of units. Anything else is refused:
+another sequence can give other values each time it is read, a subclass of a
+number can run code while NumPy converts it, and an array-like such as a
+pandas DataFrame can expose its values to NumPy in ways that drop a mask. The
+refusal asks the caller to find which of their data gives each point's x, y,
+and z, as a structured array's fields or a DataFrame's columns may be stored
+in another order. The expected coordinates follow the note to DICOM PS3.3
 C.8.8, (X, Y, Z) of DICOM patient equals (X, -Z, Y) of IEC patient.
 """
 
@@ -38,7 +40,6 @@ import datetime
 import decimal
 import enum
 import fractions
-import importlib
 import math
 import pickle
 import sys
@@ -52,6 +53,30 @@ from pymedphys.coordinate_systems import DICOM_PATIENT, IEC_PATIENT, convert_poi
 # Two points and their IEC patient coordinates.
 TWO_POINTS = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
 TWO_POINTS_IN_IEC_PATIENT = [[1.0, 3.0, -2.0], [4.0, 6.0, -5.0]]
+# The advice that ends each refusal of a container or an array-like: which of
+# the caller's data gives each coordinate is the caller's to know.
+_ASSEMBLE = (
+    r"Find which of your data gives each point's x, y, and z in mm, by name "
+    r"where it names them, deal with any masked or missing values, and give "
+    r"them in that order, as floats or as a NumPy array of floats\.$"
+)
+# Why a masked array whose mask is not as numpy.ma keeps it is refused.
+_NOT_A_BOOL_MASK = (
+    r"mask is not a NumPy array of bools of its shape, as which of its values "
+    r"are masked is then not known\. " + _ASSEMBLE
+)
+# Why a masked array whose namespace or mask is not as numpy.ma keeps it is
+# refused.
+_UNKNOWN_MASK = (
+    r"as which of its entries numpy\.ma reads as the mask, or as the class "
+    r"that it holds, is then not known\. "
+)
+# Ways of making an array that keep the order in which a container holds them.
+_RECIPES = ("asarray", "structured_to_unstructured", "to_numpy", "list(")
+# The DICOM patient point (10, -20, 30) mm, and the same point in IEC patient.
+_POINT = (10.0, -20.0, 30.0)
+_POINT_IN_IEC_PATIENT = [[10.0, 30.0, 20.0]]
+_FIELDS_IN_REVERSE = [("z", float), ("y", float), ("x", float)]
 
 
 class _ArrayLike:
@@ -241,17 +266,6 @@ class _HostileName(str):
 _NamedHostilely = type(_HostileName("_NamedHostilely"), (), {})
 
 
-class _ClaimsToBeAFloat(type):
-    """A metaclass whose classes list NumPy's abstract float as a base."""
-
-    def mro(cls):  # pyright: ignore[reportIncompatibleMethodOverride]
-        return (cls, np.floating, object)
-
-
-class _NotAFloat(metaclass=_ClaimsToBeAFloat):
-    """A class that issubclass finds to be a NumPy float, of no concrete type."""
-
-
 class _LiesAboutItsMask(dict):
     """An instance namespace whose own methods say that nothing is masked."""
 
@@ -329,22 +343,6 @@ class _ArrayRaisesWhenRead(np.ndarray):
         raise NotImplementedError(f"{name} is not available")
 
 
-class _ComparesHostilely(str):
-    """A name in a type's namespace that raises when it is compared."""
-
-    def __eq__(self, other):
-        raise RuntimeError("compared")
-
-    __hash__ = str.__hash__
-
-
-_KeyedHostilely = type(
-    "_KeyedHostilely",
-    (),
-    {_ComparesHostilely("__iter__"): None, _ComparesHostilely("keys"): None},
-)
-
-
 def _longdouble_is_wider_than_float64():
     with np.errstate(over="ignore"):
         return bool(np.isfinite(np.longdouble(sys.float_info.max) * 4))
@@ -402,6 +400,7 @@ class TestPointInputs:
             # A 0-d bool array, such as np.squeeze(np.array([True])) gives.
             [np.array(True), 2.0, 3.0],
             [[1.0, 2.0, 3.0], [np.array(False), 5.0, 6.0]],
+            np.array([[True, False, True]]),
         ],
         ids=[
             "in-a-list",
@@ -410,12 +409,15 @@ class TestPointInputs:
             "bool-array",
             "0d-bool-array",
             "0d-bool-array-nested",
+            "bool-array-alone",
         ],
     )
     def test_a_bool_among_numbers_is_refused(self, points):
         # NumPy reads a bool among numbers as 0 or 1, which would give a
         # plausible but wrong point.
-        with pytest.raises(TypeError, match="bool"):
+        with pytest.raises(
+            TypeError, match=r"not bools, which would be read as 0 or 1\. " + _ASSEMBLE
+        ):
             convert_points(points, DICOM_PATIENT, IEC_PATIENT)
 
     @pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.uint64, np.int8])
@@ -433,7 +435,7 @@ class TestPointInputs:
     def test_bytes_are_refused(self, points):
         # NumPy reads a bytearray as its character codes: b"123" would be the
         # point (49, 50, 51).
-        with pytest.raises(TypeError, match="bytes"):
+        with pytest.raises(TypeError, match=r"not byte(s|array)\b"):
             convert_points(points, DICOM_PATIENT, IEC_PATIENT)
 
     @pytest.mark.parametrize(
@@ -542,7 +544,7 @@ class TestPointInputs:
 
         other = np.ma.array([4.0, 5.0, 6.0])
         other._mask = np.zeros(3, dtype=bool).view(MasksTheRow)
-        with pytest.raises(TypeError, match="mask is not a NumPy array of bools"):
+        with pytest.raises(TypeError, match=_NOT_A_BOOL_MASK):
             convert_points([row, other], DICOM_PATIENT, IEC_PATIENT)
         assert not calls
         assert not np.ma.is_masked(row)
@@ -566,7 +568,9 @@ class TestPointInputs:
         ).view(SaysNothingIsMasked)
         points = np.ma.array(values)
         assert type(points) is np.ma.MaskedArray  # pylint: disable=unidiomatic-typecheck
-        with pytest.raises(TypeError, match="mask is not a NumPy array of bools"):
+        # Holding a plain ndarray, which it would otherwise be refused for.
+        points._baseclass = np.ndarray
+        with pytest.raises(TypeError, match=_NOT_A_BOOL_MASK):
             convert_points(points, DICOM_PATIENT, IEC_PATIENT)
 
     def test_a_mask_of_objects_is_refused_unread(self):
@@ -581,7 +585,7 @@ class TestPointInputs:
 
         points = np.ma.array([1.0, 2.0, 3.0], mask=[True, False, False])
         points._mask = np.array([Flag(), Flag(), Flag()], dtype=object)
-        with pytest.raises(TypeError, match="mask is not a NumPy array of bools"):
+        with pytest.raises(TypeError, match=_NOT_A_BOOL_MASK):
             convert_points(points, DICOM_PATIENT, IEC_PATIENT)
         assert not calls
 
@@ -622,7 +626,7 @@ class TestPointInputs:
     def test_a_structured_array_is_refused_by_its_dtype(self):
         dtype = [("x", float), ("y", float), ("z", float)]
         masked = np.ma.array(np.zeros(2, dtype=dtype))
-        with pytest.raises(TypeError, match="structured_to_unstructured"):
+        with pytest.raises(TypeError, match=r"not a structured array, .*" + _ASSEMBLE):
             convert_points(masked, DICOM_PATIENT, IEC_PATIENT)
 
     @pytest.mark.parametrize(
@@ -655,6 +659,9 @@ class TestPointInputs:
         np.testing.assert_array_equal(converted, TWO_POINTS_IN_IEC_PATIENT)
         rows = convert_points([points[0], points[1]], DICOM_PATIENT, IEC_PATIENT)
         np.testing.assert_array_equal(rows, TWO_POINTS_IN_IEC_PATIENT)
+        # And a masked array of one, with nothing masked.
+        masked = convert_points(np.ma.array(points), DICOM_PATIENT, IEC_PATIENT)
+        np.testing.assert_array_equal(masked, TWO_POINTS_IN_IEC_PATIENT)
 
     @pytest.mark.parametrize(
         "points",
@@ -744,9 +751,23 @@ class TestMasksAreReadFromTheArray:
         namespace = vars(row)
         namespace[key()] = namespace.pop("_mask")
         _NameOfTheMask.compared.clear()
-        with pytest.raises(TypeError, match="namespace has a key that is not a str"):
+        with pytest.raises(
+            TypeError,
+            match=r"namespace has a key that is not a str, "
+            + _UNKNOWN_MASK
+            + _ASSEMBLE,
+        ):
             convert_points(make(row), DICOM_PATIENT, IEC_PATIENT)
         assert not _NameOfTheMask.compared
+
+    def test_a_mask_of_another_shape_is_refused(self):
+        # The mask is set as the caller could set it. Nothing in it is
+        # masked, but which of the values it would mask is not known.
+        # pylint: disable = protected-access
+        points = np.ma.array(TWO_POINTS)
+        points._mask = np.zeros(3, dtype=bool)
+        with pytest.raises(TypeError, match=_NOT_A_BOOL_MASK):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
 
 
 class TestRefusedObjectsAreNotRead:
@@ -765,10 +786,6 @@ class TestRefusedObjectsAreNotRead:
             convert_points(make(_NamedHostilely()), DICOM_PATIENT, IEC_PATIENT)
         assert not _HostileName.formatted
 
-    def test_a_type_with_no_concrete_number_base_is_refused(self):
-        with pytest.raises(TypeError, match="not _NotAFloat"):
-            convert_points([_NotAFloat(), 2.0, 3.0], DICOM_PATIENT, IEC_PATIENT)
-
     @pytest.mark.parametrize(
         "make",
         [
@@ -781,13 +798,11 @@ class TestRefusedObjectsAreNotRead:
     )
     def test_a_refused_object_is_named_without_reading_it(self, make):
         # Whatever its attributes would do if read, a refused object gives
-        # the documented TypeError, with the advice for a type that no other
-        # refusal describes, and none of them is read.
+        # the documented TypeError, and none of them is read.
         _RaisesWhenRead.reads.clear()
         with pytest.raises(
             TypeError,
-            match=r"NumPy array.*not _RaisesWhenRead(?: among them)?\. Give each "
-            r"point's x, y, and z as numbers in mm, in one of these\.$",
+            match=r"NumPy array.*not _RaisesWhenRead(?: among them)?\. " + _ASSEMBLE,
         ):
             convert_points(make(_RaisesWhenRead()), DICOM_PATIENT, IEC_PATIENT)
         assert not _RaisesWhenRead.reads
@@ -801,28 +816,10 @@ class TestRefusedObjectsAreNotRead:
         item = np.array([1.0, 2.0, 3.0]).view(_ArrayRaisesWhenRead)
         _ArrayRaisesWhenRead.reads.clear()
         with pytest.raises(
-            TypeError, match=r"not _ArrayRaisesWhenRead.*subclass of ndarray"
+            TypeError, match=r"not _ArrayRaisesWhenRead.*subclass of numpy\.ndarray"
         ):
             convert_points(make(item), DICOM_PATIENT, IEC_PATIENT)
         assert not _ArrayRaisesWhenRead.reads
-
-    @pytest.mark.parametrize(
-        "make",
-        [lambda item: item, lambda item: [[1.0, 2.0, 3.0], item]],
-        ids=["alone", "as-a-row"],
-    )
-    def test_a_name_in_a_refused_type_is_not_compared(self, make):
-        # A namespace's keys need not be exactly str; a subclass's __eq__ is
-        # not run.
-        with pytest.raises(TypeError, match=r"NumPy array.*not _KeyedHostilely"):
-            convert_points(make(_KeyedHostilely()), DICOM_PATIENT, IEC_PATIENT)
-
-    def test_a_buffer_is_told_to_convert(self):
-        # Found by __buffer__ alone, as a PickleBuffer has no __getitem__.
-        with pytest.raises(TypeError, match=r"not PickleBuffer\. Convert"):
-            convert_points(
-                pickle.PickleBuffer(b"\x00" * 24), DICOM_PATIENT, IEC_PATIENT
-            )
 
     @pytest.mark.parametrize(
         "make",
@@ -844,20 +841,12 @@ class TestRefusedObjectsAreNotRead:
 
 
 class TestRefusalMessages:
-    """Each refusal names what was refused and, where it can, how to convert it."""
+    """Each refusal names what was refused, and says what to give instead.
 
-    @pytest.mark.parametrize("nullable", [False, True], ids=["numpy", "nullable"])
-    def test_a_dataframe_is_refused_with_how_to_convert_it(self, nullable):
-        pd = pytest.importorskip("pandas")
-        frame = pd.DataFrame(TWO_POINTS, columns=["x", "y", "z"])
-        if nullable:
-            frame = frame.convert_dtypes()  # Gives an object array to NumPy.
-        with pytest.raises(TypeError, match=r"DataFrame.*\.to_numpy\(dtype=float\)"):
-            convert_points(frame, DICOM_PATIENT, IEC_PATIENT)
-        converted = convert_points(
-            frame.to_numpy(dtype=float), DICOM_PATIENT, IEC_PATIENT
-        )
-        np.testing.assert_array_equal(converted, TWO_POINTS_IN_IEC_PATIENT)
+    A container may hold x, y, and z in another order, such as fields or
+    columns stored as z, y, and x, so no refusal suggests a way of making an
+    array that keeps the order in which they are held.
+    """
 
     @pytest.mark.parametrize(
         "points",
@@ -869,6 +858,42 @@ class TestRefusalMessages:
             [_Vec3(1, 2, 3), _Vec3(4.0, 5.0, 6.0)],
             [_Point(1, 2, 3), (4, 5, 6)],
             type("Rows", (list,), {})(TWO_POINTS),
+            (value for value in (1.0, 2.0, 3.0)),
+            map(float, (1, 2, 3)),
+            {"x": 1.0, "y": 2.0, "z": 3.0},
+            {1.0, 2.0, 3.0},
+            collections.UserString("123"),
+            [[1.0, 2.0, 3.0], collections.UserString("456")],
+            # NumPy reads these as character codes: b"123" as (49, 50, 51).
+            memoryview(b"123"),
+            pickle.PickleBuffer(b"123"),
+            _ArrayLike(np.array(TWO_POINTS)),
+            [1.0, 2.0, object()],
+            [[1.0, 2.0, datetime.timedelta(days=1)]],
+            # NumPy counts timedelta64 among its integer types.
+            [np.timedelta64(1, "ns"), 2, 3],
+            [[1.0, 2.0, 3.0], [fractions.Fraction(9, 2), 5.0, 6.0]],
+            # Such as a quantity whose values are in other units than mm.
+            np.array(TWO_POINTS).view(_Millimetres),
+            [np.array([1.0, 2.0, 3.0]).view(_Millimetres), [4.0, 5.0, 6.0]],
+            _MaskedMillimetres(TWO_POINTS),
+            [_MaskedMillimetres([1.0, 2.0, 3.0]), [4.0, 5.0, 6.0]],
+            # numpy.ma keeps the class that it holds.
+            np.ma.array(np.array(TWO_POINTS).view(_Millimetres)),
+            [
+                np.ma.array(np.array([1.0, 2.0, 3.0]).view(_Millimetres)),
+                [4.0, 5.0, 6.0],
+            ],
+            np.zeros(2, dtype=_FIELDS_IN_REVERSE).view(np.recarray),
+            np.zeros(2, dtype=_FIELDS_IN_REVERSE),
+            np.ma.array(np.zeros(2, dtype=_FIELDS_IN_REVERSE)),
+            [np.zeros(3, dtype=_FIELDS_IN_REVERSE)],
+            np.array([decimal.Decimal("1.5"), 2.0, 3.0], dtype=object),
+            [np.array([1.0, 2.0, 3.0], dtype=object)],
+            # Python integers beyond the range of NumPy's integer types make
+            # an object array, and no coordinate in mm needs them.
+            [2**64, 0, 0],
+            np.zeros(3, dtype=complex),
         ],
         ids=[
             "deque",
@@ -878,32 +903,168 @@ class TestRefusalMessages:
             "a-sequence-by-its-protocol",
             "named-tuple",
             "list-subclass",
+            "generator",
+            "map",
+            "mapping",
+            "set",
+            "user-string",
+            "user-string-in-a-list",
+            "memoryview-of-text",
+            "pickle-buffer",
+            "array-like",
+            "object",
+            "timedelta",
+            "numpy-duration",
+            "fraction",
+            "ndarray-subclass",
+            "ndarray-subclass-in-a-list",
+            "masked-array-subclass",
+            "masked-array-subclass-in-a-list",
+            "masked-array-of-an-ndarray-subclass",
+            "masked-array-of-an-ndarray-subclass-in-a-list",
+            "record-array",
+            "structured-array",
+            "masked-structured-array",
+            "structured-array-in-a-list",
+            "object-array",
+            "object-array-in-a-list",
+            "integer-beyond-64-bits",
+            "complex-array",
         ],
     )
-    def test_other_sequences_are_refused_with_how_to_convert_them(self, points):
-        with pytest.raises(
-            TypeError, match=r"list or a tuple.*asarray\(points, dtype=float\)"
-        ):
+    def test_other_points_are_refused_with_one_advice(self, points):
+        with pytest.raises(TypeError, match=_ASSEMBLE) as refused:
             convert_points(points, DICOM_PATIENT, IEC_PATIENT)
-        converted = convert_points(
-            np.asarray(points, dtype=float), DICOM_PATIENT, IEC_PATIENT
-        )
-        np.testing.assert_array_equal(converted, TWO_POINTS_IN_IEC_PATIENT)
+        message = str(refused.value)
+        assert not [recipe for recipe in _RECIPES if recipe in message]
 
-    def test_a_pydicom_multi_value_is_refused_with_how_to_convert_it(self):
-        pydicom = pytest.importorskip("pydicom")
-        dataset = pydicom.Dataset()
-        dataset.ImagePositionPatient = ["1.0", "2", "3.0"]
-        point = dataset.ImagePositionPatient
+    @pytest.mark.parametrize(
+        ("points", "where"),
+        [
+            ([np.timedelta64(1, "ns"), 2, 3], " among them"),
+            (np.array([[1, 2, 3]], dtype="m8[s]"), ""),
+            ([np.array([1, 2, 3], dtype="m8[ms]"), [4, 5, 6]], " among them"),
+        ],
+        ids=["among-numbers", "array", "array-among-rows"],
+    )
+    def test_durations_are_named_as_such(self, points, where):
+        # NumPy counts timedelta64 among its integer types, and float() reads
+        # a duration as its count of units. Among numbers, a duration is
+        # refused as itself, before NumPy makes an array of durations.
         with pytest.raises(
             TypeError,
-            match=r"list or a tuple.*not MultiValue.*asarray\(points, dtype=float\)",
+            match=r"real numbers, as integers or floating-point numbers, not "
+            rf"durations \(timedelta64\){where}, which would be read as counts "
+            r"of their unit\. " + _ASSEMBLE,
         ):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    @pytest.mark.parametrize(
+        ("points", "message"),
+        [
+            (
+                [_Point(1, 2, 3), (4, 5, 6)],
+                r"not _Point among them, a subclass of tuple",
+            ),
+            (type("Rows", (list,), {})(TWO_POINTS), r"not Rows, a subclass of list"),
+        ],
+        ids=["named-tuple", "list-subclass"],
+    )
+    def test_a_subclass_of_a_list_or_a_tuple_is_named_as_such(self, points, message):
+        with pytest.raises(TypeError, match=message + r"\. " + _ASSEMBLE):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    @pytest.mark.parametrize(
+        "points",
+        [
+            np.array([decimal.Decimal("1.5"), 2.0, 3.0], dtype=object),
+            [np.array([1.0, 2.0, 3.0], dtype=object)],
+            [2**64, 0, 0],
+        ],
+        ids=["object-array", "object-array-in-a-list", "integer-beyond-64-bits"],
+    )
+    def test_an_object_array_is_refused_with_where_it_comes_from(self, points):
+        # Python integers beyond the range of NumPy's integer types also make
+        # an object array, which the caller did not ask for.
+        with pytest.raises(
+            TypeError,
+            match=r"dtype object(?: among them)?, as NumPy makes from numbers that "
+            r"it cannot hold as numbers, such as a Decimal or an integer beyond 64 "
+            r"bits, .*" + _ASSEMBLE,
+        ):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    @pytest.mark.parametrize(
+        "points",
+        [
+            np.ma.array(np.array(TWO_POINTS).view(_Millimetres)),
+            [
+                np.ma.array(np.array([1.0, 2.0, 3.0]).view(_Millimetres)),
+                [4.0, 5.0, 6.0],
+            ],
+        ],
+        ids=["alone", "in-a-list"],
+    )
+    def test_a_masked_array_of_a_subclass_is_named_as_such(self, points):
+        with pytest.raises(
+            TypeError,
+            match=r"^points must not be a numpy\.ma\.MaskedArray of another class than "
+            r"numpy\.ndarray or numpy\.memmap, such as _Millimetres, whose values may "
+            r"be in other units\. " + _ASSEMBLE,
+        ):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    def test_the_0d_masked_array_refusal_names_no_way_to_its_data(self):
+        # A masked value later in the points is not reached by then, and the
+        # data beneath its mask, here -9999, is not a coordinate.
+        points = [
+            [np.ma.array(1.0), 2.0, 3.0],
+            [4.0, np.ma.masked_values(-9999.0, -9999.0), 6.0],
+        ]
+        with pytest.raises(
+            TypeError,
+            match=r"0-d masked array among other values\. Give its value as a "
+            r"number instead, after dealing with any masked values\.$",
+        ):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+
+    @pytest.mark.parametrize("record", [False, True], ids=["structured", "record"])
+    def test_fields_stored_out_of_order_are_taken_by_name(self, record):
+        # Stored as z, y, and x: the fields in the order stored would give
+        # the point (30, -20, 10).
+        points = np.array([_POINT[::-1]], dtype=_FIELDS_IN_REVERSE)
+        if record:
+            points = points.view(np.recarray)
+        with pytest.raises(TypeError, match=_ASSEMBLE):
+            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        by_name = np.stack([points[name] for name in ("x", "y", "z")], axis=-1)
+        converted = convert_points(by_name, DICOM_PATIENT, IEC_PATIENT)
+        np.testing.assert_array_equal(converted, _POINT_IN_IEC_PATIENT)
+
+    @pytest.mark.parametrize("nullable", [False, True], ids=["numpy", "nullable"])
+    def test_columns_stored_out_of_order_are_taken_by_name(self, nullable):
+        pd = pytest.importorskip("pandas")
+        frame = pd.DataFrame([_POINT[::-1]], columns=["z", "y", "x"])
+        if nullable:
+            frame = frame.convert_dtypes()  # Gives an object array to NumPy.
+        with pytest.raises(TypeError, match=r"not DataFrame\. " + _ASSEMBLE):
+            convert_points(frame, DICOM_PATIENT, IEC_PATIENT)
+        by_name = frame[["x", "y", "z"]].to_numpy(dtype=float)
+        converted = convert_points(by_name, DICOM_PATIENT, IEC_PATIENT)
+        np.testing.assert_array_equal(converted, _POINT_IN_IEC_PATIENT)
+
+    def test_a_pydicom_multi_value_is_refused_and_taken_value_by_value(self):
+        pydicom = pytest.importorskip("pydicom")
+        dataset = pydicom.Dataset()
+        dataset.ImagePositionPatient = ["10.0", "-20", "30.0"]
+        point = dataset.ImagePositionPatient
+        with pytest.raises(TypeError, match=r"not MultiValue\. " + _ASSEMBLE):
             convert_points(point, DICOM_PATIENT, IEC_PATIENT)
+        # DICOM gives Image Position (Patient) as x, y, and z.
         converted = convert_points(
-            np.asarray(point, dtype=float), DICOM_PATIENT, IEC_PATIENT
+            [float(value) for value in point], DICOM_PATIENT, IEC_PATIENT
         )
-        np.testing.assert_array_equal(converted, [1.0, 3.0, -2.0])
+        np.testing.assert_array_equal(converted, _POINT_IN_IEC_PATIENT[0])
 
     @pytest.mark.parametrize(
         "points",
@@ -911,13 +1072,23 @@ class TestRefusalMessages:
             [[_IntegerName.ONE, 2, 3], [_IntegerName.FOUR, 5, 6]],
             [[_FloatWithAnArray(1.0), 2, 3], [4, 5, 6]],
             [[1, _Int64Subclass(2), 3], [4, _Float64Subclass(5), 6]],
+            [[decimal.Decimal("1"), 2, 3], [4, 5, 6]],
         ],
-        ids=["int-enum-members", "float-subclass", "numpy-scalar-subclasses"],
+        ids=[
+            "int-enum-members",
+            "float-subclass",
+            "numpy-scalar-subclasses",
+            "decimal",
+        ],
     )
-    def test_subclasses_of_numbers_are_refused_with_how_to_convert_them(self, points):
+    def test_other_numbers_are_refused_with_how_to_convert_them(self, points):
         # NumPy can run a subclass's code, such as __float__, while it
-        # converts the points.
-        with pytest.raises(TypeError, match=r"real numbers.*subclass.*float\(\)"):
+        # converts the points, and would hold a Decimal as an object.
+        with pytest.raises(
+            TypeError,
+            match=r"real numbers.* of Python's or NumPy's own types, not \w+ among "
+            r"them\. Convert each value, in mm, with float\(\) first\.$",
+        ):
             convert_points(points, DICOM_PATIENT, IEC_PATIENT)
         as_floats = [[float(value) for value in row] for row in points]
         converted = convert_points(as_floats, DICOM_PATIENT, IEC_PATIENT)
@@ -932,133 +1103,3 @@ class TestRefusalMessages:
             [float(value) for value in points], DICOM_PATIENT, IEC_PATIENT
         )
         np.testing.assert_array_equal(converted, [1.0, 3.0, -2.0])
-
-    @pytest.mark.parametrize(
-        "points",
-        [
-            np.array(TWO_POINTS).view(_Millimetres),
-            [np.array([1.0, 2.0, 3.0]).view(_Millimetres), [4.0, 5.0, 6.0]],
-            _MaskedMillimetres(TWO_POINTS),
-            [_MaskedMillimetres([1.0, 2.0, 3.0]), [4.0, 5.0, 6.0]],
-        ],
-        ids=["subclass", "subclass-in-a-list", "masked-subclass", "masked-in-a-list"],
-    )
-    def test_other_subclasses_of_ndarray_are_refused(self, points):
-        # Such as a quantity whose values are in other units than mm.
-        with pytest.raises(
-            TypeError, match=r"NumPy array.*subclass.*plain NumPy array.*mm"
-        ):
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
-
-    def test_a_record_array_is_refused_with_how_to_convert_it(self):
-        points = np.rec.fromarrays(np.array(TWO_POINTS).T, names=["x", "y", "z"])
-        with pytest.raises(
-            TypeError,
-            match=r"not recarray.*structured_to_unstructured\(numpy\.asarray\(points\)\)",
-        ):
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
-        # As the message advises.
-        recfunctions = importlib.import_module("numpy.lib.recfunctions")
-        unstructured = recfunctions.structured_to_unstructured(np.asarray(points))
-        converted = convert_points(unstructured, DICOM_PATIENT, IEC_PATIENT)
-        np.testing.assert_array_equal(converted, TWO_POINTS_IN_IEC_PATIENT)
-
-    @pytest.mark.parametrize(
-        "make",
-        [lambda: (value for value in (1.0, 2.0, 3.0)), lambda: map(float, (1, 2, 3))],
-        ids=["generator", "map"],
-    )
-    def test_an_iterator_is_refused_with_how_to_convert_it(self, make):
-        with pytest.raises(TypeError, match=r"list or a tuple.*list\(\)"):
-            convert_points(make(), DICOM_PATIENT, IEC_PATIENT)
-        converted = convert_points(list(make()), DICOM_PATIENT, IEC_PATIENT)
-        np.testing.assert_array_equal(converted, [1.0, 3.0, -2.0])
-
-    @pytest.mark.parametrize(
-        "points",
-        [{"x": 1.0, "y": 2.0, "z": 3.0}, {1.0, 2.0, 3.0}],
-        ids=["mapping", "set"],
-    )
-    def test_a_mapping_or_a_set_is_refused_as_unordered(self, points):
-        with pytest.raises(TypeError, match=r"mapping or a set.*in order\.$"):
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
-
-    @pytest.mark.parametrize(
-        "points",
-        [
-            [decimal.Decimal("1.5"), 2.0, 3.0],
-            [[1.0, 2.0, 3.0], [fractions.Fraction(9, 2), 5.0, 6.0]],
-        ],
-        ids=["decimal", "fraction"],
-    )
-    def test_other_numbers_are_refused_with_how_to_convert_them(self, points):
-        # NumPy would hold them as objects.
-        with pytest.raises(TypeError, match=r"real numbers.*float\(\)"):
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
-
-    @pytest.mark.parametrize(
-        "points",
-        [
-            np.array([decimal.Decimal("1.5"), 2.0, 3.0], dtype=object),
-            [np.array([1.0, 2.0, 3.0], dtype=object)],
-            [2**64, 0, 0],
-        ],
-        ids=["object-array", "object-array-in-a-list", "integer-beyond-64-bits"],
-    )
-    def test_an_object_array_is_refused_with_how_to_convert_it(self, points):
-        # Python integers beyond the range of NumPy's integer types also make
-        # an object array, and no coordinate in millimetres needs them.
-        with pytest.raises(
-            TypeError, match=r"dtype object.*asarray\(points, dtype=float\)"
-        ):
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
-        # As the message advises.
-        converted = convert_points(
-            np.asarray(points, dtype=float), DICOM_PATIENT, IEC_PATIENT
-        )
-        assert converted.dtype == np.float64
-
-    def test_a_numpy_duration_is_named_as_such(self):
-        # NumPy counts timedelta64 among its integer types, so a duration
-        # among integers would otherwise make an array of durations.
-        with pytest.raises(
-            TypeError, match=r"real numbers.*not timedelta64 among them\.$"
-        ):
-            convert_points([np.timedelta64(1, "ns"), 2, 3], DICOM_PATIENT, IEC_PATIENT)
-
-    @pytest.mark.parametrize(
-        "points",
-        [[1.0, 2.0, object()], [[1.0, 2.0, datetime.timedelta(days=1)]]],
-        ids=["object", "timedelta"],
-    )
-    def test_a_value_that_is_not_a_number_is_named(self, points):
-        with pytest.raises(
-            TypeError,
-            match=r"real numbers.*, not (object|timedelta) among them\. Give each "
-            r"point's x, y, and z as numbers in mm, in one of these\.$",
-        ):
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
-
-    def test_a_mapping_by_its_keys_is_refused(self):
-        # As dict() reads it, such as a pandas DataFrame or a pydicom Dataset.
-        class Keyed(_Vec3):
-            def keys(self):
-                return range(len(self))
-
-        with pytest.raises(TypeError, match="NumPy array.*not Keyed"):
-            convert_points(Keyed(1.0, 2.0, 3.0), DICOM_PATIENT, IEC_PATIENT)
-
-    @pytest.mark.parametrize(
-        "points",
-        [
-            collections.UserString("123"),
-            [[1.0, 2.0, 3.0], collections.UserString("456")],
-        ],
-        ids=["user-string", "user-string-in-a-list"],
-    )
-    def test_text_is_refused_as_text(self, points):
-        with pytest.raises(
-            TypeError,
-            match="real numbers, as integers or floating-point numbers, not UserString",
-        ):
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)

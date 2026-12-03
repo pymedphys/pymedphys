@@ -39,14 +39,16 @@ frame. Its supported domain of the Table Top Eccentric Angle is zero or a
 whole number of turns.
 
 Points are a NumPy array (a ``numpy.ndarray``, a ``numpy.memmap``, or a
-``numpy.ma.MaskedArray`` with no value masked), or a list or a tuple of real
-numbers, of NumPy arrays, or of such lists or tuples. A real number is a
-Python int or float, or a NumPy integer or floating-point scalar. Each of
-these types is accepted itself, not a subclass of it. Convert other
-sequences and array-likes to a NumPy array of floats first, such as with
-``numpy.asarray(points, dtype=float)``, or a pandas DataFrame with
-``.to_numpy(dtype=float)``, after dealing with any missing values, and a
-subclass of a number, such as pydicom's ``DSfloat``, with ``float()``.
+``numpy.ma.MaskedArray`` of either with no value masked), or a list or a
+tuple of real numbers, of NumPy arrays, or of such lists or tuples. A real
+number is a Python int or float, or a NumPy integer or floating-point
+scalar. Each of these types is accepted itself, not a subclass of it.
+Anything else, such as a pydicom ``MultiValue``, a structured array, or a
+pandas DataFrame, is refused: find which of its values give each point's x,
+y, and z in mm, by name where it names them, as fields and columns may be
+stored in another order, deal with any masked or missing values, and give
+them in that order, as floats or as a NumPy array of floats. Convert a value
+such as pydicom's ``DSfloat`` or ``IS``, in mm, with ``float()``.
 
 The reference page states each system's definition and its source, the
 points that DICOM's text does not settle and how far each was checked

@@ -202,31 +202,31 @@ class TestDicomPatientAndIecPatient:
             dicom, np.column_stack((iec[:, 0], -iec[:, 2], iec[:, 1]))
         )
 
-    def test_the_patient_axes_in_iec_patient(self):
-        # From the note: x is the patient's left in both, IEC patient y is
-        # DICOM z (toward the head), and IEC patient z is DICOM -y (anterior).
-        np.testing.assert_array_equal(
-            convert_points(np.eye(3), DICOM_PATIENT, IEC_PATIENT),
-            [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
-        )
-
-    def test_the_relation_has_no_offset(self):
-        np.testing.assert_array_equal(
-            transform(DICOM_PATIENT, IEC_PATIENT)[:3, 3], np.zeros(3)
-        )
-
     def test_the_matrices_of_iec_61217_annex_b(self):
         # IEC 61217:2011 Annex B (informative), read in GOST R IEC 61217-2013,
         # its identical Russian adoption: from IEC patient to DICOM patient
         # is a rotation of 90 degrees in the negative direction about x, and
-        # its inverse goes back. Each matrix acts on a column vector.
-        iec_to_dicom = [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]]
-        dicom_to_iec = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]]
+        # its inverse goes back, about the origin that the two share by the
+        # module's convention. Each matrix acts on a column vector. As the
+        # note says, x is the patient's left in both, IEC patient y is DICOM
+        # z (toward the head), and IEC patient z is DICOM -y (anterior).
+        iec_to_dicom = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        dicom_to_iec = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
         np.testing.assert_array_equal(
-            _rotation_of(transform(IEC_PATIENT, DICOM_PATIENT)), iec_to_dicom
+            transform(IEC_PATIENT, DICOM_PATIENT), iec_to_dicom
         )
         np.testing.assert_array_equal(
-            _rotation_of(transform(DICOM_PATIENT, IEC_PATIENT)), dicom_to_iec
+            transform(DICOM_PATIENT, IEC_PATIENT), dicom_to_iec
         )
 
 

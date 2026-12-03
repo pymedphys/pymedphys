@@ -18,19 +18,19 @@
 
 from __future__ import annotations
 
-import collections
 import decimal
 import math
 import mmap
 import numbers
-from collections.abc import Sequence
+import sys
+import types
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, cast, get_args
 
 from pymedphys._imports import numpy as np
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Sequence
     from typing import Any, Self
 
     from numpy.typing import NDArray
@@ -50,10 +50,21 @@ _ANGLES: Final = (
     "table_top_pitch_angle",
     "table_top_roll_angle",
 )
+# The advice that ends each refusal of what the isocentre cannot be. Which of
+# the caller's data gives each coordinate is the caller's to know: a record's
+# fields, or a row's columns, may be stored in another order than x, y, and z,
+# so no way of making a list or an array that keeps the order in which they
+# are held is suggested.
+_ISOCENTRE_ADVICE: Final = (
+    "Find which of your data gives the x, y, and z of the isocentre in DICOM "
+    "patient coordinates in mm, by name where it names them, deal with any "
+    "masked or missing values, and give them in that order, as numbers or as "
+    "a NumPy array of numbers."
+)
 
 
-# The constructor is written out, as it takes the isocentre as any sequence or
-# array of three numbers, and stores it as a tuple. The checks stay in
+# The constructor is written out, as it takes the isocentre as a list, a
+# tuple, a MultiValue, or an array of three numbers, and stores it as a tuple. The checks stay in
 # __post_init__, which the constructor of a dataclass subclass also calls.
 @dataclass(frozen=True, slots=True, kw_only=True, init=False)
 class PatientSetup:
@@ -61,9 +72,11 @@ class PatientSetup:
 
     It holds what a conversion between "IEC fixed" and either patient
     system needs, in the units of the RT Plan attributes it mirrors. The
-    values are checked, and stored as floats, when the setup is made. The
-    isocentre and the angles are those of one beam and control point: the
-    ones the converted points are wanted for.
+    values are checked, and stored as floats, when the setup is made. Each
+    is read as the float it gives, so a value of a subclass of a real
+    number, such as pydicom's ``DSfloat``, must already be in those units.
+    The isocentre and the angles are those of one beam and control point:
+    the ones the converted points are wanted for.
 
     Parameters
     ----------
@@ -79,13 +92,16 @@ class PatientSetup:
         table top's. A patient turned relative to the table top by other
         angles, such as on a pitched or rolled fixation device, is not
         covered.
-    isocentre : sequence or numpy.ndarray of three floats
+    isocentre : list, tuple, MultiValue, or numpy.ndarray of three floats
         The isocentre (x, y, z) in "DICOM patient" coordinates, in mm, as
-        Isocenter Position (300A,012C) gives it, as a sequence, such as a
-        list or a tuple, or as a NumPy array of shape (3,). A sequence's
-        values are each read once, by index, and checked and kept as a float
-        before the next is read; an array's values are read together. It is
-        stored as a tuple of floats. It is the origin of "IEC fixed",
+        Isocenter Position (300A,012C) gives it, as a list, a tuple, or
+        pydicom's ``MultiValue``, as pydicom reads that attribute, or as a
+        NumPy array of shape (3,): a :class:`numpy.ndarray`, a
+        :class:`numpy.memmap`, or a :class:`numpy.ma.MaskedArray` of either
+        of those, each itself, not a subclass of it. It is read by position,
+        as x, y, and z. Its values are taken together, as it holds them when
+        given, and each is then checked and kept as a float. It is stored as
+        a tuple of floats. It is the origin of "IEC fixed",
         so it must be in the same patient frame as the points converted
         with this setup, and must be known. Isocenter Position is Type 2C,
         and may be empty when its value is unknown; pydicom reads an empty
@@ -113,23 +129,31 @@ class PatientSetup:
     ------
     TypeError
         If ``patient_position`` is not a string; if the isocentre is neither
-        None nor a sequence, such as a list or a tuple, or a NumPy array; if
-        it is given as text or bytes, whose items would be read as characters
-        or their codes, or as a memoryview or an mmap, which are buffers
-        (convert a buffer to a list or a NumPy array first); if the
-        isocentre, an item of it, or an angle is a subclass of
+        None, a list, a tuple, pydicom's ``MultiValue``, nor a NumPy array,
+        each itself, not a subclass of it, so that a named row of a database
+        query, such as a :class:`sqlite3.Row`, a subclass of list or tuple,
+        such as a named tuple or psycopg2's ``DictRow``, or any other
+        sequence, which may hold its values in another order than x, y, and
+        z, is refused, as are text, bytes, a memoryview, and an mmap, whose
+        items would be read as characters, as their codes, or as the values
+        in its memory, without any mask or units; if it is a structured
+        array; if the isocentre, an item of it, or an angle is a
+        subclass of numpy.ndarray other than numpy.memmap and
+        numpy.ma.MaskedArray, such as a quantity whose values may be in other
+        units, a masked array of such a subclass, a subclass of
         numpy.ma.MaskedArray, or a masked array whose mask is neither
         numpy.ma.nomask nor a NumPy array of bools of its shape; or if an
         item of the isocentre or an angle is not a real number. A bool, a
-        NumPy duration (timedelta64), and a :class:`decimal.Decimal`, such
-        as pydicom gives with its ``use_DS_decimal`` option, are not
-        accepted as numbers; convert a Decimal with :func:`float` first.
+        NumPy duration (timedelta64), and a :class:`decimal.Decimal`, such as
+        pydicom gives with its ``use_DS_decimal`` option, are not accepted as
+        numbers; convert a Decimal with :func:`float` first.
     ValueError
         If ``patient_position`` is not one of the eight supported terms; if
         the isocentre is None, as pydicom gives for an empty Isocenter
         Position, or does not hold three values, or is an array not of shape
-        (3,); or if the isocentre or an angle is masked, is not finite, or is
-        beyond the range of a float.
+        (3,); or if the isocentre, an item of it, or an angle is masked,
+        whatever its shape, is not finite, or is beyond the range of a
+        float.
 
     Notes
     -----
@@ -225,15 +249,26 @@ def _isocentre(value: object) -> tuple[float, float, float]:
     if value is None:  # an empty or absent Isocenter Position reads as None
         raise _not_three(None)
     values: tuple[object, ...]
-    if issubclass(type(value), np.ndarray):
-        # The array's own shape and values, as NumPy holds them, whatever a
-        # subclass says of itself or gives when iterated.
+    kind: type = type(value)
+    # Read before kind is narrowed by the tests below.
+    name = type_name(kind)
+    if issubclass(kind, np.ndarray):
+        # Masked values first, so that no advice on its shape is given for
+        # an isocentre whose coordinates are not all known.
+        if masked_values_in(value, "isocentre", advice=_ISOCENTRE_ADVICE):
+            raise ValueError("isocentre must not be masked.")
+        # The array's own shape and values, as NumPy holds them.
         array = plain(value)
+        if array.dtype.names is not None:  # Before any advice on its shape.
+            raise TypeError(
+                "isocentre must not be a structured array, whose fields are not "
+                f"read as coordinates. {_ISOCENTRE_ADVICE}"
+            )
         if array.ndim == 0:  # A single number, counted as one value.
             raise _not_three(1)
         if array.ndim != 1:
             reshape = (
-                " Reshape it with numpy.asarray(isocentre).reshape(3) first."
+                " Reshape it first, such as with isocentre.reshape(3)."
                 if array.size == 3
                 else ""
             )
@@ -244,43 +279,63 @@ def _isocentre(value: object) -> tuple[float, float, float]:
             )
         if len(array) != 3:
             raise _not_three(len(array))
-        if masked_values_in(value, "isocentre"):
-            raise ValueError("isocentre must not be masked.")
         # Read together: NumPy scalars, or an object array's own items.
         values = tuple(cast("Sequence[object]", array))
-    elif is_a_sequence_type(type(value)):
-        sequence = cast("Sequence[object]", value)
-        count = len(sequence)
-        if count != 3:  # Checked before the items are read.
-            raise _not_three(count)
-        # Each value is read once, and checked and kept as a float before
-        # the next is read: a sequence may give one buffer, such as a 0-d
-        # array, that it fills again for each value.
-        kept: list[float] = []
-        for index in range(3):
-            try:
-                item = sequence[index]
-            except IndexError:  # A sequence whose length and items disagree.
-                raise _not_three(index) from None
-            except KeyError:  # Indexed by key, such as a proxy of a dict.
-                raise _not_a_sequence(value) from None
-            kept.append(_finite_real(item, "isocentre"))
-        return (kept[0], kept[1], kept[2])
+    # Exactly a list, a tuple, or pydicom's MultiValue, decided from the
+    # type, so that no attribute of the value, such as its __class__, is
+    # read. Their values are taken together, as the container holds them
+    # when given: by Python's own code, or pydicom's for a MultiValue, before
+    # any of the caller's runs, such as a float subclass's __float__ as a
+    # value is converted.
+    elif kind is list or kind is tuple or _is_a_multivalue(type(value)):
+        values = tuple(cast("Sequence[object]", value))
+        if len(values) != 3:
+            raise _not_three(len(values))
+    # Anything else is refused, as other sequences may name their values
+    # and hold them in another order than x, y, and z, such as a database
+    # row or a named tuple, may give other values each time they are read,
+    # or may run the caller's code while they are read. Text and binary
+    # data, and subclasses of list or tuple, are named as such.
+    elif issubclass(kind, (str, bytes, bytearray, memoryview, mmap.mmap)):
+        raise TypeError(
+            "isocentre must not be text, bytes, or a buffer, such as "
+            f"{name}, whose items would be read as characters, as their codes, "
+            "or as the values in its memory, without any mask or units. "
+            f"{_ISOCENTRE_ADVICE}"
+        )
+    elif issubclass(kind, (list, tuple)):
+        raise TypeError(
+            f"isocentre must not be {name}, a subclass of list or tuple, such as "
+            "a named tuple or psycopg2's DictRow, which may hold its values in "
+            f"another order than x, y, and z. {_ISOCENTRE_ADVICE}"
+        )
     else:
-        # Iterating text gives characters, and iterating bytes, or a buffer
-        # of them, their codes. A mapping gives its keys, a set an arbitrary
-        # order, and a structured record its fields.
-        raise _not_a_sequence(value)
+        raise TypeError(
+            "isocentre must be a list, a tuple, pydicom's MultiValue, or a NumPy "
+            f"array, not {name}. {_ISOCENTRE_ADVICE}"
+        )
     x, y, z = (_finite_real(item, "isocentre") for item in values)
     return (x, y, z)
 
 
-def _not_a_sequence(value: object) -> TypeError:
-    return TypeError(
-        "isocentre must be a sequence, such as a list or a tuple, or a NumPy "
-        "array, of three real numbers, the x, y, and z of the isocentre in "
-        f"DICOM patient coordinates in mm, not {type_name(type(value))}."
-    )
+# A module's own namespace, read without the module's attribute lookup,
+# which a lazily loaded module uses to load itself.
+_MODULE_NAMESPACE: Final[Any] = vars(types.ModuleType)["__dict__"]
+
+
+def _is_a_multivalue(kind: type) -> bool:
+    """Whether a type is pydicom's MultiValue itself, not a subclass of it.
+
+    pydicom gives Isocenter Position (300A,012C) as a MultiValue. One exists
+    only once pydicom.multival is loaded, so the class is looked up in that
+    module's namespace as it is, without importing or loading anything, and
+    compared by identity, so that nothing of a stand-in in its place is run.
+    """
+    module = sys.modules.get("pydicom.multival")
+    if not issubclass(type(module), types.ModuleType):
+        return False
+    namespace = cast("dict[str, Any]", _MODULE_NAMESPACE.__get__(module))
+    return kind is namespace.get("MultiValue")
 
 
 def _not_three(count: object) -> ValueError:
@@ -300,40 +355,21 @@ def _not_three(count: object) -> ValueError:
     )
 
 
-def is_a_sequence_type(kind: type) -> bool:
-    """Whether an object of this type is read item by item, as a sequence.
-
-    A sequence as Python's glossary defines it: items by integer index and
-    a length, and not a mapping. Its __getitem__ and __len__ are those that
-    the type or its bases define, as Python finds them for an object of the
-    type; a metaclass's, such as an Enum's, serve the class itself, not its
-    members. A type with keys is a mapping, as dict() reads it, such as a
-    dict, a pandas DataFrame, or a pydicom Dataset. Text and binary data are
-    not read as sequences here, as their items would be characters or their
-    codes, nor is a memoryview or an mmap, which are buffers, nor a NumPy
-    array or scalar, such as a structured record, which are read as
-    themselves.
-    """
-    unnarrowed: type = kind  # Tested through this name, so ``kind`` is not narrowed.
-    # UserString is an abstract base class's subclass, so is found by
-    # identity among the type's bases, not by issubclass, which would hash
-    # and compare the type.
-    if issubclass(
-        unnarrowed,
-        (str, bytes, bytearray, memoryview, mmap.mmap, np.ndarray, np.generic),
-    ) or any(base is collections.UserString for base in type_mro(kind)):
-        return False
-    names = names_defined_by(kind)
-    return "keys" not in names and "__getitem__" in names and "__len__" in names
+def _advice(name: str) -> str:
+    """What to give instead, for a refused isocentre, item of it, or angle."""
+    if name == "isocentre":
+        return _ISOCENTRE_ADVICE
+    return f"Give {name} in degrees as a number, after dealing with any masked value."
 
 
 def _finite_real(value: object, name: str) -> float:
     if issubclass(type(value), np.ndarray):
+        # Masked values first, whatever its shape, before it is refused as
+        # other than a number.
+        if masked_values_in(value, name, advice=_advice(name)):
+            raise ValueError(f"{name} must not be masked.")
         array = plain(value)
-        if array.ndim == 0:
-            # A 0-d array is a number: its item, unless that is masked.
-            if masked_values_in(value, name):
-                raise ValueError(f"{name} must not be masked.")
+        if array.ndim == 0:  # A 0-d array is a number: its item.
             value = array[()]
     # NumPy registers timedelta64 as an integer type, so numbers.Real admits
     # a duration, which float() would read as its count of units.
@@ -348,7 +384,7 @@ def _finite_real(value: object, name: str) -> float:
             "float() first."
         )
     if issubclass(kind, (bool, np.timedelta64)) or not issubclass(kind, numbers.Real):
-        raise TypeError(f"{name} must {expected}, not {value_type}.")
+        raise TypeError(f"{name} must {expected}, not {value_type}. {_advice(name)}")
     beyond_a_float = ValueError(f"{name} must be within the range of a float.")
     try:
         result = float(cast("numbers.Real", value))
@@ -371,33 +407,49 @@ def plain(array: object) -> NDArray[Any]:
     return np.ndarray.view(cast("NDArray[Any]", array), np.ndarray)
 
 
-def masked_values_in(array: object, name: str) -> bool:
+def masked_values_in(array: object, name: str, *, advice: str) -> bool:
     """Whether a NumPy array has a masked value, found without the caller's code.
+
+    The array is taken if it is a numpy.ndarray, a numpy.memmap, or a
+    numpy.ma.MaskedArray, with the masked constant, each itself, and a masked
+    array only if it holds a numpy.ndarray or a numpy.memmap. Anything else
+    is refused, with ``advice`` on what to give instead. A subclass of
+    ndarray, such as a quantity of a units library, may hold its values in
+    other units; numpy.ma keeps the class of what a masked array was made
+    from, as its _baseclass, and gives its data as that class; and a
+    subclass of MaskedArray could keep its mask elsewhere. The class held is
+    only what numpy.ma records: arithmetic keeps the class of its first
+    masked operand, and numpy.ma.stack, concatenate, where, and atleast_1d
+    record numpy.ndarray, so values in other units must be in mm before
+    they are combined.
 
     numpy.ma's own functions, such as is_masked, call any() on the array's
     mask, an attribute that the caller can replace with an object of their
     own, and that could then say that nothing is masked, or change other
-    values while it is asked. So the mask is read from the array's own
-    attributes, and must be numpy.ma.nomask, or a NumPy array of bools of
-    the array's shape, which is how numpy.ma keeps it. A subclass of
-    MaskedArray could keep its mask elsewhere, so is refused. A structured
-    array is left for the check of its dtype, which refuses it.
+    values while it is asked. So the mask, and the class held, are read from
+    the array's own attributes, and the mask must be numpy.ma.nomask, or a
+    NumPy array of bools of the array's shape, which is how numpy.ma keeps
+    it. A structured array is left for the check of its dtype, which
+    refuses it.
     """
     kind = type(array)
-    unnarrowed: type = kind  # Tested through this name, so ``kind`` is not narrowed.
-    if not issubclass(unnarrowed, np.ma.MaskedArray):
+    if kind is np.ndarray or kind is np.memmap:
         return False
     # The masked constant's type is a subclass that numpy.ma makes itself.
     masked_constant = type(np.ma.masked)
     if kind is not np.ma.MaskedArray and kind is not masked_constant:
+        # Tested through this name, so ``kind`` is not narrowed.
+        unnarrowed: type = kind
+        if issubclass(unnarrowed, np.ma.MaskedArray):
+            raise TypeError(
+                f"{name} must not be a subclass of numpy.ma.MaskedArray, such as "
+                f"{type_name(kind)}, which may keep its mask elsewhere or hold its "
+                f"values in other units. {advice}"
+            )
         raise TypeError(
-            f"{name} must not be a subclass of numpy.ma.MaskedArray, such as "
-            f"{type_name(kind)}. Convert it to a numpy.ma.MaskedArray or a plain "
-            "NumPy array first, after dealing with any masked values."
+            f"{name} must not be a subclass of numpy.ndarray, such as "
+            f"{type_name(kind)}, whose values may be in other units. {advice}"
         )
-    values = plain(array)
-    if values.dtype.names is not None:
-        return False
     # Read from the instance's namespace by dict's own iteration, as the
     # namespace may be a subclass of dict whose methods are the caller's.
     # Attribute lookup, and so numpy.ma, compares a key that is not exactly
@@ -405,16 +457,35 @@ def masked_values_in(array: object, name: str) -> bool:
     # then not known, and such a namespace is refused.
     pairs = cast("Iterable[tuple[object, object]]", _DICT_ITEMS(vars(array)))
     mask: object = np.ma.nomask
+    # numpy.ma's own default, for a namespace without one.
+    held: object = np.ndarray
     for key, value in pairs:
         if type(key) is not str:  # pylint: disable = unidiomatic-typecheck
             raise TypeError(
                 f"{name} must not hold a masked array whose namespace has a key "
                 "that is not a str, as which of its entries numpy.ma reads as "
-                "the mask is then not known. Convert it to a plain NumPy array "
-                "first, after dealing with any masked values."
+                "the mask, or as the class that it holds, is then not known. "
+                f"{advice}"
             )
         if key == "_mask":
             mask = value
+        elif key == "_baseclass":
+            held = value
+    if held is not np.ndarray and held is not np.memmap:
+        # Named only if it is a class, through type's own descriptor.
+        such_as = (
+            f", such as {type_name(cast(type, held))}"
+            if issubclass(type(held), type)
+            else ""
+        )
+        raise TypeError(
+            f"{name} must not be a numpy.ma.MaskedArray of another class than "
+            f"numpy.ndarray or numpy.memmap{such_as}, whose values may be in "
+            f"other units. {advice}"
+        )
+    values = plain(array)
+    if values.dtype.names is not None:
+        return False
     if mask is np.ma.nomask:
         return False
     # Exactly an ndarray, whose any() is NumPy's own.
@@ -426,26 +497,17 @@ def masked_values_in(array: object, name: str) -> bool:
         raise TypeError(
             f"{name} must not hold a masked array whose mask is not a NumPy "
             "array of bools of its shape, as which of its values are masked "
-            "is then not known. Convert it to a plain NumPy array first, "
-            "after dealing with any masked values."
+            f"is then not known. {advice}"
         )
     return bool(mask.any())
 
 
-# type's own descriptors, which read a type's bases, namespace, and name from
-# the type object, so that no attribute lookup, which a metaclass could
-# define, runs.
-_TYPE_MRO: Final = type.__dict__["__mro__"]
-_TYPE_NAMESPACE: Final = type.__dict__["__dict__"]
+# type's own descriptor, which reads a type's name from the type object, so
+# that no attribute lookup, which a metaclass could define, runs.
 _TYPE_NAME: Final = type.__dict__["__name__"]
 # dict's own items(), which reads a namespace's entries whatever subclass of
 # dict it is.
 _DICT_ITEMS: Final = dict.__dict__["items"]
-
-
-def type_mro(kind: type) -> tuple[type, ...]:
-    """A type and its bases, in order, read from the type object itself."""
-    return cast("tuple[type, ...]", _TYPE_MRO.__get__(kind, type))
 
 
 def type_name(kind: type) -> str:
@@ -455,18 +517,3 @@ def type_name(kind: type) -> str:
     formatting, are not used: str.__str__ gives its text as a str.
     """
     return str.__str__(cast(str, _TYPE_NAME.__get__(kind, type)))
-
-
-def names_defined_by(kind: type) -> frozenset[str]:
-    """The names that a type and its bases define, from their namespaces.
-
-    Read without attribute lookup on the type or on any object of it, so
-    that no property, __getattr__, or metaclass of the caller's runs.
-    """
-    return frozenset(
-        name
-        for base in type_mro(kind)
-        for name in cast("Mapping[object, object]", _TYPE_NAMESPACE.__get__(base, type))
-        # A namespace's keys are names, but need not be exactly str.
-        if type(name) is str  # pylint: disable = unidiomatic-typecheck
-    )

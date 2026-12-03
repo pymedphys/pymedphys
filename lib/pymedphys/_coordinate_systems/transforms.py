@@ -23,12 +23,10 @@ Where the meaning of a value comes from IEC 61217, the reference page of
 
 from __future__ import annotations
 
-import collections
+import decimal
 import functools
 import itertools
-import decimal
 import math
-import numbers
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from pymedphys._imports import numpy as np
@@ -37,9 +35,7 @@ from .setup import (
     PatientPosition,
     PatientSetup,
     masked_values_in,
-    names_defined_by,
     plain,
-    type_mro,
     type_name,
 )
 
@@ -274,23 +270,23 @@ def convert_points(
         many. Give a NumPy array, or a list or a tuple of real numbers, of
         NumPy arrays, or of such lists or tuples. A NumPy array is a
         :class:`numpy.ndarray`, a :class:`numpy.memmap`, or a
-        :class:`numpy.ma.MaskedArray`, which is accepted only if no value is
-        masked, and, among other values, only if it has a dimension. A real
-        number is a Python :class:`int` or :class:`float`, or a NumPy
-        integer or real floating-point scalar. Each of these types is
-        accepted itself, not a subclass of it, and a masked array's mask is
-        read as numpy.ma keeps it, so that no code of the caller's runs while
-        the points are checked and converted: the values checked are the
-        values converted. Signed and unsigned
-        integers and real floating-point numbers of any of NumPy's types
-        are converted in float64. Convert anything else first: another
-        sequence, such as a pydicom ``MultiValue``, or an array-like, to a
-        NumPy array of floats, such as with
-        ``numpy.asarray(points, dtype=float)``, or a pandas DataFrame with
-        ``.to_numpy(dtype=float)``, after dealing with any missing values;
-        and a subclass of a number, such as pydicom's ``DSfloat``, a
-        :class:`decimal.Decimal`, or a :class:`fractions.Fraction`, with
-        :func:`float`.
+        :class:`numpy.ma.MaskedArray` of either of those, which is accepted
+        only if no value is masked, and, among other values, only if it has
+        a dimension. A real number is a Python :class:`int` or
+        :class:`float`, or a NumPy integer or real floating-point scalar.
+        Each of these types is accepted itself, not a subclass of it, and a
+        masked array's mask is read as numpy.ma keeps it, so that no code of
+        the caller's runs while the points are checked and converted: the
+        values checked are the values converted. Signed and unsigned
+        integers and real floating-point numbers of any of NumPy's types are
+        converted in float64. Anything else is refused, such as a pydicom
+        ``MultiValue``, a structured array, or a pandas DataFrame: find
+        which of its values give each point's x, y, and z in mm, by name
+        where it names them, as fields and columns may be stored in another
+        order; deal with any masked or missing values; and give them in that
+        order, as floats or as a NumPy array of floats. Convert a value such
+        as pydicom's ``DSfloat`` or ``IS``, or a :class:`decimal.Decimal`,
+        in mm, with :func:`float`.
     source : {"DICOM patient", "IEC patient", "IEC fixed"}
         The coordinate system that the points are in, as for
         :func:`transform`.
@@ -318,18 +314,19 @@ def convert_points(
         sequences, subclasses of list, tuple, the numbers, or ndarray (other
         than a memmap or a MaskedArray), other array-likes, mappings, sets,
         iterators, and buffers such as memoryviews are refused wherever they
-        appear, and so are a 0-d masked array among other values, and a
-        masked array whose mask is neither numpy.ma.nomask nor a NumPy array
-        of bools of its shape. Arrays of dtype bool, complex, string, object, timedelta64, and
-        datetime64, and structured arrays, are refused. Bools are refused
-        anywhere in the points, including 0-d bool arrays, because NumPy
-        would read them as 0 or 1 beside numbers; so are bytes and
-        bytearrays, as NumPy reads a bytearray as its character codes. NumPy
-        counts timedelta64 among its integer types, so a duration would
-        otherwise be read as its count of units. A Decimal or a Fraction is
-        refused, as NumPy holds it as an object, and so is a Python integer
-        beyond the range of NumPy's integer types, which makes an object
-        array.
+        appear, and so are a masked array of a subclass of ndarray other
+        than a memmap, a 0-d masked array among other values, and a masked
+        array whose mask is neither numpy.ma.nomask nor a NumPy array of
+        bools of its shape. Arrays of dtype bool, complex, string, object,
+        timedelta64, and datetime64, and structured arrays, are refused.
+        Bools are refused anywhere in the points, including 0-d bool arrays,
+        because NumPy would read them as 0 or 1 beside numbers; so are bytes
+        and bytearrays, as NumPy reads a bytearray as its character codes.
+        NumPy counts timedelta64 among its integer types, so a duration
+        would otherwise be read as its count of units. A Decimal or a
+        Fraction is refused, as NumPy holds it as an object, and so is a
+        Python integer beyond the range of NumPy's integer types, which
+        makes an object array.
     ValueError
         If any value of ``points`` is masked, in a masked array or in any
         list or tuple that holds one; if ``points`` holds a list or a tuple
@@ -461,20 +458,18 @@ _CONTAINERS: Final = (
     "points must be a NumPy array, or a list or a tuple of real numbers, of "
     "NumPy arrays, or of such lists or tuples"
 )
-_HOW_TO_CONVERT: Final = (
-    "Convert other sequences and array-likes to a NumPy array of floats "
-    "first, such as with numpy.asarray(points, dtype=float), or a pandas "
-    "DataFrame with .to_numpy(dtype=float), after dealing with any missing "
-    "values."
+# The advice for anything else. Which of the caller's data gives each
+# coordinate is the caller's to know: a structured array's fields, or a
+# DataFrame's columns, may be stored in another order than x, y, and z, so
+# no way of making an array that keeps the order in which they are held is
+# suggested.
+_HOW_TO_GIVE: Final = (
+    "Find which of your data gives each point's x, y, and z in mm, by name "
+    "where it names them, deal with any masked or missing values, and give "
+    "them in that order, as floats or as a NumPy array of floats."
 )
-_HOW_TO_GIVE: Final = "Give each point's x, y, and z as numbers in mm, in one of these."
-# The attributes through which NumPy reads an object as an array, rather
-# than as a sequence or a scalar, or as a buffer.
-_ARRAY_ATTRIBUTES: Final = (
-    "__array__",
-    "__array_interface__",
-    "__array_struct__",
-    "__buffer__",
+_BOOLS: Final = (
+    f"{_REAL_NUMBERS}, not bools, which would be read as 0 or 1. {_HOW_TO_GIVE}"
 )
 # What a type stands for in points.
 _Role = Literal["number", "array", "sequence"]
@@ -593,127 +588,78 @@ def _checked_array(points: object) -> NDArray[Any]:
     return np.asarray(cast("ArrayLike", points))
 
 
-def _refused(  # pylint: disable = too-many-return-statements
-    item: object, *, nested: bool
-) -> TypeError:
+def _refused(item: object, *, nested: bool) -> TypeError:
     """The error for an item of a type that cannot stand in points.
 
-    The message is chosen from the item's type, through ``type`` and
-    ``issubclass`` of NumPy's and Python's own types, which read the type
-    object itself, and the names that the type's namespaces define; for a
-    subclass of ndarray, the advice also depends on its dtype, read through
-    ndarray's own view. No attribute of the item, nor of its type, is
-    looked up, and the type is
-    neither hashed nor compared, as an abstract base class's issubclass
-    would, so that nothing of the caller's runs, and the error is this
-    TypeError whatever the item's attributes would do if read.
+    The message is chosen from the item's type alone, through issubclass of
+    Python's and NumPy's own types, whose metaclass is type itself, so that
+    it reads the type object, and the type's name, read through type's own
+    descriptor. No
+    attribute of the item, nor of its type, is looked up, and the type is
+    neither hashed nor compared, so that nothing of the caller's runs, and
+    the error is this TypeError whatever the item's attributes would do if
+    read.
     """
-    kind = type(item)
+    kind: type = type(item)
     name = type_name(kind)
     where = " among them" if nested else ""
-    # Each test is made through a separate name, so that ``kind`` is not
-    # narrowed to a generic NumPy type.
-    tested: type = kind
-    if issubclass(tested, (bool, np.bool_)):
-        return TypeError(f"{_REAL_NUMBERS}, not bools, which would be read as 0 or 1.")
-    tested = kind
-    if issubclass(tested, (bytes, bytearray)):
-        return TypeError(
-            f"{_REAL_NUMBERS}, not {name}: NumPy reads bytes as text, and a "
-            "bytearray as character codes."
-        )
-    roles = _roles()
-    # The first of the type's bases that may stand in points, if any: a
-    # metaclass's mro() can give a type no such base.
-    base = next((base for base in type_mro(kind) if id(base) in roles), None)
-    tested = kind
-    if issubclass(tested, np.ndarray) and base is not None:
-        how = (
-            "numpy.lib.recfunctions.structured_to_unstructured(numpy.asarray(points))"
-            if plain(item).dtype.names is not None
-            else "numpy.asarray(points, dtype=float)"
-        )
+    if issubclass(kind, (bool, np.bool_)):
+        return TypeError(_BOOLS)
+    if issubclass(kind, np.timedelta64):
+        return TypeError(_durations(where))
+    if issubclass(kind, np.ndarray):
         return TypeError(
             "points must be a NumPy array of type numpy.ndarray, numpy.memmap, "
-            f"or numpy.ma.MaskedArray, not {name}{where}, which is a subclass "
-            f"of {type_name(base)}. Convert it to a plain NumPy array of floats "
-            f"in mm first, such as with {how}, after dealing with any missing "
-            "values."
+            f"or numpy.ma.MaskedArray, not {name}{where}, a subclass of "
+            f"numpy.ndarray. {_HOW_TO_GIVE}"
         )
-    tested = kind
-    if (
-        issubclass(tested, (int, float, np.integer, np.floating))
-        and not issubclass(tested, np.timedelta64)
-        and base is not None
-    ):
+    # NumPy can run a subclass's code while it converts the points, and
+    # holds a Decimal, such as pydicom gives with its use_DS_decimal option,
+    # as an object.
+    if issubclass(kind, (int, float, np.integer, np.floating, decimal.Decimal)):
         return TypeError(
             f"{_REAL_NUMBERS} of Python's or NumPy's own types, not "
-            f"{name}{where}, which is a subclass of {type_name(base)}: NumPy can "
-            "run a subclass's code while it converts the points. Convert each "
-            "value with float() first."
+            f"{name}{where}. Convert each value, in mm, with float() first."
         )
-    tested = kind
-    # UserString is an abstract base class's subclass, so is found by
-    # identity among the type's bases, as numbers.Number is below.
-    if issubclass(tested, (str, complex, np.generic, type(None))) or any(
-        base is collections.UserString for base in type_mro(kind)
-    ):
-        return TypeError(f"{_REAL_NUMBERS}, not {name}{where}.")
-    tested = kind
-    # Such as a Decimal, which numbers.Number registers, as pydicom gives
-    # with its use_DS_decimal option, or a Fraction, a subclass of it, which
-    # NumPy would hold as objects. A registration is not looked up, as that
-    # can run the __subclasshook__ of any subclass of an abstract base class.
-    if issubclass(tested, decimal.Decimal) or any(
-        base is numbers.Number for base in type_mro(kind)
-    ):
-        return TypeError(
-            f"{_REAL_NUMBERS}, not {name}{where}. Convert each value with "
-            "float() first."
-        )
-    names = names_defined_by(kind)
-    if not names.isdisjoint(_ARRAY_ATTRIBUTES):
-        return TypeError(f"{_CONTAINERS}, not {name}{where}. {_HOW_TO_CONVERT}")
-    # A set, a frozenset, a collections.abc.Set, and a dict's keys and items
-    # each define isdisjoint.
-    if "keys" in names or "isdisjoint" in names:
-        return TypeError(
-            f"{_CONTAINERS}, not {name}{where}: a mapping or a set does not "
-            "give coordinates as x, y, and z in order."
-        )
-    if "__getitem__" in names and "__len__" in names:
-        return TypeError(f"{_CONTAINERS}, not {name}{where}. {_HOW_TO_CONVERT}")
-    if "__iter__" in names or "__next__" in names:
-        # Such as a generator, which NumPy would hold as an object.
-        return TypeError(
-            f"{_CONTAINERS}, not {name}{where}. Convert it to a list first, "
-            "such as with list()."
-        )
+    if issubclass(kind, list):
+        where += ", a subclass of list"
+    elif issubclass(kind, tuple):
+        where += ", a subclass of tuple"
     return TypeError(f"{_CONTAINERS}, not {name}{where}. {_HOW_TO_GIVE}")
 
 
+def _durations(where: str) -> str:
+    return (
+        f"{_REAL_NUMBERS}, not durations (timedelta64){where}, which would be "
+        f"read as counts of their unit. {_HOW_TO_GIVE}"
+    )
+
+
 def _dtype_refused(dtype: np.dtype[Any], *, where: str) -> TypeError:
+    if dtype.kind == "b":
+        return TypeError(_BOOLS)
+    if dtype.kind == "m":
+        return TypeError(_durations(where))
     if dtype.names is not None:
         return TypeError(
             f"{_REAL_NUMBERS}, not a structured array{where}, whose fields "
-            "are not read as coordinates. Convert it with "
-            "numpy.lib.recfunctions.structured_to_unstructured first."
+            f"are not read as coordinates. {_HOW_TO_GIVE}"
         )
     if dtype.kind == "O":
         return TypeError(
             f"{_REAL_NUMBERS}, not an array of dtype object{where}, as NumPy "
             "makes from numbers that it cannot hold as numbers, such as a "
             "Decimal or an integer beyond 64 bits, and as pandas gives for "
-            "nullable or pyarrow columns. Convert the points to an array of "
-            "floats first, such as with numpy.asarray(points, dtype=float), "
-            "after dealing with any missing values."
+            f"nullable or pyarrow columns. {_HOW_TO_GIVE}"
         )
-    return TypeError(f"{_REAL_NUMBERS}, not an array of dtype {dtype}{where}.")
+    return TypeError(
+        f"{_REAL_NUMBERS}, not an array of dtype {dtype}{where}. {_HOW_TO_GIVE}"
+    )
 
 
 def _checked_ndarray(item: object, *, nested: bool) -> None:
     """Refuse a NumPy array with a masked value, or among numbers, of bools."""
-    if masked_values_in(item, "points"):
+    if masked_values_in(item, "points", advice=_HOW_TO_GIVE):
         raise ValueError(
             "points must not have masked values, because a masked value's "
             "coordinate is not known."
@@ -724,18 +670,14 @@ def _checked_ndarray(item: object, *, nested: bool) -> None:
     # An array beside other values takes their common dtype, so a bool
     # array beside numbers would become numbers.
     if array.dtype.kind not in "iuf":
-        if array.dtype.kind == "b":
-            raise TypeError(
-                f"{_REAL_NUMBERS}, not bools, which would be read as 0 or 1."
-            )
         raise _dtype_refused(array.dtype, where=" among them")
     # NumPy converts a 0-d masked array among other values through numpy.ma's
     # own code, which reads attributes that the caller can set on the array.
     if array.ndim == 0 and issubclass(type(item), np.ma.MaskedArray):
         raise TypeError(
             "points must not hold a 0-d masked array among other values. Give "
-            "its value as a number instead, such as with "
-            "float(numpy.ma.getdata(value))."
+            "its value as a number instead, after dealing with any masked "
+            "values."
         )
 
 
