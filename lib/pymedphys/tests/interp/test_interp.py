@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# pylint: disable=invalid-name, redefined-outer-name
+# pylint: disable=invalid-name, redefined-outer-name, too-many-lines
 
 import fractions
 import itertools
@@ -859,18 +859,85 @@ def test_shares_of_ordinary_size_that_cancel_exactly_give_0():
     np.testing.assert_array_equal(result, [0.0])
 
 
+@pytest.mark.parametrize("neighbour", [-1.0, 1.0])
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
-def test_a_grid_point_keeps_a_value_of_negative_zero(dimensions):
-    # Every other corner of the cell has a weight of 0 at the grid point, and
-    # its share, -0.0, leaves the sign of the grid point's own value alone.
+def test_a_grid_point_keeps_a_value_of_negative_zero(dimensions, neighbour):
+    # Every other corner of the cell has a weight of 0 at the grid point and
+    # takes no part, so the grid point keeps the sign of its own value, -0.0,
+    # whatever the sign of its neighbours.
     axes = (np.array([0.0, 1.0]),) * dimensions
-    values = np.full((2,) * dimensions, -1.0)
+    values = np.full((2,) * dimensions, neighbour)
     values[(0,) * dimensions] = -0.0
 
     result = _interp_linear(axes, values, np.zeros((1, dimensions)))
 
     assert result[0] == 0.0
     assert np.signbit(result[0])
+
+
+@pytest.mark.parametrize("scale", [1.0, 2.0**-1000], ids=["ordinary", "tiny"])
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf], ids=str)
+@pytest.mark.parametrize("index", [2, 3])
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_a_value_with_a_weight_of_0_does_not_reach_the_result(
+    dimensions, index, bad, scale
+):
+    # The values follow 10 + x + 2 * y + 3 * z, apart from a NaN or infinite
+    # value at the grid point whose indices are all `index`: 2, the centre of
+    # the grid, or 3, beside the highest coordinate, whose cell is the one
+    # below it. A point on a coordinate, along any axis, is interpolated from
+    # the values on that coordinate alone, as linear interpolation is, so the
+    # bad value reaches only the points at which its weight is not 0: those
+    # inside the cells next to it, and on the edges and faces of those cells
+    # that pass through it. Multiplied by a weight of 0, it would give NaN at
+    # the other points of those cells. Scaled to 2**-1000, every result that
+    # the bad value does not reach takes the path that forms a tiny result
+    # again from its shares, which must not reach the bad value either. That
+    # path gives the blend's result here; the next test meets a result that
+    # it changes.
+    axis = np.arange(5.0)
+    axes = (axis,) * dimensions
+    slopes = np.array([1.0, 2.0, 3.0])[:dimensions]
+    values = scale * (10 + sum(np.ix_(*[slope * axis for slope in slopes])))
+    values[(index,) * dimensions] = bad
+    coordinates = np.array([0.0, 0.5, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 3.75, 4.0])
+    points = np.array(list(itertools.product(coordinates, repeat=dimensions)))
+
+    result = _interp_linear(axes, values, points)
+
+    # The bad value contributes where each coordinate is `index`, or within 1
+    # of it without being on a coordinate.
+    reached = np.all(
+        (points == index) | ((np.abs(points - index) < 1) & (points % 1 != 0)),
+        axis=1,
+    )
+    expected = np.where(reached, bad, scale * (10 + points @ slopes))
+    np.testing.assert_array_equal(result, expected)
+    assert np.any(reached) and not np.all(reached)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf], ids=str)
+@pytest.mark.parametrize("dimensions", [2, 3])
+def test_a_tiny_result_beside_a_value_with_a_weight_of_0_is_formed_again(
+    dimensions, bad
+):
+    # On the unit cell, the lowest corner holds 1 unit of 2**-1074 and the
+    # corner above it along the last axis 5 units, so halfway between them
+    # the result is 3 units. Rounded one by one, the shares of 0.5 and 2.5
+    # units give 2, so the result must be formed again from its shares.
+    # Every other corner holds a NaN or infinite value whose weight is 0,
+    # which must take no part in that either. In one dimension a point on a
+    # coordinate has one share, so no case there needs forming again.
+    unit = 2.0**-1074
+    axes = (np.array([0.0, 1.0]),) * dimensions
+    values = np.full((2,) * dimensions, bad)
+    values[(0,) * dimensions] = unit
+    values[(0,) * (dimensions - 1) + (1,)] = 5 * unit
+    point = np.array([[0.0] * (dimensions - 1) + [0.5]])
+
+    result = _interp_linear(axes, values, point)
+
+    np.testing.assert_array_equal(result, [3 * unit])
 
 
 @pytest.mark.parametrize("skip_checks", [False, True])

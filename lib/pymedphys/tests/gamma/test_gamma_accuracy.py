@@ -561,6 +561,52 @@ def test_a_tiny_dose_from_shares_that_cancel_is_not_reported_as_passing(
     assert result.gamma[0, 0] > 1
 
 
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf], ids=str)
+def test_a_masked_non_finite_dose_does_not_reach_a_grid_point_beside_it(bad):
+    # The evaluation dose is 10 at 0 to 4 mm apart from a masked NaN or
+    # infinite value at 2 mm, whose weight at 1 and 3 mm is 0. The evaluation
+    # dose there is 10, equal to the reference dose, so gamma is 0. v0.41.0
+    # multiplied the masked value by its weight of 0, which gave NaN at 3 mm.
+    axis = np.arange(5.0)
+    evaluation = np.ma.masked_array(
+        [10.0, 10.0, bad, 10.0, 10.0], mask=[False, False, True, False, False]
+    )
+
+    for position in (1.0, 3.0):
+        result = pymedphys.gamma(
+            np.array([position]),
+            np.array([10.0]),
+            axis,
+            evaluation,
+            1,
+            0.5,
+            lower_dose_cutoff_percent=0,
+        )
+
+        assert result.settings.interpolator == "pymedphys"
+        np.testing.assert_array_equal(result.gamma, [0.0])
+
+
+def test_a_masked_nan_that_the_search_meets_still_stops_gamma():
+    # At 1.5 mm, the masked NaN at 2 mm has a weight of 0.5, so the dose
+    # there is NaN, and gamma cannot be found.
+    axis = np.arange(5.0)
+    evaluation = np.ma.masked_array(
+        [10.0, 10.0, np.nan, 10.0, 10.0], mask=[False, False, True, False, False]
+    )
+
+    with pytest.raises(RuntimeError, match="Gamma was not found"):
+        pymedphys.gamma(
+            np.array([1.5]),
+            np.array([10.0]),
+            axis,
+            evaluation,
+            1,
+            0.5,
+            lower_dose_cutoff_percent=0,
+        )
+
+
 def test_the_default_interpolator_keeps_the_bound_on_a_nearly_even_axis():
     # The cell from 1e-8 to 2.9e-8 mm is 0.9 of the first spacing wider than
     # it. With linear interpolation the slope there is 10 / 1.9 dose criteria
