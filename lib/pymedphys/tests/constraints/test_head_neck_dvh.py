@@ -200,7 +200,10 @@ class TestSBRTModalityLimits:
         bp = HEAD_NECK_CONSTRAINTS["brachial_plexus"]
         assert bp["conventional"]["dmax"] == 66.0
         assert bp["source_role"]["conventional"].startswith("departmental selection")
-        assert "D0.03 cc" in bp["source"]  # NRG-HN005 criterion is not interchangeable
+        # the NRG-HN005 criterion is a named table and is not interchangeable
+        assert "D0.03cc" in bp["source"]
+        assert "Table 5.2.7C" in bp["source"]
+        assert "NCT03952585" in bp["source"]
 
     def test_every_checked_modality_has_a_source_role(self):
         for name, c in HEAD_NECK_CONSTRAINTS.items():

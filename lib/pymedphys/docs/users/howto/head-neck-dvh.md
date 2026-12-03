@@ -368,6 +368,16 @@ main sources behind the table are:
   [PMID:35272913](https://pubmed.ncbi.nlm.nih.gov/35272913/) — Tables 5
   and 6 (optimal and mandatory columns) and general principles 6, 7 and
   9, quoted above under "Scope of the SBRT values".
+* The UK SABR spinal cord row's endpoint column ("Radiation myelopathy
+  (1-5% risk for 1-5#)") cites the CCTG SC.24/TROG 17.06 trial report:
+  Sahgal A, Myrehaug SD, Siva S, et al. Int J Radiat Oncol Biol Phys.
+  2020;108(5):1397-1398.
+  [PMID:33427654](https://pubmed.ncbi.nlm.nih.gov/33427654/).
+* **NRG-HN005** (NCT03952585, protocol version 21 August 2023), Table
+  5.2.7C: BrachialPlexus_R/L D0.03cc <=66 Gy, with maximum dose defined as
+  D0.03cc. The checker's conventional brachial plexus value is a
+  departmental point maximum, which is not interchangeable with that
+  criterion.
 * **HyTEC, optic pathways**: Milano MT, Grimm J, Soltys SG, Yorke E,
   et al. *Single- and Multi-Fraction Stereotactic Radiosurgery Dose
   Tolerances of the Optic Pathways.* Int J Radiat Oncol Biol Phys.
@@ -375,7 +385,9 @@ main sources behind the table are:
   [PMID:29534899](https://pubmed.ncbi.nlm.nih.gov/29534899/) — the
   point-dose analysis of the optic apparatus behind the UK SABR optic
   pathway row; section 3 discusses contouring variation and the
-  ESTRO-ACROP suggestion to include the proximal nerves and tracts.
+  ESTRO-ACROP suggestion that the anterior and posterior limbs extend
+  5 mm to include the start of the optic nerves anteriorly and the optic
+  tracts posteriorly.
 * **QUANTEC 2010** (Int J Radiat Oncol Biol Phys 76 suppl):
   spinal cord ([PMID:20171517](https://pubmed.ncbi.nlm.nih.gov/20171517/)),
   brainstem ([PMID:20171516](https://pubmed.ncbi.nlm.nih.gov/20171516/) —
@@ -385,7 +397,25 @@ main sources behind the table are:
   figure in section 6 is an illustrative model-parameter change, not a
   risk estimate),
   salivary glands ([PMID:20171519](https://pubmed.ncbi.nlm.nih.gov/20171519/)),
-  hearing loss ([PMID:20171518](https://pubmed.ncbi.nlm.nih.gov/20171518/)).
+  hearing loss ([PMID:20171518](https://pubmed.ncbi.nlm.nih.gov/20171518/)),
+  optic nerves and chiasm
+  ([PMID:20171514](https://pubmed.ncbi.nlm.nih.gov/20171514/) — section 8:
+  "The incidence of RION was unusual for a Dmax <55 Gy, particularly for
+  fraction sizes <2 Gy"; the conventional 54 Gy component maxima are
+  departmental selections informed by that review), and larynx and pharynx
+  ([PMID:20171520](https://pubmed.ncbi.nlm.nih.gov/20171520/) — sections
+  A.7-A.8 recommend mean laryngeal dose <=44 Gy and larynx V50Gy <=27% to
+  minimize the risks of laryngeal edema, and section B.8 recommends
+  minimizing the volume of pharyngeal constrictors and larynx receiving
+  >=60 Gy and reducing the volume receiving >=50 Gy; only the mean laryngeal
+  dose is modelled here, and the 45 Gy and 50 Gy targets are departmental).
+  The cord review's 0.2% myelopathy estimate at 50 Gy comes from the
+  Schultheiss 2008 human cervical-cord model (Schultheiss TE.
+  *The radiation dose-response of the human spinal
+  cord.* Int J Radiat Oncol Biol Phys. 2008;71(5):1455-1459.
+  [PMID:18243570](https://pubmed.ncbi.nlm.nih.gov/18243570/)), and the review
+  cautions that estimates far out in the tail of the dose-response function
+  depend on the statistical distribution used to model it.
 
 ### The re-irradiation comparison
 
@@ -409,10 +439,10 @@ assumption can err is stated so the reader can judge the number:
   60.0 to 48.0 Gy EQD2. The international consensus on re-irradiation
   for recurrent head and neck squamous cell carcinoma (Biau J, Beddok A,
   Sharma M, et al. Lancet Oncol. 2026;27(7):e350-e361.
-  [PMID:42372755](https://pubmed.ncbi.nlm.nih.gov/42372755/)) recommends
-  cumulative assessment from organ doses and additive treatment of
-  high-risk organ doses where recovery evidence is lacking; treat this
-  comparison as a first-order number only.
+  [PMID:42372755](https://pubmed.ncbi.nlm.nih.gov/42372755/)) covers dose
+  accumulation among its domains. This function does not reproduce or
+  implement its recommendations; treat this comparison as a first-order
+  number only.
 * No recovery is credited within or after the new course. Relative to a
   calculation that credits positive recovery, with the other assumptions
   fixed, this gives a larger cumulative estimate; whether recovery
@@ -436,17 +466,27 @@ assumption can err is stated so the reader can judge the number:
   departmental rules. The SBRT option is shown from 2 years inclusive,
   although Tham JLM, Ng SP, Khor R, et al. (*J Clin Med*.
   2024;13(11):3020. [PMID:38892731](https://pubmed.ncbi.nlm.nih.gov/38892731/),
-  section 5.1) prefer more than two years counted from the initial
-  radiotherapy and weigh other selection factors. The Quad-Shot option
+  section 5.1) prefer "a gap of more than two years from their initial
+  radiotherapy, but definitely more than six months from their previous
+  treatment" and weigh other selection factors. The SBRT option's own
+  dose facts are a departmental protocol, unpublished; Echevarria MI,
+  Yang GQ, Chen DT, et al. (*Int J Radiat Oncol Biol Phys*.
+  2023;117(2):341-347.
+  [PMID:37105404](https://pubmed.ncbi.nlm.nih.gov/37105404/)) tested a
+  different schedule, 6-8 Gy x 5 every other day with cisplatin
+  15 mg/m2 before every fraction. The Quad-Shot option
   is displayed from 3 years; that filter is a departmental rule whose
   three years are longer than the trial's exclusion of radiation therapy
   to the planned target region within 30 days of registration
   (NCT04454489, protocol version 26 June 2023, section 3.2.1). The
   clinician assessment of prior head and neck radiotherapy (section
   3.2.2) and the trial's other eligibility criteria are separate matters
-  and are not modelled. The dose facts returned for the option (3.7 Gy twice daily at least 6 h apart,
-  14.8 Gy per cycle, up to 44.4 Gy in three cycles; sections 4.3.3 and
-  4.3.6) are what enters the calculation; immunotherapy timing does not.
+  and are not modelled. The dose facts returned for the option (3.7 Gy
+  twice daily at least 6 h apart, 14.8 Gy per cycle, up to 44.4 Gy in three
+  cycles; sections 4.3.3 and 4.3.6, and Hughes RT, Smith S, Lycan TW Jr,
+  et al. *JAMA Otolaryngol Head Neck Surg*. 2026;152(8):768-775.
+  [PMID:42313403](https://pubmed.ncbi.nlm.nih.gov/42313403/)) are what
+  enters the calculation; immunotherapy timing does not.
 * Cumulative EQD2 uses alpha/beta = 3 Gy; see the function docstring for
   the discussion of alternative values (QUANTEC cord fitted about
   0.87 Gy, Nieder 2006 used 2 Gy) and how to calculate with them.

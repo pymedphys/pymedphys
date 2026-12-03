@@ -138,7 +138,8 @@ def ser_adjusted_dose(physical_dose: float, ser: float = 1.0) -> float:
     ser : float, optional
         Enhancement ratio supplied by the caller. Published dose-modifying
         factors exist for named agents in specific experimental models
-        (e.g. the anti-TIP1 ADC of PMID:34074654, in A549/H1299 NSCLC
+        (e.g. the anti-TIP1 ADC of Lewis CD et al., Clin Cancer Res
+        2021;27(11):3224-3233, PMID:34074654, in A549/H1299 NSCLC
         models), but no class-wide SER range is established for
         cisplatin, cetuximab, immunotherapy or ADCs, in particular none
         for head-and-neck normal tissues. Clinical outcome improvements
@@ -716,9 +717,9 @@ def compare_reirradiation_eqd2(
       conventional example from 60.0 to 48.0 Gy EQD2 cumulative. The
       international consensus on re-irradiation for recurrent head and
       neck squamous cell carcinoma (Biau et al., Lancet Oncol 2026,
-      PMID 42372755) recommends cumulative assessment from organ doses and
-      additive treatment of high-risk organ doses where recovery evidence
-      is lacking; treat this comparison as a first-order number only.
+      PMID 42372755) covers dose accumulation among its domains; its
+      recommendations are not reproduced or implemented here. Treat this
+      comparison as a first-order number only.
     - No recovery is credited within or after the new course. Relative to
       a calculation that credits positive recovery, with the other
       assumptions fixed, this gives a larger cumulative estimate; whether

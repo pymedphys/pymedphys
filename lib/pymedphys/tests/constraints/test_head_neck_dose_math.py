@@ -380,3 +380,83 @@ class TestDataProvenance:
         # in-domain boundary values are accepted
         r4 = check_plan(Modality.CONVENTIONAL, {"mandible": {"dmax": 60.0, "v60": 0.0}})
         assert r4["plan_pass"] is True
+
+    def test_cord_source_cites_section_8_and_the_table_endpoint(self):
+        """The 0.2% figure is a section-8 estimate at 50 Gy from the
+        Schultheiss human cord model; the UK SABR endpoint column cites the
+        SC.24/TROG 17.06 trial report, not the HyTEC review."""
+        cord = HEAD_NECK_CONSTRAINTS["spinal_cord"]
+        src = cord["source"]
+        assert "section 8" in src
+        assert "50 Gy Dmax" in src
+        assert "PMID 18243570" in src
+        assert "departmental selection" in src
+        assert "Radiation myelopathy (1-5% risk for 1-5#)" in src
+        assert "PMID 33427654" in src
+        assert "HyTEC" not in src
+        assert "tail of the dose-response function" in cord["note"]
+
+    def test_larynx_and_constrictor_sources_cite_rancati_sections(self):
+        """Rancati gives a mean laryngeal dose and a V50Gy volume rule for
+        laryngeal edema, and a volume-minimisation rule for the
+        constrictors; neither is an 'uninvolved larynx' recommendation."""
+        lar = HEAD_NECK_CONSTRAINTS["larynx"]["source"]
+        assert "PMID 20171520" in lar
+        assert "sections A.7-A.8" in lar
+        assert "laryngeal edema" in lar
+        assert "V50Gy <=27%" in lar
+        assert "uninvolved" not in lar
+        con = HEAD_NECK_CONSTRAINTS["pharyngeal_constrictors"]["source"]
+        assert "PMID 20171520" in con
+        assert "section B.8" in con
+        assert "no numeric mean-dose limit" in con
+
+    def test_optic_component_sources_cite_the_quantec_optic_review(self):
+        """The 54 Gy component maxima are departmental; the review's
+        section 8 statement is about RION incidence below 55 Gy."""
+        for key in ("optic_chiasm", "optic_nerve"):
+            row = HEAD_NECK_CONSTRAINTS[key]
+            assert "PMID 20171514" in row["source"]
+            assert "section 8" in row["source"]
+            assert "Dmax <55 Gy" in row["source"]
+            assert "fraction sizes <2 Gy" in row["source"]
+            assert "PMID 20171514" in row["source_role"]["conventional"]
+            assert "sbrt_1fx" not in row
+
+    def test_brachial_plexus_source_names_the_hn005_table(self):
+        """The published comparator is a named protocol table with a
+        D0.03cc metric, not an unnamed 'published protocols' appeal."""
+        src = HEAD_NECK_CONSTRAINTS["brachial_plexus"]["source"]
+        assert "NCT03952585" in src
+        assert "Table 5.2.7C" in src
+        assert "BrachialPlexus_R/L D0.03cc <=66 Gy" in src
+        assert "published head and neck protocols such as" not in src
+
+    def test_departmental_rows_do_not_appeal_to_unnamed_literature(self):
+        """Lens and mandible have no QUANTEC review; the rows say so
+        instead of citing unnamed 'literature'."""
+        for key in ("lens", "mandible"):
+            src = HEAD_NECK_CONSTRAINTS[key]["source"]
+            assert "literature" not in src
+            assert "QUANTEC 2010 supplement has no" in src
+
+    def test_optic_pathway_and_sbrt_gap_sources_are_specific(self):
+        """The ESTRO-ACROP limb extension and the Tham gap wording carry
+        their numbers; the Echevarria schedule is named."""
+        path = HEAD_NECK_CONSTRAINTS["optic_pathway"]["source"]
+        assert "extend 5 mm" in path
+        ev = REIRRADIATION_REGIMENS["sbrt_continuous"]["evidence"]
+        assert "more than six months from their previous treatment" in ev
+        assert "every other day" in ev
+        assert "15 mg/m2" in ev
+
+    def test_reirradiation_docstring_claims_only_what_the_consensus_covers(self):
+        """The consensus abstract lists dose accumulation as a domain; the
+        specific recommendation previously attributed to it is not
+        reproduced here."""
+        doc = compare_reirradiation_eqd2.__doc__
+        assert "PMID 42372755" in doc
+        assert "covers dose accumulation among its domains" in doc
+        assert "not reproduced or implemented here" in doc
+        assert "additive treatment" not in doc
+        assert "recommends cumulative assessment" not in doc

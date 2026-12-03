@@ -75,14 +75,20 @@ HEAD_NECK_CONSTRAINTS: dict = {
         "source": (
             "conventional 45 Gy maximum: departmental selection, 5 Gy below the "
             "50 Gy Dmax that the QUANTEC 2010 cord review (Kirkpatrick et al., "
-            "PMID 20171517) associates with about 0.2% myelopathy risk at 2 Gy per "
-            "fraction; SBRT 14/20.3/25.3 Gy: UK SABR 2022 (PMID 35272913) Table 5, "
-            "D0.035 cc, mandatory column (1-5% myelopathy risk, Sahgal et al. HyTEC)"
+            "PMID 20171517, section 8) associates with about 0.2% myelopathy risk "
+            "at 2 Gy per fraction, an estimate from the Schultheiss 2008 human "
+            "cervical-cord model (PMID 18243570); SBRT 14/20.3/25.3 Gy: UK SABR "
+            "2022 (PMID 35272913) Table 5, D0.035 cc, mandatory column; the "
+            "table's endpoint column reads 'Radiation myelopathy (1-5% risk for "
+            "1-5#)' citing its reference 29, the CCTG SC.24/TROG 17.06 trial "
+            "report (PMID 33427654)"
         ),
         "note": (
             "The 45 Gy conventional maximum is a departmental selection; the "
             "QUANTEC figure is a human dose-response estimate, not an animal-model "
-            "extrapolation. The SBRT numbers are consensus tolerance doses for "
+            "extrapolation. The review cautions that estimates far out in the tail "
+            "of the dose-response function depend on the statistical distribution "
+            "used to model it. The SBRT numbers are consensus tolerance doses for "
             "D0.035 cc."
         ),
         "source_role": {
@@ -148,8 +154,9 @@ HEAD_NECK_CONSTRAINTS: dict = {
             "The HyTEC analysis behind it (Milano et al., PMID 29534899) reports "
             "point-dose tolerance for the optic apparatus; its section 3 notes "
             "variation in how the apparatus is contoured and the ESTRO-ACROP "
-            "suggestion to include the start of the optic nerves anteriorly and "
-            "the optic tracts posteriorly."
+            "suggestion that the anterior and posterior limbs extend 5 mm to "
+            "include the start of the optic nerves anteriorly and the optic "
+            "tracts posteriorly."
         ),
         "note": (
             "D0.035 cc of the combined pathway cannot be reconstructed from "
@@ -175,13 +182,19 @@ HEAD_NECK_CONSTRAINTS: dict = {
         "conventional": {"dmax": 54.0, "unit": "Gy"},
         "source": (
             "conventional 54 Gy maximum: departmental selection (QUANTEC 2010 "
-            "gives Dmax <55 Gy). SBRT limits are defined on the whole optic "
+            "optic nerve/chiasm review, PMID 20171514, section 8: RION incidence "
+            "unusual for Dmax <55 Gy, particularly for fraction sizes <2 Gy). "
+            "SBRT limits are defined on the whole optic "
             "pathway and live in the optic_pathway row; this component row "
             "carries none because component D0.035 cc values do not bound the "
             "pathway value"
         ),
         "source_role": {
-            "conventional": "departmental selection (QUANTEC 2010 gives Dmax <55 Gy)",
+            "conventional": (
+                "departmental selection (QUANTEC 2010 optic nerve/chiasm review, "
+                "PMID 20171514, section 8: RION incidence unusual for Dmax <55 Gy, "
+                "particularly for fraction sizes <2 Gy)"
+            ),
         },
     },
     "optic_nerve": {
@@ -190,13 +203,19 @@ HEAD_NECK_CONSTRAINTS: dict = {
         "conventional": {"dmax": 54.0, "unit": "Gy"},
         "source": (
             "conventional 54 Gy maximum: departmental selection (QUANTEC 2010 "
-            "gives Dmax <55 Gy). SBRT limits are defined on the whole optic "
+            "optic nerve/chiasm review, PMID 20171514, section 8: RION incidence "
+            "unusual for Dmax <55 Gy, particularly for fraction sizes <2 Gy). "
+            "SBRT limits are defined on the whole optic "
             "pathway and live in the optic_pathway row; this component row "
             "carries none because component D0.035 cc values do not bound the "
             "pathway value"
         ),
         "source_role": {
-            "conventional": "departmental selection (QUANTEC 2010 gives Dmax <55 Gy)",
+            "conventional": (
+                "departmental selection (QUANTEC 2010 optic nerve/chiasm review, "
+                "PMID 20171514, section 8: RION incidence unusual for Dmax <55 Gy, "
+                "particularly for fraction sizes <2 Gy)"
+            ),
         },
     },
     "lens": {
@@ -205,8 +224,8 @@ HEAD_NECK_CONSTRAINTS: dict = {
         "conventional": {"dmax": 10.0, "unit": "Gy"},
         "sbrt_1fx": {"d0_035cc": 1.5},
         "source": (
-            "conventional 10 Gy: departmental limit (lens tolerance literature; "
-            "the QUANTEC 2010 supplement has no lens review). SBRT 1 fx 1.5 Gy: "
+            "conventional 10 Gy: departmental limit (the QUANTEC 2010 supplement "
+            "has no lens review). SBRT 1 fx 1.5 Gy: "
             "UK SABR 2022 (PMID 35272913) Table 6, D0.035 cc, optimal column; the "
             "mandatory column is blank"
         ),
@@ -263,8 +282,8 @@ HEAD_NECK_CONSTRAINTS: dict = {
         "level": "soft",
         "conventional": {"dmax": 70.0, "v60": 30.0, "unit": "Gy"},
         "source": (
-            "Departmental H&N protocol (ORN literature; the QUANTEC 2010 "
-            "supplement has no mandible review)"
+            "Departmental H&N protocol (the QUANTEC 2010 supplement has no "
+            "mandible review)"
         ),
         "source_role": {"conventional": "departmental planning target"},
     },
@@ -272,7 +291,12 @@ HEAD_NECK_CONSTRAINTS: dict = {
         "name": "Pharyngeal constrictors",
         "level": "soft",
         "conventional": {"dmean": 50.0, "unit": "Gy"},
-        "source": "Departmental H&N IMRT target; cf. QUANTEC larynx/pharynx 2010 (Rancati et al.)",
+        "source": (
+            "Departmental H&N IMRT target; QUANTEC 2010 larynx/pharynx (Rancati "
+            "et al., PMID 20171520) section B.8 recommends minimizing the volume "
+            "of pharyngeal constrictors and larynx receiving >=60 Gy and reducing "
+            "the volume receiving >=50 Gy; it gives no numeric mean-dose limit"
+        ),
         "source_role": {"conventional": "departmental planning target"},
     },
     "lacrimal_gland": {
@@ -291,18 +315,31 @@ HEAD_NECK_CONSTRAINTS: dict = {
         "sbrt_5fx": {"dmax": 30.5},
         "source": (
             "conventional 66 Gy maximum: departmental selection (point maximum); "
-            "published head and neck protocols such as NRG-HN005 specify "
-            "left/right D0.03 cc, which is not interchangeable with a point "
+            "NRG-HN005 (NCT03952585, protocol version 21 August 2023) Table "
+            "5.2.7C specifies BrachialPlexus_R/L D0.03cc <=66 Gy and defines "
+            "maximum dose as D0.03cc, which is not interchangeable with a point "
             "maximum. SBRT 17.5/24/30.5 Gy: AAPM TG-101 (Benedict et al. 2010, "
             "PMID 20879569) Table III, suggested maximum point dose (defined as "
             "0.035 cc or less; Table III lists a separate 3 cc criterion that "
             "this checker does not evaluate)"
         ),
         "source_role": {
-            "conventional": "departmental selection (point maximum; not a published D0.03 cc criterion)",
-            "sbrt_1fx": "suggested maximum point dose (AAPM TG-101 Table III; separate 3 cc criterion not checked)",
-            "sbrt_3fx": "suggested maximum point dose (AAPM TG-101 Table III; separate 3 cc criterion not checked)",
-            "sbrt_5fx": "suggested maximum point dose (AAPM TG-101 Table III; separate 3 cc criterion not checked)",
+            "conventional": (
+                "departmental selection (point maximum; not a published "
+                "D0.03 cc criterion)"
+            ),
+            "sbrt_1fx": (
+                "suggested maximum point dose (AAPM TG-101 Table III; "
+                "separate 3 cc criterion not checked)"
+            ),
+            "sbrt_3fx": (
+                "suggested maximum point dose (AAPM TG-101 Table III; "
+                "separate 3 cc criterion not checked)"
+            ),
+            "sbrt_5fx": (
+                "suggested maximum point dose (AAPM TG-101 Table III; "
+                "separate 3 cc criterion not checked)"
+            ),
         },
         "grading_notes": {
             "sbrt_1fx": _PLEXUS_SBRT_GRADING,
@@ -322,11 +359,16 @@ HEAD_NECK_CONSTRAINTS: dict = {
         "level": "soft",
         "conventional": {"dmean": 45.0, "unit": "Gy"},
         "source": (
-            "Departmental target 45 Gy; QUANTEC 2010 larynx (Rancati et al.) "
-            "recommends Dmean <=44 Gy for an uninvolved larynx"
+            "Departmental target 45 Gy; QUANTEC 2010 larynx/pharynx (Rancati "
+            "et al., PMID 20171520) sections A.7-A.8 recommend mean laryngeal "
+            "dose <=44 Gy and larynx V50Gy <=27% to minimize the risks of "
+            "laryngeal edema; only the mean dose is modelled here"
         ),
         "source_role": {
-            "conventional": "departmental planning target (QUANTEC 2010 larynx recommends <=44 Gy)"
+            "conventional": (
+                "departmental planning target (QUANTEC 2010 larynx/pharynx "
+                "recommends mean laryngeal dose <=44 Gy)"
+            ),
         },
     },
 }
@@ -350,7 +392,8 @@ REIRRADIATION_REGIMENS: dict = {
         "evidence": (
             "Schedule: NCT04454489 protocol (version 26 June 2023), sections "
             "4.3.3 and 4.3.6; fraction dose and twice-daily delivery also in "
-            "JAMA Otolaryngol 2026 (PMID 42313403). The >=3-year display filter "
+            "Hughes RT et al., JAMA Otolaryngol Head Neck Surg "
+            "2026;152(8):768-775 (PMID 42313403). The >=3-year display filter "
             "is a departmental rule; its three years are longer than the "
             "trial's exclusion of radiation therapy to the planned target "
             "region within 30 days of registration (section 3.2.1). The "
@@ -400,10 +443,12 @@ REIRRADIATION_REGIMENS: dict = {
         "cycles": 1,
         "evidence": (
             "Dose: departmental protocol, unpublished. Gap: Tham et al. 2024 "
-            "review (PMID 38892731, section 5.1 prefers more than two years "
-            "counted from the initial radiotherapy and weighs other selection "
-            "factors). Echevarria et al. 2023 phase 1 (PMID 37105404) tested "
-            "6-8 Gy x 5 with cisplatin, a different schedule"
+            "review (PMID 38892731, section 5.1: a gap of 'more than two years "
+            "from their initial radiotherapy, but definitely more than six "
+            "months from their previous treatment', with other selection "
+            "factors weighed). Echevarria et al. 2023 phase 1 (PMID 37105404) "
+            "tested 6-8 Gy x 5 every other day with cisplatin 15 mg/m2 before "
+            "every fraction, a different schedule"
         ),
         "min_gap_years": 2.0,
         "gap_basis": (
