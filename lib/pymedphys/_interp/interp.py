@@ -847,8 +847,9 @@ def _check_axes_structure(axes_known):
         # further apart than float64 holds. The spacing is then infinite,
         # which passes the tests below and gives wrong values in the cell: a
         # weight of 0, or NaN where a point's offset from the cell's start
-        # overflows too. With skip_checks=True the axis is not cast, so the
-        # kernel forms its widths in the axis's own dtype, as np.diff does.
+        # overflows too. With skip_checks=True the axis is not cast, so for a
+        # floating-point axis the kernel forms its widths in the axis's own
+        # dtype, as np.diff does.
         with np.errstate(over="ignore"):
             diff = np.diff(axis)
         if not np.all(np.isfinite(diff)):
