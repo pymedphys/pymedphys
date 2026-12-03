@@ -871,7 +871,6 @@ def test_shares_of_ordinary_size_that_cancel_exactly_give_0():
     np.testing.assert_array_equal(result, [0.0])
 
 
-@pytest.mark.parametrize("checked", [False, True], ids=["kernel", "interp"])
 @pytest.mark.parametrize("query_zero", [0.0, -0.0], ids=["query+0", "query-0"])
 @pytest.mark.parametrize("axis_zero", [0.0, -0.0], ids=["axis+0", "axis-0"])
 @pytest.mark.parametrize("place", ["lower", "middle", "upper"])
@@ -879,7 +878,7 @@ def test_shares_of_ordinary_size_that_cancel_exactly_give_0():
 @pytest.mark.parametrize("neighbour", [-1.0, 1.0], ids=["neighbour-1", "neighbour+1"])
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
 def test_a_grid_point_keeps_the_sign_of_a_zero_value(
-    dimensions, neighbour, value, place, axis_zero, query_zero, checked
+    dimensions, neighbour, value, place, axis_zero, query_zero
 ):
     # Every other corner of the cell has a weight of 0 at the grid point and
     # takes no part, so the grid point keeps the sign of its own value,
@@ -895,17 +894,38 @@ def test_a_grid_point_keeps_the_sign_of_a_zero_value(
     axes = (np.array(axis),) * dimensions
     values = np.full((len(axis),) * dimensions, neighbour)
     values[(axis.index(axis_zero),) * dimensions] = value
+    point = np.full((1, dimensions), query_zero)
+
+    result = _interp_linear(axes, values, point)
+
+    np.testing.assert_array_equal(result, [0.0])
+    assert np.signbit(result[0]) == np.signbit(value)
+
+
+@pytest.mark.parametrize(
+    "axis, index, query_zero",
+    [([0.0, 1.0], 0, -0.0), ([-1.0, -0.0], 1, 0.0)],
+    ids=["lower-axis+0-query-0", "upper-axis-0-query+0"],
+)
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_interp_keeps_the_sign_of_a_zero_value_at_a_grid_point(
+    dimensions, axis, index, query_zero
+):
+    # interp converts the axes and values to float64 and passes them, with
+    # these float64 points, to the kernels, so one case at each end of an
+    # axis, where the coordinate and the point are zeros of opposite signs,
+    # stands for the kernels' cases above.
+    axes = (np.array(axis),) * dimensions
+    values = np.ones((2,) * dimensions)
+    values[(index,) * dimensions] = -0.0
     # interp's checks read a row of the points for each dimension, so the
     # point is given three times.
     points = np.full((3, dimensions), query_zero)
 
-    if checked:
-        result = interp.interp(axes, values, points_interp=points)
-    else:
-        result = _interp_linear(axes, values, points)
+    result = interp.interp(axes, values, points_interp=points)
 
     np.testing.assert_array_equal(result, [0.0] * 3)
-    assert np.all(np.signbit(result) == np.signbit(value))
+    assert np.all(np.signbit(result))
 
 
 # The axes along which a point is on a coordinate, in two and three
