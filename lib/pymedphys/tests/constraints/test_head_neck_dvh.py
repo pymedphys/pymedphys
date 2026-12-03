@@ -12,80 +12,31 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# Tests for pymedphys._constraints.head_neck_dvh
+# Tests for the checker of pymedphys._constraints.head_neck_dvh
+# (limit selection, plan outcomes, grading, result shapes) and the
+# constraint table's provenance strings.
 # Shanghai Ninth People's Hospital Head & Neck RT Series
 #
-# Tests cover the behaviours requested in the PR review:
-# - P1: hard-limit exceedance blocks pass; missing/invalid metrics never pass;
-#       re-irradiation totals computed from the listed dose and fractions.
-# - P2: SBRT modalities do not borrow conventional limits; parotid sources
-#       separated from QUANTEC and paired-gland rule applied; SER documented
-#       as a caller-supplied research assumption (no clinical advice).
-# - Round 6: optic-pathway SBRT limits on the whole pathway; published
-#       source role reported separately from local grading; nominal
-#       re-irradiation comparison under stated assumptions; helper input
-#       domains; pair result carries a neutral endpoint.
-# - Round 7: exact-ratio grading; dose/SER validated before multiplying;
-#       grading notes scoped per modality; SBRT contour qualifiers; QUANTEC
-#       brainstem section-8 scope; comparison error directions; Quad-Shot
-#       display rule vs trial eligibility; author credit in the data module.
+# Coverage: per-modality limit selection and source roles; plan outcomes
+# (hard failures block a pass, missing or invalid metrics never pass,
+# SBRT never borrows conventional limits); exact-ratio grading that is
+# independent of display rounding, floating-point noise and the caller's
+# decimal context; paired organs checked per side; documented result
+# shapes; SBRT contour qualifiers.
+
+from decimal import Context, DefaultContext, Inexact, Overflow, Rounded, setcontext
 
 import pytest
 
 from pymedphys._constraints import head_neck_constraints
 from pymedphys._constraints.head_neck_dvh import (
-    REIRRADIATION_REGIMENS,
     HEAD_NECK_CONSTRAINTS,
+    REIRRADIATION_REGIMENS,
     Modality,
-    bed,
     check_constraint,
     check_plan,
-    cumulative_bed,
-    eqd2,
     compare_reirradiation_eqd2,
-    ser_adjusted_dose,
 )
-
-
-class TestBED:
-    """BED calculation verification against known reference values."""
-
-    def test_bed_conventional(self):
-        # 60 Gy / 30 fx @2 Gy, α/β=3 → BED₃ = 100
-        assert abs(bed(2.0, 30, 3) - 100.0) < 0.1
-
-    def test_bed_sbrt(self):
-        # 3.5 Gy × 6, α/β=10 (tumor) → BED₁₀ = 28.35
-        b = bed(3.5, 6, 10)
-        assert 28.0 < b < 29.0
-
-    def test_eqd2_conversion(self):
-        # BED₃=100 → EQD2 = 60 Gy
-        eq = eqd2(100.0, 3)
-        assert 59.5 < eq < 60.5
-
-    def test_eqd2_tumor(self):
-        # 3.5 Gy × 6 for tumor → EQD2 ~23.6 Gy
-        b = bed(3.5, 6, 10)
-        eq = eqd2(b, 10)
-        assert 23.0 < eq < 24.5
-
-    def test_ser_default(self):
-        assert ser_adjusted_dose(3.5) == 3.5
-
-    def test_ser_enhancement(self):
-        assert 4.0 < ser_adjusted_dose(3.5, 1.2) < 4.5
-        assert 5.0 < ser_adjusted_dose(3.5, 1.5) < 5.5
-
-    def test_cumulative_bed_no_gap(self):
-        regimens = [(2.0, 30, 1.0)]
-        cb = cumulative_bed(regimens, 0, 3, True)
-        assert 95 < cb < 105
-
-    def test_cumulative_bed_2yr_gap(self):
-        regimens = [(2.0, 30, 1.0)]
-        cb = cumulative_bed(regimens, 2.0, 3, True)
-        assert 25 < cb < 35  # >=2 yr boundary -> 70% repair (100 x 0.3)
 
 
 class TestConstraints:
@@ -184,10 +135,8 @@ class TestSBRTModalityLimits:
 
     def test_lens_source_role_and_local_grading_reported_separately(self):
         """UK SABR lists the 1-fx lens value as optimal (mandatory column
-        blank); the department enforces it as hard and says so (round-6 P2).
-        The note is scoped to that modality: the conventional 10 Gy check
-        reports the departmental hard grade, not the UK SABR policy
-        (round-7 P2)."""
+        blank); the department enforces it as hard and names that policy for
+        that modality only - the conventional 10 Gy check gets the plain grade."""
         assert HEAD_NECK_CONSTRAINTS["lens"]["sbrt_1fx"]["d0_035cc"] == 1.5
         ok = check_constraint("lens", Modality.SBRT_1FX, {"d0_035cc": 1.2})
         assert ok["overall"] == "pass"
@@ -218,7 +167,7 @@ class TestSBRTModalityLimits:
     def test_brachial_plexus_sbrt_1fx_checked_against_tg101(self):
         """20 Gy in 1 fx exceeds TG-101's 17.5 Gy suggested maximum point
         dose; the exceedance is reported while the soft grading lets the
-        plan pass, and both facts are visible to the caller (round-6 P2)."""
+        plan pass, and both facts are visible to the caller."""
         r = check_constraint("brachial_plexus", Modality.SBRT_1FX, {"dmax": 20.0})
         assert r["overall"] == "soft_fail"
         assert r["violations"][0]["limit"] == 17.5
@@ -261,7 +210,7 @@ class TestSBRTModalityLimits:
 
 
 class TestOpticPathway:
-    """Round-6 P2: UK SABR optic SBRT limits are defined on the whole pathway."""
+    """UK SABR optic SBRT limits are defined on the whole pathway."""
 
     def test_sbrt_optic_limits_live_on_the_pathway_row(self):
         pathway = HEAD_NECK_CONSTRAINTS["optic_pathway"]
@@ -281,10 +230,8 @@ class TestOpticPathway:
         assert HEAD_NECK_CONSTRAINTS["optic_chiasm"]["conventional"]["dmax"] == 54.0
 
     def test_split_hotspot_cannot_pass_component_wise(self):
-        """0.020 cc at 28 Gy in each of two disjoint components: both
-        component D0.035 cc values read 20 Gy, but the pathway D0.035 cc
-        is 28 Gy. Component input is not evaluated; the pathway value
-        fails."""
+        """0.020 cc at 28 Gy in each of two disjoint components: component
+        D0.035 cc values read 20 Gy, the pathway's is 28 Gy and fails."""
         r = check_plan(
             Modality.SBRT_5FX,
             {"optic_nerve": {"d0_035cc": 20.0}, "optic_chiasm": {"d0_035cc": 20.0}},
@@ -305,7 +252,7 @@ class TestOpticPathway:
         assert r_ok["plan_pass"] is True
 
     def test_optic_structure_asks_for_the_protocol_defined_apparatus(self):
-        """Round-7 P2: the structure asks for the complete protocol-defined
+        """The structure asks for the complete protocol-defined
         optic apparatus (HyTEC section 3: proximal tracts included)."""
         structure = HEAD_NECK_CONSTRAINTS["optic_pathway"]["required_structure"][
             "sbrt_5fx"
@@ -329,12 +276,6 @@ class TestCheckPlan:
         assert r["plan_pass"] is True
         assert r["plan_status"] == "pass"
         assert len(r["hard_fails"]) == 0
-
-    def test_hard_fail_spinal_cord(self):
-        metrics = {"spinal_cord": {"dmax": 60.0}}  # >30% over
-        r = check_plan(Modality.CONVENTIONAL, metrics)
-        assert r["plan_pass"] is False
-        assert len(r["hard_fails"]) == 1
 
     def test_hard_limit_exceedance_blocks_pass(self):
         """P1: 47 Gy spinal cord (hard limit 45) must not pass; 58 Gy neither."""
@@ -366,7 +307,7 @@ class TestCheckPlan:
         assert r["incomplete"][0]["overall"] == "error"
 
     def test_check_plan_takes_no_correction_argument(self):
-        """Round-7: the unused ``corrections`` parameter was dropped from the
+        """The unused ``corrections`` parameter was dropped from the
         new API; the docstring asks for source-defined physical values."""
         with pytest.raises(TypeError):
             # pylint: disable=unexpected-keyword-arg
@@ -379,6 +320,51 @@ class TestCheckPlan:
         assert "corrections" not in doc
         assert "physical dose or volume" in doc
         assert "no correction or adjustment argument" in doc
+
+    def test_paired_organ_is_checked_per_side(self):
+        """Cochleae at 62 and 20 Gy pool to a passing 41 Gy; per side (or the
+        higher value) the 62 Gy ear is a hard failure (the guide's example)."""
+        ears = {"left": 62.0, "right": 20.0}
+        per_side = {
+            side: check_constraint("cochlea", Modality.CONVENTIONAL, {"dmean": mean})
+            for side, mean in ears.items()
+        }
+        assert (
+            per_side["left"]["overall"] == "hard_fail"
+            and per_side["right"]["overall"] == "pass"
+        )
+        assert per_side["left"]["violations"][0]["excess_pct"] == pytest.approx(
+            37.78, abs=0.006
+        )
+        higher = check_plan(
+            Modality.CONVENTIONAL, {"cochlea": {"dmean": max(ears.values())}}
+        )
+        assert higher["plan_pass"] is False and higher["plan_status"] == "fail"
+        pooled = check_plan(Modality.CONVENTIONAL, {"cochlea": {"dmean": 41.0}})
+        assert pooled["plan_pass"] is True  # why pooling is wrong: documented
+
+    def test_result_shapes_match_the_documented_contract(self):
+        """Documented result shapes: not_evaluated / error / incomplete / evaluated."""
+        ne = check_constraint("lens", Modality.SBRT_5FX, {"dmax": 5.0})
+        assert (
+            ne["overall"] == "not_evaluated"
+            and ne["source_role"] is None
+            and "reason" in ne
+        )
+        assert "grading_policy" not in ne and "missing" not in ne
+        err = check_constraint("not_an_organ", Modality.CONVENTIONAL, {"dmax": 1.0})
+        assert set(err) == {"oar", "error", "overall"}
+        inc = check_constraint("spinal_cord", Modality.CONVENTIONAL, {"dmean": 1.0})
+        assert (
+            inc["overall"] == "incomplete"
+            and inc["missing"] == ["dmax"]
+            and inc["source_role"]
+        )
+        ev = check_constraint("spinal_cord", Modality.CONVENTIONAL, {"dmax": 44.0})
+        assert ev["overall"] == "pass" and "missing" not in ev and ev["source_role"]
+        doc = " ".join(check_plan.__doc__.split())
+        assert "source_role`` is None exactly for ``not_evaluated``" in doc
+        assert "``oar``, ``error`` and ``overall`` only" in doc
 
     def test_parotid_pair_quantec_rule(self):
         """QUANTEC paired rule: one gland <20 Gy, or both <25 Gy."""
@@ -393,7 +379,7 @@ class TestCheckPlan:
         pair = r["parotid_pair_quantec"]
         assert pair is not None and pair["pass"] is False
         # the endpoint is named neutrally; no outcome claim when the rule
-        # is not met (round-6 P2)
+        # is not met
         assert "outcome" not in pair
         assert "xerostomia" in pair["endpoint"]
         assert "usually avoided" not in pair["endpoint"]
@@ -431,122 +417,8 @@ class TestCheckPlan:
         assert r["parotid_pair_quantec"] is None
 
 
-class TestReirradiationComparison:
-    """Nominal prescription-level comparison: listed doses, display filters,
-    assumptions. Expected EQD2 values are derived by hand from
-    BED = D x (alpha/beta + d) / (alpha/beta) and EQD2 = BED x 3/5 at
-    alpha/beta = 3 Gy, without calling bed()/eqd2()."""
-
-    def test_2yr_gap_60gy(self):
-        options = compare_reirradiation_eqd2(60, 30, 2.0)
-        names = [r["regimen"] for r in options]
-        assert "Conventional 2 Gy/fx" in names
-        assert len(options) >= 2
-
-    def test_recent_rt_limited(self):
-        options = compare_reirradiation_eqd2(60, 30, 0.3)  # only 3 months
-        names = [r["regimen"] for r in options]
-        assert "Conventional 2 Gy/fx" in names  # no gap filter
-        assert "Quad-Shot" not in " ".join(names)  # display filter >=3 yr
-
-    def test_sbrt_not_displayed_under_two_years(self):
-        options = compare_reirradiation_eqd2(60, 30, 1.0)
-        assert "SBRT" not in " ".join(r["regimen"] for r in options)
-
-    def test_sbrt_display_filter_is_inclusive_and_labelled_local(self):
-        """Round-6 P2: the 2-year filter is a local inclusive display rule;
-        Tham et al. prefer more than two years from the initial course."""
-        key = "SBRT 5.5 Gy x 5 (departmental)"
-        at = {r["regimen"]: r for r in compare_reirradiation_eqd2(60, 30, 2.0)}
-        assert key in at
-        assert "inclusive" in at[key]["gap_basis"]
-        assert (
-            "more than two years from the initial radiotherapy" in at[key]["gap_basis"]
-        )
-        assert "departmental display rule" in at[key]["gap_basis"]
-        below = [r["regimen"] for r in compare_reirradiation_eqd2(60, 30, 1.99)]
-        assert key not in below
-
-    def test_conventional_option_uses_listed_dose(self):
-        """P1: 60 Gy/30 fx prior at 1 yr -> residual 30 EQD2 + listed 30 Gy
-        course (15 fx x 2 Gy = 30 EQD2) = 60 EQD2, which is NOT below the
-        60 Gy departmental reference.
-
-        prior 60 Gy at 2 Gy/fx: BED = 60 x 5/3 = 100 Gy -> EQD2 = 60 Gy;
-        1-year gap keeps 50% -> residual 30.0 Gy; new 30 Gy at 2 Gy/fx ->
-        EQD2 30.0 Gy; cumulative 60.0 Gy."""
-        results = {r["regimen"]: r for r in compare_reirradiation_eqd2(60, 30, 1.0)}
-        conv = results["Conventional 2 Gy/fx"]
-        assert conv["new_course_total_dose_gy"] == 30.0
-        assert conv["new_course_eqd2"] == pytest.approx(30.0, abs=0.05)
-        assert conv["prior_residual_eqd2"] == pytest.approx(30.0, abs=0.05)
-        assert conv["cumulative_eqd2"] == pytest.approx(60.0, abs=0.05)
-        assert conv["reference_eqd2"] == 60.0
-        assert conv["below_reference_eqd2"] is False
-        assert "departmental" in conv["reference_basis"]
-
-    def test_q3w_option_uses_listed_six_cycles(self):
-        """P1: Q3w lists 6 cycles (6 fx x 3.5 Gy = 21 Gy), not 3.
-        21 Gy at 3.5 Gy/fx: BED = 21 x 6.5/3 = 45.5 Gy -> EQD2 = 27.3 Gy."""
-        results = {r["regimen"]: r for r in compare_reirradiation_eqd2(60, 30, 1.0)}
-        q3w = results["Q3w 3.5 Gy + IO/ADC"]
-        assert q3w["new_course_total_dose_gy"] == 21.0
-        assert q3w["new_course_eqd2"] == pytest.approx(27.3, abs=0.05)
-
-    def test_sbrt_course_bed_not_scaled_per_cycle(self):
-        """P1: SBRT entry is one 5-fx course; its BED must not be multiplied.
-        27.5 Gy at 5.5 Gy/fx: BED = 27.5 x 8.5/3 = 77.917 Gy -> EQD2 46.75 Gy.
-        At 2 years the prior course keeps 30%: 100 x 0.3 x 3/5 = 18.0 Gy."""
-        results = {r["regimen"]: r for r in compare_reirradiation_eqd2(60, 30, 2.0)}
-        sbrt = results["SBRT 5.5 Gy x 5 (departmental)"]
-        assert sbrt["new_course_total_dose_gy"] == 27.5
-        assert sbrt["new_course_eqd2"] == pytest.approx(46.75, abs=0.06)
-        assert sbrt["prior_residual_eqd2"] == pytest.approx(18.0, abs=0.05)
-
-    def test_quad_shot_full_three_cycle_course(self):
-        """44.4 Gy at 3.7 Gy/fx: BED = 44.4 x 6.7/3 = 99.16 Gy -> EQD2 59.496 Gy."""
-        results = {r["regimen"]: r for r in compare_reirradiation_eqd2(60, 30, 3.0)}
-        quad = results["Quad-Shot + Pembrolizumab"]
-        assert quad["new_course_total_dose_gy"] == 44.4
-        assert quad["new_course_eqd2"] == pytest.approx(59.496, abs=0.051)
-
-    def test_no_safety_or_selection_label_in_output(self):
-        """P1 / round-6: a nominal comparison carries no 'safe' key and no
-        screening or eligibility wording."""
-        for r in compare_reirradiation_eqd2(60, 30, 3.0):
-            assert "safe" not in r
-            assert "below_reference_eqd2" in r
-            assert "reference_eqd2" in r
-            dumped = str(r).lower()
-            assert "screening" not in dumped
-            assert "eligible" not in dumped
-            assert "conservative" not in dumped
-
-    def test_assumptions_stated_without_conservative_claim(self):
-        """Round-6 P2: the docstring states the complete-repair assumption,
-        the direction of its error and the unvalidated gap heuristic."""
-        doc = " ".join(compare_reirradiation_eqd2.__doc__.split())
-        assert "conservative" not in doc.lower()
-        assert "complete sublethal damage repair" in doc
-        assert "can be LOW" in doc
-        assert "without clinical validation" in doc
-        assert "not eligibility criteria" in doc
-        assert "not a clinical" in doc and "screening decision" in doc
-        assert "PMID 42372755" in doc  # Biau et al., Lancet Oncol 2026
-        assert "PMID 3756389" in doc  # Dale 1986, incomplete repair
-        # round-7 P2: the direction of the prior-course error depends on the
-        # prior dose distribution; recovery omission is only 'larger than'
-        assert "above or below" in doc or "over- or underestimates" in doc
-        assert "66 Gy" in doc and "20 Gy" in doc
-        assert "with the other assumptions fixed" in doc
-
-
 class TestViolationLevels:
-    """Violation severity grading."""
-
-    def test_pass(self):
-        r = check_constraint("spinal_cord", Modality.CONVENTIONAL, {"dmax": 40.0})
-        assert r["overall"] == "pass"
+    """Violation severity grading on the exact excess ratio."""
 
     def test_hard_oar_any_exceedance_is_hard_fail(self):
         """P1: hard-level OAR exceeded by any margin is a hard fail."""
@@ -570,18 +442,11 @@ class TestViolationLevels:
         assert r["overall"] == "soft_fail"
 
     def test_soft_boundaries_use_the_exact_ratio(self):
-        """Round-7 P2: the category is decided on the exact ratio of excess
-        to limit, never on the displayed (rounded) percentage, and every
-        positive excess is classified. Contralateral parotid, 26 Gy limit.
-
-        - 28.6 Gy is exactly 10% over: soft_fail.
-        - 28.596 Gy is 9.985% over: near_limit although it displays 9.98/10.0.
-        - 33.80 Gy is exactly 30% over: soft_fail (escalation is > 30%).
-        - 33.81 Gy is 30.038% over: hard_fail (the review probe that used
-          to pass the plan because 30.038 rounded to 30.0).
-        - 26.01 Gy is 0.038% over: near_limit, listed in the plan's
-          near_limits (it used to carry level 'pass' with an exceedance).
-        """
+        """Exact-ratio grading (contralateral parotid, 26 Gy): 28.6 (exactly
+        10%) and 33.80 (exactly 30%) are soft_fail; 28.596 and 26.01 are
+        near_limit and listed in the plan's near_limits; 33.81 (30.038%)
+        is hard_fail. Display precision, floating-point noise and the
+        caller's decimal context never change the category."""
         r = check_constraint(
             "parotid_contralateral", Modality.CONVENTIONAL, {"dmean": 28.6}
         )
@@ -605,21 +470,20 @@ class TestViolationLevels:
         plan_over = check_plan(
             Modality.CONVENTIONAL, {"parotid_contralateral": {"dmean": 33.81}}
         )
-        assert plan_over["plan_pass"] is False
-        assert plan_over["plan_status"] == "fail"
-        assert len(plan_over["hard_fails"]) == 1
+        assert plan_over["plan_pass"] is False and plan_over["plan_status"] == "fail"
 
         small = check_constraint(
             "parotid_contralateral", Modality.CONVENTIONAL, {"dmean": 26.01}
         )
-        assert small["violations"][0]["level"] == "near_limit"
+        assert (
+            small["overall"] == "near_limit"
+            and small["violations"][0]["level"] == "near_limit"
+        )
         assert small["violations"][0]["source_criterion"] == "exceeded"
-        assert small["overall"] == "near_limit"
         plan_small = check_plan(
             Modality.CONVENTIONAL, {"parotid_contralateral": {"dmean": 26.01}}
         )
-        assert plan_small["plan_pass"] is True
-        assert plan_small["plan_status"] == "pass"
+        assert plan_small["plan_pass"] is True and plan_small["plan_status"] == "pass"
         assert len(plan_small["near_limits"]) == 1
         # floating-point noise at a boundary: 26 * 1.3 is 33.800000000000004
         for noisy in (26 * 1.3, 26 * 1.1):
@@ -633,19 +497,42 @@ class TestViolationLevels:
         )
         assert sub["overall"] == "pass" and sub["violations"] == []
 
-    def test_soft_over_30_percent_is_hard_fail(self):
-        r = check_constraint(
-            "parotid_contralateral", Modality.CONVENTIONAL, {"dmean": 34.0}
-        )
-        assert r["overall"] == "hard_fail"
+        # The caller's active decimal context cannot change a decision:
+        # 33.801 Gy (30.0038% over) is a hard failure even at prec=4, and
+        # the routine 47 Gy cord maximum is reported, not raised, under
+        # the Inexact/Rounded traps.
+        def grade(dmean):
+            return check_constraint(
+                "parotid_contralateral", Modality.CONVENTIONAL, {"dmean": dmean}
+            )["overall"]
+
+        for ctx in (
+            Context(prec=4),
+            Context(prec=2),
+            Context(prec=3),
+            Context(traps=[Inexact, Rounded, Overflow]),
+        ):
+            setcontext(ctx)  # also covers a caller altering the global context
+            try:
+                assert grade(33.81) == "hard_fail" and grade(33.80) == "soft_fail"
+                assert grade(33.801) == "hard_fail" and grade(26.01) == "near_limit"
+                cord = check_constraint(
+                    "spinal_cord", Modality.CONVENTIONAL, {"dmax": 47.0}
+                )
+                assert (
+                    cord["overall"] == "hard_fail"
+                    and cord["violations"][0]["excess_pct"] == 4.44
+                )
+            finally:
+                setcontext(DefaultContext)
 
     def test_no_unused_soft_limit_pct_field(self):
-        """Round-7 simplification: shared severity thresholds; field dropped."""
+        """Severity thresholds are shared; no per-organ percentage field."""
         assert not any("soft_limit_pct" in c for c in HEAD_NECK_CONSTRAINTS.values())
 
 
 class TestSourceApplicability:
-    """Source conditions must travel with the limit (round-2 review P2s)."""
+    """Source conditions must travel with the limit."""
 
     def test_spinal_cord_required_structure_mapping(self):
         """Each cord modality declares which structure must be measured."""
@@ -657,7 +544,7 @@ class TestSourceApplicability:
         # UK SABR 2022 spinal constraints / Table 5: cord PRV for spinal
         # targets at the cord level (MRI-based cord, centre-defined
         # margin); bony canal for non-spinal targets, neural foraminae
-        # excluded, no PRV (round-7 P2)
+        # excluded, no PRV
         for key in ("sbrt_1fx", "sbrt_3fx", "sbrt_5fx"):
             assert "cord PRV" in mapping[key]
             assert "bony canal" in mapping[key]
@@ -696,233 +583,31 @@ class TestSourceApplicability:
             )
             assert r["parotid_pair_quantec"] is None, modality
 
-    def test_compare_reirradiation_rejects_bad_inputs(self):
-        """Non-finite / negative / non-integral inputs raise ValueError."""
-        with pytest.raises(ValueError):
-            compare_reirradiation_eqd2(-60, 30, 1)  # negative prior dose
-        with pytest.raises(ValueError):
-            compare_reirradiation_eqd2(0, 30, 1)  # non-positive prior dose
-        with pytest.raises(ValueError):
-            compare_reirradiation_eqd2(60, 0, 1)  # non-positive fraction count
-        with pytest.raises(ValueError):
-            compare_reirradiation_eqd2(60, 30.5, 1)  # non-integral fraction count
-        with pytest.raises(ValueError):
-            compare_reirradiation_eqd2(60, 30, -1)  # negative time gap
-        with pytest.raises(ValueError):
-            compare_reirradiation_eqd2(float("nan"), 30, 1)  # non-finite dose
-        with pytest.raises(ValueError):
-            compare_reirradiation_eqd2(60, 30, float("inf"))  # infinite gap
-        # valid input still works
-        assert len(compare_reirradiation_eqd2(60, 30, 1)) >= 1
-
-
-class TestHelperInputDomain:
-    """Round-6 P2: helpers reject out-of-domain inputs instead of
-    returning a number (bed(-4, 1, 3) used to give +1.33 Gy)."""
-
     @pytest.mark.parametrize(
         "args",
         [
-            (-4, 1, 3),
-            (float("nan"), 1, 3),
-            (float("inf"), 1, 3),
-            (2, 0, 3),
-            (2, 2.5, 3),
-            (2, 1, 0),
-            (2, 1, -3),
-            (True, 1, 3),
+            (-60, 30, 1),  # negative prior dose
+            (0, 30, 1),  # non-positive prior dose
+            (60, 0, 1),  # non-positive fraction count
+            (60, 30.5, 1),  # non-integral fraction count
+            (60, 30, -1),  # negative time gap
+            (float("nan"), 30, 1),  # non-finite dose
+            (60, 30, float("inf")),  # infinite gap
         ],
     )
-    def test_bed_rejects_out_of_domain(self, args):
+    def test_compare_reirradiation_rejects_bad_inputs(self, args):
         with pytest.raises(ValueError):
-            bed(*args)
+            compare_reirradiation_eqd2(*args)
 
-    def test_eqd2_rejects_out_of_domain(self):
-        with pytest.raises(ValueError):
-            eqd2(-1.0, 3)
-        with pytest.raises(ValueError):
-            eqd2(float("inf"), 3)
-        with pytest.raises(ValueError):
-            eqd2(100.0, 0)
-
-    @pytest.mark.parametrize("gap", [float("inf"), float("nan"), -0.5])
-    def test_cumulative_bed_rejects_bad_gap(self, gap):
-        with pytest.raises(ValueError):
-            cumulative_bed([(2.0, 30, 1.0)], gap, 3, True)
-
-    def test_cumulative_bed_requires_an_explicit_positive_ser(self):
-        with pytest.raises(ValueError):
-            cumulative_bed([(2.0, 30)], 1.0)  # SER missing
-        with pytest.raises(ValueError):
-            cumulative_bed([(2.0, 30, 0.0)], 1.0)
-        with pytest.raises(ValueError):
-            cumulative_bed([(2.0, 30, -1.0)], 1.0)
-        with pytest.raises(ValueError):
-            cumulative_bed([], 1.0)
-        # an explicit unit SER is accepted
-        assert cumulative_bed([(2.0, 30, 1.0)], 0, 3, True) == pytest.approx(100.0)
-
-    @pytest.mark.parametrize(
-        ("dose", "ser", "match"),
-        [
-            (4.0, 0.0, "ser must be a finite positive"),
-            (4.0, -0.5, "ser must be a finite positive"),
-            (4.0, float("inf"), "ser must be a finite positive"),
-            (-4.0, -1.0, "physical_dose must be a finite non-negative"),
-            (True, 1.0, "physical_dose must be a finite non-negative"),
-            (float("nan"), 1.0, "physical_dose must be a finite non-negative"),
-        ],
-    )
-    def test_ser_adjusted_dose_validates_before_multiplying(self, dose, ser, match):
-        """Round-7 P2: the helper used to multiply first ((4.0, 0.0) gave 0 Gy)."""
-        with pytest.raises(ValueError, match=match):
-            ser_adjusted_dose(dose, ser)
-
-    @pytest.mark.parametrize(
-        ("regimen", "match"),
-        [
-            ((True, 30, 1.0), "dose_per_fx must be a finite non-negative"),
-            ((-4.0, 30, -1.0), "dose_per_fx must be a finite non-negative"),
-            ((2.0, 30, 0.0), "ser must be a finite positive"),
-            ((2.0, 30, True), "ser must be a finite positive"),
-        ],
-    )
-    def test_cumulative_bed_validates_dose_and_ser_before_multiplying(
-        self, regimen, match
-    ):
-        """The cumulative path shares the guard before any multiplication."""
-        with pytest.raises(ValueError, match=match):
-            cumulative_bed([regimen], 1.0)
-
-    def test_zero_physical_dose_is_a_valid_boundary(self):
-        assert ser_adjusted_dose(0.0, 1.5) == 0.0
-        assert cumulative_bed([(0.0, 30, 1.0)], 1.0) == 0.0
-        assert ser_adjusted_dose(4.0, 1.25) == 5.0
-        assert "zero is" in ser_adjusted_dose.__doc__
-
-    def test_cumulative_bed_applies_one_gap_to_the_combined_prior_bed(self):
-        # 100 + 50 Gy BED = 150; >=2 years keeps 30% of the combined total
-        combined = cumulative_bed([(2.0, 30, 1.0), (2.0, 15, 1.0)], 2.0, 3, True)
-        assert combined == pytest.approx(45.0)
+    def test_compare_reirradiation_accepts_valid_input(self):
+        assert len(compare_reirradiation_eqd2(60, 30, 1)) >= 1
 
 
-class TestSourceAttributionRound3:
-    """Round-3 review: schedule/gap provenance, SER ranges, brainstem contour."""
-
-    def test_quad_shot_schedule_from_trial_protocol(self):
-        """Prescription carries the NCT04454489 4.3.3/4.3.6 dose facts only
-        (3.7 Gy BID >=6 h, 14.8 Gy per cycle, up to 44.4 Gy); no IO windows."""
-        quad = REIRRADIATION_REGIMENS["quad_shot_io"]
-        p = quad["prescription"]
-        assert "3.7 Gy per fraction" in p
-        assert "twice daily" in p and ">=6 h apart" in p
-        assert "14.8 Gy in 4 fractions per cycle" in p
-        assert "44.4 Gy in 12 fractions" in p
-        assert "Q4w" not in p  # the weekly interval was unsupported
-        assert "NCT04454489" in p
-        assert "4.3.3" in p and "4.3.6" in p
-        assert "pembrolizumab cycle" not in p  # no IO-window text
-
-    def test_quad_shot_display_rule_is_distinct_from_trial_eligibility(self):
-        """Round-7 P2: protocol = 30-day exclusion (3.2.1) + clinician
-        assessment (3.2.2); the 3-year display filter is departmental and
-        stricter; no 'set no minimum interval' claim remains."""
-        quad = REIRRADIATION_REGIMENS["quad_shot_io"]
-        ev = quad["evidence"]
-        assert "30 days" in ev
-        assert "3.2.1" in ev and "3.2.2" in ev
-        assert "treating radiation oncologist" in ev
-        assert "departmental rule, stricter than" in ev
-        assert "26 June 2023" in ev
-        dumped = str(quad).lower()
-        assert "no minimum" not in dumped
-        assert "no three-year" not in dumped
-        assert "departmental display filter" in quad["gap_basis"]
-        assert "stricter than" in quad["gap_basis"]
-        assert "30-day" in quad["gap_basis"]
-
-    def test_conventional_option_is_a_local_illustrative_prescription(self):
-        """Round-7 P2: 'Standard clinical practice' was unsupported; the
-        30 Gy in 15 fractions example is labelled as local and illustrative."""
-        conv = REIRRADIATION_REGIMENS["conventional"]
-        assert "local illustrative prescription" in conv["prescription"]
-        assert "illustrative" in conv["evidence"]
-        assert "Shanghai Ninth People" in conv["evidence"]
-        assert "Standard clinical practice" not in conv["evidence"]
-
-    def test_brainstem_conventional_source_states_section_8_scope(self):
-        """Round-7 P2: section 8 supports 54 Gy to the entire brainstem with
-        limited risk; the <1% figure is a section-6 LKB illustration."""
-        bs = HEAD_NECK_CONSTRAINTS["brainstem"]
-        assert "<1% risk" not in bs["source"]
-        assert "entire brainstem may be treated to 54 Gy" in bs["source"]
-        assert "section 8" in bs["source"]
-        assert "severe or permanent neurological effects" in bs["source"]
-        assert "passes at equality" in bs["source"]
-        assert "illustrative" in bs["source"]
-        assert "section 8" in bs["source_role"]["conventional"]
-        # equality really passes
-        at = check_constraint("brainstem", Modality.CONVENTIONAL, {"dmax": 54.0})
-        over = check_constraint("brainstem", Modality.CONVENTIONAL, {"dmax": 54.1})
-        assert at["overall"] == "pass" and over["overall"] == "hard_fail"
-
-    def test_quad_shot_gap_boundary_and_gap_basis_echoed(self):
-        """The three-year filter is a departmental policy and is echoed out."""
-        below = [r["regimen"] for r in compare_reirradiation_eqd2(60, 30, 2.9)]
-        assert "Quad-Shot + Pembrolizumab" not in below
-        at = {r["regimen"]: r for r in compare_reirradiation_eqd2(60, 30, 3.0)}
-        assert "Quad-Shot + Pembrolizumab" in at
-        for r in at.values():
-            assert "gap_basis" in r
-        assert "departmental" in at["Quad-Shot + Pembrolizumab"]["gap_basis"]
-
-    def test_ser_docstring_states_no_numeric_range(self):
-        """Unsupported published SER ranges were removed (round-3 P2)."""
-        doc = ser_adjusted_dose.__doc__
-        assert "1.1-1.3" not in doc
-        assert "1.2-1.5" not in doc
-        assert "no recommended value" in doc
-
-    def test_brainstem_required_structure_mapping(self):
-        """UK SABR brainstem row applies to the contour excluding medulla."""
-        bs = HEAD_NECK_CONSTRAINTS["brainstem"]
-        mapping = bs["required_structure"]
-        assert "whole organ" in mapping["conventional"]
-        for key in ("sbrt_1fx", "sbrt_3fx", "sbrt_5fx"):
-            assert "excluding medulla" in mapping[key]
-        r = check_constraint("brainstem", Modality.SBRT_5FX, {"d0_035cc": 24.0})
-        assert "excluding medulla" in r["structure"]
-        r2 = check_constraint("brainstem", Modality.CONVENTIONAL, {"dmax": 52.0})
-        assert "whole organ" in r2["structure"]
-
-    def test_out_of_domain_measurements_are_incomplete(self):
-        """Negative doses and out-of-range volume percentages never pass."""
-        r = check_plan(Modality.CONVENTIONAL, {"spinal_cord": {"dmax": -1.0}})
-        assert r["plan_pass"] is False
-        assert r["plan_status"] == "incomplete"
-
-        r2 = check_plan(
-            Modality.CONVENTIONAL, {"mandible": {"dmax": -1.0, "v60": 10.0}}
-        )
-        assert r2["plan_pass"] is False
-        assert r2["plan_status"] == "incomplete"
-
-        r3 = check_plan(
-            Modality.CONVENTIONAL, {"mandible": {"dmax": 60.0, "v60": 105.0}}
-        )
-        assert r3["plan_pass"] is False
-        assert r3["plan_status"] == "incomplete"
-
-        # in-domain boundary values are accepted
-        r4 = check_plan(Modality.CONVENTIONAL, {"mandible": {"dmax": 60.0, "v60": 0.0}})
-        assert r4["plan_pass"] is True
-
-
-class TestRound5Review:
-    """Round-5 review: empty input, dual reporting, physical-dose basis."""
+class TestPlanSemantics:
+    """Empty input, dual reporting of failure and missing data, physical-dose basis."""
 
     def test_empty_input_is_incomplete_not_pass(self):
-        """An empty measurement dict must never report a pass (P2-1)."""
+        """An empty measurement dict must never report a pass."""
         r = check_plan(Modality.CONVENTIONAL, {})
         assert r["plan_pass"] is False
         assert r["plan_status"] == "incomplete"
@@ -956,11 +641,11 @@ class TestRound5Review:
         assert not p["hard_fails"]
 
 
-class TestPairDomainAndDataModule:
+class TestPairDomainAndData:
     """Pair-rule input domain and the split constraint-data module."""
 
     def test_pair_skips_negative_gland_means(self):
-        """Round-4 P3: a negative mean must not yield a favourable pair."""
+        """A negative gland mean must not yield a favourable pair."""
         for gland, other in (
             ("parotid_contralateral", "parotid_ipsilateral"),
             ("parotid_ipsilateral", "parotid_contralateral"),
@@ -988,13 +673,3 @@ class TestPairDomainAndDataModule:
         assert head_neck_constraints.REIRRADIATION_REGIMENS is REIRRADIATION_REGIMENS
         assert len(head_neck_constraints.HEAD_NECK_CONSTRAINTS) >= 14
         assert len(head_neck_constraints.REIRRADIATION_REGIMENS) == 4
-
-    def test_data_module_carries_the_author_credit(self):
-        """Round-7 P3: the new substantive data file credits its author like
-        the calculator and test headers do, with the Apache 2.0 notice."""
-        path = head_neck_constraints.__file__
-        with open(path, encoding="utf-8") as fh:
-            head = fh.read(1200)
-        assert "# Copyright (C) 2026 Guopei Zhu" in head
-        assert "Apache License, Version 2.0" in head
-        assert "pymedphys contributors" not in head

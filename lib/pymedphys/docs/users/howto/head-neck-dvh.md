@@ -69,7 +69,9 @@ then.
   PRV**. Under conventional fractionation the limit applies to the
   anatomical cord. Each check reports which structure it expects in the
   result's `structure` field; supply the measurement for that structure,
-  because the qualifiers change the sampled 0.035 cc.
+  because the qualifiers change the sampled 0.035 cc. The canal check uses
+  the spinal cord row of this table; UK SABR Table 5 also lists separate
+  below-cord (cauda equina) criteria, which the table does not carry.
 * For brainstem under SBRT, the cited UK SABR 2022 row applies to the
   **brainstem excluding the medulla**; under conventional fractionation it
   applies to the whole brainstem. This is likewise reported in the
@@ -81,6 +83,39 @@ then.
   Gy/fx), `SBRT_1FX`, `SBRT_3FX` or `SBRT_5FX`. A modality without a
   defined limit returns `not_evaluated` rather than borrowing another
   modality's limit.
+
+### Paired organs
+
+Several organs exist on both sides but have a single key in the table:
+`cochlea`, `lens`, `lacrimal_gland`, `brachial_plexus`, and `optic_nerve`
+under conventional fractionation. For these the limit applies to **each
+side's own measurement** — a criterion derived per ear or per nerve is not
+a criterion on the average of the two. Check each side with its own
+`check_constraint` call and keep the side in your own record, or, when
+the same upper limit applies to both sides and you report one value per
+organ, supply the **higher** of the two independently measured values.
+Never pool the sides: two equal-volume cochleae at 62 Gy and 20 Gy pool to
+41 Gy, which passes the 45 Gy QUANTEC mean, while the 62 Gy ear alone is
+37.8% over it and is a hard failure.
+
+```python
+from pymedphys._constraints.head_neck_dvh import Modality, check_constraint, check_plan
+
+ears = {"left": 62.0, "right": 20.0}
+per_side = {
+    side: check_constraint("cochlea", Modality.CONVENTIONAL, {"dmean": mean})
+    for side, mean in ears.items()
+}
+print(per_side["left"]["overall"], per_side["right"]["overall"])
+# hard_fail pass
+one_value = check_plan(Modality.CONVENTIONAL, {"cochlea": {"dmean": max(ears.values())}})
+print(one_value["plan_pass"], one_value["plan_status"])
+# False fail
+```
+
+The SBRT `optic_pathway` row is the opposite case: the UK SABR limit is
+defined on the **combined** optic apparatus, so one measurement for the
+complete structure is the correct input there (see above).
 
 ### Scope of the SBRT values
 
@@ -213,22 +248,34 @@ Every violation carries `source_criterion: "exceeded"` alongside its
 local `level`, so a soft-graded exceedance is visible as an exceedance
 of the source number even when `plan_pass` is `True`.
 
-An evaluated result carries `oar`, `level`, `violations`, `overall`,
-`source`, `source_role` and `grading_policy`, plus `structure` when the
-source prescribes a contour and `missing` when a required metric was
-absent or invalid. A `not_evaluated` result carries `oar`, `level`, an
-empty `violations` list, `overall`, `reason`, `source` and
-`source_role` — and no `grading_policy`, because nothing was graded; the
-five-fraction lens result is an example. `check_plan` takes only the
-modality and the measurements; it has no correction or adjustment
+Per-OAR result shapes (the same objects appear in `all_results`):
+
+* An **evaluated** result (`pass`, `near_limit`, `soft_fail`, `hard_fail`)
+  carries `oar`, `level`, `violations`, `overall`, `source`, `source_role`
+  (never `None` here) and `grading_policy`, plus `structure` when the
+  source prescribes a contour; it has no `missing` key.
+* An **incomplete** result carries the same keys plus `missing`, the list
+  of absent or invalid metrics; `violations` may still hold known
+  exceedances.
+* A **`not_evaluated`** result carries `oar`, `level`, an empty
+  `violations` list, `overall`, `reason`, `source` and `source_role` set
+  to `None` — no `grading_policy`, `structure` or `missing` (the
+  five-fraction lens result is an example).
+* An **error** result (unknown organ) carries only `oar`, `error` and
+  `overall`.
+
+`source_role` is `None` exactly for `not_evaluated` results and is absent
+for `error` results; a report builder should use `.get()` for
+`grading_policy`, `structure`, `missing` and `reason`. `check_plan` takes
+only the modality and the measurements; it has no correction or adjustment
 argument.
 
 ## One entry from `all_results`
 
-Every entry in `all_results` carries its provenance, the source role,
-the local grading, the contour the source expects (when it prescribes
-one), and any violations. Numeric limits appear in `violations`; an
-unknown organ name returns only `oar`, `error` and `overall`.
+An evaluated entry in `all_results` carries its provenance, the source
+role, the local grading, the contour the source expects (when it
+prescribes one) and any violations; the other shapes are listed above.
+Numeric limits appear in `violations`.
 
 ```python
 from pymedphys._constraints.head_neck_dvh import Modality, check_plan
@@ -258,8 +305,10 @@ parotid target is 30.038% over and fails the plan, 33.80 Gy does not,
 and 26.01 Gy is `near_limit`. The supplied values are rounded to nine
 decimal places before the exceedance test and the ratio are formed, so
 floating-point noise at a boundary (33.800000000000004 is treated as
-33.8) can flip neither the exceedance test nor the category; that is a
-numerical guard, not a clinical tolerance.
+33.8) can flip neither the exceedance test nor the category, and the
+ratio is formed with exact rational arithmetic, so the caller's `decimal`
+context (precision, rounding mode or traps) cannot change a decision;
+these are numerical guards, not clinical tolerances.
 
 ## Worked example: the re-irradiation comparison
 
@@ -389,13 +438,13 @@ assumption can err is stated so the reader can judge the number:
   2024;13(11):3020. [PMID:38892731](https://pubmed.ncbi.nlm.nih.gov/38892731/),
   section 5.1) prefer more than two years counted from the initial
   radiotherapy and weigh other selection factors. The Quad-Shot option
-  is displayed from 3 years; that filter is a departmental rule,
-  stricter than the trial's selection criteria — NCT04454489 (protocol
-  version 26 June 2023) section 3.2.1 excluded radiation therapy to the
-  planned target region within 30 days of registration, and section
-  3.2.2 required the treating radiation oncologist to judge prior head
-  and neck radiotherapy compatible with safe delivery. The dose facts
-  returned for the option (3.7 Gy twice daily at least 6 h apart,
+  is displayed from 3 years; that filter is a departmental rule whose
+  three years are longer than the trial's exclusion of radiation therapy
+  to the planned target region within 30 days of registration
+  (NCT04454489, protocol version 26 June 2023, section 3.2.1). The
+  clinician assessment of prior head and neck radiotherapy (section
+  3.2.2) and the trial's other eligibility criteria are separate matters
+  and are not modelled. The dose facts returned for the option (3.7 Gy twice daily at least 6 h apart,
   14.8 Gy per cycle, up to 44.4 Gy in three cycles; sections 4.3.3 and
   4.3.6) are what enters the calculation; immunotherapy timing does not.
 * Cumulative EQD2 uses alpha/beta = 3 Gy; see the function docstring for

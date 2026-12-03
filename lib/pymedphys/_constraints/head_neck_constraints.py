@@ -351,17 +351,18 @@ REIRRADIATION_REGIMENS: dict = {
             "Schedule: NCT04454489 protocol (version 26 June 2023), sections "
             "4.3.3 and 4.3.6; fraction dose and twice-daily delivery also in "
             "JAMA Otolaryngol 2026 (PMID 42313403). The >=3-year display filter "
-            "is a departmental rule, stricter than the trial's selection "
-            "criteria: section 3.2.1 excluded radiation therapy to the planned "
-            "target region within 30 days of registration, and section 3.2.2 "
-            "required the treating radiation oncologist to judge prior head and "
-            "neck radiotherapy compatible with safe delivery"
+            "is a departmental rule; its three years are longer than the "
+            "trial's exclusion of radiation therapy to the planned target "
+            "region within 30 days of registration (section 3.2.1). The "
+            "clinician assessment of prior head and neck radiotherapy "
+            "(section 3.2.2) and the trial's other eligibility criteria are "
+            "separate matters and are not modelled here"
         ),
         "min_gap_years": 3.0,
         "gap_basis": (
-            "departmental display filter (>=3 years), stricter than the trial's "
-            "30-day exclusion and clinician assessment (NCT04454489 sections "
-            "3.2.1-3.2.2)"
+            "departmental display filter (>=3 years), longer than the trial's "
+            "30-day exclusion of target-region irradiation (NCT04454489 "
+            "section 3.2.1)"
         ),
         "reference_eqd2": 50.0,
     },

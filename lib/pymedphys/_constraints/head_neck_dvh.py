@@ -25,8 +25,8 @@ GitHub: https://github.com/antica1
 """
 
 import math
-from decimal import Decimal
 from enum import Enum
+from fractions import Fraction
 from .head_neck_constraints import HEAD_NECK_CONSTRAINTS, REIRRADIATION_REGIMENS
 
 # ── Constants ─────────────────────────────────────────────
@@ -285,17 +285,19 @@ def _require_ser(value, name: str = "ser") -> None:
         raise ValueError(f"{name} must be a finite positive number, got {value!r}")
 
 
-def _exact_excess_pct(measured: float, limit: float) -> Decimal:
-    """Exact decimal excess in percent; the grading decision uses this.
+def _exact_excess_pct(measured: float, limit: float) -> Fraction:
+    """Exact excess in percent as a rational number; grading compares this.
 
     Both values are first rounded to nine decimal places - far below any
     measurement precision - so that floating-point noise at a boundary
     (26 * 1.3 evaluates to 33.800000000000004) is treated as the 33.8 the
-    caller meant. This is a numerical guard, applied to every comparison,
-    not a clinical tolerance.
+    caller meant. The ratio is then formed with exact rational arithmetic,
+    so the caller's active ``decimal`` context (precision, rounding mode
+    or traps) cannot change a comparison. This is a numerical guard
+    applied to every comparison, not a clinical tolerance.
     """
-    m = Decimal(repr(round(float(measured), 9)))
-    lim = Decimal(repr(round(float(limit), 9)))
+    m = Fraction(repr(round(float(measured), 9)))
+    lim = Fraction(repr(round(float(limit), 9)))
     return (m - lim) / lim * 100
 
 
@@ -370,9 +372,11 @@ def check_constraint(
         (there is no display tolerance). The supplied values are rounded
         to nine decimal places before the exceedance test and the ratio
         are formed, so floating-point noise at a boundary
-        (33.800000000000004 against 26 Gy) is treated as 33.8 - a
-        numerical guard applied to every comparison, not a clinical
-        tolerance.
+        (33.800000000000004 against 26 Gy) is treated as 33.8, and the
+        ratio is formed with exact rational arithmetic, so the caller's
+        active ``decimal`` context (``prec``, rounding mode or traps)
+        cannot change a decision - numerical guards applied to every
+        comparison, not a clinical tolerance.
     """
     if oar_name not in HEAD_NECK_CONSTRAINTS:
         return {"oar": oar_name, "error": "unknown OAR", "overall": "error"}
@@ -412,12 +416,13 @@ def check_constraint(
         if _out_of_domain(metric_key, measured):
             missing.append(f"{metric_key} (out of range: {measured!r})")
             continue
-        # Both the exceedance test and the category use the exact decimal
-        # ratio of excess to limit; the reported excess_pct is that ratio
-        # rounded for display only.
+        # Both the exceedance test and the category use the exact rational
+        # ratio of excess to limit (independent of the caller's decimal
+        # context); the reported excess_pct is that ratio rounded for
+        # display only.
         exact = _exact_excess_pct(measured, limit_value)
         if exact > 0:
-            excess_pct = float(round(exact, 2))
+            excess_pct = round(float(exact), 2)
             if is_hard_oar:
                 # Any exceedance of a hard constraint is a hard fail; the
                 # percentage over the limit is still reported as info.
@@ -542,11 +547,30 @@ def check_plan(modality: Modality, metrics: dict[str, dict[str, float]]) -> dict
         violations are reported independently of completeness: an organ
         with a known exceedance whose other required measurements are
         missing appears in both the matching violation list and
-        ``incomplete``. ``reason`` is present only for empty input. Each
-        per-OAR result carries ``source_role`` (the role the cited source
-        gives to the checked number, e.g. mandatory limit, optimal target,
-        departmental selection) and ``grading_policy`` (the local hard/soft
-        grading); every violation carries ``source_criterion`` equal to
+        ``incomplete``. ``reason`` is present only for empty input.
+        Per-OAR result shapes (the same objects appear in
+        ``all_results``):
+
+        - evaluated (``pass``, ``near_limit``, ``soft_fail``,
+          ``hard_fail``): ``oar``, ``level``, ``violations``, ``overall``,
+          ``source``, ``source_role`` (the role the cited source gives to
+          the checked number - mandatory limit, optimal target,
+          departmental selection; never None here) and ``grading_policy``
+          (the local hard/soft grading); ``structure`` when the source
+          prescribes a contour; no ``missing`` key.
+        - ``incomplete``: the same keys as an evaluated result plus
+          ``missing`` (the absent or invalid metrics); ``violations`` may
+          still hold known exceedances.
+        - ``not_evaluated``: ``oar``, ``level``, an empty ``violations``
+          list, ``overall``, ``reason``, ``source`` and ``source_role``
+          set to None; no ``grading_policy``, ``structure`` or ``missing``.
+        - ``error`` (unknown OAR): ``oar``, ``error`` and ``overall``
+          only.
+
+        ``source_role`` is None exactly for ``not_evaluated`` results and
+        is absent for ``error`` results; a report builder should use
+        ``.get()`` for ``grading_policy``, ``structure``, ``missing`` and
+        ``reason``. Every violation carries ``source_criterion`` equal to
         ``exceeded``, so a soft-graded exceedance is visible as an
         exceedance of the source number even when the plan still passes.
         ``parotid_pair_quantec`` reports the QUANTEC paired-gland rule when
