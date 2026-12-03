@@ -24,6 +24,7 @@ import copy
 import enum
 import pathlib
 import pickle
+import re
 import sys
 import warnings
 from collections.abc import Mapping
@@ -290,7 +291,6 @@ STRUCTURED = {
     "structured": np.array(
         [(1.25, 0.05), (8.0, 0.10)], dtype=[("dose", "f8"), ("uncertainty", "f8")]
     ),
-    "record": np.rec.array([(1.0, 2), (3.0, 4)], dtype=[("dose", "f8"), ("n", "i4")]),
     "aligned": np.zeros(2, dtype=np.dtype([("dose", "f8"), ("n", "i4")], align=True)),
 }
 
@@ -301,6 +301,23 @@ def test_values_with_named_fields_are_refused(values):
     # renames them in place, so a grid of such values could change.
     with pytest.raises(TypeError, match=r"named fields.*values\['dose'\]"):
         Grid(values, {"x": [0, 1]})
+
+
+def test_a_record_array_is_refused_as_a_subclass_then_for_its_fields():
+    record = np.rec.array([(1.0, 2), (3.0, 4)], dtype=[("dose", "f8"), ("n", "i4")])
+
+    with pytest.raises(TypeError) as raised:
+        Grid(record, {"x": [0, 1]})
+    assert str(raised.value).startswith(
+        "values is an array of type 'recarray', a subclass of numpy.ndarray"
+    )
+    assert "numpy.recarray" in str(raised.value)
+    with pytest.raises(TypeError, match=r"named fields.*values\['dose'\]"):
+        Grid(np.asarray(record), {"x": [0, 1]})
+    grid = Grid(np.asarray(record)["dose"], {"x": [0, 1]})
+
+    assert grid.values.tolist() == [1.0, 3.0]
+    assert np.shares_memory(grid.values, record)
 
 
 def test_values_of_a_structured_dtype_without_fields_are_refused():
@@ -554,7 +571,9 @@ def test_coordinates_equal_once_converted_to_float64_are_refused():
     ],
 )
 def test_coordinates_that_are_not_real_numbers_are_refused(coordinates):
-    with pytest.raises(TypeError, match="real numbers"):
+    held = re.escape(str(coordinates.dtype))
+
+    with pytest.raises(TypeError, match=rf"real numbers, but has dtype {held}\.$"):
         Grid(np.zeros(2), {"x": coordinates})
 
 
@@ -577,6 +596,73 @@ def test_variable_width_strings_are_refused_with_a_way_round():
         Grid(values, {"x": [0, 1]})
     assert "astype(object)" not in str(raised.value)
     assert Grid(np.array(values.tolist()), {"x": [0, 1]}).values.dtype == "<U4"
+
+
+_TEXT_ROWS = [["pass", "fail"], ["fail", "pass"]]
+
+
+@pytest.mark.parametrize("rows", [1, 2])
+@pytest.mark.parametrize("container", [list, tuple])
+def test_variable_width_strings_in_a_list_or_tuple_are_refused_with_a_way_round(
+    container, rows
+):
+    values = container(np.array(row, dtype="T") for row in _TEXT_ROWS[:rows])
+    coords = {"y": list(range(rows)), "x": [0, 1]}
+
+    with pytest.raises(TypeError) as raised:
+        Grid(values, coords)
+    message = str(raised.value)
+    assert message.startswith("values has dtype StringDType() once NumPy stacks it")
+    assert (
+        "[row.tolist() for row in values] for a list or tuple of such rows" in message
+    )
+    assert message.endswith("the grid then stacks the text at a fixed width.")
+    assert "numpy.array(values.tolist())" not in message
+    grid = Grid([row.tolist() for row in values], coords)
+
+    assert grid.values.tolist() == _TEXT_ROWS[:rows]
+    assert grid.values.dtype == "<U4"
+
+
+def test_the_way_round_for_variable_width_strings_beside_other_rows_works():
+    values = [np.array(["pass", "fail"], dtype="T"), ["x", "yy"]]
+
+    with pytest.raises(TypeError, match="Replace each NumPy array of that dtype"):
+        Grid(values, {"y": [0, 1], "x": [0, 1]})
+    grid = Grid([values[0].tolist(), values[1]], {"y": [0, 1], "x": [0, 1]})
+
+    assert grid.values.tolist() == [["pass", "fail"], ["x", "yy"]]
+
+
+def test_the_way_round_for_variable_width_strings_of_two_kinds_works():
+    # Rows that mark a missing string in different ways stack to dtype object.
+    # Pylint cannot see the dtype classes that NumPy makes at import.
+    string_dtype = np.dtypes.StringDType  # pylint: disable=no-member
+    values = [
+        np.array(["pass", "fail"], dtype=string_dtype(na_object=None)),
+        np.array(["fail", "pass"], dtype=string_dtype(na_object=np.nan)),
+    ]
+
+    with pytest.raises(TypeError, match="dtype object") as raised:
+        Grid(values, {"y": [0, 1], "x": [0, 1]})
+    assert "its .tolist()" in str(raised.value)
+    listed = [row.tolist() for row in values]
+
+    assert Grid(listed, {"y": [0, 1], "x": [0, 1]}).values.tolist() == _TEXT_ROWS
+    as_text = Grid(np.asarray(listed, dtype=str), {"y": [0, 1], "x": [0, 1]})
+    assert as_text.values.tolist() == _TEXT_ROWS
+
+
+def test_the_way_round_for_variable_width_strings_refuses_a_missing_none():
+    # Pylint cannot see the dtype classes that NumPy makes at import.
+    missing = np.dtypes.StringDType(na_object=None)  # pylint: disable=no-member
+    row = np.array(["pass", None], dtype=missing)
+
+    with pytest.raises(TypeError, match="StringDType"):
+        Grid([row], {"y": [0], "x": [0, 1]})
+    # A missing string becomes None, which a grid refuses, not the text "None".
+    with pytest.raises(TypeError, match="^values holds an object of type 'NoneType'"):
+        Grid([row.tolist()], {"y": [0], "x": [0, 1]})
 
 
 @pytest.mark.parametrize("coordinate_system", [1, b"DICOM patient", ("IEC fixed",)])

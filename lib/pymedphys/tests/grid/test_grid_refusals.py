@@ -72,10 +72,13 @@ def test_numpy_functions_are_refused(function):
         function(make_grid())
 
 
-@pytest.mark.parametrize("ufunc", [np.sqrt, np.negative, np.isnan])
-def test_unary_ufuncs_are_refused(ufunc):
+def test_a_ufunc_is_refused():
     with pytest.raises(TypeError, match=r"grid\.values"):
-        ufunc(make_grid())
+        np.sqrt(make_grid())
+    # Only __array_ufunc__ refuses a grid given as out: without it, NumPy
+    # refuses one with a message of its own.
+    with pytest.raises(TypeError, match=r"grid\.values"):
+        np.sqrt(np.ones((2, 3, 4)), out=make_grid())
 
 
 BINARY_OPERATORS = [

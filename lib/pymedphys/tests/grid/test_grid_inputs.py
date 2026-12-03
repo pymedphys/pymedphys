@@ -40,8 +40,42 @@ from ._grid_fixtures import make_grid
 def test_masked_values_are_refused():
     values = np.ma.masked_array([1.0, 2.0], mask=[False, True])
 
-    with pytest.raises(TypeError, match="mask"):
+    with pytest.raises(TypeError, match="^values is a masked array"):
         Grid(values, {"x": [0, 1]})
+
+
+class _MaskedUnread(np.ma.MaskedArray):  # pylint: disable=abstract-method
+    """A masked array that fails a test if anything reads its attributes, once armed.
+
+    MaskedArray.tofile raises NotImplementedError, which Pylint takes for an
+    abstract method.
+    """
+
+    armed = False
+
+    def __getattribute__(self, name):
+        if _MaskedUnread.armed:
+            raise AssertionError(f"A grid read {name!r} of the caller's masked array.")
+        return super().__getattribute__(name)
+
+
+@pytest.mark.parametrize("masked", ["values", "coordinates"])
+@pytest.mark.parametrize("mask", [[False, True], [False, False]], ids=["some", "none"])
+def test_a_masked_array_of_a_class_of_its_own_is_refused_unread(masked, mask):
+    given = np.ma.masked_array([1.0, 2.0], mask=mask).view(_MaskedUnread)
+    values, coordinates = (
+        (given, [0, 1]) if masked == "values" else (np.zeros(2), given)
+    )
+
+    _MaskedUnread.armed = True
+    try:
+        with pytest.raises(TypeError) as raised:
+            Grid(values, {"x": coordinates})
+    finally:
+        _MaskedUnread.armed = False
+
+    what = "values" if masked == "values" else "coords['x']"
+    assert str(raised.value).startswith(f"{what} is a masked array, and a grid would")
 
 
 @pytest.mark.parametrize("dtype", [np.int16, np.bool_, np.float32])
@@ -119,10 +153,6 @@ class _MaskedOfItsOwn(np.ma.MaskedArray):  # pylint: disable=abstract-method
     """
 
 
-class _PlainOfItsOwn(np.ndarray):
-    """An ndarray of a class of its own, without a mask."""
-
-
 @pytest.mark.parametrize(
     "values, coords",
     [
@@ -131,17 +161,13 @@ class _PlainOfItsOwn(np.ndarray):
         (([1.0, np.ma.masked], (3.0, 4.0)), {"y": [0, 1], "x": [0, 1]}),
         ([[[1.0, 2.0], [3.0, np.ma.masked]]], {"z": [0], "y": [0, 1], "x": [0, 1]}),
         ([[_masked_row()]], {"z": [0], "y": [0], "x": [0, 1]}),
-        # A list before an array beside it, and an array of a class of its own
-        # before a list, so that no later type can clear the need to search.
+        # A list before an array beside it, so that no later type can clear
+        # the need to search.
         (
             [[_masked_row()], np.array([[3.0, 4.0]])],
             {"z": [0, 1], "y": [0], "x": [0, 1]},
         ),
         ([[1.0, np.ma.masked], np.array([3.0, 4.0])], {"y": [0, 1], "x": [0, 1]}),
-        (
-            [np.array([3.0, 4.0]).view(_PlainOfItsOwn), [1.0, np.ma.masked]],
-            {"y": [0, 1], "x": [0, 1]},
-        ),
         # A plain array, which needs no reading, before a list that does.
         ([np.array([3.0, 4.0]), [1.0, np.ma.masked]], {"y": [0, 1], "x": [0, 1]}),
         # Masked entries in tuples nested in a list and in a tuple.
@@ -417,56 +443,10 @@ def test_rows_of_a_record_array_are_refused_as_named_fields():
 
 
 def test_arrays_in_lists_and_tuples_are_stacked():
-    rows = ([np.array([1.0, 2.0]), np.array([3.0, 4.0]).view(_PlainOfItsOwn)],)
+    rows = ([np.array([1.0, 2.0]), np.array([3.0, 4.0])],)
     grid = Grid(rows, {"z": [0], "y": [0, 1], "x": [0, 1]})
 
     assert grid.values.tolist() == [[[1.0, 2.0], [3.0, 4.0]]]
-
-
-class _ReadsItsOwnWay(np.ndarray):
-    """An ndarray whose number methods give other values than it holds."""
-
-    def __float__(self):
-        return -1.0
-
-    def __int__(self):
-        return -1
-
-    def __complex__(self):
-        return -1j
-
-
-@pytest.mark.parametrize("dtype", [float, int, complex])
-def test_an_entry_of_a_class_of_its_own_is_viewed_as_an_array(dtype):
-    point = np.array(7, dtype=dtype).view(_ReadsItsOwnWay)
-    row = np.array([8, 9], dtype=dtype).view(_ReadsItsOwnWay)
-    grid = Grid([[point, dtype(1)], row], {"y": [0, 1], "x": [0, 1]})
-
-    assert grid.values.tolist() == [[7, 1], [8, 9]]
-
-
-class _ArrayOfAnUnhashableClass(np.ndarray, metaclass=_Unhashable):
-    """An ndarray whose class fails a test if anything hashes it."""
-
-
-def test_arrays_of_a_class_of_their_own_are_viewed_without_calling_the_class():
-    # numpy.asarray would hash the class, which runs its metaclass.
-    row = np.array([1.0, 2.0]).view(_ArrayOfAnUnhashableClass)
-    point = np.array(3.0).view(_ArrayOfAnUnhashableClass)
-
-    assert Grid(row, {"x": row}).values.tolist() == [1.0, 2.0]
-    assert Grid([[point, 4.0], row], {"y": [0, 1], "x": [0, 1]}).values.tolist() == [
-        [3.0, 4.0],
-        [1.0, 2.0],
-    ]
-
-
-def test_an_array_of_a_class_of_its_own_is_viewed_as_an_array():
-    stored = np.arange(3.0)
-    grid = Grid(stored.view(_PlainOfItsOwn), {"x": [0, 1, 2]})
-
-    assert not isinstance(grid.values, _PlainOfItsOwn)
-    assert np.shares_memory(grid.values, stored)
 
 
 def test_coordinates_as_a_tuple_of_numbers_are_accepted():
@@ -935,38 +915,3 @@ def test_the_conversions_that_the_object_dtype_message_shows_work(values, dtype)
     grid = Grid(np.asarray(values, dtype=dtype), {"x": [0, 1]})
 
     assert grid.values.dtype.kind == ("f" if dtype is float else "U")
-
-
-class _ReportsFloat(np.ndarray):
-    """An array that reports float64 as its dtype, whatever it holds."""
-
-    @property
-    def dtype(self):
-        return np.dtype(float)
-
-
-@pytest.mark.parametrize(
-    "values, refusal",
-    [
-        (np.empty(2, dtype=object), "an array of dtype object"),
-        (np.zeros(2, dtype=[("dose", float), ("note", object)]), "named fields"),
-    ],
-)
-def test_the_dtype_checked_is_the_dtype_held(values, refusal):
-    with pytest.raises(TypeError, match=refusal):
-        Grid(values.view(_ReportsFloat), {"x": [0, 1]})
-
-
-@pytest.mark.parametrize(
-    "coordinates, held",
-    [
-        (np.array([False, True]), "bool"),
-        (np.array([0.0, 1.0 + 1j]), "complex128"),
-        (np.array([0.0, 1.0], dtype=object), "object"),
-    ],
-)
-def test_the_coordinate_dtype_checked_is_the_dtype_held(coordinates, held):
-    with pytest.raises(
-        TypeError, match=f"must hold real numbers, but has dtype {held}"
-    ):
-        Grid(np.zeros(2), {"x": coordinates.view(_ReportsFloat)})

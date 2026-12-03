@@ -56,31 +56,40 @@ which views the field without copying it. Values of dtype object, or that NumPy
 converts to it, are refused too, since a deep copy of the grid would not keep an
 element's reference to the grid, and NumPy's write flag does not stop an element
 from changing: convert them first, such as with ``numpy.asarray(values,
-dtype=float)``.
+dtype=float)``. NumPy's variable-width ``StringDType`` is refused too, since
+NumPy cannot give a view of it that stays read-only: once no string is missing,
+convert such text to a fixed width, such as with
+``numpy.array(values.tolist())`` for an array, or pass ``[row.tolist() for row
+in values]`` for a list or tuple of such rows.
 
-**What a grid accepts.** Values and coordinates are taken only as NumPy arrays,
-or as lists and tuples, since NumPy drops the mask of a masked array that it
-converts or stacks, and a grid must be able to check every entry for one. A
-masked array is refused; where nothing in it is masked, the message names
-``numpy.ma.getdata``, which gives its plain array. An instance of any other
-subclass of ndarray is viewed as a plain ndarray, wherever it is met, so a mask
-that such a class keeps in some other way is not looked for. A list or tuple is
-read once, and each of its entries is checked, at any depth. An entry can be a
-list or tuple, a bool, int, float, or complex number, text (a ``str``, or
-``bytes`` itself), a scalar of one of NumPy's own types, or an ndarray; NumPy
-then stacks exactly the entries checked. An entry of a subclass of ``str``,
-``int``, ``float``, or ``complex`` is taken as the plain text or number it
-holds, since NumPy can read it through the subclass's own methods: a member of
-an ``enum.Enum`` that mixes in ``str`` gives the text it holds, such as
-``"lung"``, not its display text. Another type of number, such as a
-``decimal.Decimal``, is refused, and so is a subclass of a NumPy scalar type,
-since NumPy reads some of them, such as a subclass of ``numpy.int64`` or
-``numpy.str_``, through the subclass's own methods. A list or tuple that holds a
-masked array, or ``numpy.ma.masked``, is refused. So is any other object,
-whether passed as the values or coordinates or held as an entry, such as a
-``collections.deque``, a subclass of list or tuple, a named tuple included, a
-pydicom ``MultiValue`` (as ``ds.PixelSpacing`` gives), a ``range``, an
-``array.array``, a ``memoryview``, or an object with ``__array__``, such as a
+**What a grid accepts.** Values and coordinates are taken only as NumPy arrays
+of no subclass, or as lists and tuples, since NumPy drops the mask of a masked
+array that it converts or stacks, and a grid must be able to check every entry
+for one. A masked array is refused; where nothing in it is masked, the message
+names ``numpy.ma.getdata``, which gives its plain array. An instance of any
+other subclass of ndarray is refused too, wherever it is met, since a grid
+cannot tell what such a class keeps beside the array, such as a mask or units,
+and ``numpy.asarray`` drops both: with the class's own library, fill any masked
+values, or remove each masked coordinate with its slice of the values (see
+below), and convert any units first. For a class that carries neither, such as
+``numpy.memmap`` or ``numpy.recarray``, ``numpy.asarray`` gives the plain array
+without copying. A list or tuple is read once, and each of its entries is
+checked, at any depth. An entry can be a list or tuple, a bool, int, float, or
+complex number, text (a ``str``, or ``bytes`` itself), a scalar of one of
+NumPy's own types, or an ndarray of no subclass; NumPy then stacks exactly the
+entries checked. An entry of a subclass of ``str``, ``int``, ``float``, or
+``complex`` is taken as the plain text or number it holds, since NumPy can read
+it through the subclass's own methods: a member of an ``enum.Enum`` that mixes
+in ``str`` gives the text it holds, such as ``"lung"``, not its display text.
+Anything else such an entry keeps, such as units, is dropped. Another type of
+number, such as a ``decimal.Decimal``, is refused, and so is a subclass of a
+NumPy scalar type, since NumPy reads some of them, such as a subclass of
+``numpy.int64`` or ``numpy.str_``, through the subclass's own methods. A list or
+tuple that holds a masked array, or ``numpy.ma.masked``, is refused. So is any
+other object, whether passed as the values or coordinates or held as an entry,
+such as a ``collections.deque``, a subclass of list or tuple, a named tuple
+included, a pydicom ``MultiValue`` (as ``ds.PixelSpacing`` gives), a ``range``,
+an ``array.array``, a ``memoryview``, or an object with ``__array__``, such as a
 tensor, a table column, or a grid. A grid does not look inside these, and NumPy
 can read some of them, such as a deque of masked rows or a memoryview of a
 masked array, without the mask. Pass ``grid.values`` in place of a grid as

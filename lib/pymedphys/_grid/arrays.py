@@ -47,6 +47,8 @@ class _Advice(NamedTuple):
     """For an object of a type that a grid does not take."""
     entry: str
     """For an entry of a type that a grid does not take."""
+    subclass: str
+    """For an ndarray of any subclass but a masked array, wherever it is met."""
 
 
 _VALUES_ADVICE = _Advice(
@@ -67,12 +69,26 @@ _VALUES_ADVICE = _Advice(
         '(in a list of text, numpy.nan becomes the text "nan"), or a NumPy '
         "array with any masked points filled."
     ),
+    subclass=(
+        "numpy.asarray keeps neither a mask nor units, so fill any masked "
+        "points and convert any units with that array's own library first, "
+        "then pass the result through numpy.asarray, which gives the plain "
+        "array, without copying, of a subclass that carries neither, such as "
+        "numpy.memmap or numpy.recarray."
+    ),
 )
 _TAKES = (
     "a grid takes only a NumPy array, or a list or tuple (not a subclass of "
-    "either) whose every entry it can check for a mask: a list or tuple, a "
-    "bool, int, float, or complex number, text (a str, or bytes itself), a "
+    "any of them) whose every entry it can check for a mask: a list or tuple, "
+    "a bool, int, float, or complex number, text (a str, or bytes itself), a "
     "scalar of one of NumPy's own types, or a NumPy array"
+)
+# What a subclass of ndarray keeps beside the array, such as a mask or units,
+# is not in the array, and NumPy drops it as it converts or stacks one.
+_SUBCLASS = (
+    "a subclass of numpy.ndarray, and a grid takes an array only if it is of no "
+    "subclass, since it cannot tell what a subclass keeps beside the array, such "
+    "as a mask or units."
 )
 
 # NumPy takes an object of these types, or of a subclass, as one number or
@@ -99,15 +115,16 @@ _MOST_DIMENSIONS = 64
 def read_only_values(values: object) -> NDArray[Any]:
     """The values a grid holds: a read-only view of ``values``, once checked."""
     # Tested by type, so that values stays an object for the checks.
-    if issubclass(type(values), np.ma.MaskedArray):
-        _refuse_plain_masked_array(values, "values")
+    kind = type(values)
+    if issubclass(kind, np.ma.MaskedArray):
+        if kind is np.ma.MaskedArray:
+            _refuse_plain_masked_array(values, "values")
         raise TypeError(
             "values is a masked array, and a grid would drop its mask. Fill "
             "the masked points first with a value of its dtype, such as "
             "values.filled(numpy.nan) for floating-point values, or "
             "values.astype(float).filled(numpy.nan) for integers or bools."
         )
-    # The dtype checked is the dtype held, whatever a subclass reports.
     plain = np.asarray(_checked_form(values, "values", _VALUES_ADVICE))
     fields = plain.dtype.names
     if fields is not None:
@@ -131,10 +148,12 @@ def read_only_values(values: object) -> NDArray[Any]:
             "values is, or NumPy converts it to, an array of dtype object, and "
             "a grid holds no Python objects as values. Convert them first, "
             "such as with numpy.asarray(values, dtype=float) for numbers, or "
-            "numpy.asarray(values, dtype=str) for text."
+            "numpy.asarray(values, dtype=str) for text, once each NumPy array "
+            "of variable-width text, StringDType, in values is replaced with "
+            "the list its .tolist() gives."
         )
 
-    return _frozen(plain, "values")
+    return _frozen(plain, stacked=kind is not np.ndarray)
 
 
 def checked_coordinates(
@@ -148,8 +167,10 @@ def checked_coordinates(
         f"recovered, remove that coordinate from {what}, and its slice from "
         f"values, such as with numpy.delete(values, index, axis={axis})."
     )
-    if issubclass(type(coordinates), np.ma.MaskedArray):
-        _refuse_plain_masked_array(coordinates, what)
+    kind = type(coordinates)
+    if issubclass(kind, np.ma.MaskedArray):
+        if kind is np.ma.MaskedArray:
+            _refuse_plain_masked_array(coordinates, what)
         raise TypeError(
             f"{what} is a masked array, and a grid would drop its mask. "
             f"{known_position} {what}.compressed() gives the coordinates "
@@ -165,6 +186,14 @@ def checked_coordinates(
         entry=(
             "Replace the entry first with one of those, such as float(entry) "
             f"for a number of another type. {known_position}"
+        ),
+        subclass=(
+            f"{known_position} A masked coordinate is one that cannot be "
+            "recovered. numpy.asarray keeps neither a mask nor units, so remove "
+            "each masked coordinate and convert any units with that array's own "
+            "library first, then pass the result through numpy.asarray, which "
+            "gives the plain array of a subclass that carries neither, such as "
+            "numpy.memmap."
         ),
     )
     raw = np.asarray(_checked_form(coordinates, what, advice))
@@ -221,7 +250,11 @@ def read_only_copy(coordinates: NDArray[np.float64]) -> NDArray[np.float64]:
 
 
 def _refuse_plain_masked_array(masked: object, what: str) -> None:
-    """Refuse a masked array that masks nothing, naming its plain array."""
+    """Refuse a masked array that masks nothing, naming its plain array.
+
+    Only for NumPy's own class: the mask of a subclass is read through
+    attributes that the subclass can override.
+    """
     if not np.ma.is_masked(masked):
         raise TypeError(
             f"{what} is a masked array with nothing masked, and a grid holds "
@@ -235,30 +268,36 @@ def _checked_form(value: object, what: str, advice: _Advice) -> object:
     NumPy drops the mask of a masked array that it stacks, without a warning,
     and it reads an object of any other form, such as one with
     ``__array__``, the buffer protocol, or ``__len__`` and ``__getitem__``,
-    in ways that a grid cannot check for a mask. So a grid takes only an
-    ndarray other than a masked array, which the caller refuses first; a
-    number, text, or a scalar of one of NumPy's own types; or a list or
-    tuple, each of whose entries is checked here, at every depth. Each list
-    and tuple is read once, into a new list of the entries checked, so that
-    NumPy stacks exactly those, whatever happens to the caller's lists
-    meanwhile. The checks test only types. An ndarray of any other subclass
-    is viewed as a plain ndarray without its class, and a number or text of
-    a subclass is replaced by the plain number or text it holds, so nothing
-    of the caller's is called.
+    in ways that a grid cannot check for a mask. It drops whatever any other
+    subclass of ndarray keeps beside the array too, such as a mask or units.
+    So a grid takes only an ndarray of no subclass; a number, text, or a
+    scalar of one of NumPy's own types; or a list or tuple, each of whose
+    entries is checked here, at every depth. The caller refuses a masked
+    array first. Each list and tuple is read once, into a new list of the
+    entries checked, so that NumPy stacks exactly those, whatever happens to
+    the caller's lists meanwhile. The checks test only types, and a number or
+    text of a subclass is replaced by the plain number or text it holds, so
+    nothing of the caller's is called.
     """
     kind = type(value)
     if kind is list or kind is tuple:
         return _checked_entries(
             cast("list[object] | tuple[object, ...]", value), what, advice, depth=1
         )
+    if kind is np.ndarray:
+        return value
     if issubclass(kind, np.ndarray):
-        return _plain(value)
+        # Narrowed to an ndarray of unknown dtype, which strict pyright reports.
+        name = _type_name(cast("type[object]", kind))
+        raise TypeError(
+            f"{what} is an array of type {name}, {_SUBCLASS} {advice.subclass}"
+        )
     if _is_scalar(kind):
         reader = _held(kind)
         return value if reader is None else reader(value)
 
     raise TypeError(
-        f"{what} is an object of type {kind.__name__!r}, and {_TAKES}. {advice.other}"
+        f"{what} is an object of type {_type_name(kind)}, and {_TAKES}. {advice.other}"
     )
 
 
@@ -309,13 +348,17 @@ def _reader(
             f"{what} holds a masked array, or numpy.ma.masked, and a grid "
             f"would drop its mask. {advice.masked}"
         )
+    if kind is np.ndarray:
+        return None
     if issubclass(kind, np.ndarray):
-        # NumPy reads a 0-d array of any other subclass through the class's
-        # __float__ or __int__, so each is viewed as an ndarray.
-        return None if kind is np.ndarray else _plain
+        # Narrowed to an ndarray of unknown dtype, which strict pyright reports.
+        name = _type_name(cast("type[object]", kind))
+        raise TypeError(
+            f"{what} holds an array of type {name}, {_SUBCLASS} {advice.subclass}"
+        )
     if not _is_scalar(kind):
         raise TypeError(
-            f"{what} holds an object of type {kind.__name__!r}, and {_TAKES}. "
+            f"{what} holds an object of type {_type_name(kind)}, and {_TAKES}. "
             f"{advice.entry}"
         )
 
@@ -344,13 +387,15 @@ def _held(kind: type[object]) -> Callable[[Any], object] | None:
     return complex.__complex__
 
 
-def _plain(array: object) -> NDArray[Any]:
-    """An ndarray of any subclass, viewed as a plain ndarray.
+def _type_name(kind: type[object]) -> str:
+    """The name of a type, quoted, read without its metaclass.
 
-    The unbound method calls nothing of the subclass's, where
-    ``numpy.asarray`` runs the hash of its metaclass.
+    A metaclass can give its classes a ``__name__`` of its own, which runs
+    its code.
     """
-    return np.ndarray.view(cast("NDArray[Any]", array), np.ndarray)
+    name: str = type.__dict__["__name__"].__get__(kind)
+
+    return str.__repr__(name)
 
 
 def _is_scalar(kind: type) -> bool:
@@ -398,20 +443,33 @@ class _Memory:
         return interface
 
 
-def _frozen(values: NDArray[Any], what: str) -> NDArray[Any]:
-    """A read-only view of an array, which NumPy refuses to make writeable.
+def _frozen(values: NDArray[Any], stacked: bool) -> NDArray[Any]:
+    """A read-only view of values, which NumPy refuses to make writeable.
 
     Clearing the writeable flag of a plain view is not enough: NumPy lets
     any holder of the view set it again where the base is writeable.
+    ``stacked`` says whether NumPy stacked the values from a list or tuple.
     """
     try:
         return np.lib.stride_tricks.as_strided(values.view(np.ndarray), writeable=False)
     except TypeError as error:
         # The view goes through the array interface, which NumPy's
-        # variable-width StringDType, for one, does not support.
+        # variable-width StringDType, for one, does not support. Such an
+        # array has no .tolist() where it is a list, and casting it to str
+        # needs a width.
+        if stacked:
+            raise TypeError(
+                f"values has dtype {values.dtype} once NumPy stacks it, and a "
+                "grid cannot hold a view of that dtype that NumPy keeps "
+                "read-only. Replace each NumPy array of that dtype in values "
+                "first with the list its .tolist() gives, once no string in it "
+                "is missing, such as [row.tolist() for row in values] for a "
+                "list or tuple of such rows; the grid then stacks the text at a "
+                "fixed width."
+            ) from error
         raise TypeError(
-            f"{what} has dtype {values.dtype}, and a grid cannot hold a view "
-            "of it that NumPy keeps read-only. Convert it first, such as to "
-            f"strings of fixed width with numpy.array({what}.tolist()) once "
-            "no string is missing."
+            f"values has dtype {values.dtype}, and a grid cannot hold a view of "
+            "it that NumPy keeps read-only. Convert it first, such as to "
+            "strings of fixed width with numpy.array(values.tolist()) once no "
+            "string is missing."
         ) from error
