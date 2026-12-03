@@ -736,7 +736,7 @@ def _exact_linear_interpolation(axes, values, point):
         for at_upper, upper_weight in zip(corner, upper_weights):
             weight *= upper_weight if at_upper else 1 - upper_weight
         index = tuple(k + at_upper for k, at_upper in zip(lower_indices, corner))
-        result += weight * int(values[index])
+        result += weight * fractions.Fraction(values[index].item())
     return result
 
 
@@ -772,6 +772,78 @@ def test_interp_rounds_a_tiny_result_once():
     )
 
     np.testing.assert_array_equal(result, [3 * unit])
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.int16, np.int32, np.int64])
+@pytest.mark.parametrize("dimensions", [2, 3])
+def test_a_tiny_result_from_integer_minimum_values_is_rounded_once(dimensions, dtype):
+    # Two corners hold the integer type's minimum, whose magnitude the type
+    # cannot hold, and the others 0. On cells 2**bits wide, at 5 units of the
+    # smallest positive float64 above the lower ends of the last two axes,
+    # each of the two shares is just above -2.5 units, so the exact result
+    # rounds to -5 units. Rounded each on its own, the shares gave -4.
+    unit = SMALLEST_POSITIVE_FLOAT64
+    integer_type = np.iinfo(dtype)
+    axes = (np.array([0.0, 2.0**integer_type.bits]),) * dimensions
+    values = np.zeros((2,) * dimensions, dtype=dtype)
+    leading = (0,) * (dimensions - 2)
+    values[leading + (0, 1)] = values[leading + (1, 0)] = integer_type.min
+    point = np.array([[0.0] * (dimensions - 2) + [5 * unit, 5 * unit]])
+
+    result = _interp_linear(axes, values, point)
+
+    exact = _exact_linear_interpolation(axes, values, point[0])
+    assert round(exact / fractions.Fraction(unit)) == -5
+    np.testing.assert_array_equal(result, [-5 * unit])
+
+
+@pytest.mark.parametrize("dimensions", [2, 3])
+def test_shares_that_cancel_are_added_in_the_order_of_the_blend(dimensions):
+    # The blend along the first axis gives 0 at y = 0, from 1 and -1, and -1
+    # at y = 1, from -3 and 1, so at y = 2**-1000 the result is exactly
+    # -2**-1000. Added in the order of the corners instead, the share of -3,
+    # -1.5 * 2**-1000, was lost beside that of 1, 0.5, and the result came
+    # out as 2**-1001, of the wrong sign.
+    axis = np.array([0.0, 1.0])
+    values = np.array([[1.0, -3.0], [-1.0, 1.0]])
+    point = [0.5, 2.0**-1000]
+    if dimensions == 3:
+        values = np.stack([values, values], axis=-1)
+        point.append(0.5)
+
+    result = _interp_linear((axis,) * dimensions, values, np.array([point]))
+
+    np.testing.assert_array_equal(result, [-(2.0**-1000)])
+
+
+def test_shares_of_ordinary_size_that_cancel_exactly_give_0():
+    # In the cell from (1, 2097152) to (2, 4194304), the corners hold w, -w,
+    # -w, and w, so at x = 1.5 the blend along x is exactly 0 at both ends of
+    # the cell in y, and so is the exact result. Added in the order of the
+    # corners instead, the shares gave 2.1e-15.
+    w = 82.77025938204417
+    axes = (np.array([0.0, 1.0, 2.0]), np.array([0.0, 2097152.0, 4194304.0]))
+    values = np.array([[w, w, -w], [w, w, -w], [w, -w, w]])
+    point = np.array([[1.5, 2097152.0000000005]])
+
+    result = interp.interp_linear_2d(axes, values, point)
+
+    assert _exact_linear_interpolation(axes, values, point[0]) == 0
+    np.testing.assert_array_equal(result, [0.0])
+
+
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_a_grid_point_keeps_a_value_of_negative_zero(dimensions):
+    # Every other corner of the cell has a weight of 0 at the grid point, and
+    # its share, -0.0, leaves the sign of the grid point's own value alone.
+    axes = (np.array([0.0, 1.0]),) * dimensions
+    values = np.full((2,) * dimensions, -1.0)
+    values[(0,) * dimensions] = -0.0
+
+    result = _interp_linear(axes, values, np.zeros((1, dimensions)))
+
+    assert result[0] == 0.0
+    assert np.signbit(result[0])
 
 
 @pytest.mark.parametrize("skip_checks", [False, True])

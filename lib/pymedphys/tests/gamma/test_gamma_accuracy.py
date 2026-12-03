@@ -524,6 +524,35 @@ def test_a_tiny_dose_that_fails_is_not_reported_as_passing():
     assert result.gamma[0] > 1
 
 
+def test_a_tiny_dose_from_shares_that_cancel_is_not_reported_as_passing():
+    # The evaluation doses are s, -3 * s, -s, and s, with s = 2**-500, on a
+    # cell 2**500 mm wide in each direction. At the reference point, (0, 1)
+    # mm, the blend along x of s and -s is 0, and of -3 * s and s is -s, at
+    # the ends of the cell in y, so the dose is -2**-1000. Nearby it is about
+    # -(2 * x + y) * 2**-1000, and the dose criterion is 2**-1000, so the
+    # dose at the reference point is 1.5 dose criteria below the reference
+    # dose of 2**-1001 and rises by sqrt(5) dose criteria per mm, which gives
+    # an exact gamma of 1.46, a fail. Adding the four shares in the order of
+    # the corners lost the share of -3 * s and gave a dose of 2**-1001 there,
+    # and gamma 0, a pass.
+    g = 2.0**-1000
+    result = pymedphys.gamma(
+        (np.array([0.0]), np.array([1.0])),
+        np.array([[g / 2]]),
+        (np.array([-(2.0**499), 2.0**499]), np.array([0.0, 2.0**500])),
+        2.0**-500 * np.array([[1.0, -3.0], [-1.0, 1.0]]),
+        50,
+        0.1,
+        normalisation_dose=2 * g,
+        lower_dose_cutoff_percent=0,
+        gamma_cap=5,
+    )
+
+    assert result.settings.interpolator == "pymedphys"
+    assert result.analysed == 1
+    assert result.gamma[0, 0] > 1
+
+
 def test_the_default_interpolator_keeps_the_bound_on_a_nearly_even_axis():
     # The cell from 1e-8 to 2.9e-8 mm is 0.9 of the first spacing wider than
     # it. With linear interpolation the slope there is 10 / 1.9 dose criteria
