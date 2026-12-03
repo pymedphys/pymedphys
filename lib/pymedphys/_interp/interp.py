@@ -22,6 +22,16 @@ from pymedphys._imports import numba as nb, numpy as np, plt, scipy
 # has fewer significant bits, and one below about half of 4.9e-324 is 0.
 _SMALLEST_NORMAL_FLOAT64 = 2.2250738585072014e-308
 
+# 2**53 times the smallest normal float64, about 2e-292. A share below the
+# smallest normal float64 is rounded on its own to a multiple of 2**-1074,
+# the smallest positive float64, so a result below this could be off by more
+# than one rounding of its own, and the kernels form it again from shares
+# scaled by a common power of two.
+_SMALL_RESULT = 2.0**-969
+
+# An exponent below that of any share, for a cell whose shares are all 0.
+_NO_SHARE = -(2**20)
+
 
 def plot_interp_comparison_heatmap(
     values, values_interp, slice_axis: int, slice_number: int, slice_number_interp: int
@@ -179,11 +189,40 @@ def _get_interp_linear_1d():
                 wx0, ex0 = 0.5 * md / mw, ed - ew + 1
 
             if (ex0 | ex1) == 0:
-                values_interp[i] = values[x0_idx] * wx0 + values[x1_idx] * wx1
+                result = values[x0_idx] * wx0 + values[x1_idx] * wx1
             else:
                 share0 = math.ldexp(values[x0_idx] * wx0, ex0)
                 share1 = math.ldexp(values[x1_idx] * wx1, ex1)
-                values_interp[i] = share0 + share1
+                result = share0 + share1
+
+            # Each share below the smallest normal float64 was rounded on its
+            # own to a multiple of 2**-1074, so a small result can be off by
+            # more than one rounding: the midpoint of 2**-1074 and
+            # 5 * 2**-1074 came out as 2 * 2**-1074, not 3. Form such a result
+            # again from each share split into a product of mantissas, which
+            # cannot underflow, and a power of two. Scale every share by the
+            # one power of two that brings the largest just below 2**1020,
+            # add them, and scale the sum back, which rounds it once.
+            if (
+                abs(result) < _SMALL_RESULT
+                and max(abs(values[x0_idx]), abs(values[x1_idx])) > 0
+            ):
+                mx0, px0 = math.frexp(wx0)
+                mx1, px1 = math.frexp(wx1)
+                mxs, pxs = (mx0, mx1), (px0 + ex0, px1 + ex1)
+                top = _NO_SHARE
+                for jx in range(2):
+                    mv, qv = math.frexp(np.float64(values[x0_idx + jx]))
+                    if mv * mxs[jx] != 0.0 and qv + pxs[jx] > top:
+                        top = qv + pxs[jx]
+                shift = 1020 - top
+                total = 0.0
+                for jx in range(2):
+                    mv, qv = math.frexp(np.float64(values[x0_idx + jx]))
+                    total += math.ldexp(mv * mxs[jx], qv + pxs[jx] + shift)
+                result = math.ldexp(total, -shift)
+
+            values_interp[i] = result
 
         return values_interp
 
@@ -241,14 +280,18 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     2.2e-308, the smallest normal float64, and the point is not on the
     nearer end, it is held as a fraction times a power of two, which is
     applied only after the far end's value is multiplied by the fraction, so
-    the weight cannot round to 0. Each end's share, its value times its
-    weight, is therefore correct to within a few roundings relative to its
-    size, plus up to about 2.5e-324 where it is below about 2.2e-308. A
-    point on a coordinate lies in the cell above it, or at the highest
-    coordinate in the cell below it, and gets the value there exactly, as
-    float64, where the values of that cell are finite. The kernel is
-    compiled without fast-math, so a query coordinate that is NaN or
-    infinite lies outside the grid and gets the fill value.
+    the weight cannot round to 0. Where the result would be below about
+    2e-292, the two shares, each end's value times its weight, are formed
+    again scaled by the one power of two that brings the larger just below
+    2**1020, and their sum is scaled back, which rounds it once. The
+    result is therefore correct to within a few roundings relative to the
+    sum of the shares' magnitudes, plus up to about 2.5e-324, half the
+    smallest positive float64, where it is below about 2.2e-308. A point on
+    a coordinate lies in the cell above it, or at the highest coordinate in
+    the cell below it, and gets the value there exactly, as float64, where
+    the values of that cell are finite. The kernel is compiled without
+    fast-math, so a query coordinate that is NaN or infinite lies outside
+    the grid and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -346,12 +389,42 @@ def _get_interp_linear_2d():
                 c0 = c00 * wx0 + c10 * wx1
                 c1 = c01 * wx0 + c11 * wx1
 
-                values_interp[i] = c0 * wy0 + c1 * wy1
+                result = c0 * wy0 + c1 * wy1
             else:
                 c0 = math.ldexp(c00 * wx0, ex0) + math.ldexp(c10 * wx1, ex1)
                 c1 = math.ldexp(c01 * wx0, ex0) + math.ldexp(c11 * wx1, ex1)
 
-                values_interp[i] = math.ldexp(c0 * wy0, ey0) + math.ldexp(c1 * wy1, ey1)
+                result = math.ldexp(c0 * wy0, ey0) + math.ldexp(c1 * wy1, ey1)
+
+            # Form a small result again from shares scaled by a common power
+            # of two, as in _interp_linear_1d.
+            if (
+                abs(result) < _SMALL_RESULT
+                and max(abs(c00), abs(c01), abs(c10), abs(c11)) > 0
+            ):
+                mx0, px0 = math.frexp(wx0)
+                mx1, px1 = math.frexp(wx1)
+                my0, py0 = math.frexp(wy0)
+                my1, py1 = math.frexp(wy1)
+                mxs, pxs = (mx0, mx1), (px0 + ex0, px1 + ex1)
+                mys, pys = (my0, my1), (py0 + ey0, py1 + ey1)
+                top = _NO_SHARE
+                for corner in range(4):
+                    jx, jy = corner >> 1, corner & 1
+                    mv, qv = math.frexp(np.float64(values[x0_idx + jx, y0_idx + jy]))
+                    exponent = qv + pxs[jx] + pys[jy]
+                    if mv * mxs[jx] * mys[jy] != 0.0 and exponent > top:
+                        top = exponent
+                shift = 1020 - top
+                total = 0.0
+                for corner in range(4):
+                    jx, jy = corner >> 1, corner & 1
+                    mv, qv = math.frexp(np.float64(values[x0_idx + jx, y0_idx + jy]))
+                    exponent = qv + pxs[jx] + pys[jy]
+                    total += math.ldexp(mv * mxs[jx] * mys[jy], exponent + shift)
+                result = math.ldexp(total, -shift)
+
+            values_interp[i] = result
 
         return values_interp
 
@@ -410,14 +483,17 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     Each point is weighted within its cell by the cell's own widths, so the
     values are those of linear interpolation between the coordinates given,
     however the spacing of an axis varies. Along each axis, the weights are
-    formed, and the values blended, as in :func:`interp_linear_1d`, so each
-    share is correct to within a few roundings relative to its size, plus up
-    to about 2.5e-324 for each axis where it is below about 2.2e-308. A grid
-    point lies in the cell above it along each axis, or below it at an
-    axis's highest coordinate, and gets its value exactly, as float64, where
-    the values at the corners of that cell are finite. The kernel is
-    compiled without fast-math, so a point with a coordinate that is NaN or
-    infinite lies outside the grid and gets the fill value.
+    formed, and the values blended, as in :func:`interp_linear_1d`, and a
+    result below about 2e-292 is formed again from the shares, each corner's
+    value times its weights, scaled by one power of two, as there. The
+    result is therefore correct to within a few roundings relative to the
+    sum of the shares' magnitudes, plus up to about 2.5e-324 where it is
+    below about 2.2e-308. A grid point lies in the cell above it along each
+    axis, or below it at an axis's highest coordinate, and gets its value
+    exactly, as float64, where the values at the corners of that cell are
+    finite. The kernel is compiled without fast-math, so a point with a
+    coordinate that is NaN or infinite lies outside the grid and gets the
+    fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -552,7 +628,7 @@ def _get_interp_linear_3d():
                 c0 = c00 * wy0 + c10 * wy1
                 c1 = c01 * wy0 + c11 * wy1
 
-                values_interp[i] = c0 * wz0 + c1 * wz1
+                result = c0 * wz0 + c1 * wz1
             else:
                 c00 = math.ldexp(c000 * wx0, ex0) + math.ldexp(c100 * wx1, ex1)
                 c01 = math.ldexp(c001 * wx0, ex0) + math.ldexp(c101 * wx1, ex1)
@@ -562,7 +638,54 @@ def _get_interp_linear_3d():
                 c0 = math.ldexp(c00 * wy0, ey0) + math.ldexp(c10 * wy1, ey1)
                 c1 = math.ldexp(c01 * wy0, ey0) + math.ldexp(c11 * wy1, ey1)
 
-                values_interp[i] = math.ldexp(c0 * wz0, ez0) + math.ldexp(c1 * wz1, ez1)
+                result = math.ldexp(c0 * wz0, ez0) + math.ldexp(c1 * wz1, ez1)
+
+            # Form a small result again from shares scaled by a common power
+            # of two, as in _interp_linear_1d.
+            if (
+                abs(result) < _SMALL_RESULT
+                and max(
+                    abs(c000),
+                    abs(c001),
+                    abs(c010),
+                    abs(c011),
+                    abs(c100),
+                    abs(c101),
+                    abs(c110),
+                    abs(c111),
+                )
+                > 0
+            ):
+                mx0, px0 = math.frexp(wx0)
+                mx1, px1 = math.frexp(wx1)
+                my0, py0 = math.frexp(wy0)
+                my1, py1 = math.frexp(wy1)
+                mz0, pz0 = math.frexp(wz0)
+                mz1, pz1 = math.frexp(wz1)
+                mxs, pxs = (mx0, mx1), (px0 + ex0, px1 + ex1)
+                mys, pys = (my0, my1), (py0 + ey0, py1 + ey1)
+                mzs, pzs = (mz0, mz1), (pz0 + ez0, pz1 + ez1)
+                top = _NO_SHARE
+                for corner in range(8):
+                    jx, jy, jz = corner >> 2, (corner >> 1) & 1, corner & 1
+                    value = values[x0_idx + jx, y0_idx + jy, z0_idx + jz]
+                    mv, qv = math.frexp(np.float64(value))
+                    mantissa = mv * mxs[jx] * mys[jy] * mzs[jz]
+                    exponent = qv + pxs[jx] + pys[jy] + pzs[jz]
+                    if mantissa != 0.0 and exponent > top:
+                        top = exponent
+                shift = 1020 - top
+                total = 0.0
+                for corner in range(8):
+                    jx, jy, jz = corner >> 2, (corner >> 1) & 1, corner & 1
+                    value = values[x0_idx + jx, y0_idx + jy, z0_idx + jz]
+                    mv, qv = math.frexp(np.float64(value))
+                    mantissa = mv * mxs[jx] * mys[jy] * mzs[jz]
+                    exponent = qv + pxs[jx] + pys[jy] + pzs[jz]
+                    total += math.ldexp(mantissa, exponent + shift)
+                result = math.ldexp(total, -shift)
+
+            values_interp[i] = result
 
         return values_interp
 
@@ -622,14 +745,17 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     Each point is weighted within its cell by the cell's own widths, so the
     values are those of linear interpolation between the coordinates given,
     however the spacing of an axis varies. Along each axis, the weights are
-    formed, and the values blended, as in :func:`interp_linear_1d`, so each
-    share is correct to within a few roundings relative to its size, plus up
-    to about 2.5e-324 for each axis where it is below about 2.2e-308. A grid
-    point lies in the cell above it along each axis, or below it at an
-    axis's highest coordinate, and gets its value exactly, as float64, where
-    the values at the corners of that cell are finite. The kernel is
-    compiled without fast-math, so a point with a coordinate that is NaN or
-    infinite lies outside the grid and gets the fill value.
+    formed, and the values blended, as in :func:`interp_linear_1d`, and a
+    result below about 2e-292 is formed again from the shares, each corner's
+    value times its weights, scaled by one power of two, as there. The
+    result is therefore correct to within a few roundings relative to the
+    sum of the shares' magnitudes, plus up to about 2.5e-324 where it is
+    below about 2.2e-308. A grid point lies in the cell above it along each
+    axis, or below it at an axis's highest coordinate, and gets its value
+    exactly, as float64, where the values at the corners of that cell are
+    finite. The kernel is compiled without fast-math, so a point with a
+    coordinate that is NaN or infinite lies outside the grid and gets the
+    fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
