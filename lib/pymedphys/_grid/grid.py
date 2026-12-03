@@ -92,44 +92,60 @@ class Grid:
         class keeps in some other way is not looked for. A list or tuple is read
         once, and converted by NumPy after each of its entries is checked, at
         any depth: an entry can be a list or tuple, a bool, int, float, or
-        complex number (a subclass included, but not another type of number,
-        such as a ``decimal.Decimal``), text (a ``str``, or ``bytes`` itself), a
-        NumPy scalar, or an ndarray, and NumPy stacks exactly the entries
-        checked. A list or tuple that holds a masked array, or
-        ``numpy.ma.masked``, is refused, since NumPy would drop the mask as it
-        stacks the entries. So is any other object, whether passed as the values
-        or held as an entry, such as a ``collections.deque``, a subclass of list
-        or tuple, a pydicom ``MultiValue`` (as ``ds.PixelSpacing`` gives), a
-        ``range``, an ``array.array``, a ``memoryview``, or an object with
-        ``__array__``, such as a tensor, a table column, or a grid. A grid does
-        not look inside these, and NumPy can read some of them, such as a deque
-        of masked rows or a memoryview of a masked array, without the mask. Pass
+        complex number, text (a ``str``, or ``bytes`` itself), a scalar of one
+        of NumPy's own types, or an ndarray, and NumPy stacks exactly the
+        entries checked. An entry of a subclass of ``str``, ``int``, ``float``,
+        or ``complex`` is taken as the plain text or number it holds, since
+        NumPy can read it through the subclass's own methods: a member of an
+        ``enum.Enum`` that mixes in ``str`` gives the text it holds, such as
+        ``"lung"``, not its display text. Another type of number, such as a
+        ``decimal.Decimal``, is refused, and so is a subclass of a NumPy scalar
+        type, since NumPy reads some of them, such as a subclass of
+        ``numpy.int64`` or ``numpy.str_``, through the subclass's own methods. A
+        list or tuple that holds a masked array, or ``numpy.ma.masked``, is
+        refused, since NumPy would drop the mask as it stacks the entries. So is
+        any other object, whether passed as the values or held as an entry, such
+        as a ``collections.deque``, a subclass of list or tuple, a pydicom
+        ``MultiValue`` (as ``ds.PixelSpacing`` gives), a ``range``, an
+        ``array.array``, a ``memoryview``, or an object with ``__array__``, such
+        as a tensor, a table column, or a grid. A grid does not look inside
+        these, and NumPy can read some of them, such as a deque of masked rows
+        or a memoryview of a masked array, without the mask. Pass
         ``grid.values`` in place of a grid. Otherwise fill any masked points
         first, then convert the object to an ndarray, such as with
         ``numpy.asarray(values, dtype=float)`` for numbers, since
-        ``numpy.asarray`` drops a mask without a warning; replace a number of
-        another type with a float, and a missing value, such as None, with
-        ``numpy.nan``. A structured dtype is refused, because a grid holds one
-        value at each point: make a grid of each field instead. So is NumPy's
-        variable-width ``StringDType``, because NumPy cannot give a view of it
-        that stays read-only. Values of dtype object, or that NumPy converts to
-        it, are refused too: a deep copy of the grid would not keep an element's
-        reference to the grid, and NumPy's write flag does not stop an element
-        from changing, so convert them first, such as with
+        ``numpy.asarray`` drops a mask without a warning. Replace a number of
+        another type with a float, and a missing number, such as None, with
+        ``numpy.nan``, which marks a missing number in values but cannot stand
+        for a missing coordinate; in a list of text, ``numpy.nan`` would become
+        the text ``"nan"``. A structured dtype is refused, because a grid holds
+        one value at each point: make a grid of each field instead. So is
+        NumPy's variable-width ``StringDType``, because NumPy cannot give a view
+        of it that stays read-only. Values of dtype object, or that NumPy
+        converts to it, are refused too: a deep copy of the grid would not keep
+        an element's reference to the grid, and NumPy's write flag does not stop
+        an element from changing, so convert them first, such as with
         ``numpy.asarray(values, dtype=float)``.
     coords : Mapping[str, numpy.ndarray | list | tuple]
         The coordinates along each dimension, keyed by the dimension's name, in
         the order of the dimensions of ``values``, such as ``{"z": z, "y": y,
         "x": x}``. A name is a non-empty string, and names are compared exactly,
         so ``"X"`` and ``"x"`` are different dimensions. The coordinates along a
-        dimension are one-dimensional, real, finite, and strictly ascending or
-        strictly descending, with one coordinate for each point along it. Their
-        spacing need not be even, and a dimension can have a single coordinate.
-        The grid holds a float64 copy of them. Coordinates are taken in the same
-        forms as values, and refused in the same cases. Pass
-        ``grid.coords[name]`` in place of a grid, and give every coordinate a
-        value before converting coordinates of another form, such as with
-        ``numpy.asarray(coordinates, dtype=float)``.
+        dimension are first checked for their form, and are taken, or refused,
+        in the same forms as values. They are then checked as coordinates: they
+        must be one-dimensional, real, finite, and strictly ascending or
+        strictly descending, with one coordinate for each point along the
+        dimension. Their spacing need not be even, and a dimension can have a
+        single coordinate. The grid holds a float64 copy of them. Pass
+        ``grid.coords[name]`` in place of a grid. Every point needs a known,
+        finite coordinate, so a missing coordinate cannot be ``numpy.nan``, as a
+        missing number in values can. Where one cannot be recovered, remove it,
+        and its slice from ``values`` along that dimension, such as with
+        ``numpy.delete(values, index, axis=n)``, where ``index`` is the
+        coordinate's position and ``n`` is the dimension's position in
+        ``coords``; the refusal gives ``n``. Convert coordinates of another form
+        once each has a value, such as with ``numpy.asarray(coordinates,
+        dtype=float)``.
     coordinate_system : str, optional
         The coordinate system the coordinates are in, such as
         ``"DICOM patient"`` or ``"IEC fixed"``. None, the default, means
@@ -141,29 +157,30 @@ class Grid:
     ------
     TypeError
         If ``coords`` is not a mapping, and so does not name the dimensions; if
-        a name, or ``coordinate_system``, is not a string; if the coordinates
-        along a dimension are not real numbers; if ``values``, or the
-        coordinates along a dimension, are a masked array, or any other object
-        than an ndarray, a list or tuple (not a subclass of either, such as a
-        named tuple), a bool, int, float, or complex number, a NumPy scalar, or
-        text (a ``str``, or ``bytes`` but not a subclass of it), such as a
-        ``pymedphys.Grid`` passed in place of ``grid.values``; if they are a
-        list or tuple that holds, at any depth, a masked array, or an entry of
-        any other type than those taken; if ``values`` has, or NumPy converts it
-        to, a structured dtype or dtype object; or if ``values`` has a dtype of
-        which NumPy cannot give a view that stays read-only, such as
-        ``StringDType``.
+        a name, or ``coordinate_system``, is not a string; if NumPy does not
+        convert the coordinates along a dimension to a dtype of real numbers, as
+        for complex numbers, text, or an integer past 64 bits; if ``values``, or
+        the coordinates along a dimension, are a masked array, or any other
+        object than an ndarray, a list or tuple (not a subclass of either, such
+        as a named tuple), a bool, int, float, or complex number, a scalar of
+        one of NumPy's own types (not a subclass of one), or text (a ``str``, or
+        ``bytes`` but not a subclass of it), such as a ``pymedphys.Grid`` passed
+        in place of ``grid.values``; if they are a list or tuple that holds, at
+        any depth, a masked array, or an entry of any other type than those
+        taken; if ``values`` has, or NumPy converts it to, a structured dtype or
+        dtype object; or if ``values`` has a dtype of which NumPy cannot give a
+        view that stays read-only, such as ``StringDType``.
     ValueError
         If ``values`` has no dimensions, or does not have one for each name; if
         ``values``, or the coordinates along a dimension, are lists or tuples
         nested more deeply than the 64 dimensions NumPy allows, such as a list
-        that holds itself; if NumPy cannot stack the entries of a list or tuple,
-        as when they differ in shape; if a name, or ``coordinate_system``, is an
-        empty string, or a name repeats; or if the coordinates along a dimension
-        are not one-dimensional, do not have one coordinate for each point along
-        it, are empty, are not finite, or are not strictly ascending or strictly
-        descending, including when two coordinates become equal on conversion to
-        float64.
+        that holds itself; if NumPy cannot convert or stack the entries of a
+        list or tuple, as when they differ in shape; if a name, or
+        ``coordinate_system``, is an empty string, or a name repeats; or if the
+        coordinates along a dimension are not one-dimensional, do not have one
+        coordinate for each point along it, are empty, are not finite, or are
+        not strictly ascending or strictly descending, including when two
+        coordinates become equal on conversion to float64.
 
     Notes
     -----

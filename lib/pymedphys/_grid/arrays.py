@@ -27,11 +27,14 @@ caller holds an array whose layout the grid relies on.
 
 from __future__ import annotations
 
+import functools
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from pymedphys._imports import numpy as np
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from numpy.typing import NDArray
 
 
@@ -46,7 +49,6 @@ class _Advice(NamedTuple):
     """For an entry of a type that a grid does not take."""
 
 
-_FILL_COORDINATES = "Coordinates need a value at every point."
 _VALUES_ADVICE = _Advice(
     masked=(
         "Fill the masked points first with a value of each array's dtype, "
@@ -61,25 +63,31 @@ _VALUES_ADVICE = _Advice(
     ),
     entry=(
         "Replace the entry first with one of those, such as float(entry) for a "
-        "number of another type, numpy.nan for a missing value such as None, "
-        "or a NumPy array with any masked points filled."
+        "number of another type, numpy.nan for a missing number such as None "
+        '(in a list of text, numpy.nan becomes the text "nan"), or a NumPy '
+        "array with any masked points filled."
     ),
 )
 _TAKES = (
     "a grid takes only a NumPy array, or a list or tuple (not a subclass of "
     "either) whose every entry it can check for a mask: a list or tuple, a "
     "bool, int, float, or complex number, text (a str, or bytes itself), a "
-    "NumPy scalar, or a NumPy array"
+    "scalar of one of NumPy's own types, or a NumPy array"
 )
 
 # NumPy takes an object of these types, or of a subclass, as one number or
-# one piece of text. It never reads one through __array__, the buffer
-# protocol, __len__, or __getitem__, though it can call a subclass's
-# __float__, __int__, __complex__, or __str__, which can give only a number
-# or text. NumPy does not take a subclass of bytes as bytes: on its own it
-# parses one as a number, and beside a number it fails, so bytes is taken
-# only as itself. NumPy's own scalars are tested for where they are met,
-# since NumPy loads only when used.
+# one piece of text, and never reads one through __array__, the buffer
+# protocol, __len__, or __getitem__. It can read a subclass through its
+# __str__, __repr__, __int__, or __float__, and so would take a str-mixin
+# Enum member's display text, cut to the width of its value, so an entry of
+# a subclass is replaced by the plain number or text it holds. NumPy reads a
+# subclass of some of its own scalar types, such as numpy.int64,
+# numpy.str_, or numpy.bytes_, through its __int__, __str__, or __bytes__
+# too, so a grid takes no subclass of a NumPy scalar type. NumPy does not
+# take a subclass of bytes as bytes either: it parses one as a number,
+# failing where the bytes are not one, unless text sits beside it, so bytes
+# is taken only as itself, or as NumPy's own bytes scalar. NumPy's scalars
+# are tested for where they are met, since NumPy loads only when used.
 _SCALARS = (bool, int, float, complex, str)
 
 # NumPy 2 refuses an array of more dimensions than this, so lists and tuples
@@ -134,14 +142,21 @@ def checked_coordinates(
 ) -> NDArray[np.float64]:
     """A read-only float64 copy of the coordinates along a dimension, once checked."""
     what = f"coords[{name!r}]"
+    # A missing value can be NaN, but a coordinate says where a point is.
+    known_position = (
+        "Every point needs a known, finite coordinate: where one cannot be "
+        f"recovered, remove that coordinate from {what}, and its slice from "
+        f"values, such as with numpy.delete(values, index, axis={axis})."
+    )
     if issubclass(type(coordinates), np.ma.MaskedArray):
         _refuse_plain_masked_array(coordinates, what)
         raise TypeError(
             f"{what} is a masked array, and a grid would drop its mask. "
-            f"{_FILL_COORDINATES}"
+            f"{known_position} {what}.compressed() gives the coordinates "
+            "that are not masked, as a plain array."
         )
     advice = _Advice(
-        masked=_FILL_COORDINATES,
+        masked=known_position,
         other=(
             "Give every coordinate a value first, then convert them to a NumPy "
             f"array, such as with numpy.asarray({what}, dtype=float), since "
@@ -149,7 +164,7 @@ def checked_coordinates(
         ),
         entry=(
             "Replace the entry first with one of those, such as float(entry) "
-            "for a number of another type."
+            f"for a number of another type. {known_position}"
         ),
     )
     raw = np.asarray(_checked_form(coordinates, what, advice))
@@ -171,7 +186,9 @@ def checked_coordinates(
 
     converted = np.array(raw, dtype=np.float64)
     if not np.isfinite(converted).all():
-        raise ValueError(f"{what} must be finite, but holds NaN or infinity.")
+        raise ValueError(
+            f"{what} must be finite, but holds NaN or infinity. {known_position}"
+        )
 
     # Comparing neighbours, rather than subtracting them, cannot overflow.
     ascending = converted[1:] > converted[:-1]
@@ -220,13 +237,14 @@ def _checked_form(value: object, what: str, advice: _Advice) -> object:
     ``__array__``, the buffer protocol, or ``__len__`` and ``__getitem__``,
     in ways that a grid cannot check for a mask. So a grid takes only an
     ndarray other than a masked array, which the caller refuses first; a
-    number, text, or a NumPy scalar; or a list or tuple, each of whose
-    entries is checked here, at every depth. Each list and tuple is read
-    once, into a new list of the entries checked, so that NumPy stacks
-    exactly those, whatever happens to the caller's lists meanwhile. The
-    checks test only types, and an ndarray of any other subclass is viewed
-    as a plain ndarray without its class, so they call nothing of the
-    caller's.
+    number, text, or a scalar of one of NumPy's own types; or a list or
+    tuple, each of whose entries is checked here, at every depth. Each list
+    and tuple is read once, into a new list of the entries checked, so that
+    NumPy stacks exactly those, whatever happens to the caller's lists
+    meanwhile. The checks test only types. An ndarray of any other subclass
+    is viewed as a plain ndarray without its class, and a number or text of
+    a subclass is replaced by the plain number or text it holds, so nothing
+    of the caller's is called.
     """
     kind = type(value)
     if kind is list or kind is tuple:
@@ -236,7 +254,8 @@ def _checked_form(value: object, what: str, advice: _Advice) -> object:
     if issubclass(kind, np.ndarray):
         return _plain(value)
     if _is_scalar(kind):
-        return value
+        reader = _held(kind)
+        return value if reader is None else reader(value)
 
     raise TypeError(
         f"{what} is an object of type {kind.__name__!r}, and {_TAKES}. {advice.other}"
@@ -256,47 +275,73 @@ def _checked_entries(
     # Read once, so that the entries returned are the entries checked, even
     # if a garbage-collector callback or another thread changes the list.
     read = list(entries)
-    # Each type is tested once, which keeps a long list of numbers quick.
-    # Types are told apart by id, since hashing a class runs its metaclass.
+    # Each type is checked once, which keeps a long list quick. Types are
+    # told apart by id, since hashing a class runs its metaclass.
     kinds: list[type[object]] = list(map(type, read))
-    rebuilt = False
-    for kind in dict(zip(map(id, kinds), kinds)).values():
-        if kind is list or kind is tuple:
-            rebuilt = True
-        elif issubclass(kind, np.ma.MaskedArray):
-            raise TypeError(
-                f"{what} holds a masked array, or numpy.ma.masked, and a grid "
-                f"would drop its mask. {advice.masked}"
-            )
-        elif issubclass(kind, np.ndarray):
-            # NumPy reads a 0-d array of any other subclass through the
-            # class's __float__ or __int__, so each is viewed as an ndarray.
-            rebuilt = rebuilt or kind is not np.ndarray
-        elif not _is_scalar(kind):
-            raise TypeError(
-                f"{what} holds an object of type {kind.__name__!r}, and "
-                f"{_TAKES}. {advice.entry}"
-            )
-    if not rebuilt:
+    readers = {
+        identity: _reader(kind, what, advice, depth)
+        for identity, kind in dict(zip(map(id, kinds), kinds)).items()
+    }
+    if all(reader is None for reader in readers.values()):
         return read
 
     return [
-        _rebuilt(entry, kind, what, advice, depth) for entry, kind in zip(read, kinds)
+        entry if reader is None else reader(entry)
+        for entry, reader in zip(read, map(readers.__getitem__, map(id, kinds)))
     ]
 
 
-def _rebuilt(
-    entry: object, kind: type[object], what: str, advice: _Advice, depth: int
-) -> object:
-    """An entry checked by type, as NumPy is to read it."""
-    if kind is list or kind is tuple:
-        return _checked_entries(
-            cast("list[object] | tuple[object, ...]", entry), what, advice, depth + 1
-        )
-    if kind is not np.ndarray and issubclass(kind, np.ndarray):
-        return _plain(entry)
+def _reader(
+    kind: type[object], what: str, advice: _Advice, depth: int
+) -> Callable[[Any], object] | None:
+    """How NumPy is to be given an entry of a type, once the type is checked.
 
-    return entry
+    None means as it is.
+    """
+    if kind is list or kind is tuple:
+
+        def nested(entry: Any) -> object:
+            return _checked_entries(entry, what, advice, depth + 1)
+
+        return nested
+    if issubclass(kind, np.ma.MaskedArray):
+        raise TypeError(
+            f"{what} holds a masked array, or numpy.ma.masked, and a grid "
+            f"would drop its mask. {advice.masked}"
+        )
+    if issubclass(kind, np.ndarray):
+        # NumPy reads a 0-d array of any other subclass through the class's
+        # __float__ or __int__, so each is viewed as an ndarray.
+        return None if kind is np.ndarray else _plain
+    if not _is_scalar(kind):
+        raise TypeError(
+            f"{what} holds an object of type {kind.__name__!r}, and {_TAKES}. "
+            f"{advice.entry}"
+        )
+
+    return _held(kind)
+
+
+def _held(kind: type[object]) -> Callable[[Any], object] | None:
+    """How to read the plain text or number that a scalar of a type holds.
+
+    None means as it is: for str, bytes, bool, int, float, and complex
+    themselves, and for NumPy's own scalars, even those that subclass one of
+    them, such as numpy.float64. A subclass of str, int, float, or complex is
+    read through the plain type's own method, unbound, which runs no code of
+    the subclass's.
+    """
+    plain = kind is str or kind is int or kind is float or kind is complex
+    if plain or kind is bool or kind is bytes or issubclass(kind, np.generic):
+        return None
+    if issubclass(kind, str):
+        return str.__str__
+    if issubclass(kind, int):
+        return int.__int__
+    if issubclass(kind, float):
+        return float.__float__
+
+    return complex.__complex__
 
 
 def _plain(array: object) -> NDArray[Any]:
@@ -309,11 +354,28 @@ def _plain(array: object) -> NDArray[Any]:
 
 
 def _is_scalar(kind: type) -> bool:
-    """Whether NumPy takes an object of this type as a single element.
+    """Whether a grid takes an object of this type as a single element.
 
-    That is a number, text, or another NumPy scalar.
+    That is a number, text, or a scalar of one of NumPy's own types.
     """
-    return issubclass(kind, _SCALARS) or issubclass(kind, np.generic) or kind is bytes
+    identity = id(kind)
+    if issubclass(kind, np.generic):
+        return identity in _numpy_scalar_types()
+
+    return issubclass(kind, _SCALARS) or kind is bytes
+
+
+@functools.cache
+def _numpy_scalar_types() -> frozenset[int]:
+    """The ids of NumPy's own scalar types.
+
+    A type is looked up by id, since hashing it can run its metaclass's
+    code. That is the type of each dtype code, and ``numpy.record``.
+    """
+    codes: str = np.typecodes["All"]
+    types: set[type[object]] = {np.dtype(code).type for code in codes}
+
+    return frozenset(map(id, types | {np.record}))
 
 
 class _Memory:

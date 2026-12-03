@@ -23,6 +23,7 @@ import array
 import collections
 import collections.abc
 import decimal
+import enum
 import fractions
 import gc
 
@@ -141,6 +142,11 @@ class _PlainOfItsOwn(np.ndarray):
             [np.array([3.0, 4.0]).view(_PlainOfItsOwn), [1.0, np.ma.masked]],
             {"y": [0, 1], "x": [0, 1]},
         ),
+        # A plain array, which needs no reading, before a list that does.
+        ([np.array([3.0, 4.0]), [1.0, np.ma.masked]], {"y": [0, 1], "x": [0, 1]}),
+        # Masked entries in tuples nested in a list and in a tuple.
+        ([(1.0, np.ma.masked), (3.0, 4.0)], {"y": [0, 1], "x": [0, 1]}),
+        (((_masked_row(),),), {"z": [0], "y": [0], "x": [0, 1]}),
     ],
 )
 def test_masked_entries_in_lists_and_tuples_are_refused(values, coords):
@@ -154,7 +160,7 @@ def test_masked_entries_in_lists_and_tuples_are_refused(values, coords):
 def test_masked_entries_in_coordinates_are_refused(coordinates):
     with pytest.raises(
         TypeError,
-        match=r"^coords\['x'\] holds a masked array.*value at every point",
+        match=r"^coords\['x'\] holds a masked array.*known, finite coordinate",
     ):
         Grid(np.zeros(3), {"x": coordinates})
 
@@ -186,12 +192,226 @@ class _Tissue(str):
         ([b"air", b"bone"], [b"air", b"bone"]),
         ([True, False], [True, False]),
         ((1 + 2j, 3), [1 + 2j, 3 + 0j]),
+        ([np.float64(0.5), 1.0], [0.5, 1.0]),
+        ([np.complex64(1j), np.float64(2.0)], [1j, 2 + 0j]),
+        ([np.str_("air"), "bone"], ["air", "bone"]),
+        ([np.bytes_(b"air"), b"bone"], [b"air", b"bone"]),
+        ([np.bool_(True), False], [True, False]),
     ],
 )
 def test_numbers_and_text_in_a_list_or_tuple_are_accepted(values, expected):
     grid = Grid(values, {"x": [0, 1, 2][: len(values)]})
 
     assert grid.values.tolist() == expected
+    assert grid.values.dtype == np.asarray(expected).dtype
+
+
+class _Organ(str, enum.Enum):
+    """Labels whose display text, such as "_Organ.LUNG", is not their value."""
+
+    LUNG = "lung"
+    BONE = "bone"
+
+
+class _Level(enum.IntEnum):
+    LOW = 1
+    HIGH = 2
+
+
+class _Wave(complex, enum.Enum):
+    """Numbers whose display text, such as "_Wave.UP", is not their value."""
+
+    UP = 2j
+
+
+class _Offset(float):
+    """A float whose methods, which NumPy can call, give other values."""
+
+    def __float__(self):
+        return -1.0
+
+    def __str__(self):
+        return "zz"
+
+    def __repr__(self):
+        return "zz"
+
+
+class _Count(int):
+    """An int whose methods, which NumPy can call, give other values."""
+
+    def __int__(self):
+        return -1
+
+    def __index__(self):
+        return -2
+
+    def __str__(self):
+        return "zz"
+
+    def __repr__(self):
+        return "zz"
+
+
+class _Phase(complex):
+    """A complex number whose methods, which NumPy can call, give other values."""
+
+    def __complex__(self):
+        return -1j
+
+    def __str__(self):
+        return "zz"
+
+    def __repr__(self):
+        return "zz"
+
+
+@pytest.mark.parametrize(
+    "values, plain",
+    [
+        ([_Organ.LUNG, _Organ.BONE], ["lung", "bone"]),
+        ((_Organ.BONE, "air"), ["bone", "air"]),
+        (["air", _Organ.BONE], ["air", "bone"]),
+        ([_Level.LOW, _Level.HIGH], [1, 2]),
+        ([_Wave.UP, "x"], [2j, "x"]),
+        ([_Offset(5.0), 6.0], [5.0, 6.0]),
+        ([6.0, _Offset(5.0)], [6.0, 5.0]),
+        ([_Offset(5.0), "x"], [5.0, "x"]),
+        ([_Offset(5.0), 1j], [5.0, 1j]),
+        ([_Count(5), 6], [5, 6]),
+        ([_Count(5), 6.5], [5, 6.5]),
+        ([_Count(5), "x"], [5, "x"]),
+        ([_Phase(2j), 1], [2j, 1]),
+        ([_Phase(2j), "x"], [2j, "x"]),
+        ([[_Organ.LUNG], [_Organ.BONE]], [["lung"], ["bone"]]),
+    ],
+)
+def test_numbers_and_text_of_a_class_of_their_own_are_taken_as_they_are_held(
+    values, plain
+):
+    # NumPy reads such an entry through its own __str__, __repr__, __int__,
+    # or __float__, which for a str-mixin Enum gives its display text, cut
+    # short to the width of its value: "_Org".
+    shape = np.shape(plain)
+    coords = {name: list(range(size)) for name, size in zip("yx"[-len(shape) :], shape)}
+    grid = Grid(values, coords)
+    expected = np.asarray(plain)
+
+    assert grid.values.tolist() == expected.tolist()
+    assert grid.values.dtype == expected.dtype
+
+
+class _Unreadable(str):
+    """Text whose __str__ fails a test if anything calls it."""
+
+    def __str__(self):
+        raise AssertionError("The text was read through its own __str__.")
+
+
+def test_text_of_a_class_of_its_own_alone_is_refused_unread():
+    # Neither values nor coordinates can be a single element, but the
+    # refusal comes from the grid, not from the caller's own code.
+    with pytest.raises(ValueError, match="at least one dimension"):
+        Grid(_Unreadable("ab"), {"x": [0]})
+    with pytest.raises(TypeError, match="must hold real numbers"):
+        Grid(np.zeros(1), {"x": _Unreadable("a")})
+
+
+@pytest.mark.parametrize(
+    "coordinates, expected",
+    [
+        ([_Offset(0.5), 1.0], [0.5, 1.0]),
+        ([_Count(1), 2], [1.0, 2.0]),
+        ([_Level.LOW, _Level.HIGH], [1.0, 2.0]),
+    ],
+)
+def test_coordinates_of_a_class_of_their_own_are_taken_as_they_are_held(
+    coordinates, expected
+):
+    grid = Grid(np.zeros(2), {"x": coordinates})
+
+    assert grid.coords["x"].tolist() == expected
+
+
+class _Unhashable(type):
+    """A metaclass whose classes fail a test if anything hashes them."""
+
+    def __hash__(cls):
+        raise AssertionError("A class of the caller's was hashed.")
+
+
+class _NumPyCount(np.int64):
+    """A NumPy integer, which NumPy reads through its __int__."""
+
+    def __int__(self):
+        raise AssertionError("The entry was read through its own __int__.")
+
+    def __repr__(self):
+        # NumPy 2.0.2 crashes on the inherited repr of a subclass of
+        # numpy.int64, which pytest would call to report a failure.
+        return "_NumPyCount(5)"
+
+
+class _NumPyDose(np.float64):
+    """A NumPy float, refused as any subclass of a NumPy scalar type is.
+
+    NumPy reads it by value, but a grid does not tell such types apart.
+    """
+
+    def __float__(self):
+        raise AssertionError("The entry was read through its own __float__.")
+
+
+class _NumPyDoseOfAnUnhashableClass(np.float64, metaclass=_Unhashable):
+    """A NumPy float whose class fails a test if anything hashes it."""
+
+
+class _NumPyText(np.str_):
+    """NumPy text, which NumPy reads through its __str__."""
+
+    def __str__(self):
+        raise AssertionError("The entry was read through its own __str__.")
+
+
+class _NumPyLabel(np.bytes_):
+    """NumPy bytes, which NumPy reads through its __bytes__."""
+
+    def __bytes__(self):
+        raise AssertionError("The entry was read through its own __bytes__.")
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        _NumPyCount(5),
+        _NumPyDose(0.5),
+        _NumPyDoseOfAnUnhashableClass(0.5),
+        _NumPyText("ab"),
+        _NumPyLabel(b"ab"),
+    ],
+    ids=lambda entry: type(entry).__name__,
+)
+@pytest.mark.parametrize("what", ["values", "coords['x']"])
+def test_numpy_scalars_of_a_class_of_their_own_are_refused_unread(entry, what):
+    values, coordinates = ([entry, entry], [0, 1])
+    if what != "values":
+        values, coordinates = (np.zeros(2), [entry, entry])
+
+    with pytest.raises(TypeError) as raised:
+        Grid(values, {"x": coordinates})
+
+    assert str(raised.value).startswith(
+        f"{what} holds an object of type {type(entry).__name__!r}, and a grid "
+        "takes only "
+    )
+    assert "a scalar of one of NumPy's own types" in str(raised.value)
+
+
+def test_rows_of_a_record_array_are_refused_as_named_fields():
+    rows = np.rec.array([(1, 2.0), (3, 4.0)], dtype=[("a", int), ("b", float)])
+
+    with pytest.raises(TypeError, match="^values has named fields, 'a', 'b'"):
+        Grid([rows[0], rows[1]], {"x": [0, 1]})
 
 
 def test_arrays_in_lists_and_tuples_are_stacked():
@@ -221,13 +441,6 @@ def test_an_entry_of_a_class_of_its_own_is_viewed_as_an_array(dtype):
     grid = Grid([[point, dtype(1)], row], {"y": [0, 1], "x": [0, 1]})
 
     assert grid.values.tolist() == [[7, 1], [8, 9]]
-
-
-class _Unhashable(type):
-    """A metaclass whose classes fail a test if anything hashes them."""
-
-    def __hash__(cls):
-        raise AssertionError("A class of the caller's was hashed.")
 
 
 class _ArrayOfAnUnhashableClass(np.ndarray, metaclass=_Unhashable):
@@ -376,21 +589,6 @@ def _with_a_masked_row():
     return [_masked_row(), np.array([3.0, 4.0])]
 
 
-@pytest.mark.parametrize(
-    "values",
-    _refused_forms(_with_a_masked_row()),
-    ids=lambda value: type(value).__name__,
-)
-def test_a_masked_row_in_any_other_form_is_refused(values):
-    # NumPy would read each of these itself, and drop the masked row's mask.
-    with pytest.raises(TypeError) as raised:
-        Grid(values, {"y": [0, 1], "x": [0, 1]})
-
-    assert str(raised.value).startswith(
-        f"values is an object of type {type(values).__name__!r}, and a grid takes only "
-    )
-
-
 def test_the_same_masked_row_in_a_plain_list_is_refused():
     with pytest.raises(TypeError, match="^values holds a masked array"):
         Grid(_with_a_masked_row(), {"y": [0, 1], "x": [0, 1]})
@@ -399,9 +597,10 @@ def test_the_same_masked_row_in_a_plain_list_is_refused():
 @pytest.mark.parametrize(
     "values",
     [
-        *_refused_forms([[1.0, 2.0], [3.0, 4.0]]),
-        np.arange(4.0).reshape(2, 2).tolist().__iter__(),
-        memoryview(np.zeros((2, 2))),
+        # NumPy would read each of these itself, and drop the masked row's mask.
+        *_refused_forms(_with_a_masked_row()),
+        memoryview(_masked_row()),
+        # A grid refuses the form whatever it holds.
         bytearray(4),
         array.array("d", [1.0, 2.0]),
         range(2),
@@ -420,8 +619,9 @@ def test_values_in_any_other_form_are_refused_with_a_way_round(values):
         ", and a grid takes only a NumPy array, or a list or tuple (not a "
         "subclass of either) whose every entry it can check for a mask: a list "
         "or tuple, a bool, int, float, or complex number, text (a str, or bytes "
-        "itself), a NumPy scalar, or a NumPy array. Fill any masked points in "
-        "values first, then convert it to a NumPy array, such as with "
+        "itself), a scalar of one of NumPy's own types, or a NumPy array. Fill "
+        "any masked points in values first, then convert it to a NumPy array, "
+        "such as with "
         "numpy.asarray(values, dtype=float) for numbers, since numpy.asarray "
         "drops a mask without a warning."
     )
@@ -478,8 +678,9 @@ def test_the_way_round_for_a_number_of_another_type_works(entry):
         Grid([entry, 2.0], {"x": [0, 1]})
     assert str(raised.value).endswith(
         "Replace the entry first with one of those, such as float(entry) for a "
-        "number of another type, numpy.nan for a missing value such as None, or "
-        "a NumPy array with any masked points filled."
+        "number of another type, numpy.nan for a missing number such as None "
+        '(in a list of text, numpy.nan becomes the text "nan"), or a NumPy array '
+        "with any masked points filled."
     )
     assert Grid([float(entry), 2.0], {"x": [0, 1]}).values.tolist() == [1.5, 2.0]
 
@@ -487,16 +688,72 @@ def test_the_way_round_for_a_number_of_another_type_works(entry):
         Grid(np.zeros(2), {"x": [entry, 2.0]})
     assert str(raised.value).endswith(
         "Replace the entry first with one of those, such as float(entry) for a "
-        "number of another type."
+        f"number of another type. {_known_position(axis=0)}"
     )
     assert Grid(np.zeros(2), {"x": [float(entry), 2.0]}).coords["x"][0] == 1.5
 
 
 def test_the_way_round_for_a_missing_value_works():
-    with pytest.raises(TypeError, match=r"numpy\.nan for a missing value such as None"):
+    with pytest.raises(
+        TypeError, match=r"numpy\.nan for a missing number such as None"
+    ):
         Grid([None, 2.0], {"x": [0, 1]})
 
     assert np.isnan(Grid([np.nan, 2.0], {"x": [0, 1]}).values[0])
+
+    # The message says what numpy.nan becomes among text.
+    with pytest.raises(TypeError, match='numpy.nan becomes the text "nan"'):
+        Grid(["air", None], {"x": [0, 1]})
+    assert Grid(["air", np.nan], {"x": [0, 1]}).values.tolist() == ["air", "nan"]
+
+
+def _known_position(axis):
+    """What a refusal of a missing coordinate along "x" says to do instead."""
+    return (
+        "Every point needs a known, finite coordinate: where one cannot be "
+        "recovered, remove that coordinate from coords['x'], and its slice from "
+        f"values, such as with numpy.delete(values, index, axis={axis})."
+    )
+
+
+@pytest.mark.parametrize(
+    "coordinates",
+    [
+        [0.0, None, 2.0],
+        [0.0, np.nan, 2.0],
+        np.array([0.0, np.nan, 2.0]),
+        np.ma.array([0.0, 1.0, 2.0], mask=[False, True, False]),
+        [0.0, np.ma.masked, 2.0],
+    ],
+    ids=["None", "nan in a list", "nan", "masked", "masked in a list"],
+)
+def test_the_way_round_for_a_missing_coordinate_works(coordinates):
+    # NaN marks a missing value, but a coordinate must say where a point is.
+    values = np.arange(6.0).reshape(2, 3)
+    with pytest.raises((TypeError, ValueError)) as raised:
+        Grid(values, {"y": [0, 1], "x": coordinates})
+
+    assert _known_position(axis=1) in str(raised.value)
+    assert "numpy.nan" not in str(raised.value)
+    # The coordinate at index 1 cannot be recovered, so its point goes.
+    grid = Grid(np.delete(values, 1, axis=1), {"y": [0, 1], "x": [0.0, 2.0]})
+    assert grid.values.tolist() == [[0.0, 2.0], [3.0, 5.0]]
+    assert grid.coords["x"].tolist() == [0.0, 2.0]
+
+
+def test_the_way_round_for_masked_coordinates_works():
+    values = np.arange(6.0).reshape(2, 3)
+    coordinates = np.ma.array([0.0, 1.0, 2.0], mask=[False, True, False])
+    with pytest.raises(
+        TypeError,
+        match=r"coords\['x'\]\.compressed\(\) gives the coordinates that are not masked",
+    ):
+        Grid(values, {"y": [0, 1], "x": coordinates})
+
+    grid = Grid(
+        np.delete(values, 1, axis=1), {"y": [0, 1], "x": coordinates.compressed()}
+    )
+    assert grid.coords["x"].tolist() == [0.0, 2.0]
 
 
 def test_a_grid_in_place_of_its_values_is_refused_with_its_values_named():
@@ -546,7 +803,8 @@ def test_coordinates_in_any_other_form_are_refused(coordinates):
             "Give every coordinate a value first, then convert them to a NumPy "
             "array, such as with numpy.asarray(coords['x'], dtype=float), since "
             "numpy.asarray drops a mask without a warning.",
-            "such as float(entry) for a number of another type.",
+            "such as float(entry) for a number of another type. "
+            f"{_known_position(axis=0)}",
         )
     )
 
@@ -584,8 +842,8 @@ def test_bytes_of_a_class_of_their_own_are_refused(values, coords):
         Grid(values, coords)
 
 
-def _built_while_swapping(rows, swap_at):
-    """Make a grid of rows while the garbage collector swaps in a masked row.
+def _built_while_swapping(rows, swap_at, swap_in):
+    """Make a grid of rows while the garbage collector swaps in a last row.
 
     The garbage collector runs its callbacks wherever an allocation sets it
     off, so a caller's code can run in the middle of the checks.
@@ -597,7 +855,7 @@ def _built_while_swapping(rows, swap_at):
         if phase == "start":
             collections_seen += 1
             if collections_seen == swap_at:
-                rows[-1] = _masked_row()
+                rows[-1] = swap_in
 
     enabled = gc.isenabled()
     threshold = gc.get_threshold()
@@ -623,7 +881,7 @@ def test_numpy_stacks_the_entries_checked_whatever_then_happens_to_the_list(nest
     for swap_at in range(1, 200):
         rows = [[3.0, 4.0] if nested else np.array([3.0, 4.0]) for _ in range(5)]
         rows.append(np.array([1.0, 2.0]))
-        grid, swapped = _built_while_swapping(rows, swap_at)
+        grid, swapped = _built_while_swapping(rows, swap_at, _masked_row())
         if not swapped:
             break
         # Refused if the row was swapped in before the list was read, or
@@ -635,6 +893,26 @@ def test_numpy_stacks_the_entries_checked_whatever_then_happens_to_the_list(nest
             assert grid.values[-1].tolist() == [1.0, 2.0]
 
     # The swap came both before and after the list was read.
+    assert outcomes == {"refused", "made"}
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["arrays", "lists"])
+def test_numpy_stacks_no_masked_row_that_is_swapped_out_of_the_list(nested):
+    outcomes = set()
+    for swap_at in range(1, 200):
+        rows = [[3.0, 4.0] if nested else np.array([3.0, 4.0]) for _ in range(5)]
+        rows.append(_masked_row())
+        grid, swapped = _built_while_swapping(rows, swap_at, np.array([1.0, 2.0]))
+        if not swapped:
+            break
+        # Made if the row was swapped out before the list was read, or else
+        # refused for the masked row as read.
+        if grid is None:
+            outcomes.add("refused")
+        else:
+            outcomes.add("made")
+            assert grid.values[-1].tolist() == [1.0, 2.0]
+
     assert outcomes == {"refused", "made"}
 
 
