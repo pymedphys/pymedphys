@@ -40,8 +40,30 @@ from ._grid_fixtures import make_grid
 def test_masked_values_are_refused():
     values = np.ma.masked_array([1.0, 2.0], mask=[False, True])
 
-    with pytest.raises(TypeError, match="^values is a masked array"):
+    with pytest.raises(TypeError, match="^values is a masked array") as raised:
         Grid(values, {"x": [0, 1]})
+    # Its data is a plain array, so nothing more is needed.
+    assert str(raised.value).endswith("for integers or bools.")
+
+
+@pytest.mark.parametrize("record", [False, True], ids=["structured", "record"])
+@pytest.mark.parametrize("mask", [False, True], ids=["none", "one"])
+def test_a_masked_structured_array_is_refused_as_a_masked_array(record, mask):
+    # NumPy's is_masked raises on a structured mask, which is checked another way.
+    table = np.array([(1.0, 0.1), (2.0, 0.2)], dtype=[("dose", "f8"), ("sd", "f8")])
+    if record:
+        table = table.view(np.recarray)
+    masked = np.ma.masked_array(table, mask=[(False, mask), (False, False)])
+
+    with pytest.raises(TypeError) as raised:
+        Grid(masked, {"x": [0, 1]})
+    message = str(raised.value)
+    assert message.startswith("values is a masked array")
+    if mask:
+        assert "values.filled(numpy.nan)" in message
+    else:
+        assert "nothing masked" in message
+    assert ("'recarray', a subclass of numpy.ndarray" in message) is record
 
 
 class _MaskedUnread(np.ma.MaskedArray):  # pylint: disable=abstract-method
@@ -109,13 +131,6 @@ def test_the_message_for_a_held_masked_array_shows_a_fill_for_every_dtype(dtype)
     assert np.isnan(grid.values[0, 1])
 
 
-def test_masked_coordinates_are_refused():
-    coordinates = np.ma.masked_array([0.0, 1.0], mask=[False, True])
-
-    with pytest.raises(TypeError, match=r"coords\['x'\] is a masked array"):
-        Grid(np.zeros(2), {"x": coordinates})
-
-
 @pytest.mark.parametrize(
     "values, coordinates, what",
     [
@@ -134,8 +149,9 @@ def test_a_masked_array_with_nothing_masked_is_refused_with_a_way_round(
 ):
     with pytest.raises(
         TypeError, match=rf"nothing masked.*numpy\.ma\.getdata\({what}\)"
-    ):
+    ) as raised:
         Grid(values, {"x": coordinates})
+    assert str(raised.value).endswith("its plain array, instead.")
 
     grid = Grid(np.ma.getdata(values), {"x": np.ma.getdata(coordinates)})
     assert grid.coords["x"].tolist() == [0.0, 1.0]
@@ -435,11 +451,42 @@ def test_numpy_scalars_of_a_class_of_their_own_are_refused_unread(entry, what):
     assert "a scalar of one of NumPy's own types" in str(raised.value)
 
 
-def test_rows_of_a_record_array_are_refused_as_named_fields():
+@pytest.mark.parametrize("container", [list, tuple])
+def test_rows_of_a_record_array_are_refused_as_named_fields(container):
     rows = np.rec.array([(1, 2.0), (3, 4.0)], dtype=[("a", int), ("b", float)])
+    values = container([rows[0], rows[1]])
 
-    with pytest.raises(TypeError, match="^values has named fields, 'a', 'b'"):
-        Grid([rows[0], rows[1]], {"x": [0, 1]})
+    with pytest.raises(TypeError) as raised:
+        Grid(values, {"x": [0, 1]})
+    message = str(raised.value)
+    assert message.startswith("values has named fields once NumPy stacks it, 'a', 'b'")
+    assert "[record['a'] for record in values]" in message
+    assert "of values['a']" not in message
+    grid = Grid([record["a"] for record in values], {"x": [0, 1]})
+
+    assert grid.values.tolist() == [1, 3]
+
+
+def test_records_nested_more_deeply_are_refused_with_a_way_round():
+    table = np.array([(1.25, 0.05), (8.0, 0.1)], dtype=[("dose", "f8"), ("sd", "f8")])
+    values = [[table[0], table[1]], [table[1], table[0]]]
+
+    with pytest.raises(TypeError, match=r"numpy\.asarray\(values\)\['dose'\]"):
+        Grid(values, {"y": [0, 1], "x": [0, 1]})
+    grid = Grid(np.asarray(values)["dose"], {"y": [0, 1], "x": [0, 1]})
+
+    assert grid.values.tolist() == [[1.25, 8.0], [8.0, 1.25]]
+
+
+def test_structured_rows_in_a_list_are_refused_with_a_way_round():
+    row = np.array([(1.25, 0.05), (8.0, 0.1)], dtype=[("dose", "f8"), ("sd", "f8")])
+    values = [row, row]
+
+    with pytest.raises(TypeError, match=r"\[record\['dose'\] for record in values\]"):
+        Grid(values, {"y": [0, 1], "x": [0, 1]})
+    grid = Grid([record["dose"] for record in values], {"y": [0, 1], "x": [0, 1]})
+
+    assert grid.values.tolist() == [[1.25, 8.0], [1.25, 8.0]]
 
 
 def test_arrays_in_lists_and_tuples_are_stacked():
@@ -713,8 +760,9 @@ def test_the_way_round_for_masked_coordinates_works():
     with pytest.raises(
         TypeError,
         match=r"coords\['x'\]\.compressed\(\) gives the coordinates that are not masked",
-    ):
+    ) as raised:
         Grid(values, {"y": [0, 1], "x": coordinates})
+    assert str(raised.value).endswith("that are not masked, as a plain array.")
 
     grid = Grid(
         np.delete(values, 1, axis=1), {"y": [0, 1], "x": coordinates.compressed()}
@@ -903,7 +951,7 @@ def test_values_of_object_dtype_are_refused(values):
         "values is, or NumPy converts it to, an array of dtype object, "
     )
     assert "numpy.asarray(values, dtype=float) for numbers" in message
-    assert "numpy.asarray(values, dtype=str) for text" in message
+    assert message.endswith("then convert with numpy.asarray(values, dtype=str).")
 
 
 @pytest.mark.parametrize(

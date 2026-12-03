@@ -56,7 +56,9 @@ _VALUES_ADVICE = _Advice(
         "Fill the masked points first with a value of each array's dtype, "
         "such as with .filled(numpy.nan) on each floating-point masked array "
         "it holds, or with .astype(float).filled(numpy.nan) on each one of "
-        "integers or bools."
+        "integers or bools. Where a masked array holds its data as a subclass "
+        "of numpy.ndarray, such as numpy.memmap, so does the filled array: "
+        "convert any units it carries, then pass it through numpy.asarray."
     ),
     other=(
         "Fill any masked points in values first, then convert it to a NumPy "
@@ -82,6 +84,13 @@ _TAKES = (
     "any of them) whose every entry it can check for a mask: a list or tuple, "
     "a bool, int, float, or complex number, text (a str, or bytes itself), a "
     "scalar of one of NumPy's own types, or a NumPy array"
+)
+# What to do with the data of a masked array, once its mask is dealt with,
+# where NumPy holds it as a subclass of ndarray.
+_DATA_ADVICE = (
+    "a subclass of numpy.ndarray: convert any units with that class's own "
+    "library, then pass the result through numpy.asarray, which gives the "
+    "plain array of a subclass that carries no units, such as numpy.memmap."
 )
 # What a subclass of ndarray keeps beside the array, such as a mask or units,
 # is not in the array, and NumPy drops it as it converts or stacks one.
@@ -117,14 +126,23 @@ def read_only_values(values: object) -> NDArray[Any]:
     # Tested by type, so that values stays an object for the checks.
     kind = type(values)
     if issubclass(kind, np.ma.MaskedArray):
-        if kind is np.ma.MaskedArray:
-            _refuse_plain_masked_array(values, "values")
+        exact = kind is np.ma.MaskedArray
+        data = _masked_data(values, exact)
+        if exact:
+            _refuse_plain_masked_array(values, "values", data)
+        kept = (
+            ""
+            if data is None
+            else f" The filled array keeps the type of its data, {data}, {_DATA_ADVICE}"
+        )
         raise TypeError(
             "values is a masked array, and a grid would drop its mask. Fill "
             "the masked points first with a value of its dtype, such as "
             "values.filled(numpy.nan) for floating-point values, or "
-            "values.astype(float).filled(numpy.nan) for integers or bools."
+            f"values.astype(float).filled(numpy.nan) for integers or bools.{kept}"
         )
+    # Stacked by NumPy from entries, which the advice must reach one by one.
+    stacked = kind is list or kind is tuple
     plain = np.asarray(_checked_form(values, "values", _VALUES_ADVICE))
     fields = plain.dtype.names
     if fields is not None:
@@ -135,10 +153,21 @@ def read_only_values(values: object) -> NDArray[Any]:
                 "values has a structured dtype with no fields, so it holds "
                 "no value at any point."
             )
+        named = ", ".join(map(repr, fields))
+        if stacked:
+            raise TypeError(
+                f"values has named fields once NumPy stacks it, {named}, and a "
+                "grid holds one value at each point. Make a grid of each field "
+                "instead, taking the field from each record or structured "
+                f"array that values holds, such as [record[{fields[0]!r}] for "
+                "record in values] for a list or tuple of records, or "
+                f"numpy.asarray(values)[{fields[0]!r}] for records nested more "
+                "deeply."
+            )
         raise TypeError(
-            f"values has named fields, {', '.join(map(repr, fields))}, and a "
-            "grid holds one value at each point. Make a grid of each field "
-            f"instead, such as of values[{fields[0]!r}]."
+            f"values has named fields, {named}, and a grid holds one value at "
+            "each point. Make a grid of each field instead, such as of "
+            f"values[{fields[0]!r}]."
         )
     if plain.dtype.kind == "O":
         # A deep copy of an element that refers to the grid would refer to
@@ -147,13 +176,16 @@ def read_only_values(values: object) -> NDArray[Any]:
         raise TypeError(
             "values is, or NumPy converts it to, an array of dtype object, and "
             "a grid holds no Python objects as values. Convert them first, "
-            "such as with numpy.asarray(values, dtype=float) for numbers, or "
-            "numpy.asarray(values, dtype=str) for text, once each NumPy array "
-            "of variable-width text, StringDType, in values is replaced with "
-            "the list its .tolist() gives."
+            "such as with numpy.asarray(values, dtype=float) for numbers. For "
+            "text, first replace each NumPy array of variable-width text, "
+            "StringDType, in values with the list its .tolist() gives, and each "
+            "missing entry, such as None or NaN, with a label of your choosing, "
+            "since numpy.asarray(values, dtype=str) would write it as the text "
+            '"None" or "nan"; then convert with numpy.asarray(values, '
+            "dtype=str)."
         )
 
-    return _frozen(plain, stacked=kind is not np.ndarray)
+    return _frozen(plain, stacked)
 
 
 def checked_coordinates(
@@ -169,12 +201,21 @@ def checked_coordinates(
     )
     kind = type(coordinates)
     if issubclass(kind, np.ma.MaskedArray):
-        if kind is np.ma.MaskedArray:
-            _refuse_plain_masked_array(coordinates, what)
+        exact = kind is np.ma.MaskedArray
+        data = _masked_data(coordinates, exact)
+        if exact:
+            _refuse_plain_masked_array(coordinates, what, data)
+        # The data of a subclass of masked array is not looked at.
+        if not exact:
+            compressed = "."
+        elif data is None:
+            compressed = ", as a plain array."
+        else:
+            compressed = f", of the type of its data, {data}, {_DATA_ADVICE}"
         raise TypeError(
             f"{what} is a masked array, and a grid would drop its mask. "
             f"{known_position} {what}.compressed() gives the coordinates "
-            "that are not masked, as a plain array."
+            f"that are not masked{compressed}"
         )
     advice = _Advice(
         masked=known_position,
@@ -249,17 +290,48 @@ def read_only_copy(coordinates: NDArray[np.float64]) -> NDArray[np.float64]:
     return np.frombuffer(coordinates.tobytes(), dtype=np.float64)
 
 
-def _refuse_plain_masked_array(masked: object, what: str) -> None:
+def _masked_data(masked: object, exact: bool) -> str | None:
+    """The quoted name of the subclass of ndarray a masked array's data is.
+
+    None where the data is a plain ndarray, and where ``exact`` is False,
+    for a subclass of NumPy's masked array, whose attributes run its own
+    code. NumPy's masked array keeps the class of its data through
+    ``numpy.ma.getdata``, ``filled``, and ``compressed``.
+    """
+    if not exact:
+        return None
+    attributes: dict[str, object] = vars(masked)
+    # Unbound, and tested by type, so that nothing set there runs code.
+    held = dict[str, object].get(attributes, "_baseclass")
+    if not issubclass(type(held), type) or held is np.ndarray:
+        return None
+    data = cast("type[object]", held)
+    name = _type_name(data)
+
+    return name if issubclass(data, np.ndarray) else None
+
+
+def _refuse_plain_masked_array(masked: object, what: str, data: str | None) -> None:
     """Refuse a masked array that masks nothing, naming its plain array.
 
     Only for NumPy's own class: the mask of a subclass is read through
-    attributes that the subclass can override.
+    attributes that the subclass can override. ``data`` is the quoted name of
+    the subclass of ndarray that its data is, if any.
     """
-    if not np.ma.is_masked(masked):
+    # numpy.ma.is_masked raises on the mask of a structured array.
+    mask = np.ma.getmask(cast("np.ma.MaskedArray[Any, Any]", masked))
+    if np.ma.flatten_mask(mask).any():
+        return
+    if data is None:
         raise TypeError(
             f"{what} is a masked array with nothing masked, and a grid holds "
             f"no mask. Pass numpy.ma.getdata({what}), its plain array, instead."
         )
+    raise TypeError(
+        f"{what} is a masked array with nothing masked, and a grid holds no "
+        f"mask. numpy.ma.getdata({what}) gives its data, of type {data}, "
+        f"{_DATA_ADVICE}"
+    )
 
 
 def _checked_form(value: object, what: str, advice: _Advice) -> object:

@@ -162,8 +162,8 @@ class _Unreadable(np.ndarray):
         return super().__getattribute__(name)
 
 
-_OF_ANOTHER_CLASS = {
-    "plain": _PlainOfItsOwn,
+# Each of these fails a test if a grid reads it in a way of its own.
+_UNREAD = {
     "reads-its-own-way": _ReadsItsOwnWay,
     "untouchable-class": _ArrayOfAnUntouchableClass,
     "unreadable-attributes": _Unreadable,
@@ -189,10 +189,22 @@ _PLACES = {
 
 
 @pytest.mark.parametrize("place", _PLACES.values(), ids=_PLACES)
-@pytest.mark.parametrize(
-    "subclassed", _OF_ANOTHER_CLASS.values(), ids=_OF_ANOTHER_CLASS
-)
-def test_arrays_of_any_other_class_are_refused_unread(subclassed, place):
+def test_arrays_of_another_class_are_refused_wherever_they_are_met(place):
+    _refused_at(place, _PlainOfItsOwn)
+
+
+# Values and coordinates each have checks of their own before the checks they
+# share, which a row and a point of the values each take one route through.
+_ROUTES = ("values", "row", "point", "coordinates")
+
+
+@pytest.mark.parametrize("place", [_PLACES[route] for route in _ROUTES], ids=_ROUTES)
+@pytest.mark.parametrize("subclassed", _UNREAD.values(), ids=_UNREAD)
+def test_arrays_of_another_class_are_refused_unread(subclassed, place):
+    _refused_at(place, subclassed)
+
+
+def _refused_at(place, subclassed):
     build, refusal = place
     row = np.array([1.0, 2.0]).view(subclassed)
     point = np.array(3.0).view(subclassed)
@@ -205,18 +217,3 @@ def test_arrays_of_any_other_class_are_refused_unread(subclassed, place):
     assert str(raised.value).startswith(
         f"{refusal} an array of type {name!r}, {_SUBCLASS}"
     )
-
-
-def test_a_memory_map_is_refused_and_numpy_asarray_gives_its_plain_array(tmp_path):
-    mapped = np.memmap(tmp_path / "dose.dat", dtype=np.float64, mode="w+", shape=(3,))
-    mapped[:] = [1.0, 2.0, 3.0]
-
-    with pytest.raises(
-        TypeError, match=r"^values is an array of type 'memmap'"
-    ) as raised:
-        Grid(mapped, {"x": [0, 1, 2]})
-    assert "such as numpy.memmap" in str(raised.value)
-    grid = Grid(np.asarray(mapped), {"x": [0, 1, 2]})
-
-    assert np.shares_memory(grid.values, mapped)
-    assert grid.values.tolist() == [1.0, 2.0, 3.0]

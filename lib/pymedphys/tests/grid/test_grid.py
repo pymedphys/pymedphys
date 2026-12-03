@@ -292,6 +292,8 @@ STRUCTURED = {
         [(1.25, 0.05), (8.0, 0.10)], dtype=[("dose", "f8"), ("uncertainty", "f8")]
     ),
     "aligned": np.zeros(2, dtype=np.dtype([("dose", "f8"), ("n", "i4")], align=True)),
+    # A record alone is not stacked from entries, so is told to index itself.
+    "a-record": np.array([(1.0, 2)], dtype=[("dose", "f8"), ("n", "i4")])[0],
 }
 
 
@@ -651,6 +653,39 @@ def test_the_way_round_for_variable_width_strings_of_two_kinds_works():
     assert Grid(listed, {"y": [0, 1], "x": [0, 1]}).values.tolist() == _TEXT_ROWS
     as_text = Grid(np.asarray(listed, dtype=str), {"y": [0, 1], "x": [0, 1]})
     assert as_text.values.tolist() == _TEXT_ROWS
+
+
+def test_the_way_round_for_rows_of_two_kinds_keeps_a_missing_string_apart():
+    # Pylint cannot see the dtype classes that NumPy makes at import.
+    string_dtype = np.dtypes.StringDType  # pylint: disable=no-member
+    values = [
+        np.array(["pass", None], dtype=string_dtype(na_object=None)),
+        np.array(["None", "fail"], dtype=string_dtype(na_object=np.nan)),
+    ]
+    coords = {"y": [0, 1], "x": [0, 1]}
+
+    with pytest.raises(TypeError, match="dtype object") as raised:
+        Grid(values, coords)
+    message = str(raised.value)
+    assert "first replace each NumPy array of variable-width text" in message
+    assert "each missing entry, such as None or NaN, with a label of your" in message
+    assert 'would write it as the text "None" or "nan"' in message
+    # What the message warns of: the missing string and the label collide.
+    listed = [row.tolist() for row in values]
+    assert np.asarray(listed, dtype=str).tolist() == [
+        ["pass", "None"],
+        ["None", "fail"],
+    ]
+    # As lists, the rows still mark the missing string, which a grid refuses.
+    with pytest.raises(TypeError, match="^values holds an object of type 'NoneType'"):
+        Grid([row.tolist() for row in values], coords)
+    # Resolved at the source, the missing string stays apart from the label.
+    resolved = [
+        ["missing" if text is None else text for text in row.tolist()] for row in values
+    ]
+    grid = Grid(np.asarray(resolved, dtype=str), coords)
+
+    assert grid.values.tolist() == [["pass", "missing"], ["None", "fail"]]
 
 
 def test_the_way_round_for_variable_width_strings_refuses_a_missing_none():

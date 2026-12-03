@@ -52,13 +52,20 @@ the same length, such as the rows and columns of a square slice. Names cannot
 catch that mislabelling: they move the statement of what each dimension is to
 the one place where the grid is made. Values of a structured dtype are refused,
 so make a grid of each field, such as ``pymedphys.Grid(table["dose"], coords)``,
-which views the field without copying it. Values of dtype object, or that NumPy
-converts to it, are refused too, since a deep copy of the grid would not keep an
-element's reference to the grid, and NumPy's write flag does not stop an element
-from changing: convert them first, such as with ``numpy.asarray(values,
-dtype=float)``. NumPy's variable-width ``StringDType`` is refused too, since
-NumPy cannot give a view of it that stays read-only: once no string is missing,
-convert such text to a fixed width, such as with
+which views the field without copying it; for a list or tuple of records, take
+the field from each, such as ``[record["dose"] for record in records]``, or
+take it from the stacked array, such as ``numpy.asarray(records)["dose"]``, for
+records nested more deeply. Values of dtype object, or that NumPy converts to it, are refused too, since a deep
+copy of the grid would not keep an element's reference to the grid, and NumPy's
+write flag does not stop an element from changing: convert them first, such as
+with ``numpy.asarray(values, dtype=float)`` for numbers. For text, first replace
+each ``StringDType`` array in the values with the list its ``tolist()`` gives,
+and each missing entry, such as None or NaN, with a label of your choosing,
+since ``numpy.asarray(values, dtype=str)`` would write it as the text
+``"None"`` or ``"nan"``; then convert with ``numpy.asarray(values,
+dtype=str)``. NumPy's variable-width ``StringDType`` is
+refused too, since NumPy cannot give a view of it that stays read-only: once no
+string is missing, convert such text to a fixed width, such as with
 ``numpy.array(values.tolist())`` for an array, or pass ``[row.tolist() for row
 in values]`` for a list or tuple of such rows.
 
@@ -66,18 +73,22 @@ in values]`` for a list or tuple of such rows.
 of no subclass, or as lists and tuples, since NumPy drops the mask of a masked
 array that it converts or stacks, and a grid must be able to check every entry
 for one. A masked array is refused; where nothing in it is masked, the message
-names ``numpy.ma.getdata``, which gives its plain array. An instance of any
-other subclass of ndarray is refused too, wherever it is met, since a grid
-cannot tell what such a class keeps beside the array, such as a mask or units,
-and ``numpy.asarray`` drops both: with the class's own library, fill any masked
-values, or remove each masked coordinate with its slice of the values (see
-below), and convert any units first. For a class that carries neither, such as
-``numpy.memmap`` or ``numpy.recarray``, ``numpy.asarray`` gives the plain array
-without copying. A list or tuple is read once, and each of its entries is
-checked, at any depth. An entry can be a list or tuple, a bool, int, float, or
-complex number, text (a ``str``, or ``bytes`` itself), a scalar of one of
-NumPy's own types, or an ndarray of no subclass; NumPy then stacks exactly the
-entries checked. An entry of a subclass of ``str``, ``int``, ``float``, or
+names ``numpy.ma.getdata``, which gives its data. That data, and what ``filled``
+and ``compressed`` give, keep the class in which the masked array holds its
+data, such as ``numpy.memmap``, and ``numpy.asarray`` gives the plain array once
+any units are converted. Where NumPy's own masked array is passed as the values
+or coordinates, the refusal names that class. An
+instance of any other subclass of ndarray is refused too, wherever it is met,
+since a grid cannot tell what such a class keeps beside the array, such as a
+mask or units, and ``numpy.asarray`` drops both: with the class's own library,
+fill any masked values, or remove each masked coordinate with its slice of the
+values (see below), and convert any units first. For a class that carries
+neither, such as ``numpy.memmap`` or ``numpy.recarray``, ``numpy.asarray`` gives
+the plain array without copying. A list or tuple is read once, and each of its
+entries is checked, at any depth. An entry can be a list or tuple, a bool, int,
+float, or complex number, text (a ``str``, or ``bytes`` itself), a scalar of one
+of NumPy's own types, or an ndarray of no subclass; NumPy then stacks exactly
+the entries checked. An entry of a subclass of ``str``, ``int``, ``float``, or
 ``complex`` is taken as the plain text or number it holds, since NumPy can read
 it through the subclass's own methods: a member of an ``enum.Enum`` that mixes
 in ``str`` gives the text it holds, such as ``"lung"``, not its display text.
@@ -110,8 +121,9 @@ recovered, remove it, and its slice from the values along that dimension, such
 as with ``numpy.delete(values, index, axis=n)``, where ``index`` is the
 coordinate's position and ``n`` is the dimension's position in the coordinates;
 the refusal gives ``n``. For a masked array of coordinates, ``compressed()``
-gives the coordinates that are not masked. Give every coordinate a value before
-converting coordinates of another form, such as with
+gives the coordinates that are not masked, which need ``numpy.asarray`` too
+where the masked array holds them as a ``numpy.memmap``. Give every coordinate a
+value before converting coordinates of another form, such as with
 ``numpy.asarray(coordinates, dtype=float)``.
 
 **A grid is not an array.** Unpacking, iterating, or indexing a grid,
