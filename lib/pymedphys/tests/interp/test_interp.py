@@ -871,20 +871,86 @@ def test_shares_of_ordinary_size_that_cancel_exactly_give_0():
     np.testing.assert_array_equal(result, [0.0])
 
 
-@pytest.mark.parametrize("neighbour", [-1.0, 1.0])
+@pytest.mark.parametrize("checked", [False, True], ids=["kernel", "interp"])
+@pytest.mark.parametrize("query_zero", [0.0, -0.0], ids=["query+0", "query-0"])
+@pytest.mark.parametrize("axis_zero", [0.0, -0.0], ids=["axis+0", "axis-0"])
+@pytest.mark.parametrize("place", ["lower", "middle", "upper"])
+@pytest.mark.parametrize("value", [0.0, -0.0], ids=["value+0", "value-0"])
+@pytest.mark.parametrize("neighbour", [-1.0, 1.0], ids=["neighbour-1", "neighbour+1"])
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
-def test_a_grid_point_keeps_a_value_of_negative_zero(dimensions, neighbour):
+def test_a_grid_point_keeps_the_sign_of_a_zero_value(
+    dimensions, neighbour, value, place, axis_zero, query_zero, checked
+):
     # Every other corner of the cell has a weight of 0 at the grid point and
-    # takes no part, so the grid point keeps the sign of its own value, -0.0,
-    # whatever the sign of its neighbours.
-    axes = (np.array([0.0, 1.0]),) * dimensions
-    values = np.full((2,) * dimensions, neighbour)
-    values[(0,) * dimensions] = -0.0
+    # takes no part, so the grid point keeps the sign of its own value,
+    # whatever the signs of its neighbours. The grid point is at a coordinate
+    # of 0 at the lower end, the middle, or the upper end of each axis, and
+    # the coordinate and the point may be zeros of opposite signs, whose
+    # difference, a weight of 0, can then be -0.0.
+    axis = {
+        "lower": [axis_zero, 1.0],
+        "middle": [-1.0, axis_zero, 1.0],
+        "upper": [-1.0, axis_zero],
+    }[place]
+    axes = (np.array(axis),) * dimensions
+    values = np.full((len(axis),) * dimensions, neighbour)
+    values[(axis.index(axis_zero),) * dimensions] = value
+    # interp's checks read a row of the points for each dimension, so the
+    # point is given three times.
+    points = np.full((3, dimensions), query_zero)
 
-    result = _interp_linear(axes, values, np.zeros((1, dimensions)))
+    if checked:
+        result = interp.interp(axes, values, points_interp=points)
+    else:
+        result = _interp_linear(axes, values, points)
 
-    assert result[0] == 0.0
-    assert np.signbit(result[0])
+    np.testing.assert_array_equal(result, [0.0] * 3)
+    assert np.all(np.signbit(result) == np.signbit(value))
+
+
+# The axes along which a point is on a coordinate, in two and three
+# dimensions, leaving out a grid point, which is on one along every axis.
+LINE_AND_PLANE_CASES = [
+    pytest.param(
+        dimensions, zero_axes, id=f"{dimensions}d-on{''.join(map(str, zero_axes))}"
+    )
+    for dimensions in (2, 3)
+    for count in range(1, dimensions)
+    for zero_axes in itertools.combinations(range(dimensions), count)
+]
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["ordinary", "held"])
+@pytest.mark.parametrize("query_zero", [0.0, -0.0], ids=["query+0", "query-0"])
+@pytest.mark.parametrize("axis_zero", [0.0, -0.0], ids=["axis+0", "axis-0"])
+@pytest.mark.parametrize("place", ["lower", "upper"])
+@pytest.mark.parametrize("value", [0.0, -0.0], ids=["value+0", "value-0"])
+@pytest.mark.parametrize("dimensions, zero_axes", LINE_AND_PLANE_CASES)
+def test_a_point_on_a_line_or_plane_of_zeros_keeps_their_sign(
+    dimensions, zero_axes, value, place, axis_zero, query_zero, held
+):
+    # The point is on a coordinate of 0 at the lower or upper end of each axis
+    # given, where the coordinate and the point may be zeros of opposite signs,
+    # and inside the cell [1, 2], at 1.5, along the others, or inside the cell
+    # [0, 2**500], at 2**-576, where the upper end's weight is held as a
+    # fraction and a power of two. Only the values on the line or plane
+    # through the point take part, and they are zeros of one sign, which
+    # linear interpolation keeps.
+    zero_axis = [axis_zero, 1.0] if place == "lower" else [-1.0, axis_zero]
+    zero_index = 0 if place == "lower" else 1
+    other_axis, other_point = (
+        ([0.0, 2.0**500], 2.0**-576) if held else ([1.0, 2.0], 1.5)
+    )
+    on_zero = [d in zero_axes for d in range(dimensions)]
+    axes = tuple(np.array(zero_axis if on else other_axis) for on in on_zero)
+    values = np.ones((2,) * dimensions)
+    values[tuple(zero_index if on else slice(None) for on in on_zero)] = value
+    point = np.array([[query_zero if on else other_point for on in on_zero]])
+
+    result = _interp_linear(axes, values, point)
+
+    np.testing.assert_array_equal(result, [0.0])
+    assert np.signbit(result[0]) == np.signbit(value)
 
 
 @pytest.mark.parametrize("scale", [1.0, 2.0**-1000], ids=["ordinary", "tiny"])
