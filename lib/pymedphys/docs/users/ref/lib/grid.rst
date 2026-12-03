@@ -72,12 +72,15 @@ in values]`` for a list or tuple of such rows.
 **What a grid accepts.** Values and coordinates are taken only as NumPy arrays
 of no subclass, or as lists and tuples, since NumPy drops the mask of a masked
 array that it converts or stacks, and a grid must be able to check every entry
-for one. A masked array is refused; where nothing in it is masked, the message
-names ``numpy.ma.getdata``, which gives its data. That data, and what ``filled``
-and ``compressed`` give, keep the class in which the masked array holds its
-data, such as ``numpy.memmap``, and ``numpy.asarray`` gives the plain array once
-any units are converted. Where NumPy's own masked array is passed as the values
-or coordinates, the refusal names that class. An
+for one. A masked array is refused; where NumPy's own masked array, passed as
+the values or coordinates, has a mask that masks nothing, the message names
+``numpy.ma.getdata``, which gives its data. That data, and what ``filled``
+gives, keep the class in which the masked array holds its data, such as
+``numpy.memmap``, and with it any mask or units that the class keeps beside the
+array, which the masked array does not read: with that class's own library,
+fill any points that it masks and convert any units before ``numpy.asarray``
+gives the plain array. For coordinates, see below. Where NumPy's own masked
+array is passed as the values or coordinates, the refusal names that class. An
 instance of any other subclass of ndarray is refused too, wherever it is met,
 since a grid cannot tell what such a class keeps beside the array, such as a
 mask or units, and ``numpy.asarray`` drops both: with the class's own library,
@@ -121,8 +124,15 @@ recovered, remove it, and its slice from the values along that dimension, such
 as with ``numpy.delete(values, index, axis=n)``, where ``index`` is the
 coordinate's position and ``n`` is the dimension's position in the coordinates;
 the refusal gives ``n``. For a masked array of coordinates, ``compressed()``
-gives the coordinates that are not masked, which need ``numpy.asarray`` too
-where the masked array holds them as a ``numpy.memmap``. Give every coordinate a
+gives the coordinates that are not masked, as a plain array where the masked
+array holds its data as one. Where it holds its data as a subclass of ndarray,
+such as ``numpy.memmap``, which can keep a mask or units of its own, start from
+``numpy.ma.getdata``, which gives every coordinate. Find each coordinate that
+either mask masks, ``numpy.ma.getmaskarray`` or the class's own, before
+removing any, since a step such as ``compressed()`` need not move the class's
+own mask with the coordinates; then remove each one, with its slice of the
+values, and convert any units, with the class's own library, and pass the
+result through ``numpy.asarray``. Give every coordinate a
 value before converting coordinates of another form, such as with
 ``numpy.asarray(coordinates, dtype=float)``.
 

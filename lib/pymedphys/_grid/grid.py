@@ -86,53 +86,26 @@ class Grid:
         not copied: the grid holds a read-only view of it, with its dtype
         unchanged and each value at the same place in memory. A later write to
         the caller's array changes the grid's values too, so pass a copy of an
-        array that will change. A masked array is refused, because the view
-        would drop its mask. So is an instance of any other subclass of ndarray,
-        wherever it is met, since a grid cannot tell what such a class keeps
-        beside the array, such as a mask or units, and ``numpy.asarray`` drops
-        both: fill any masked points and convert any units with the class's own
-        library first. For a class that carries neither, such as
-        ``numpy.memmap`` or ``numpy.recarray``, ``numpy.asarray`` gives the
-        plain array without copying. A list or tuple is read once, and converted
-        by NumPy after each of its entries is checked, at any depth: an entry
-        can be a list or tuple, a bool, int, float, or complex number, text (a
-        ``str``, or ``bytes`` itself), a scalar of one of NumPy's own types, or
-        an ndarray of no subclass, and NumPy stacks exactly the entries checked.
-        An entry of a subclass of ``str``, ``int``, ``float``, or ``complex`` is
-        taken as the plain text or number it holds, since NumPy can read it
-        through the subclass's own methods: a member of an ``enum.Enum`` that
-        mixes in ``str`` gives the text it holds, such as ``"lung"``, not its
-        display text. Anything else such an entry keeps, such as units, is
-        dropped. Another type of number, such as a ``decimal.Decimal``, is
-        refused, and so is a subclass of a NumPy scalar type, since NumPy reads
-        some of them, such as a subclass of ``numpy.int64`` or ``numpy.str_``,
-        through the subclass's own methods. A list or tuple that holds a masked
-        array, or ``numpy.ma.masked``, is refused, since NumPy would drop the
-        mask as it stacks the entries. So is any other object, whether passed as
-        the values or held as an entry, such as a ``collections.deque``, a
-        subclass of list or tuple, a pydicom ``MultiValue`` (as
-        ``ds.PixelSpacing`` gives), a ``range``, an ``array.array``, a
-        ``memoryview``, or an object with ``__array__``, such as a tensor, a
-        table column, or a grid. A grid does not look inside these, and NumPy
-        can read some of them, such as a deque of masked rows or a memoryview of
-        a masked array, without the mask. Pass ``grid.values`` in place of a
-        grid. Otherwise fill any masked points first, then convert the object to
-        an ndarray, such as with ``numpy.asarray(values, dtype=float)`` for
-        numbers, since ``numpy.asarray`` drops a mask without a warning. Replace
-        a number of another type with a float, and a missing number, such as
-        None, with ``numpy.nan``, which marks a missing number in values but
-        cannot stand for a missing coordinate; in a list of text, ``numpy.nan``
-        would become the text ``"nan"``. A structured dtype is refused, because
-        a grid holds one value at each point: make a grid of each field instead.
-        So is NumPy's variable-width ``StringDType``, because NumPy cannot give
-        a view of it that stays read-only: once no string is missing, convert
-        such text to a fixed width, such as with
-        ``numpy.array(values.tolist())``, or, for a list or tuple of such rows,
-        pass ``[row.tolist() for row in values]``. Values of dtype object, or
-        that NumPy converts to it, are refused too: a deep copy of the grid
-        would not keep an element's reference to the grid, and NumPy's write
-        flag does not stop an element from changing, so convert them first, such
-        as with ``numpy.asarray(values, dtype=float)``.
+        array that will change. An ndarray is taken only if it is of no
+        subclass. A list or tuple (not a subclass of either) is read once, and
+        each of its entries, at any depth, is checked before NumPy stacks them:
+        an entry can be a list or tuple, a bool, int, float, or complex number,
+        text (a ``str``, or ``bytes`` itself), a scalar of one of NumPy's own
+        types, or an ndarray of no subclass. An entry of a subclass of ``str``,
+        ``int``, ``float``, or ``complex``, but not of a NumPy scalar type, such
+        as a member of an ``enum.Enum`` that mixes in ``str``, is taken as the
+        plain text or number it holds. Everything else is refused by type, wherever it is
+        met: a masked array; an instance of any other subclass of ndarray,
+        since ``numpy.asarray`` drops any mask or units that such a class keeps
+        beside the array; and any other object, such as a ``pymedphys.Grid``,
+        in place of which pass ``grid.values``. Fill any masked points,
+        including any that the data of a masked array masks in its own class,
+        and convert any units, first, with the library of the class that keeps
+        them, then convert the result with ``numpy.asarray``. A missing number
+        can be ``numpy.nan``. Values of a structured dtype or of dtype object
+        are refused too, as is NumPy's variable-width ``StringDType``. The
+        PyMedPhys reference page for ``pymedphys.Grid`` lists each form that is
+        refused and how to convert it.
     coords : Mapping[str, numpy.ndarray | list | tuple]
         The coordinates along each dimension, keyed by the dimension's name, in
         the order of the dimensions of ``values``, such as ``{"z": z, "y": y,
@@ -146,7 +119,9 @@ class Grid:
         single coordinate. The grid holds a float64 copy of them. Pass
         ``grid.coords[name]`` in place of a grid. Every point needs a known,
         finite coordinate, so a missing coordinate cannot be ``numpy.nan``, as a
-        missing number in values can. Where one cannot be recovered, remove it,
+        missing number in values can. A masked coordinate, including one that
+        the data of a masked array masks in its own class, is one that cannot
+        be recovered. Where one cannot be recovered, remove it,
         and its slice from ``values`` along that dimension, such as with
         ``numpy.delete(values, index, axis=n)``, where ``index`` is the
         coordinate's position and ``n`` is the dimension's position in

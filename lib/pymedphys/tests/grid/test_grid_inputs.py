@@ -61,8 +61,11 @@ def test_a_masked_structured_array_is_refused_as_a_masked_array(record, mask):
     assert message.startswith("values is a masked array")
     if mask:
         assert "values.filled(numpy.nan)" in message
+    elif record:
+        # Only the masked array's own mask is known to mask nothing.
+        assert "whose own mask masks nothing" in message
     else:
-        assert "nothing masked" in message
+        assert "with nothing masked" in message
     assert ("'recarray', a subclass of numpy.ndarray" in message) is record
 
 
@@ -735,10 +738,9 @@ def _known_position(axis):
         [0.0, None, 2.0],
         [0.0, np.nan, 2.0],
         np.array([0.0, np.nan, 2.0]),
-        np.ma.array([0.0, 1.0, 2.0], mask=[False, True, False]),
         [0.0, np.ma.masked, 2.0],
     ],
-    ids=["None", "nan in a list", "nan", "masked", "masked in a list"],
+    ids=["None", "nan in a list", "nan", "masked in a list"],
 )
 def test_the_way_round_for_a_missing_coordinate_works(coordinates):
     # NaN marks a missing value, but a coordinate must say where a point is.
@@ -762,12 +764,17 @@ def test_the_way_round_for_masked_coordinates_works():
         match=r"coords\['x'\]\.compressed\(\) gives the coordinates that are not masked",
     ) as raised:
         Grid(values, {"y": [0, 1], "x": coordinates})
-    assert str(raised.value).endswith("that are not masked, as a plain array.")
+    message = str(raised.value)
+    assert _known_position(axis=1) in message
+    assert "numpy.nan" not in message
+    assert message.endswith("that are not masked, as a plain array.")
 
+    masked = np.flatnonzero(np.ma.getmaskarray(coordinates))
     grid = Grid(
-        np.delete(values, 1, axis=1), {"y": [0, 1], "x": coordinates.compressed()}
+        np.delete(values, masked, axis=1), {"y": [0, 1], "x": coordinates.compressed()}
     )
     assert grid.coords["x"].tolist() == [0.0, 2.0]
+    assert grid.values.tolist() == [[0.0, 2.0], [3.0, 5.0]]
 
 
 def test_a_grid_in_place_of_its_values_is_refused_with_its_values_named():

@@ -57,8 +57,10 @@ _VALUES_ADVICE = _Advice(
         "such as with .filled(numpy.nan) on each floating-point masked array "
         "it holds, or with .astype(float).filled(numpy.nan) on each one of "
         "integers or bools. Where a masked array holds its data as a subclass "
-        "of numpy.ndarray, such as numpy.memmap, so does the filled array: "
-        "convert any units it carries, then pass it through numpy.asarray."
+        "of numpy.ndarray, such as numpy.memmap, so does the filled array, "
+        "which can keep a mask or units of its own beside the array: fill any "
+        "points that it masks and convert any units with that class's own "
+        "library, then pass the result through numpy.asarray."
     ),
     other=(
         "Fill any masked points in values first, then convert it to a NumPy "
@@ -86,11 +88,19 @@ _TAKES = (
     "scalar of one of NumPy's own types, or a NumPy array"
 )
 # What to do with the data of a masked array, once its mask is dealt with,
-# where NumPy holds it as a subclass of ndarray.
-_DATA_ADVICE = (
-    "a subclass of numpy.ndarray: convert any units with that class's own "
-    "library, then pass the result through numpy.asarray, which gives the "
-    "plain array of a subclass that carries no units, such as numpy.memmap."
+# where NumPy holds it as a subclass of ndarray. numpy.ma reads only its own
+# mask, and its data keeps any mask that the subclass keeps.
+_DATA_KEEPS = (
+    "a subclass of numpy.ndarray, which can keep a mask or units of its own "
+    "beside the array, apart from the masked array's mask: "
+)
+_DATA_THEN = (
+    "with that class's own library, then pass the result through "
+    "numpy.asarray, which gives the plain array of a subclass that carries "
+    "neither, such as numpy.memmap."
+)
+_VALUES_DATA_ADVICE = (
+    f"{_DATA_KEEPS}fill any points that it masks and convert any units {_DATA_THEN}"
 )
 # What a subclass of ndarray keeps beside the array, such as a mask or units,
 # is not in the array, and NumPy drops it as it converts or stacks one.
@@ -129,11 +139,14 @@ def read_only_values(values: object) -> NDArray[Any]:
         exact = kind is np.ma.MaskedArray
         data = _masked_data(values, exact)
         if exact:
-            _refuse_plain_masked_array(values, "values", data)
+            _refuse_plain_masked_array(values, "values", data, _VALUES_DATA_ADVICE)
         kept = (
             ""
             if data is None
-            else f" The filled array keeps the type of its data, {data}, {_DATA_ADVICE}"
+            else (
+                " The filled array keeps the type of its data, "
+                f"{data}, {_VALUES_DATA_ADVICE}"
+            )
         )
         raise TypeError(
             "values is a masked array, and a grid would drop its mask. Fill "
@@ -199,26 +212,59 @@ def checked_coordinates(
         f"recovered, remove that coordinate from {what}, and its slice from "
         f"values, such as with numpy.delete(values, index, axis={axis})."
     )
+    data_advice = (
+        f"{_DATA_KEEPS}remove each coordinate that it masks, with its slice of "
+        f"values, such as with numpy.delete(values, index, axis={axis}), and "
+        f"convert any units {_DATA_THEN}"
+    )
     kind = type(coordinates)
     if issubclass(kind, np.ma.MaskedArray):
         exact = kind is np.ma.MaskedArray
         data = _masked_data(coordinates, exact)
         if exact:
-            _refuse_plain_masked_array(coordinates, what, data)
-        # The data of a subclass of masked array is not looked at.
+            _refuse_plain_masked_array(coordinates, what, data, data_advice)
+        # The data of a subclass of masked array is not looked at, so it can
+        # keep a mask of its own, which compressed() need not move with it.
         if not exact:
-            compressed = "."
+            way_round = (
+                "Find each coordinate that its mask masks, "
+                f"numpy.ma.getmaskarray({what}), and any that the class of its "
+                f"data, numpy.ma.getdata({what}), masks in its own way, before "
+                f"removing any, since a step such as {what}.compressed() need "
+                "not move the data's own mask with the coordinates. Then remove "
+                "each one, with its slice of values, and convert any units, with "
+                "the library of the class that keeps them, and pass the result "
+                "through numpy.asarray."
+            )
         elif data is None:
-            compressed = ", as a plain array."
+            way_round = (
+                f"{what}.compressed() gives the coordinates that are not "
+                "masked, as a plain array."
+            )
         else:
-            compressed = f", of the type of its data, {data}, {_DATA_ADVICE}"
+            # compressed() moves only numpy.ma's mask with the coordinates,
+            # so the data's own mask is to be read at full length first.
+            way_round = (
+                f"numpy.ma.getdata({what}) gives all of its coordinates, of the "
+                f"type of its data, {data}, {_DATA_KEEPS}find each coordinate "
+                f"that either mask masks, numpy.ma.getmaskarray({what}) or that "
+                "class's own, before removing any, since a step such as "
+                f"{what}.compressed() need not move that class's mask with the "
+                "coordinates. Then remove each one, with its slice of values, "
+                "and convert any units, with that class's own library, and pass "
+                "the result through numpy.asarray, which gives the plain array "
+                "of a subclass that carries neither, such as numpy.memmap."
+            )
         raise TypeError(
             f"{what} is a masked array, and a grid would drop its mask. "
-            f"{known_position} {what}.compressed() gives the coordinates "
-            f"that are not masked{compressed}"
+            f"{known_position} {way_round}"
         )
     advice = _Advice(
-        masked=known_position,
+        masked=(
+            f"{known_position} The data of a masked array can be of a subclass "
+            "of numpy.ndarray that keeps a mask of its own, and a coordinate "
+            "that either mask masks is one that cannot be recovered."
+        ),
         other=(
             "Give every coordinate a value first, then convert them to a NumPy "
             f"array, such as with numpy.asarray({what}, dtype=float), since "
@@ -311,12 +357,15 @@ def _masked_data(masked: object, exact: bool) -> str | None:
     return name if issubclass(data, np.ndarray) else None
 
 
-def _refuse_plain_masked_array(masked: object, what: str, data: str | None) -> None:
+def _refuse_plain_masked_array(
+    masked: object, what: str, data: str | None, advice: str
+) -> None:
     """Refuse a masked array that masks nothing, naming its plain array.
 
     Only for NumPy's own class: the mask of a subclass is read through
     attributes that the subclass can override. ``data`` is the quoted name of
-    the subclass of ndarray that its data is, if any.
+    the subclass of ndarray that its data is, if any, which can keep a mask
+    of its own; ``advice`` says what to do with such data.
     """
     # numpy.ma.is_masked raises on the mask of a structured array.
     mask = np.ma.getmask(cast("np.ma.MaskedArray[Any, Any]", masked))
@@ -328,9 +377,9 @@ def _refuse_plain_masked_array(masked: object, what: str, data: str | None) -> N
             f"no mask. Pass numpy.ma.getdata({what}), its plain array, instead."
         )
     raise TypeError(
-        f"{what} is a masked array with nothing masked, and a grid holds no "
-        f"mask. numpy.ma.getdata({what}) gives its data, of type {data}, "
-        f"{_DATA_ADVICE}"
+        f"{what} is a masked array whose own mask masks nothing, and a grid "
+        f"holds no mask. numpy.ma.getdata({what}) gives its data, of type "
+        f"{data}, {advice}"
     )
 
 
