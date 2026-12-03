@@ -69,7 +69,7 @@ from pymedphys._imports import pydicom
 from .face_validation import PIXEL_SPACING, Bins, crash_site
 from .pixel_text_validation import SLICE_SIDE
 from .text_evaluation import _label
-from .text_evaluation_sources import _numbers, _sop_class_name, _spacing, _text
+from .text_evaluation_sources import _numbers, _sop_class_name, _text, frame_spacing
 
 INVENTORY_FORMAT = "pymedphys-deid-dicom-inventory/1"
 _DIGEST_SALT = "pymedphys-dicom-inventory-identifier/1"
@@ -398,7 +398,7 @@ def _bits(dataset: pydicom.Dataset) -> str:
 def _spacing_label(dataset: pydicom.Dataset) -> str:
     """The larger pixel spacing's bin; ``malformed`` where a spacing is
     given but cannot be read as two positive numbers, else ``absent``."""
-    spacing = _spacing(dataset, 0)
+    spacing = frame_spacing(dataset, 0)
     if spacing is not None:
         return _bins(PIXEL_SPACING, spacing)
     keywords = ("PixelSpacing", "ImagePlanePixelSpacing", "ImagerPixelSpacing")

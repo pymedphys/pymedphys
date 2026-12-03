@@ -1008,8 +1008,9 @@ class WorkflowContractTests(unittest.TestCase):
             re.findall(r"(?m)^  ([a-z_]+):", triggers), ["workflow_dispatch"]
         )
         self.assertIn("\npermissions:\n  contents: read\n", text)
-        # Runs of different models, variants, or grids go side by side, and
-        # a second run of the same ones waits for the first, never cancels.
+        # Runs of different models, variants, or grids go side by side; of
+        # the same ones, a running run is protected, though a pending run
+        # can still be replaced by a newer one.
         self.assertIn(
             "\nconcurrency:\n"
             "  group: text-detector-evaluation-${{ github.ref }}-"
@@ -1033,11 +1034,12 @@ class WorkflowContractTests(unittest.TestCase):
             re.findall(r"(?m)^      [a-z-]+: (?:read|write)$", text),
             ["      contents: read"] * 3,
         )
-        # One secret, the key of the shards' records, reaches only the step
-        # that encrypts them and the step that decrypts them.
+        # One secret, the key of the shards' records, reaches only the two
+        # steps that encrypt them, the series' and the converted series', and
+        # the step that decrypts them.
         self.assertEqual(
             re.findall(r"(?m)^(.*)\$\{\{ secrets\.([A-Za-z_]+) \}\}$", text),
-            [("          SHARD_RECORD_KEY: ", "TEXT_EVALUATION_SHARD_KEY")] * 2,
+            [("          SHARD_RECORD_KEY: ", "TEXT_EVALUATION_SHARD_KEY")] * 3,
         )
         self.assertEqual(text.count("persist-credentials: false"), 3)
         # Inputs reach commands only through the environment.
@@ -1062,13 +1064,14 @@ class WorkflowContractTests(unittest.TestCase):
             ),
             [
                 "${{ runner.temp }}/idc/results/",
+                "${{ runner.temp }}/idc/later/",
                 "${{ runner.temp }}/idc/merged/",
                 "${{ runner.temp }}/phantoms/results/",
             ],
         )
         self.assertEqual(
             re.findall(r"(?m)^          retention-days: (\d+)$", text),
-            ["1", "90", "90"],
+            ["1", "1", "90", "90"],
         )
         # The phantoms' full reports and crops come only from a selection of
         # phantom collections, on a runner of their own, and the patients'
@@ -1083,11 +1086,24 @@ class WorkflowContractTests(unittest.TestCase):
         # counts; the merge job reads only the shards' records.
         shards, merge = patients.split("\n  merge:\n", 1)
         self.assertIn("\n      max-parallel: 4\n", shards)
+        # Each choice of shards gives a matrix of as many, up to sixteen.
+        self.assertIn("options: ['1', '2', '3', '4', '6', '8', '12', '16']", text)
+        for count in (2, 3, 4, 6, 8, 12, 16):
+            listed = ", ".join(str(each) for each in range(count))
+            self.assertRegex(
+                shards,
+                rf"inputs\.shards == '{count}'\s*&& '\[{re.escape(listed)}\]'",
+            )
         self.assertEqual(shards.count(" idc-measure \\\n"), 2)
         self.assertEqual(shards.count('--shard "${SHARD}/${SHARDS}"'), 2)
-        # Each measurement logs the runner's memory and swap alone, from
-        # free, in a loop started before it measures, and kills that loop,
-        # by its own process number, when the step's shell exits.
+        # The runner's processors are described before it measures.
+        self.assertEqual(shards.count("\n      - name: Describe the runner\n"), 1)
+        self.assertIn('echo "$(nproc) processors: $(lscpu | sed -n', shards)
+        # Each measurement logs the runner's memory, swap, and load alone,
+        # from free and /proc/loadavg, every 30 samples of ten seconds, with
+        # the most memory used at any sample, in a loop started before it
+        # measures, and kills that loop, by its own process number, when the
+        # step's shell exits.
         measurements = re.findall(
             r"(?ms)^      - name: (Measure the series(?: as converted)?)\n(.*?)(?=^      - |\Z)",
             shards,
@@ -1098,26 +1114,68 @@ class WorkflowContractTests(unittest.TestCase):
         )
         for name, step in measurements:
             with self.subTest(step=name):
-                self.assertEqual(step.count("free --mebi | awk"), 1)
+                self.assertEqual(step.count("free --mebi | awk"), 2)
+                self.assertEqual(step.count("$((samples % 30))"), 1)
+                # A sample's peak, not a bound: a peak between samples can be
+                # higher.
+                self.assertEqual(step.count("highest sampled memory usage"), 1)
+                self.assertEqual(step.count("/proc/loadavg"), 1)
                 self.assertEqual(step.count("watcher=$!"), 1)
-                self.assertEqual(step.count("trap 'kill \"${watcher}\"' EXIT"), 1)
+                # The loop may have ended already, which must not fail the
+                # measurement.
+                trap = (
+                    'trap \'kill "${watcher}" 2> /dev/null || true; echo "Highest '
+                    'sampled memory usage: $(cat "${RUNNER_TEMP}/memory-peak-$$" '
+                    '2> /dev/null || echo "an unknown number of") MiB"\' EXIT'
+                )
+                self.assertEqual(
+                    step.count('echo "${peak}" > "${RUNNER_TEMP}/memory-peak-$$"'), 1
+                )
+                self.assertEqual(step.count(trap), 1)
                 self.assertRegex(
                     step,
-                    r"(?s)\(\n *while sleep 300 .*?free --mebi \| awk.*?\n *\) &\n"
-                    r" *watcher=\$!\n *trap 'kill \"\$\{watcher\}\"' EXIT\n"
+                    r"(?s)\(\n *peak=0\n *samples=0\n *while sleep 10 .*?free --mebi \| awk.*?\n *\) &\n"
+                    r" *watcher=\$!\n *" + re.escape(trap) + r"\n"
                     r".* idc-measure \\\n",
                 )
+                # GNU awk, the runners' awk, refuses a variable named as one
+                # of its directives, as "load" was, which ended the loop at
+                # its first line; these names it accepts.
+                names = re.findall(r"-v (\w+)=", step)
+                self.assertEqual(sorted(names), ["at", "averages", "peak"])
         # A shard's records are written outside the uploaded results, and
         # only their encrypted copies join them, uploaded only once every
         # record is encrypted.
         self.assertNotIn('--out "${RUNNER_TEMP}/idc/results', shards)
         self.assertEqual(shards.count('--out "${RUNNER_TEMP}/idc/private/records/'), 2)
         self.assertIn("openssl enc -aes-256-cbc -pbkdf2", shards)
+        for step in ("encrypt-series", "encrypt"):
+            self.assertEqual(
+                shards.count(
+                    f"if: ${{{{ !cancelled() && steps.{step}.outcome == 'success' }}}}\n"
+                    "        uses: actions/upload-artifact@"
+                ),
+                1,
+            )
+        # The record of the series as stored is uploaded before the converted
+        # series are measured, so that a shard whose job reaches its limit
+        # while measuring them still leaves it; the merge takes the converted
+        # record from the same attempt's artefact of its own.
+        self.assertLess(
+            shards.index("- name: Upload the shard's record of the series\n"),
+            shards.index("- name: Measure the series as converted\n"),
+        )
+        self.assertLess(
+            shards.index("- name: Measure the series as converted\n"),
+            shards.index(
+                "- name: Encrypt the shard's record of the converted series\n"
+            ),
+        )
         self.assertIn(
-            "if: ${{ !cancelled() && steps.encrypt.outcome == 'success' }}\n"
-            "        uses: actions/upload-artifact@",
+            "-of-${{ env.SHARDS }}-converted-attempt-${{ github.run_attempt }}\n",
             shards,
         )
+        self.assertIn('-of-${SHARDS}-converted-attempt-${latest}")\n', merge)
         self.assertIn("openssl enc -d -aes-256-cbc -pbkdf2", merge)
         self.assertIn(" idc-merge \\\n", merge)
         for command in ("idc-select", "idc-measure", "archive-fetch", "s5cmd"):
