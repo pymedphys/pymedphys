@@ -320,7 +320,7 @@ The `Text Detector Evaluation` workflow (`.github/workflows/text-detector-evalua
 
 For an operator of a sharded run, in short:
 
-- The series as stored and the series as converted are measured in separate steps, of 240 and 120 minutes, and merged apart, so the report of the series as stored can merge where the converted one does not.
+- The series as stored and the series as converted are measured in separate steps, of 240 and 120 minutes, and merged apart, so the report of the series as stored can merge where the converted one does not. The two steps together can exceed the job's 355-minute limit, so each shard encrypts and uploads its record of the series as stored before it measures the converted series, and the record of the converted series, with the parity counts where they are measured, goes in an artefact of its own, which the merge takes from the same attempt.
 - The encrypted shard records are kept for a day. A shard that did not finish is resumed by re-running its job, and then the merge, in the same run within that day; a new run of every shard is needed after a change to the code or the inputs, or once the records have expired.
 - A case is split only where the per-case report names it, it is its subject's only case, it is measured as stored, any of its frames is more than two units of network input (so too large to share among a runner's workers), it is heavier than the planner's target, and the planner estimates that the slowest shard then finishes earlier; every other case is measured whole.
 - The target sets only how many parts are tried, within one a shard and one a frame; a part may weigh more than the target, and the planner's estimates take the header's frame count as a proxy for the items each part's reader is given.

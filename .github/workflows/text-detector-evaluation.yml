@@ -44,8 +44,8 @@ name: Text Detector Evaluation
 # fingerprints of the items it read, which only check that the parts read
 # alike (deterministic, so able to confirm a guessed item, and so kept in
 # plain text on this runner alone), and of every other case only the
-# shard's totals, among them its subjects' counts for the bootstrap. Those counts must not
-# leave the runners, which D-056 allows the bootstrap's interval ends
+# shard's totals, among them its subjects' counts for the bootstrap.
+# Those counts must not leave the runners, which D-056 allows the bootstrap's interval ends
 # alone, so each record is encrypted, with the repository secret
 # TEXT_EVALUATION_SHARD_KEY, before it is uploaded, kept for a day, and
 # read only by the merge job, which adds the records into the summary that
@@ -53,7 +53,10 @@ name: Text Detector Evaluation
 # with the PP-OCRv6 medium model, split run 46351143062 at f431b8e9 merged
 # byte-identical to whole-case run 46149123271 at dee1f262). Without the
 # secret, no record leaves a shard. The series as stored and as converted
-# are merged apart, so one can merge without the other. A shard that did
+# are merged apart, so one can merge without the other, and each shard
+# uploads its record of the series as stored before it measures the
+# converted series, so that a job that reaches its limit while measuring
+# them still leaves that record. A shard that did
 # not finish leaves the run unmerged: within the day, re-run its job, and
 # then the merge. The merge reads only its own run's records, all of one
 # commit and plan; after a change to the code or the inputs, dispatch a
@@ -345,6 +348,40 @@ jobs:
             --out "${RUNNER_TEMP}/idc/private/records/series" \
             2> "${RUNNER_TEMP}/idc/private/measure-stderr.log"
 
+      # The series' record is encrypted and uploaded before the converted
+      # series are measured, so that a job that reaches its own limit while
+      # measuring them still leaves the record of the series as stored.
+      # Only the encrypted record joins the results that are uploaded.
+      - name: Encrypt the shard's record of the series
+        id: encrypt-series
+        if: ${{ !cancelled() }}
+        env:
+          SHARD_RECORD_KEY: ${{ secrets.TEXT_EVALUATION_SHARD_KEY }}
+        run: |
+          if [[ -z "${SHARD_RECORD_KEY}" ]]; then
+            echo "The repository secret TEXT_EVALUATION_SHARD_KEY is not set, so no record leaves the runner."
+            exit 1
+          fi
+          record="${RUNNER_TEMP}/idc/private/records/series/shard.json"
+          if [[ -f "${record}" ]]; then
+            mkdir -p "${RUNNER_TEMP}/idc/results/series"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt \
+              -pass env:SHARD_RECORD_KEY \
+              -in "${record}" -out "${RUNNER_TEMP}/idc/results/series/shard.json.enc"
+          fi
+
+      # Each attempt of each shard uploads its records apart, and the merge
+      # takes the latest of each. The records are kept for a day: the
+      # merged results are kept for 90.
+      - name: Upload the shard's record of the series
+        if: ${{ !cancelled() && steps.encrypt-series.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: text-detector-evaluation-patients-shard-${{ env.SHARD }}-of-${{ env.SHARDS }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/idc/results/
+          if-no-files-found: warn
+          retention-days: 1
+
       # The classic CT, MR, and PET series again, each converted in memory
       # to Legacy Converted Enhanced instances, whose frames hold the same
       # stored values, so that the multi-frame path is measured on real
@@ -414,10 +451,14 @@ jobs:
             --evaluated "${EVALUATED}" \
             --out "${RUNNER_TEMP}/idc/parity" \
             2> "${RUNNER_TEMP}/idc/private/parity-stderr.log"
-          cp "${RUNNER_TEMP}/idc/parity/parity.json" "${RUNNER_TEMP}/idc/results/"
+          mkdir -p "${RUNNER_TEMP}/idc/later"
+          cp "${RUNNER_TEMP}/idc/parity/parity.json" "${RUNNER_TEMP}/idc/later/"
 
-      # Only the encrypted records join the results that are uploaded.
-      - name: Encrypt the shard's records
+      # The converted series' record, and the parity counts where they were
+      # measured, in an artefact of their own, which the merge takes from
+      # the same attempt as the series' record. Only the encrypted record
+      # joins them.
+      - name: Encrypt the shard's record of the converted series
         id: encrypt
         if: ${{ !cancelled() }}
         env:
@@ -427,25 +468,21 @@ jobs:
             echo "The repository secret TEXT_EVALUATION_SHARD_KEY is not set, so no record leaves the runner."
             exit 1
           fi
-          for part in series converted; do
-            record="${RUNNER_TEMP}/idc/private/records/${part}/shard.json"
-            if [[ -f "${record}" ]]; then
-              mkdir -p "${RUNNER_TEMP}/idc/results/${part}"
-              openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt \
-                -pass env:SHARD_RECORD_KEY \
-                -in "${record}" -out "${RUNNER_TEMP}/idc/results/${part}/shard.json.enc"
-            fi
-          done
+          mkdir -p "${RUNNER_TEMP}/idc/later"
+          record="${RUNNER_TEMP}/idc/private/records/converted/shard.json"
+          if [[ -f "${record}" ]]; then
+            mkdir -p "${RUNNER_TEMP}/idc/later/converted"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt \
+              -pass env:SHARD_RECORD_KEY \
+              -in "${record}" -out "${RUNNER_TEMP}/idc/later/converted/shard.json.enc"
+          fi
 
-      # Each attempt of each shard uploads its records apart, and the merge
-      # takes the latest of each. The records are kept for a day: the
-      # merged results are kept for 90.
-      - name: Upload the shard's record
+      - name: Upload the shard's record of the converted series
         if: ${{ !cancelled() && steps.encrypt.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: text-detector-evaluation-patients-shard-${{ env.SHARD }}-of-${{ env.SHARDS }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/idc/results/
+          name: text-detector-evaluation-patients-shard-${{ env.SHARD }}-of-${{ env.SHARDS }}-converted-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/idc/later/
           if-no-files-found: warn
           retention-days: 1
 
@@ -501,6 +538,7 @@ jobs:
             exit 1
           fi
           chosen=()
+          later=()
           missing=()
           for shard in $(seq 0 $((SHARDS - 1))); do
             base="${RUNNER_TEMP}/idc/shards/text-detector-evaluation-patients-shard-${shard}-of-${SHARDS}-attempt-"
@@ -520,6 +558,7 @@ jobs:
             else
               echo "Shard ${shard}: attempt ${latest}."
               chosen+=("${found}")
+              later+=("${RUNNER_TEMP}/idc/shards/text-detector-evaluation-patients-shard-${shard}-of-${SHARDS}-converted-attempt-${latest}")
             fi
           done
           if (( ${#missing[@]} > 0 )); then
@@ -539,8 +578,8 @@ jobs:
             done
             cp "${chosen[0]}/${file}" "${results}/"
           done
-          if [[ -f "${chosen[0]}/parity.json" ]]; then
-            cp "${chosen[0]}/parity.json" "${results}/"
+          if [[ -f "${later[0]}/parity.json" ]]; then
+            cp "${later[0]}/parity.json" "${results}/"
           fi
           # The series measured as they are go to the top of the results, as
           # one runner's measurement writes them, and those read as
@@ -549,7 +588,11 @@ jobs:
           for part in series converted; do
             records=()
             for index in "${!chosen[@]}"; do
-              sealed="${chosen[${index}]}/${part}/shard.json.enc"
+              if [[ "${part}" == series ]]; then
+                sealed="${chosen[${index}]}/series/shard.json.enc"
+              else
+                sealed="${later[${index}]}/converted/shard.json.enc"
+              fi
               record="${RUNNER_TEMP}/idc/private/records/${index}/${part}/shard.json"
               mkdir -p "$(dirname "${record}")"
               if [[ -f "${sealed}" ]] && openssl enc -d -aes-256-cbc -pbkdf2 \

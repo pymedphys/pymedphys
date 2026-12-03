@@ -1034,11 +1034,12 @@ class WorkflowContractTests(unittest.TestCase):
             re.findall(r"(?m)^      [a-z-]+: (?:read|write)$", text),
             ["      contents: read"] * 3,
         )
-        # One secret, the key of the shards' records, reaches only the step
-        # that encrypts them and the step that decrypts them.
+        # One secret, the key of the shards' records, reaches only the two
+        # steps that encrypt them, the series' and the converted series', and
+        # the step that decrypts them.
         self.assertEqual(
             re.findall(r"(?m)^(.*)\$\{\{ secrets\.([A-Za-z_]+) \}\}$", text),
-            [("          SHARD_RECORD_KEY: ", "TEXT_EVALUATION_SHARD_KEY")] * 2,
+            [("          SHARD_RECORD_KEY: ", "TEXT_EVALUATION_SHARD_KEY")] * 3,
         )
         self.assertEqual(text.count("persist-credentials: false"), 3)
         # Inputs reach commands only through the environment.
@@ -1063,13 +1064,14 @@ class WorkflowContractTests(unittest.TestCase):
             ),
             [
                 "${{ runner.temp }}/idc/results/",
+                "${{ runner.temp }}/idc/later/",
                 "${{ runner.temp }}/idc/merged/",
                 "${{ runner.temp }}/phantoms/results/",
             ],
         )
         self.assertEqual(
             re.findall(r"(?m)^          retention-days: (\d+)$", text),
-            ["1", "90", "90"],
+            ["1", "1", "90", "90"],
         )
         # The phantoms' full reports and crops come only from a selection of
         # phantom collections, on a runner of their own, and the patients'
@@ -1147,11 +1149,33 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn('--out "${RUNNER_TEMP}/idc/results', shards)
         self.assertEqual(shards.count('--out "${RUNNER_TEMP}/idc/private/records/'), 2)
         self.assertIn("openssl enc -aes-256-cbc -pbkdf2", shards)
+        for step in ("encrypt-series", "encrypt"):
+            self.assertEqual(
+                shards.count(
+                    f"if: ${{{{ !cancelled() && steps.{step}.outcome == 'success' }}}}\n"
+                    "        uses: actions/upload-artifact@"
+                ),
+                1,
+            )
+        # The record of the series as stored is uploaded before the converted
+        # series are measured, so that a shard whose job reaches its limit
+        # while measuring them still leaves it; the merge takes the converted
+        # record from the same attempt's artefact of its own.
+        self.assertLess(
+            shards.index("- name: Upload the shard's record of the series\n"),
+            shards.index("- name: Measure the series as converted\n"),
+        )
+        self.assertLess(
+            shards.index("- name: Measure the series as converted\n"),
+            shards.index(
+                "- name: Encrypt the shard's record of the converted series\n"
+            ),
+        )
         self.assertIn(
-            "if: ${{ !cancelled() && steps.encrypt.outcome == 'success' }}\n"
-            "        uses: actions/upload-artifact@",
+            "-of-${{ env.SHARDS }}-converted-attempt-${{ github.run_attempt }}\n",
             shards,
         )
+        self.assertIn('-of-${SHARDS}-converted-attempt-${latest}")\n', merge)
         self.assertIn("openssl enc -d -aes-256-cbc -pbkdf2", merge)
         self.assertIn(" idc-merge \\\n", merge)
         for command in ("idc-select", "idc-measure", "archive-fetch", "s5cmd"):
