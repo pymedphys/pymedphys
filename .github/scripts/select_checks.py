@@ -193,6 +193,7 @@ SLOW_TEST_FILES = frozenset(
 DOCTEST_FILES = frozenset(
     {
         "lib/pymedphys/_constraints/head_neck_dvh.py",
+        "lib/pymedphys/_coordinate_systems/transforms.py",
         "lib/pymedphys/_dev/deid_tables/ps3_3.py",
         "lib/pymedphys/_dicom/deidentify/ae_titles.py",
         "lib/pymedphys/_dicom/deidentify/birth_dates.py",
@@ -254,7 +255,7 @@ DOCTEST_FILES = frozenset(
         "lib/pymedphys/_dicom/deidentify/values.py",
         "lib/pymedphys/_dicom/deidentify/walker.py",
         "lib/pymedphys/_experimental/cube.py",
-        "lib/pymedphys/_gamma/__init__.py",
+        "lib/pymedphys/_gamma/calculate.py",
         "lib/pymedphys/_metersetmap/metersetmap.py",
         "lib/pymedphys/_mosaiq/api.py",
         "lib/pymedphys/_mosaiq/sessions.py",

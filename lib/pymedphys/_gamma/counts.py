@@ -26,11 +26,27 @@ from dataclasses import dataclass
 
 from pymedphys._imports import numpy as np
 
+RESULT_IS_NOT_AN_ARRAY = (
+    "pymedphys.gamma returns a result, not an array. Use result.gamma for the "
+    "gamma values, and result.passed, result.analysed and "
+    "result.percent_passed for the summary."
+)
+
 _NO_ANALYSED_POINTS = (
     "No reference point was analysed, so there is no percentage passed. Every "
     "gamma value is NaN or masked; check the lower dose cutoff, random_subset, "
     "and any mask."
 )
+
+
+class ResultMarker:
+    """Marks an object that holds gamma values without being an array.
+
+    The counting functions accept arrays. Given one of these, they say where
+    the array and the counts are instead of failing inside NumPy.
+    """
+
+    __slots__ = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,9 +118,9 @@ def gamma_pass_counts(gamma) -> GammaPassCounts:
     Parameters
     ----------
     gamma : array_like
-        Gamma values of any shape, as returned by :func:`pymedphys.gamma` for
-        one pair of dose and distance thresholds, or any part of them, such
-        as the points within a region of interest.
+        Gamma values of any shape, such as the ``gamma`` array of a result
+        from :func:`pymedphys.gamma`, or any part of it, such as the points
+        within a region of interest.
 
     Returns
     -------
@@ -115,8 +131,9 @@ def gamma_pass_counts(gamma) -> GammaPassCounts:
     Raises
     ------
     TypeError
-        If ``gamma`` is the dict that :func:`pymedphys.gamma` returns for
-        several thresholds, rather than one of its values.
+        If ``gamma`` is a result from :func:`pymedphys.gamma`, or several of
+        them, rather than an array. A result carries its own counts. Also if
+        ``gamma`` is a mapping.
     ValueError
         If any gamma value is negative.
 
@@ -124,11 +141,16 @@ def gamma_pass_counts(gamma) -> GammaPassCounts:
     --------
     pymedphys.gamma_percent_passed : The percentage alone.
     """
+    if isinstance(gamma, ResultMarker) or (
+        isinstance(gamma, (list, tuple))
+        and any(isinstance(item, ResultMarker) for item in gamma)
+    ):
+        raise TypeError(RESULT_IS_NOT_AN_ARRAY)
+
     if isinstance(gamma, Mapping):
         raise TypeError(
-            "gamma holds results for several thresholds, keyed by (dose, "
-            "distance). Pass the result for one pair of thresholds, for "
-            "example gamma[(3, 3)]."
+            "gamma is a mapping, not an array of gamma values. Pass one array "
+            "at a time, for example each of its values."
         )
 
     # Masked values, like NaN, were not analysed.
@@ -159,8 +181,8 @@ def gamma_percent_passed(gamma) -> float:
     Parameters
     ----------
     gamma : array_like
-        Gamma values of any shape, as returned by :func:`pymedphys.gamma` for
-        one pair of dose and distance thresholds, or any part of them.
+        Gamma values of any shape, such as the ``gamma`` array of a result
+        from :func:`pymedphys.gamma`, or any part of it.
 
     Returns
     -------
@@ -170,8 +192,8 @@ def gamma_percent_passed(gamma) -> float:
     Raises
     ------
     TypeError
-        If ``gamma`` is the dict that :func:`pymedphys.gamma` returns for
-        several thresholds, rather than one of its values.
+        If ``gamma`` is a result from :func:`pymedphys.gamma`, or several of
+        them, rather than an array, or is a mapping.
     ValueError
         If no reference point was analysed, so every value is NaN or masked,
         or if any gamma value is negative.

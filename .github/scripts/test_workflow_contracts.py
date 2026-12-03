@@ -33,7 +33,9 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 # The lines that give each listed corpus module that runs alone a part of its
 # own, the four shares of the CT defacing runs and the second half of the
 # policies' end-to-end runs, and the other listed modules to the corpus-runs
-# part, in every job that runs in parts.
+# part, in every job that runs in parts. The ct-defacing-variants part keeps
+# each class of its tests on one worker, so that no worker makes the runs of
+# both classes.
 ALONE_SELECTION = (
     "            alone=("
     '"${CT_DEFACING_RUN_TEST}" "${CT_DEFACING_VARIANT_TEST}" '
@@ -46,8 +48,10 @@ ALONE_SELECTION = (
     '            if [[ "$(printf \'%s\\n\' "${alone[@]}" | sort -u | wc -l)" '
     "-ne ${#alone[@]} ]]; then\n",
     '              ct-defacing) selection=("${CT_DEFACING_RUN_TEST}") ;;\n',
-    "              ct-defacing-variants) "
-    'selection=("${CT_DEFACING_VARIANT_TEST}") ;;\n',
+    "              ct-defacing-variants)\n"
+    '                selection=("${CT_DEFACING_VARIANT_TEST}")\n'
+    "                dist=loadscope\n"
+    "                ;;\n",
     '              ct-defacing-reviews) selection=("${CT_DEFACING_REVIEW_TEST}") ;;\n',
     '              ct-defacing-doses) selection=("${CT_DEFACING_DOSE_TEST}") ;;\n',
     '                  if [[ " ${alone[*]} " != *" ${path} "* ]]; then\n',
@@ -762,6 +766,20 @@ class WorkflowContractTests(unittest.TestCase):
             with self.subTest(narrow_line=line):
                 self.assertIn(line, narrow)
         self.assertNotIn("\n    if:", narrow)
+        # Every part's workers take the next test as each frees up, except
+        # that ct-defacing-variants keeps each class of its tests on one
+        # worker; its module puts every test in one of two classes.
+        for name, job in (
+            ("dependency-floors", floors),
+            ("test", test),
+            ("narrow-extras", narrow),
+        ):
+            with self.subTest(scheduled=name):
+                head, rest = job.split('          if [[ -n "${PART}" ]]; then\n', 1)
+                self.assertTrue(head.endswith("          dist=worksteal\n"))
+                self.assertEqual(rest.count("dist="), 1)
+                self.assertEqual(job.count("--dist"), 1)
+                self.assertIn(' --dist "${dist}" --durations=15 \\\n', job)
         # The release expects a report from every Python version that
         # python-matrix holds by default, so no caller may narrow it.
         self.assertIn('        default: \'["3.12", "3.13", "3.14"]\'\n', text)
@@ -771,6 +789,37 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertNotIn(
                         "python-matrix", caller.read_text(encoding="utf-8")
                     )
+
+    def test_each_set_of_extras_keeps_its_own_data_cache(self):
+        actions = WORKFLOWS.parent / "actions"
+        cache = (actions / "cache-data/action.yml").read_text(encoding="utf-8")
+        # The key can read only a declared input, and an empty one, as in
+        # deps.yml, keeps the key per job.
+        declared = cache.split("\nruns:\n", 1)[0]
+        self.assertRegex(declared, r"(?m)^inputs:\n  name:\n")
+        self.assertIn("\n    default: ''\n", declared.split("\n  name:\n", 1)[1])
+        # An exact hit saves nothing, so combinations of one matrix that read
+        # different files must not share an exact key; the prefix still lets
+        # a cold combination start from any cache of the same manifest.
+        self.assertIn(
+            "        key: pymedphys-data-v4-${{ runner.os }}-"
+            "${{ hashFiles('lib/pymedphys/_data/hashes.json') }}-"
+            "${{ github.job }}${{ inputs.name && format('-{0}', inputs.name) "
+            "|| '' }}\n",
+            cache,
+        )
+        self.assertIn(
+            "        restore-keys: |\n"
+            "          pymedphys-data-v4-${{ runner.os }}-"
+            "${{ hashFiles('lib/pymedphys/_data/hashes.json') }}-\n",
+            cache,
+        )
+        setup = (actions / "setup-project/action.yml").read_text(encoding="utf-8")
+        self.assertIn(
+            "      uses: ./.github/actions/cache-data\n      with:\n",
+            setup,
+        )
+        self.assertIn("        name: ${{ inputs.extras }}\n", setup)
 
     def test_pydicom_reuse_keeps_its_proof_inside_the_unit_workflow(self):
         workflow = jobs("unit-tests.yml")
@@ -959,6 +1008,26 @@ class WorkflowContractTests(unittest.TestCase):
             re.findall(r"(?m)^  ([a-z_]+):", triggers), ["workflow_dispatch"]
         )
         self.assertIn("\npermissions:\n  contents: read\n", text)
+        # Runs of different models, variants, or grids go side by side, and
+        # a second run of the same ones waits for the first, never cancels.
+        self.assertIn(
+            "\nconcurrency:\n"
+            "  group: text-detector-evaluation-${{ github.ref }}-"
+            "${{ inputs.model || 'PP-OCRv6 small' }}-${{ inputs.variant }}-"
+            "${{ inputs.grid }}\n"
+            "  cancel-in-progress: false\n",
+            text,
+        )
+        # The model is one of the adapters, by name, so a misspelt name is
+        # refused at dispatch, not after the downloads; the library's tests
+        # check that the options are its adapters.
+        self.assertIn(
+            "\n      model:\n"
+            "        description: The model's adapter, by name.\n"
+            "        type: choice\n"
+            "        options:\n",
+            triggers,
+        )
         # Each of its three jobs can only read.
         self.assertEqual(
             re.findall(r"(?m)^      [a-z-]+: (?:read|write)$", text),
@@ -1016,6 +1085,28 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("\n      max-parallel: 4\n", shards)
         self.assertEqual(shards.count(" idc-measure \\\n"), 2)
         self.assertEqual(shards.count('--shard "${SHARD}/${SHARDS}"'), 2)
+        # Each measurement logs the runner's memory and swap alone, from
+        # free, in a loop started before it measures, and kills that loop,
+        # by its own process number, when the step's shell exits.
+        measurements = re.findall(
+            r"(?ms)^      - name: (Measure the series(?: as converted)?)\n(.*?)(?=^      - |\Z)",
+            shards,
+        )
+        self.assertEqual(
+            [name for name, _ in measurements],
+            ["Measure the series", "Measure the series as converted"],
+        )
+        for name, step in measurements:
+            with self.subTest(step=name):
+                self.assertEqual(step.count("free --mebi | awk"), 1)
+                self.assertEqual(step.count("watcher=$!"), 1)
+                self.assertEqual(step.count("trap 'kill \"${watcher}\"' EXIT"), 1)
+                self.assertRegex(
+                    step,
+                    r"(?s)\(\n *while sleep 300 .*?free --mebi \| awk.*?\n *\) &\n"
+                    r" *watcher=\$!\n *trap 'kill \"\$\{watcher\}\"' EXIT\n"
+                    r".* idc-measure \\\n",
+                )
         # A shard's records are written outside the uploaded results, and
         # only their encrypted copies join them, uploaded only once every
         # record is encrypted.
@@ -1122,6 +1213,31 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertEqual(
             re.findall(r"(?m)^          path: (.*)$", text),
             ["${{ runner.temp }}/maps/results/"],
+        )
+        self.assertNotIn("actions/cache", text)
+
+    def test_the_clean_graphics_check_reads_only_and_runs_redacted(self):
+        text = (WORKFLOWS / "clean-graphics-check.yml").read_text(encoding="utf-8")
+        triggers = text.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
+        self.assertEqual(
+            re.findall(r"(?m)^  ([a-z_]+):", triggers), ["workflow_dispatch"]
+        )
+        self.assertIn("\npermissions:\n  contents: read\n", text)
+        self.assertEqual(
+            re.findall(r"(?m)^      [a-z-]+: (?:read|write)$", text),
+            ["      contents: read"],
+        )
+        self.assertNotIn("secrets.", text)
+        self.assertEqual(text.count("persist-credentials: false"), 1)
+        run_blocks = re.findall(r"(?ms)^        run: \|\n(.*?)(?=^      - |\Z)", text)
+        self.assertTrue(run_blocks)
+        for block in run_blocks:
+            self.assertNotIn("${{", block)
+        # The check runs redacted, and only its results leave the runner.
+        self.assertEqual(text.count("python .github/scripts/run_redacted.py"), 1)
+        self.assertEqual(
+            re.findall(r"(?m)^          path: (.*)$", text),
+            ["${{ runner.temp }}/graphics/results/"],
         )
         self.assertNotIn("actions/cache", text)
 

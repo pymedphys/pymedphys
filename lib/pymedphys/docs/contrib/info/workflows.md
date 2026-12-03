@@ -26,6 +26,7 @@ Schedule / manual run -> deps.yml
 Schedule / manual run -> deid-edition-check.yml
 Schedule / manual run -> tg263-edition-check.yml
 Schedule / manual run / PR changing it or labelled check-upstream -> tcia-edition-check.yml
+Manual run -> clean-graphics-check.yml
 Manual run -> face-validation.yml
 Manual run -> face-validation-visible-human.yml
 Manual run -> face-validation-keating.yml
@@ -238,7 +239,11 @@ Fast unit tests with smart matrix strategy.
   - Excludes slow tests for rapid feedback
   - Runs the full, dependency-floor, pydicom-version and narrow DICOM suites
     with two pytest workers using `worksteal` scheduling; smaller narrow-extra
-    suites run serially
+    suites run serially. The `ct-defacing-variants` part uses `loadscope`
+    scheduling instead: its module puts every test in one of two classes, by
+    the module-scoped defacing runs the tests share, so each worker builds
+    only its own class's runs, and only the defaced run that both classes need
+    is built twice
   - Keeps Numba's parallel kernels on two threads per worker and other
     numerical thread pools on one thread, bounding contention on the runner
   - Reports the 15 slowest tests to help investigate future runtime growth
@@ -704,6 +709,14 @@ Safe Private Option against TCIA's original.
   `REVIEWED` in `lib/pymedphys/_dev/tcia_edition_check.py`, close the issue; a
   later finding opens a new one
 
+#### `clean-graphics-check.yml`
+
+Runs the Clean Graphics Option on fourteen public instances, and counts what it does: six softcopy Presentation States of the iHEALTH 0.55 T cardiac and knee MRI of consented volunteers on Zenodo (CC BY 4.0), four of them with Graphic Annotation Sequences that hold text and graphic objects, and two without annotations, whose overlay groups hold only Overlay Activation Layer (60xx,1001), which places no overlay in them; four RT Images of the BRAVEHeart trial's patients in the University of Sydney's research data store (CC BY 4.0), each with four curve groups; three PET images of the ACRIN-FLT-Breast trial's patients in NCI's Imaging Data Commons (CC BY 3.0), each with an overlay group that holds Overlay Data; and dcm4che's test pattern `ovly_p01.dcm`, a Secondary Capture of no patient, read at a pinned commit of dcm4che's repository (MPL 1.1, GPL 2.0 or later, or LGPL 2.1 or later), with two overlays in unused bits of Pixel Data. MIDI-B's instances hold no graphics, so this is the option's own public check.
+
+- **Triggers**: manually only
+- **Steps**: installs the project with the `user` and `text-detection` extras and runs `python -m pymedphys._dicom.deidentify.clean_graphics_check check` through `.github/scripts/run_redacted.py`. The command reads each archive's instances over HTTP ranges, refuses an archive unless its size and central directory are those that `text_evaluation_archives` pins, and an instance unless its CRC-32, SHA-256, and SOP Class are those that the check pins, and reads each other instance whole from IDC's public bucket or from GitHub, refusing it unless its size, SHA-256, and SOP Class are those that the check pins. It runs each under Modified Dates, alone and with Clean Graphics, with reviewed annotations lists built from its own annotations where it has any, and the test pattern also with Clean Graphics and Clean Pixel Data, whose text detector downloads its pinned model, and fails unless every expectation is met. Its job can only read the repository
+- **Results**: the job summary shows `clean-graphics-check.md`, and the `clean-graphics-check-results` artefact, kept for 90 days, holds it with `clean-graphics-check.json` and `commit.txt`. They hold only counts, codes, tag numbers, digests, versions, the text detector's method, and the data sets' public identifiers. All the instances but the test pattern are of real people, so every instance is held in memory only and never written, cached, or uploaded, and nothing else read from them leaves the runner
+
 #### `face-validation.yml`
 
 Checks the face block that the de-identification engine finds in head CT, and
@@ -869,7 +882,7 @@ full, with crops.
   run a detector variant and a post-processing grid named in
   `text_evaluation_search`, the part of the split, and the most series or
   folders from one collection and in all for each source; runs of different
-  variants and grids run side by side
+  models, variants, and grids run side by side
 - **Steps**: two jobs, each of which installs the project with the `user`
   and `text-detection` extras, then pyarrow, OpenCV, and s5cmd from
   `.github/text-evaluation/requirements.txt` with `--require-hashes
@@ -927,8 +940,12 @@ Standardised project setup for all workflows.
 
 ### `actions/cache-data/action.yml`
 
-Restores and saves the PyMedPhys data cache. Keys are per job and per manifest,
-and never restore across a change to `hashes.json`. The key hashes
+Restores and saves the PyMedPhys data cache. Keys are per job, per `name`, and
+per manifest, and never restore across a change to `hashes.json`. `setup-project`
+passes its extras as the `name`, so the combinations of one matrix that install
+different extras, such as the narrow-extras job's, each keep the files they
+read. An exact hit saves nothing, so with a shared key every combination but
+the first to save would download its files on each run. The key hashes
 `lib/pymedphys/_data/hashes.json` by its exact path: the step runs after
 `uv sync`, so a `**` pattern would walk the whole virtual environment and also
 match pydicom's own `hashes.json`. Jobs that decide later whether they need
