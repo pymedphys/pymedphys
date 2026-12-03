@@ -453,6 +453,22 @@ class TestDataProvenance:
         assert "every other day" in ev
         assert "15 mg/m2" in ev
 
+    def test_citation_details_added_by_the_provenance_pass(self):
+        """Volume/issue/pages and the Echevarria PMID were added from PubMed
+        esummary, not from memory; pin them so they cannot drift."""
+        ev = REIRRADIATION_REGIMENS["sbrt_continuous"]["evidence"]
+        assert "PMID 37105404" in ev
+        qe = REIRRADIATION_REGIMENS["quad_shot_io"]["evidence"]
+        assert (
+            "Hughes RT et al., JAMA Otolaryngol Head Neck Surg 2026;152(8):768-775"
+            in " ".join(qe.split())
+        )
+        doc = " ".join(ser_adjusted_dose.__doc__.split())
+        assert (
+            "Lewis CD et al., Clin Cancer Res 2021;27(11):3224-3233, PMID:34074654"
+            in doc
+        )
+
     def test_reirradiation_docstring_quotes_the_consensus_recovery_sentence(self):
         """The consensus full text (Recovery modelling, p e356) says cumulative
         doses are additive for high-risk organs unless recovery is supported;
