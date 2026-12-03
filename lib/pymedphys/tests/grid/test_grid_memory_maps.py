@@ -50,17 +50,13 @@ def _mapped(directory, held):
     return mapped
 
 
-# What a refusal says of the data of a masked array held in a memory map.
-_KEEPS = (
-    "'memmap', a subclass of numpy.ndarray, which can keep a mask or units of "
-    "its own beside the array, apart from the masked array's mask: "
+# The actionable parts of what a refusal says of the data of a masked array
+# held in a memory map: the class of its data, and the step to a plain array.
+_KEEPS = "'memmap', a subclass of numpy.ndarray, which can keep a mask or units"
+_PLAIN = (
+    "pass the result through numpy.asarray, which gives the plain array of a "
+    "subclass that carries neither, such as numpy.memmap."
 )
-_THEN = (
-    "with that class's own library, then pass the result through "
-    "numpy.asarray, which gives the plain array of a subclass that carries "
-    "neither, such as numpy.memmap."
-)
-_VALUES_DATA = f"{_KEEPS}fill any points that it masks and convert any units {_THEN}"
 
 
 @pytest.mark.parametrize(
@@ -73,7 +69,8 @@ def test_the_way_round_for_masked_values_held_in_a_memory_map_works(tmp_path, ma
         Grid(masked, {"x": [0, 1, 2]})
     message = str(raised.value)
     if any(mask):
-        assert f"The filled array keeps the type of its data, {_VALUES_DATA}" in message
+        assert "values.filled(numpy.nan)" in message
+        assert f"The filled array keeps the type of its data, {_KEEPS}" in message
         data = masked.filled(np.nan)
     else:
         # Only the masked array's own mask is known to mask nothing.
@@ -81,12 +78,13 @@ def test_the_way_round_for_masked_values_held_in_a_memory_map_works(tmp_path, ma
             "values is a masked array whose own mask masks nothing, and a grid "
             "holds no mask."
         )
-        assert (
-            f"numpy.ma.getdata(values) gives its data, of type {_VALUES_DATA}"
-            in message
-        )
+        assert f"numpy.ma.getdata(values) gives its data, of type {_KEEPS}" in message
         data = np.ma.getdata(masked)
-    assert message.endswith(_VALUES_DATA)
+    assert (
+        "fill any points that it masks and convert any units with that class's "
+        "own library" in message
+    )
+    assert message.endswith(_PLAIN)
     # The data keeps its type, as the message says.
     with pytest.raises(TypeError, match="^values is an array of type 'memmap'"):
         Grid(data, {"x": [0, 1, 2]})
@@ -111,10 +109,7 @@ def test_the_way_round_for_masked_coordinates_held_in_a_memory_map_works(
     # The actionable parts: the class of the data, where to start, and the axis.
     assert _KEEPS in message
     assert "numpy.delete(values, index, axis=1)" in message
-    assert message.endswith(
-        "pass the result through numpy.asarray, which gives the plain array of a "
-        "subclass that carries neither, such as numpy.memmap."
-    )
+    assert message.endswith(_PLAIN)
     if any(mask):
         assert "numpy.ma.getdata(coords['x']) gives all of its coordinates" in message
         assert "either mask masks, numpy.ma.getmaskarray(coords['x'])" in message

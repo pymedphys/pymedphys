@@ -20,8 +20,11 @@ is met, and calls nothing of the class's as it does so. test_grid_inputs.py
 covers numpy.ma.MaskedArray and its subclasses, which have messages of their
 own; here, NumPy's masked array is met around a class that keeps a mask of
 its own, and so are subclasses of it that keep exclusions beside NumPy's
-mask.
+mask, alone, in lists and tuples, in containers of other forms, and in
+arrays of dtype object.
 """
+
+import collections
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
@@ -189,9 +192,7 @@ def test_values_masked_apart_inside_a_held_masked_array_are_refused():
     with pytest.raises(TypeError, match="^values holds a masked array") as raised:
         Grid([held], {"y": [0], "x": [0, 1, 2]})
 
-    assert "so does the filled array, which can keep a mask or units" in str(
-        raised.value
-    )
+    assert "so is the filled array, which can keep a mask or units" in str(raised.value)
     filled = held.filled(np.nan)
     # The filled array keeps the class of the data, and its mask, as the
     # message says, and so is refused in turn.
@@ -294,6 +295,18 @@ _MASKED_SUBCLASS = (
     "its own beside NumPy's mask, or hold its data in a class that does, and a "
     "grid would drop them all."
 )
+# What a refusal says of every masked array that a list or tuple holds,
+# whichever of them it meets first.
+_FILL_EACH_HELD = (
+    "Fill every masked or excluded point first in each masked array that values "
+    "holds, and convert any units, with the library of each class that keeps "
+    "them"
+)
+_FIND_EACH_HELD = (
+    "Find whether each masked array that coords['x'] holds is masked or "
+    "excluded before removing any, with the library of each class that keeps "
+    "them"
+)
 
 
 def _assert_the_way_round_for_coordinates_excluded_apart(message, axis):
@@ -301,9 +314,9 @@ def _assert_the_way_round_for_coordinates_excluded_apart(message, axis):
     # exclusion is found before any is removed, and the axis is named.
     assert "compressed() gives" not in message
     assert (
-        "Find every coordinate that is excluded, with the library of each class "
-        "that keeps them: the masked array's own, and that of the class that "
-        "holds its data" in message
+        "Find every coordinate that is masked or excluded, with the library of "
+        "each class that keeps them: the masked array's own, and that of the "
+        "class that holds its data" in message
     )
     assert "before removing any" in message
     assert f"numpy.delete(values, index, axis={axis})" in message
@@ -356,13 +369,67 @@ def test_values_excluded_beside_the_mask_of_a_masked_array_are_refused(held):
     assert message.startswith(
         f"{refusal} a masked array of type '_ExcludesBesideItsMask', {_MASKED_SUBCLASS}"
     )
-    assert "filled(numpy.nan)" not in message
-    assert "Fill every point that is excluded" in message
-    assert "with the library of each class that keeps them" in message
+    if held:
+        # The advice covers every masked array the list holds, and gives
+        # NumPy's recipe for NumPy's own class alone.
+        assert _FILL_EACH_HELD in message
+        assert "filled(numpy.nan) on each" not in message
+        assert (
+            "For NumPy's own numpy.ma.MaskedArray, or numpy.ma.masked, "
+            ".filled(numpy.nan)" in message
+        )
+    else:
+        assert "filled(numpy.nan)" not in message
+        assert "Fill every masked or excluded point" in message
+        assert "with the library of each class that keeps them" in message
     filled = np.asarray(values.filled_all(np.nan))
     grid = Grid([filled] if held else filled, coords)
 
     np.testing.assert_array_equal(grid.values.ravel(), [np.nan, np.nan, 5.0])
+
+
+@pytest.mark.parametrize(
+    "numpy_first", [True, False], ids=["numpy-first", "subclass-first"]
+)
+def test_held_values_of_masked_arrays_of_mixed_classes_are_refused(numpy_first):
+    # A dose plane: NumPy's mask excludes x = 0 in one row, and the class's
+    # own exclusion x = 10 in the other.
+    numpy_row = np.ma.MaskedArray([1.0, 2.0, 3.0], mask=[True, False, False])
+    excluding_row = _excluding([4.0, 101.0, 6.0], False, [False, True, False])
+    rows = [numpy_row, excluding_row] if numpy_first else [excluding_row, numpy_row]
+    coords = {"y": [0, 6], "x": [0, 10, 25]}
+    # NumPy's own fill, on every row, keeps the excluded 101.
+    assert np.asarray(excluding_row.filled(np.nan)).tolist()[1] == 101.0
+
+    with pytest.raises(TypeError) as raised:
+        Grid(rows, coords)
+
+    message = str(raised.value)
+    first = (
+        "a masked array, or numpy.ma.masked,"
+        if numpy_first
+        else "a masked array of type '_ExcludesBesideItsMask',"
+    )
+    assert message.startswith(f"values holds {first}")
+    assert _FILL_EACH_HELD in message
+    assert (
+        "For NumPy's own numpy.ma.MaskedArray, or numpy.ma.masked, "
+        ".filled(numpy.nan)" in message
+    )
+    # As the message says: each row filled with its own class's library.
+    filled = [
+        np.asarray(
+            row.filled_all(np.nan)
+            if isinstance(row, _ExcludesBesideItsMask)
+            else row.filled(np.nan)
+        )
+        for row in rows
+    ]
+    grid = Grid(filled, coords)
+
+    expected = {"numpy": [np.nan, 2.0, 3.0], "excluding": [4.0, np.nan, 6.0]}
+    order = ["numpy", "excluding"] if numpy_first else ["excluding", "numpy"]
+    np.testing.assert_array_equal(grid.values, [expected[row] for row in order])
 
 
 def test_coordinates_excluded_beside_the_mask_of_a_masked_array_are_refused():
@@ -405,7 +472,7 @@ def test_a_coordinate_excluded_beside_the_mask_of_a_held_masked_array_is_refused
         f"{_MASKED_SUBCLASS}"
     )
     assert "numpy.delete(values, index, axis=0)" in message
-    assert "Find whether each such coordinate is excluded, with the library" in message
+    assert _FIND_EACH_HELD in message
     assert message.endswith(
         "Replace each other such entry with the number it holds, such as "
         "float(entry), once any units are converted."
@@ -428,6 +495,243 @@ def test_a_coordinate_excluded_beside_the_mask_of_a_held_masked_array_is_refused
     assert grid.values.tolist() == [1.0, 3.0, 4.0]
 
 
+@pytest.mark.parametrize(
+    "numpy_first", [True, False], ids=["numpy-first", "subclass-first"]
+)
+def test_coordinates_held_in_masked_arrays_of_mixed_classes_are_refused(numpy_first):
+    # A dose plane: NumPy's mask excludes one held coordinate, and the
+    # class's own exclusion the other, so that only x = 25 is known.
+    values = np.array([[1.0, 101.0, 6.0], [3.0, 102.0, 8.0]])
+    masked = np.ma.MaskedArray(0.0 if numpy_first else 10.0, mask=True)
+    excluded = _excluding(10.0 if numpy_first else 0.0, False, True)
+    entries = [masked, excluded, 25.0] if numpy_first else [excluded, masked, 25.0]
+    # NumPy's own mask alone, on every entry, keeps the excluded coordinate.
+    assert [
+        float(np.ma.getdata(entry))
+        for entry in entries
+        if not np.ma.getmaskarray(entry).any()
+    ] == ([10.0, 25.0] if numpy_first else [0.0, 25.0])
+
+    with pytest.raises(TypeError) as raised:
+        Grid(values, {"y": [0, 1], "x": entries})
+
+    message = str(raised.value)
+    first = (
+        "a masked array, or numpy.ma.masked,"
+        if numpy_first
+        else "a masked array of type '_ExcludesBesideItsMask',"
+    )
+    assert message.startswith(f"coords['x'] holds {first}")
+    assert "numpy.delete(values, index, axis=1)" in message
+    assert _FIND_EACH_HELD in message
+    # As the message says: every exclusion, found with each class's own
+    # library, before any coordinate is removed with its slice of values.
+    gone = [
+        index
+        for index, entry in enumerate(entries)
+        if isinstance(entry, np.ma.MaskedArray)
+        and (
+            entry.all_excluded()
+            if isinstance(entry, _ExcludesBesideItsMask)
+            else np.ma.getmaskarray(entry)
+        ).any()
+    ]
+    grid = Grid(
+        np.delete(values, gone, axis=1),
+        {"y": [0, 1], "x": [float(e) for i, e in enumerate(entries) if i not in gone]},
+    )
+
+    assert grid.coords["x"].tolist() == [25.0]
+    assert grid.values.tolist() == [[6.0], [8.0]]
+
+
+def _filled_each(rows):
+    """Each masked row filled with NaN, with the library of its own class."""
+    return [
+        np.asarray(
+            row.filled_all(np.nan)
+            if isinstance(row, _ExcludesBesideItsMask)
+            else np.ma.filled(row, np.nan)
+        )
+        for row in rows
+    ]
+
+
+_Plane = collections.namedtuple("_Plane", ["first", "second"])
+_CONTAINERS = {
+    "deque": collections.deque,
+    "named-tuple": lambda rows: _Plane(*rows),
+}
+
+
+@pytest.mark.parametrize("contain", _CONTAINERS.values(), ids=_CONTAINERS)
+def test_values_of_another_form_holding_masked_arrays_of_mixed_classes(contain):
+    # The rows of the dose plane above, in a container that a grid does not
+    # read, whose refusal must still cover the class's own exclusion.
+    numpy_row = np.ma.MaskedArray([1.0, 2.0, 3.0], mask=[True, False, False])
+    excluding_row = _excluding([4.0, 101.0, 6.0], False, [False, True, False])
+    coords = {"y": [0, 6], "x": [0, 10, 25]}
+
+    with pytest.raises(TypeError) as raised:
+        Grid(contain([numpy_row, excluding_row]), coords)
+
+    message = str(raised.value)
+    assert "Fill every masked or excluded point in values first" in message
+    assert "with the library of each class that keeps them" in message
+    grid = Grid(np.asarray(_filled_each([numpy_row, excluding_row])), coords)
+
+    np.testing.assert_array_equal(grid.values, [[np.nan, 2.0, 3.0], [4.0, np.nan, 6.0]])
+
+
+def test_an_entry_of_another_form_holding_an_excluded_value_is_refused():
+    row = _Plane(4.0, _excluding(101.0, False, True))
+
+    with pytest.raises(TypeError) as raised:
+        Grid([[1.0, 2.0], row], {"y": [0, 6], "x": [0, 10]})
+
+    assert (
+        "a NumPy array with every masked or excluded point filled, and any units "
+        "converted, with the library of each class that keeps them"
+    ) in str(raised.value)
+    filled = [row.first, float(row.second.filled_all(np.nan))]
+    grid = Grid([[1.0, 2.0], filled], {"y": [0, 6], "x": [0, 10]})
+
+    np.testing.assert_array_equal(grid.values, [[1.0, 2.0], [4.0, np.nan]])
+
+
+def _gone(entries):
+    """The index of each coordinate that a mask or an exclusion covers."""
+    return [
+        index
+        for index, entry in enumerate(entries)
+        if isinstance(entry, np.ma.MaskedArray)
+        and (
+            entry.all_excluded()
+            if isinstance(entry, _ExcludesBesideItsMask)
+            else np.ma.getmaskarray(entry)
+        ).any()
+    ]
+
+
+def _object_array(entries):
+    held = np.empty(len(entries), dtype=object)
+    held[:] = entries
+
+    return held
+
+
+_HOLDERS = {
+    "deque": collections.deque,
+    "object-array": _object_array,
+}
+
+
+@pytest.mark.parametrize("hold", _HOLDERS.values(), ids=_HOLDERS)
+def test_coordinates_of_another_form_holding_masked_arrays_are_refused(hold):
+    values = np.array([[1.0, 101.0, 6.0], [3.0, 102.0, 8.0]])
+    entries = [
+        np.ma.MaskedArray(0.0, mask=True),
+        _excluding(10.0, False, True),
+        25.0,
+    ]
+
+    with pytest.raises(TypeError) as raised:
+        Grid(values, {"y": [0, 1], "x": hold(entries)})
+
+    message = str(raised.value)
+    assert "numpy.delete(values, index, axis=1)" in message
+    assert (
+        "Find every coordinate in coords['x'] that a mask or an exclusion covers, "
+        "none of which can be recovered, before removing any, with the library "
+        "of each class that keeps them"
+    ) in message
+    # As the message says: every exclusion found before any is removed.
+    gone = _gone(entries)
+    grid = Grid(
+        np.delete(values, gone, axis=1),
+        {"y": [0, 1], "x": [float(e) for i, e in enumerate(entries) if i not in gone]},
+    )
+
+    assert grid.coords["x"].tolist() == [25.0]
+    assert grid.values.tolist() == [[6.0], [8.0]]
+
+
+class _Holds:
+    """An object that holds an array, which NumPy reads through __array__."""
+
+    def __init__(self, held):
+        self.held = held
+
+    def __array__(self, dtype=None, **_kwargs):
+        return np.asarray(self.held, dtype=dtype)
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        lambda: np.ma.MaskedArray(10.0, mask=True),
+        lambda: _excluding(10.0, False, True),
+    ],
+    ids=["numpy-mask", "excluded"],
+)
+def test_a_coordinate_entry_of_another_form_holding_a_masked_array_is_refused(held):
+    values = np.array([[1.0, 101.0, 6.0]])
+    entries = [0.0, _Holds(held()), _Holds(np.array(25.0))]
+
+    with pytest.raises(TypeError) as raised:
+        Grid(values, {"y": [0], "x": entries})
+
+    message = str(raised.value)
+    assert message.startswith("coords['x'] holds an object of type '_Holds'")
+    assert "numpy.delete(values, index, axis=1)" in message
+    # The masked or excluded coordinates are found before any entry is
+    # replaced with the number it holds.
+    found = message.index("Find every coordinate in coords['x'] that a mask")
+    assert found < message.index("Then replace each other such entry")
+    gone = _gone([getattr(entry, "held", entry) for entry in entries])
+    grid = Grid(
+        np.delete(values, gone, axis=1),
+        {
+            "y": [0],
+            "x": [float(np.asarray(e)) for i, e in enumerate(entries) if i not in gone],
+        },
+    )
+
+    assert grid.coords["x"].tolist() == [0.0, 25.0]
+    assert grid.values.tolist() == [[1.0, 6.0]]
+
+
+def test_values_of_dtype_object_holding_masked_arrays_are_refused():
+    entries = [
+        1.0,
+        np.ma.MaskedArray(55.0, mask=True),
+        _excluding(101.0, False, True),
+        4.0,
+    ]
+    # NumPy reads the class's own exclusion as a number.
+    assert np.asarray(_object_array(entries[2:]), dtype=float)[0] == 101.0
+
+    with pytest.raises(TypeError) as raised:
+        Grid(_object_array(entries), {"x": [0, 10, 20, 30]})
+
+    message = str(raised.value)
+    assert message.startswith(
+        "values is, or NumPy converts it to, an array of dtype object"
+    )
+    assert (
+        "Where it holds masked arrays, which numpy.asarray can read without "
+        "their masks or exclusions, fill every masked or excluded point in each "
+        "first, and convert any units, with the library of each class that keeps "
+        "them"
+    ) in message
+    grid = Grid(
+        np.asarray([float(np.asarray(e)) for e in _filled_each(entries)]),
+        {"x": [0, 10, 20, 30]},
+    )
+
+    np.testing.assert_array_equal(grid.values, [1.0, np.nan, np.nan, 4.0])
+
+
 def test_coordinates_masked_apart_inside_a_held_masked_array_are_refused():
     held = np.ma.MaskedArray(_kept_apart(1.0, True), mask=False)
 
@@ -436,10 +740,10 @@ def test_coordinates_masked_apart_inside_a_held_masked_array_are_refused():
     ) as raised:
         Grid(np.zeros(3), {"x": [0.0, held, 2.0]})
 
-    assert str(raised.value).endswith(
-        "numpy.delete(values, index, axis=0). The data of a masked array can be of "
-        "a subclass of numpy.ndarray that keeps a mask of its own, and a "
-        "coordinate that either mask masks is one that cannot be recovered. "
+    message = str(raised.value)
+    assert "numpy.delete(values, index, axis=0)" in message
+    assert _FIND_EACH_HELD in message
+    assert message.endswith(
         "Replace each other such entry with the number it holds, such as "
         "float(entry), once any units are converted."
     )
@@ -468,7 +772,7 @@ def test_numpy_masked_in_a_list_is_taken_for_numpy_s_own_masked_array():
         Grid([1.0, np.ma.masked], {"x": [0, 1]})
     assert str(raised.value).startswith(
         "values holds a masked array, or numpy.ma.masked, and a grid would drop "
-        "its mask. Fill the masked points first"
+        f"its mask. {_FILL_EACH_HELD}"
     )
     with pytest.raises(TypeError) as raised:
         Grid(np.zeros(3), {"x": [0.0, np.ma.masked, 2.0]})
@@ -488,11 +792,21 @@ def test_values_of_a_masked_array_subclass_around_data_masked_apart_are_refused(
     with pytest.raises(TypeError) as raised:
         Grid([values] if held else values, coords)
 
-    assert (
-        "with the library of each class that keeps them: the masked array's own, "
-        "and that of the class that holds its data, since what its filled, "
-        "compressed, or numpy.ma.getdata gives can keep that class"
-    ) in str(raised.value)
+    message = str(raised.value)
+    if held:
+        # The advice covers every masked array that the list holds, of
+        # either kind of class.
+        assert _FILL_EACH_HELD in message
+        assert (
+            "since a subclass of numpy.ma.MaskedArray, or the class of a masked "
+            "array's data, can keep exclusions or units of its own" in message
+        )
+    else:
+        assert (
+            "with the library of each class that keeps them: the masked array's "
+            "own, and that of the class that holds its data, since what its "
+            "filled, compressed, or numpy.ma.getdata gives can keep that class"
+        ) in message
     # The masked array's own library alone leaves the data's mask behind.
     filled = values.filled(np.nan)
     assert np.asarray(filled).tolist()[1] == 99.0

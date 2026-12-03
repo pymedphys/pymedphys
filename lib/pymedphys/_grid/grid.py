@@ -128,9 +128,11 @@ class Grid:
         cannot be recovered, remove it, and its slice from ``values`` along that
         dimension, such as with ``numpy.delete(values, index, axis=n)``, where
         ``index`` is the coordinate's position and ``n`` is the dimension's
-        position in ``coords``; the refusal gives ``n``. Convert coordinates of
-        another form once each has a value, such as with
-        ``numpy.asarray(coordinates, dtype=float)``.
+        position in ``coords``; the refusal gives ``n``. For coordinates of
+        another form, such as a deque or an array of dtype object, find every
+        masked, excluded, or missing coordinate, and remove each, before
+        converting the rest, such as with ``numpy.asarray(coordinates,
+        dtype=float)``.
     coordinate_system : str, optional
         The coordinate system the coordinates are in, such as
         ``"DICOM patient"`` or ``"IEC fixed"``. None, the default, means

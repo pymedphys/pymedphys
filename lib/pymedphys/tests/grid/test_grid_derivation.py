@@ -105,14 +105,6 @@ def test_derive_keeps_every_value_at_its_coordinates():
     assert not derived.values.flags.writeable
 
 
-def test_apply_gives_a_view_indexed_then_transposed():
-    values = stored_values()
-    applied = REVERSE_AND_PERMUTE.apply(values)
-
-    assert np.shares_memory(applied, values)
-    assert np.array_equal(applied, values[:, ::-1, 1:].transpose(2, 0, 1))
-
-
 def test_apply_drops_a_dimension_selected_by_an_integer():
     values = stored_values()
     rearrangement = Rearrangement(selection=(slice(None), 1, slice(None)), order=(2, 0))

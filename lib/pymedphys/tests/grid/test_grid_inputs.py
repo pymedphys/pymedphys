@@ -648,7 +648,8 @@ def test_values_in_any_other_form_are_refused_with_a_way_round(values):
         f"values is an object of type {type(values).__name__!r}, and a grid "
         "takes only a NumPy array, or a list or tuple"
     )
-    assert "Fill any masked points in values first" in message
+    assert "Fill every masked or excluded point in values first" in message
+    assert "with the library of each class that keeps them" in message
     assert "numpy.asarray(values, dtype=float)" in message
 
 
@@ -692,7 +693,10 @@ def test_an_entry_in_any_other_form_is_refused_before_conversion(make_entry, dep
         f"values holds an object of type {type(entry).__name__!r}, and a grid "
         "takes only "
     )
-    assert "a NumPy array with any masked points filled" in str(raised.value)
+    assert (
+        "a NumPy array with every masked or excluded point filled, and any units "
+        "converted, with the library of each class that keeps them"
+    ) in str(raised.value)
     assert getattr(entry, "calls", 0) == 0
 
 
@@ -821,21 +825,29 @@ def test_coordinates_in_any_other_form_are_refused(coordinates):
         Grid(np.zeros(3), {"x": coordinates})
 
     message = str(raised.value)
+    # The actionable parts: no filling, the axis, and every masked or
+    # excluded coordinate found before any is removed.
     assert "masked points" not in message
-    assert message.endswith(
-        (
-            "Give every coordinate a value first, then convert them to a NumPy "
-            "array, such as with numpy.asarray(coords['x'], dtype=float), since "
-            "numpy.asarray drops a mask without a warning.",
-            "such as float(entry) for a number of another type. "
-            f"{_known_position(axis=0)}",
+    assert _known_position(axis=0) in message
+    assert (
+        "Find every coordinate in coords['x'] that a mask or an exclusion covers, "
+        "none of which can be recovered, before removing any, with the library "
+        "of each class that keeps them"
+    ) in message
+    if "holds an object" in message:
+        assert "such as float(entry) for a number of another type" in message
+    else:
+        assert message.endswith(
+            "to a NumPy array, such as with numpy.asarray(coords['x'], "
+            "dtype=float), since numpy.asarray drops a mask without a warning."
         )
-    )
 
 
 def test_the_conversion_that_the_message_shows_works():
     rows = collections.deque(_with_a_masked_row())
-    with pytest.raises(TypeError, match="Fill any masked points in values first"):
+    with pytest.raises(
+        TypeError, match="Fill every masked or excluded point in values first"
+    ):
         Grid(rows, {"y": [0, 1], "x": [0, 1]})
 
     filled = np.asarray([np.ma.filled(row, np.nan) for row in rows])

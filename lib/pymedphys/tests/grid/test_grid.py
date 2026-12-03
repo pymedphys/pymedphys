@@ -574,8 +574,13 @@ def test_coordinates_equal_once_converted_to_float64_are_refused():
 )
 def test_coordinates_that_are_not_real_numbers_are_refused(coordinates):
     held = re.escape(str(coordinates.dtype))
+    # An array of dtype object can hold masked arrays, so its refusal says
+    # how to deal with them.
+    advice = r" .*masked arrays.*" if coordinates.dtype.kind == "O" else ""
 
-    with pytest.raises(TypeError, match=rf"real numbers, but has dtype {held}\.$"):
+    with pytest.raises(
+        TypeError, match=rf"real numbers, but has dtype {held}\.{advice}$"
+    ):
         Grid(np.zeros(2), {"x": coordinates})
 
 
