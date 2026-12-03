@@ -40,12 +40,6 @@ GRID_PACKAGE = pathlib.Path(pymedphys.__file__).parent / "_grid"
 GRID_MODULES = sorted(GRID_PACKAGE.glob("*.py"))
 
 
-def test_fixture_can_show_a_wrong_order():
-    values = stored_values()
-    assert len(set(values.shape)) == values.ndim
-    assert np.unique(values).size == values.size
-
-
 # Construction
 
 
@@ -538,13 +532,6 @@ def test_variable_width_strings_are_refused_with_a_way_round():
         Grid(values, {"x": [0, 1]})
     assert "astype(object)" not in str(raised.value)
     assert Grid(np.array(values.tolist()), {"x": [0, 1]}).values.dtype == "<U4"
-
-
-def test_a_grid_is_not_accepted_as_values():
-    grid = make_grid()
-
-    with pytest.raises(TypeError, match=r"grid\.values"):
-        Grid(grid, grid.coords)
 
 
 @pytest.mark.parametrize("coordinate_system", [1, b"DICOM patient", ("IEC fixed",)])

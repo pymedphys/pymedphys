@@ -27,8 +27,6 @@ caller holds an array whose layout the grid relies on.
 
 from __future__ import annotations
 
-import array
-from collections.abc import Buffer, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from pymedphys._imports import numpy as np
@@ -38,50 +36,55 @@ if TYPE_CHECKING:
 
 
 class _Advice(NamedTuple):
-    """What a refusal of a masked array says to do instead."""
+    """What a refusal says to do instead, for values or for coordinates."""
 
-    held: str
-    """For a masked array that a sequence holds."""
-    viewed: str
-    """For a memoryview of a masked array."""
+    masked: str
+    """For a masked array that a list or tuple holds."""
+    other: str
+    """For an object of a type that a grid does not take."""
+    entry: str
+    """For an entry of a type that a grid does not take."""
 
 
 _FILL_COORDINATES = "Coordinates need a value at every point."
 _VALUES_ADVICE = _Advice(
-    held=(
+    masked=(
         "Fill the masked points first with a value of each array's dtype, "
         "such as with .filled(numpy.nan) on each floating-point masked array "
         "it holds, or with .astype(float).filled(numpy.nan) on each one of "
         "integers or bools."
     ),
-    viewed=(
-        "Make the view from the array with its masked points filled, such as "
-        "from array.filled(numpy.nan) for floating-point values, or from "
-        "numpy.ma.getdata(array) if nothing in it is masked."
+    other=(
+        "Fill any masked points in values first, then convert it to a NumPy "
+        "array, such as with numpy.asarray(values, dtype=float) for numbers, "
+        "since numpy.asarray drops a mask without a warning."
+    ),
+    entry=(
+        "Replace the entry first with one of those, such as float(entry) for a "
+        "number of another type, numpy.nan for a missing value such as None, "
+        "or a NumPy array with any masked points filled."
     ),
 )
-_COORDINATES_ADVICE = _Advice(
-    held=_FILL_COORDINATES,
-    viewed=(
-        f"{_FILL_COORDINATES} Make the view from numpy.ma.getdata(array) if "
-        "nothing in the array is masked."
-    ),
+_TAKES = (
+    "a grid takes only a NumPy array, or a list or tuple (not a subclass of "
+    "either) whose every entry it can check for a mask: a list or tuple, a "
+    "bool, int, float, or complex number, text (a str, or bytes itself), a "
+    "NumPy scalar, or a NumPy array"
 )
 
-# NumPy reads these types itself, as it reads an ndarray, and stacks no entry
-# of theirs whose mask it could drop: text, bytes, a range, and buffers. Only
-# a memoryview can view a masked array, and such a view is refused first. A
-# subclass of bytearray or array.array can give NumPy other entries, so it is
-# searched as any other sequence is. NumPy reads a subclass of str or bytes as
-# text, and an ndarray stays a view; these are tested for where they are met,
+# NumPy takes an object of these types, or of a subclass, as one number or
+# one piece of text. It never reads one through __array__, the buffer
+# protocol, __len__, or __getitem__, though it can call a subclass's
+# __float__, __int__, __complex__, or __str__, which can give only a number
+# or text. NumPy does not take a subclass of bytes as bytes: on its own it
+# parses one as a number, and beside a number it fails, so bytes is taken
+# only as itself. NumPy's own scalars are tested for where they are met,
 # since NumPy loads only when used.
-_LEAVES = frozenset({str, bytes, bytearray, memoryview, range, array.array})
-_SCALARS = frozenset({bool, int, float, complex})
-_CONTAINERS = frozenset({list, tuple})
+_SCALARS = (bool, int, float, complex, str)
 
-# NumPy 2 refuses an array of more dimensions than this, so a sequence nested
-# more deeply, such as a list that holds itself, is refused without NumPy,
-# which can exhaust memory on a list that holds itself twice.
+# NumPy 2 refuses an array of more dimensions than this, so lists and tuples
+# nested more deeply, such as a list that holds itself, are refused without
+# NumPy, which can exhaust memory on a list that holds itself twice.
 _MOST_DIMENSIONS = 64
 
 
@@ -96,14 +99,8 @@ def read_only_values(values: object) -> NDArray[Any]:
             "values.filled(numpy.nan) for floating-point values, or "
             "values.astype(float).filled(numpy.nan) for integers or bools."
         )
-    converted = np.asanyarray(_searched(values, "values", _VALUES_ADVICE, depth=0))
-    if isinstance(converted, np.ma.MaskedArray):
-        raise TypeError(
-            "values gives a masked array when NumPy converts it, and a grid "
-            "would drop its mask. Fill the masked points first."
-        )
     # The dtype checked is the dtype held, whatever a subclass reports.
-    plain = np.asarray(converted)
+    plain = np.asarray(_checked_form(values, "values", _VALUES_ADVICE))
     fields = plain.dtype.names
     if fields is not None:
         # Renaming the fields of any array that shares the dtype, even a
@@ -143,13 +140,19 @@ def checked_coordinates(
             f"{what} is a masked array, and a grid would drop its mask. "
             f"{_FILL_COORDINATES}"
         )
-    raw = np.asanyarray(_searched(coordinates, what, _COORDINATES_ADVICE, depth=0))
-    if isinstance(raw, np.ma.MaskedArray):
-        raise TypeError(
-            f"{what} gives a masked array when NumPy converts it, and a grid "
-            "would drop its mask."
-        )
-    raw = np.asarray(raw)
+    advice = _Advice(
+        masked=_FILL_COORDINATES,
+        other=(
+            "Give every coordinate a value first, then convert them to a NumPy "
+            f"array, such as with numpy.asarray({what}, dtype=float), since "
+            "numpy.asarray drops a mask without a warning."
+        ),
+        entry=(
+            "Replace the entry first with one of those, such as float(entry) "
+            "for a number of another type."
+        ),
+    )
+    raw = np.asarray(_checked_form(coordinates, what, advice))
     if raw.dtype.kind not in "iuf":
         raise TypeError(f"{what} must hold real numbers, but has dtype {raw.dtype}.")
     if raw.ndim != 1:
@@ -209,144 +212,108 @@ def _refuse_plain_masked_array(masked: object, what: str) -> None:
         )
 
 
-def _searched(value: object, what: str, advice: _Advice, depth: int) -> object:
-    """``value`` as NumPy is to read it, once each sequence in it is searched.
+def _checked_form(value: object, what: str, advice: _Advice) -> object:
+    """``value`` for NumPy to convert, once its form and its entries are checked.
 
-    NumPy stacks a sequence's entries without a warning that it dropped the
-    mask of a masked array among them, so a sequence that holds one at any
-    depth is refused. So is an entry that has ``__array__``, which NumPy
-    would convert itself while it stacks the sequence, after any check of
-    what it gives. Each sequence is read once, here, and replaced by a list
-    of the entries searched, so NumPy stacks exactly those. A sequence that
-    also offers NumPy another way to read it is refused, since that way
-    could give other values than the entries searched. A memoryview of a
-    masked array, which NumPy reads without the mask, is refused wherever it
-    is met.
+    NumPy drops the mask of a masked array that it stacks, without a warning,
+    and it reads an object of any other form, such as one with
+    ``__array__``, the buffer protocol, or ``__len__`` and ``__getitem__``,
+    in ways that a grid cannot check for a mask. So a grid takes only an
+    ndarray other than a masked array, which the caller refuses first; a
+    number, text, or a NumPy scalar; or a list or tuple, each of whose
+    entries is checked here, at every depth. Each list and tuple is read
+    once, into a new list of the entries checked, so that NumPy stacks
+    exactly those, whatever happens to the caller's lists meanwhile. The
+    checks test only types, and an ndarray of any other subclass is viewed
+    as a plain ndarray without its class, so they call nothing of the
+    caller's.
     """
-    if _views_a_masked_array(value):
-        raise TypeError(
-            f"{_where(what, depth)} a memoryview of a masked array, and a grid "
-            f"would drop the array's mask. {advice.viewed}"
-        )
-    if not _searchable(value):
-        return value
-    if depth == _MOST_DIMENSIONS:
-        raise ValueError(
-            f"{what} is a sequence nested more than {_MOST_DIMENSIONS} deep, "
-            "which NumPy refuses, or a sequence that holds itself."
-        )
-
-    entries = list(cast("Sequence[object]", value))
-    for index, entry in enumerate(entries):
-        kind = type(entry)
-        if kind in _SCALARS:
-            continue
-        if kind not in _CONTAINERS:
-            if _stacked_as_it_is(entry):
-                continue
-            # NumPy looks for __array__ on the object, as hasattr does.
-            if hasattr(entry, "__array__"):
-                raise TypeError(_converted_entry_refused(entry, what, advice.held))
-        entries[index] = _searched(entry, what, advice, depth + 1)
-
-    whole = _whole_reads(value)
-    if whole:
-        raise TypeError(_whole_read_refused(value, whole, what, depth))
-
-    return entries
-
-
-def _views_a_masked_array(value: object) -> bool:
-    """Whether a value is a memoryview of a masked array.
-
-    Python keeps the array that a view was made from, as ``obj``, through
-    views of views, casts, and slices. It does not where the array's class
-    defines ``__buffer__`` in Python: ``obj`` is then a wrapper of Python's
-    own, and the view is taken as any other object is.
-    """
-    # memoryview cannot be subclassed.
-    if not isinstance(value, memoryview):
-        return False
-    try:
-        exporter = value.obj
-    except ValueError:
-        # A released view, which NumPy converts as it does any object.
-        return False
-
-    return issubclass(type(exporter), np.ma.MaskedArray)
-
-
-def _where(what: str, depth: int) -> str:
-    """The start of a refusal: what is refused, or what holds it."""
-    return f"{what} is" if depth == 0 else f"{what} holds"
-
-
-def _searchable(value: object) -> bool:
-    """Whether a value is a sequence whose entries could hold a masked array."""
     kind = type(value)
-    if kind in _LEAVES or issubclass(kind, (str, bytes, np.ndarray)):
-        return False
-
-    return isinstance(value, Sequence)
-
-
-def _stacked_as_it_is(entry: object) -> bool:
-    """Whether NumPy stacks an entry as it is: a number, or an unmasked ndarray.
-
-    NumPy takes a subclass of a Python number as a number, without looking
-    for its ``__array__``.
-    """
-    if isinstance(entry, (bool, int, float, complex, np.generic)):
-        return True
-
-    return isinstance(entry, np.ndarray) and not isinstance(entry, np.ma.MaskedArray)
-
-
-def _whole_reads(value: object) -> list[str]:
-    """The ways, other than entry by entry, that NumPy could read a sequence."""
-    if type(value) in _CONTAINERS:
-        return []
-    ways = {
-        "the buffer protocol": isinstance(value, Buffer),
-        "__array__": hasattr(value, "__array__"),
-        "the array interface": hasattr(value, "__array_interface__")
-        or hasattr(value, "__array_struct__"),
-    }
-
-    return [way for way, offered in ways.items() if offered]
-
-
-def _whole_read_refused(value: object, ways: list[str], what: str, depth: int) -> str:
-    return (
-        f"{_where(what, depth)} a sequence of type {type(value).__name__!r} "
-        f"that also offers NumPy {_listed(ways)}, which could give other "
-        "values than the entries that a grid checks for masks. Pass an "
-        "ndarray in its place, with any masked points filled, or a list of "
-        "its entries."
-    )
-
-
-def _listed(items: list[str]) -> str:
-    """Items in an English list, with a comma before the last of three or more."""
-    if len(items) < 3:
-        return " and ".join(items)
-
-    return f"{', '.join(items[:-1])}, and {items[-1]}"
-
-
-def _converted_entry_refused(entry: object, what: str, fill: str) -> str:
-    if isinstance(entry, np.ma.MaskedArray):
-        return (
-            f"{what} holds a masked array, or numpy.ma.masked, and a grid "
-            f"would drop its mask. {fill}"
+    if kind is list or kind is tuple:
+        return _checked_entries(
+            cast("list[object] | tuple[object, ...]", value), what, advice, depth=1
         )
-    return (
-        f"{what} holds an object of type {type(entry).__name__!r}, which has "
-        "__array__, so NumPy would convert it as it stacks the sequence, "
-        "after any check of its mask. Pass an ndarray in its place, such as "
-        "numpy.asanyarray(entry) with any masked points filled, or "
-        "grid.values for a pymedphys.Grid."
+    if issubclass(kind, np.ndarray):
+        return _plain(value)
+    if _is_scalar(kind):
+        return value
+
+    raise TypeError(
+        f"{what} is an object of type {kind.__name__!r}, and {_TAKES}. {advice.other}"
     )
+
+
+def _checked_entries(
+    entries: list[object] | tuple[object, ...], what: str, advice: _Advice, depth: int
+) -> list[object]:
+    """A new list of the entries of a list or tuple, once each is checked."""
+    if depth > _MOST_DIMENSIONS:
+        raise ValueError(
+            f"{what} is a list or tuple nested more than {_MOST_DIMENSIONS} "
+            "deep, which NumPy refuses, or one that holds itself."
+        )
+
+    # Read once, so that the entries returned are the entries checked, even
+    # if a garbage-collector callback or another thread changes the list.
+    read = list(entries)
+    # Each type is tested once, which keeps a long list of numbers quick.
+    # Types are told apart by id, since hashing a class runs its metaclass.
+    kinds: list[type[object]] = list(map(type, read))
+    rebuilt = False
+    for kind in dict(zip(map(id, kinds), kinds)).values():
+        if kind is list or kind is tuple:
+            rebuilt = True
+        elif issubclass(kind, np.ma.MaskedArray):
+            raise TypeError(
+                f"{what} holds a masked array, or numpy.ma.masked, and a grid "
+                f"would drop its mask. {advice.masked}"
+            )
+        elif issubclass(kind, np.ndarray):
+            # NumPy reads a 0-d array of any other subclass through the
+            # class's __float__ or __int__, so each is viewed as an ndarray.
+            rebuilt = rebuilt or kind is not np.ndarray
+        elif not _is_scalar(kind):
+            raise TypeError(
+                f"{what} holds an object of type {kind.__name__!r}, and "
+                f"{_TAKES}. {advice.entry}"
+            )
+    if not rebuilt:
+        return read
+
+    return [
+        _rebuilt(entry, kind, what, advice, depth) for entry, kind in zip(read, kinds)
+    ]
+
+
+def _rebuilt(
+    entry: object, kind: type[object], what: str, advice: _Advice, depth: int
+) -> object:
+    """An entry checked by type, as NumPy is to read it."""
+    if kind is list or kind is tuple:
+        return _checked_entries(
+            cast("list[object] | tuple[object, ...]", entry), what, advice, depth + 1
+        )
+    if kind is not np.ndarray and issubclass(kind, np.ndarray):
+        return _plain(entry)
+
+    return entry
+
+
+def _plain(array: object) -> NDArray[Any]:
+    """An ndarray of any subclass, viewed as a plain ndarray.
+
+    The unbound method calls nothing of the subclass's, where
+    ``numpy.asarray`` runs the hash of its metaclass.
+    """
+    return np.ndarray.view(cast("NDArray[Any]", array), np.ndarray)
+
+
+def _is_scalar(kind: type) -> bool:
+    """Whether NumPy takes an object of this type as a single element.
+
+    That is a number, text, or another NumPy scalar.
+    """
+    return issubclass(kind, _SCALARS) or issubclass(kind, np.generic) or kind is bytes
 
 
 class _Memory:

@@ -58,29 +58,32 @@ element's reference to the grid, and NumPy's write flag does not stop an element
 from changing: convert them first, such as with ``numpy.asarray(values,
 dtype=float)``.
 
-**What a grid accepts.** Values and coordinates are best passed as NumPy arrays.
-Any other object that NumPy converts with ``numpy.asanyarray`` is converted
-once. A masked array is refused, since the grid would drop its mask, and so is
-an object that NumPy converts to one. Where nothing in a masked array is masked,
-the message names ``numpy.ma.getdata``, which gives its plain array. A list,
-tuple, or other ``collections.abc.Sequence`` is read once and searched at any
-depth before NumPy stacks it, and NumPy stacks the entries searched. The
-sequence is refused if it holds a masked array, or ``numpy.ma.masked``, or holds
-an object, other than a number or an ndarray, that has ``__array__``, such as a
-tensor, a table column, or a grid. NumPy would convert such an object as it
-stacks the sequence, after any check of its mask, so pass an ndarray in its
-place, such as ``grid.values`` for a grid. A sequence that also offers NumPy
-``__array__``, the buffer protocol, or the array interface is refused too, a
-subclass of list or tuple included, since these could give other values than the
-entries searched: pass an ndarray or a list in its place. Text, bytes, a
-``bytearray``, a ``memoryview``, a ``range``, and an ``array.array`` are not
-searched, and those that offer the buffer protocol are not refused for it: NumPy
-reads them itself, as it reads an ndarray. A memoryview of a masked array is
-refused, at any depth, since NumPy would read it without the mask, unless the
-array's class defines ``__buffer__`` in Python, which hides the array from the
-view. A subclass of ``bytearray`` or ``array.array`` is searched as any other
-sequence is, and then refused, since it offers the buffer protocol. A mask
-inside any other kind of object is not looked for, and NumPy drops it.
+**What a grid accepts.** Values and coordinates are taken only as NumPy arrays,
+or as lists and tuples, since NumPy drops the mask of a masked array that it
+converts or stacks, and a grid must be able to check every entry for one. A
+masked array is refused; where nothing in it is masked, the message names
+``numpy.ma.getdata``, which gives its plain array. An instance of any other
+subclass of ndarray is viewed as a plain ndarray, wherever it is met, so a mask
+that such a class keeps in some other way is not looked for. A list or tuple is
+read once, and each of its entries is checked, at any depth. An entry can be a
+list or tuple, a bool, int, float, or complex number (a subclass included, but
+not another type of number, such as a ``decimal.Decimal``), text (a ``str``,
+or ``bytes`` itself), a NumPy scalar, or an ndarray; NumPy then stacks exactly
+the entries checked. A list or tuple that holds a masked array, or ``numpy.ma.masked``, is
+refused. So is any other object, whether passed as the values or coordinates or
+held as an entry, such as a ``collections.deque``, a subclass of list or tuple,
+a named tuple included, a pydicom ``MultiValue`` (as ``ds.PixelSpacing``
+gives), a ``range``, an ``array.array``, a ``memoryview``, or an object with
+``__array__``, such as a tensor, a table column, or a grid. A grid does not look
+inside these, and NumPy can read some of them, such as a deque of masked rows or
+a memoryview of a masked array, without the mask. Pass ``grid.values`` in place
+of a grid as values, and ``grid.coords[name]`` in place of a grid as
+coordinates. Otherwise fill any masked values, or give every coordinate a value,
+first, then convert the object to a NumPy array, such as with
+``numpy.asarray(values, dtype=float)`` for numbers, since ``numpy.asarray``
+drops a mask without a warning. Replace a number of another type with a float,
+such as ``float(entry)``, and a missing value, such as None, with
+``numpy.nan``.
 
 **A grid is not an array.** Unpacking, iterating, or indexing a grid,
 NumPy functions, arithmetic, and ``numpy.asarray`` all raise ``TypeError``,
