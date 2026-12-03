@@ -119,8 +119,9 @@ def __check_inputs(
 def _get_interp_linear_1d():
     # No fast-math in these kernels. It lets LLVM fold the division by the
     # cell's width into the blend, as (v1 - v0) * (x - x0) / width + v0. That
-    # overflows for values or cells near the float64 limit, gives NaN at a
-    # grid point whose value differs from the next value up by more than the
+    # overflows where v1 - v0, or that times x - x0, exceeds the largest
+    # float64, loses the product where it underflows, gives NaN at a grid
+    # point whose value differs from the next value up by more than the
     # largest float64, such as 1e308 beside -1e308, and is not exact at the
     # highest coordinate. Without it, the weights are formed first and are
     # exactly 0 or 1 at a grid point.
@@ -177,7 +178,7 @@ def _get_interp_linear_1d():
                 mw, ew = math.frexp(x1 - x0)
                 wx0, ex0 = 0.5 * md / mw, ed - ew + 1
 
-            if ex0 == 0 and ex1 == 0:
+            if (ex0 | ex1) == 0:
                 values_interp[i] = values[x0_idx] * wx0 + values[x1_idx] * wx1
             else:
                 share0 = math.ldexp(values[x0_idx] * wx0, ex0)
@@ -242,7 +243,7 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     applied only after the far end's value is multiplied by the fraction, so
     the weight cannot round to 0. Each end's share, its value times its
     weight, is therefore correct to within a few roundings relative to its
-    size, or to within about 4.9e-324 where it is below about 2.2e-308. A
+    size, plus up to about 2.5e-324 where it is below about 2.2e-308. A
     point on a coordinate lies in the cell above it, or at the highest
     coordinate in the cell below it, and gets the value there exactly, as
     float64, where the values of that cell are finite. The kernel is
@@ -341,7 +342,7 @@ def _get_interp_linear_2d():
                 mw, ew = math.frexp(y1 - y0)
                 wy0, ey0 = 0.5 * md / mw, ed - ew + 1
 
-            if ex0 == 0 and ex1 == 0 and ey0 == 0 and ey1 == 0:
+            if (ex0 | ex1 | ey0 | ey1) == 0:
                 c0 = c00 * wx0 + c10 * wx1
                 c1 = c01 * wx0 + c11 * wx1
 
@@ -410,13 +411,13 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     values are those of linear interpolation between the coordinates given,
     however the spacing of an axis varies. Along each axis, the weights are
     formed, and the values blended, as in :func:`interp_linear_1d`, so each
-    share is correct to within a few roundings relative to its size, or to
-    within about 4.9e-324 where it is below about 2.2e-308, as described
-    there. A grid point lies in the cell above it along each axis, or below
-    it at an axis's highest coordinate, and gets its value exactly, as
-    float64, where the values at the corners of that cell are finite. The
-    kernel is compiled without fast-math, so a point with a coordinate that
-    is NaN or infinite lies outside the grid and gets the fill value.
+    share is correct to within a few roundings relative to its size, plus up
+    to about 2.5e-324 for each axis where it is below about 2.2e-308. A grid
+    point lies in the cell above it along each axis, or below it at an
+    axis's highest coordinate, and gets its value exactly, as float64, where
+    the values at the corners of that cell are finite. The kernel is
+    compiled without fast-math, so a point with a coordinate that is NaN or
+    infinite lies outside the grid and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -542,14 +543,7 @@ def _get_interp_linear_3d():
             c111 = values[x1_idx, y1_idx, z1_idx]
 
             # Perform trilinear interpolation
-            if (
-                ex0 == 0
-                and ex1 == 0
-                and ey0 == 0
-                and ey1 == 0
-                and ez0 == 0
-                and ez1 == 0
-            ):
+            if (ex0 | ex1 | ey0 | ey1 | ez0 | ez1) == 0:
                 c00 = c000 * wx0 + c100 * wx1
                 c01 = c001 * wx0 + c101 * wx1
                 c10 = c010 * wx0 + c110 * wx1
@@ -629,13 +623,13 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     values are those of linear interpolation between the coordinates given,
     however the spacing of an axis varies. Along each axis, the weights are
     formed, and the values blended, as in :func:`interp_linear_1d`, so each
-    share is correct to within a few roundings relative to its size, or to
-    within about 4.9e-324 where it is below about 2.2e-308, as described
-    there. A grid point lies in the cell above it along each axis, or below
-    it at an axis's highest coordinate, and gets its value exactly, as
-    float64, where the values at the corners of that cell are finite. The
-    kernel is compiled without fast-math, so a point with a coordinate that
-    is NaN or infinite lies outside the grid and gets the fill value.
+    share is correct to within a few roundings relative to its size, plus up
+    to about 2.5e-324 for each axis where it is below about 2.2e-308. A grid
+    point lies in the cell above it along each axis, or below it at an
+    axis's highest coordinate, and gets its value exactly, as float64, where
+    the values at the corners of that cell are finite. The kernel is
+    compiled without fast-math, so a point with a coordinate that is NaN or
+    infinite lies outside the grid and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
