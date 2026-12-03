@@ -22,12 +22,15 @@ from pymedphys._imports import numba as nb, numpy as np, plt, scipy
 # has fewer significant bits, and one below about half of 4.9e-324 is 0.
 _SMALLEST_NORMAL_FLOAT64 = 2.2250738585072014e-308
 
-# 2**53 times the smallest normal float64, about 2e-292. A share below the
-# smallest normal float64 is rounded on its own to a multiple of 2**-1074,
-# the smallest positive float64, so a result below this could be off by more
-# than one rounding of its own, and the kernels form it again from shares
-# scaled by a common power of two.
-_SMALL_RESULT = 2.0**-969
+# 2**53 times the smallest normal float64, about 2e-292. A share, a value
+# times its weights, below the smallest normal float64 is rounded on its own
+# to a multiple of 2**-1074. Where the result and every share are below
+# 2**_SMALL_EXPONENT, those roundings can exceed one relative to the shares'
+# magnitudes, and the kernels form the result again from the shares scaled
+# by a common power of two. Where a share is at least 2**-973, each, at most
+# 2**-1075, is far below a rounding relative to it, 2**-1026.
+_SMALL_EXPONENT = -969
+_SMALL_RESULT = 2.0**_SMALL_EXPONENT
 
 # An exponent below that of any share, for a cell whose shares are all 0.
 _NO_SHARE = -(2**20)
@@ -196,16 +199,17 @@ def _get_interp_linear_1d():
                 result = share0 + share1
 
             # Each share below the smallest normal float64 was rounded on its
-            # own to a multiple of 2**-1074, so a small result can be off by
-            # more than one rounding: the midpoint of 2**-1074 and
-            # 5 * 2**-1074 came out as 2 * 2**-1074, not 3. Form such a result
-            # again from each share split into a product of mantissas, which
-            # cannot underflow, and a power of two. Scale every share by the
-            # one power of two that brings the largest just below 2**1020,
-            # add them, and scale the sum back, which rounds it once.
-            if (
-                abs(result) < _SMALL_RESULT
-                and max(abs(values[x0_idx]), abs(values[x1_idx])) > 0
+            # own to a multiple of 2**-1074, so where every share is small,
+            # the result can be off by more than a rounding relative to them:
+            # the midpoint of 2**-1074 and 5 * 2**-1074 came out as
+            # 2 * 2**-1074, not 3. Form such a result again from each share
+            # split into a product of mantissas, which cannot underflow, and
+            # a power of two. Scale every share by the one power of two that
+            # brings the largest just below 2**1020, add them as the blend
+            # does, and scale the sum back. Test the values for 0 as they
+            # are: abs of an integer type's minimum is that minimum.
+            if abs(result) < _SMALL_RESULT and (
+                values[x0_idx] != 0 or values[x1_idx] != 0
             ):
                 mx0, px0 = math.frexp(wx0)
                 mx1, px1 = math.frexp(wx1)
@@ -215,12 +219,13 @@ def _get_interp_linear_1d():
                     mv, qv = math.frexp(np.float64(values[x0_idx + jx]))
                     if mv * mxs[jx] != 0.0 and qv + pxs[jx] > top:
                         top = qv + pxs[jx]
-                shift = 1020 - top
-                total = 0.0
-                for jx in range(2):
-                    mv, qv = math.frexp(np.float64(values[x0_idx + jx]))
-                    total += math.ldexp(mv * mxs[jx], qv + pxs[jx] + shift)
-                result = math.ldexp(total, -shift)
+                if _NO_SHARE < top <= _SMALL_EXPONENT:
+                    shift = 1020 - top
+                    total = 0.0
+                    for jx in range(2):
+                        mv, qv = math.frexp(np.float64(values[x0_idx + jx]))
+                        total += math.ldexp(mv * mxs[jx], qv + pxs[jx] + shift)
+                    result = math.ldexp(total, -shift)
 
             values_interp[i] = result
 
@@ -280,14 +285,14 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     2.2e-308, the smallest normal float64, and the point is not on the
     nearer end, it is held as a fraction times a power of two, which is
     applied only after the far end's value is multiplied by the fraction, so
-    the weight cannot round to 0. Where the result would be below about
-    2e-292, the two shares, each end's value times its weight, are formed
-    again scaled by the one power of two that brings the larger just below
-    2**1020, and their sum is scaled back, which rounds it once. The
-    result is therefore correct to within a few roundings relative to the
-    sum of the shares' magnitudes, plus up to about 2.5e-324, half the
-    smallest positive float64, where it is below about 2.2e-308. A point on
-    a coordinate lies in the cell above it, or at the highest coordinate in
+    the weight cannot round to 0. Where the result and both shares, each
+    end's value times its weight, would be below about 2e-292, the shares
+    are formed again scaled by the one power of two that brings the larger
+    just below 2**1020, and their sum is scaled back. The result is
+    therefore correct to within a few roundings relative to the sum of the
+    shares' magnitudes, plus up to about 2.5e-324, half the smallest
+    positive float64, where it is below about 2.2e-308. A point on a
+    coordinate lies in the cell above it, or at the highest coordinate in
     the cell below it, and gets the value there exactly, as float64, where
     the values of that cell are finite. The kernel is compiled without
     fast-math, so a query coordinate that is NaN or infinite lies outside
@@ -396,11 +401,11 @@ def _get_interp_linear_2d():
 
                 result = math.ldexp(c0 * wy0, ey0) + math.ldexp(c1 * wy1, ey1)
 
-            # Form a small result again from shares scaled by a common power
-            # of two, as in _interp_linear_1d.
-            if (
-                abs(result) < _SMALL_RESULT
-                and max(abs(c00), abs(c01), abs(c10), abs(c11)) > 0
+            # Where every share is small, form the result again from the
+            # shares scaled by a common power of two, as in _interp_linear_1d,
+            # adding them as the blend does, along x and then along y.
+            if abs(result) < _SMALL_RESULT and (
+                c00 != 0 or c01 != 0 or c10 != 0 or c11 != 0
             ):
                 mx0, px0 = math.frexp(wx0)
                 mx1, px1 = math.frexp(wx1)
@@ -415,14 +420,19 @@ def _get_interp_linear_2d():
                     exponent = qv + pxs[jx] + pys[jy]
                     if mv * mxs[jx] * mys[jy] != 0.0 and exponent > top:
                         top = exponent
-                shift = 1020 - top
-                total = 0.0
-                for corner in range(4):
-                    jx, jy = corner >> 1, corner & 1
-                    mv, qv = math.frexp(np.float64(values[x0_idx + jx, y0_idx + jy]))
-                    exponent = qv + pxs[jx] + pys[jy]
-                    total += math.ldexp(mv * mxs[jx] * mys[jy], exponent + shift)
-                result = math.ldexp(total, -shift)
+                if _NO_SHARE < top <= _SMALL_EXPONENT:
+                    shift = 1020 - top
+                    total = 0.0
+                    for jy in range(2):
+                        along_x = 0.0
+                        for jx in range(2):
+                            value = values[x0_idx + jx, y0_idx + jy]
+                            mv, qv = math.frexp(np.float64(value))
+                            along_x += math.ldexp(
+                                mv * mxs[jx] * mys[jy], qv + pxs[jx] + pys[jy] + shift
+                            )
+                        total += along_x
+                    result = math.ldexp(total, -shift)
 
             values_interp[i] = result
 
@@ -483,9 +493,10 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     Each point is weighted within its cell by the cell's own widths, so the
     values are those of linear interpolation between the coordinates given,
     however the spacing of an axis varies. Along each axis, the weights are
-    formed, and the values blended, as in :func:`interp_linear_1d`, and a
-    result below about 2e-292 is formed again from the shares, each corner's
-    value times its weights, scaled by one power of two, as there. The
+    formed, and the values blended, as in :func:`interp_linear_1d`, and
+    where the result and every share, each corner's value times its weights,
+    would be below about 2e-292, the shares are formed again scaled by one
+    power of two, as there, and added in the same order as the blend. The
     result is therefore correct to within a few roundings relative to the
     sum of the shares' magnitudes, plus up to about 2.5e-324 where it is
     below about 2.2e-308. A grid point lies in the cell above it along each
@@ -640,21 +651,18 @@ def _get_interp_linear_3d():
 
                 result = math.ldexp(c0 * wz0, ez0) + math.ldexp(c1 * wz1, ez1)
 
-            # Form a small result again from shares scaled by a common power
-            # of two, as in _interp_linear_1d.
-            if (
-                abs(result) < _SMALL_RESULT
-                and max(
-                    abs(c000),
-                    abs(c001),
-                    abs(c010),
-                    abs(c011),
-                    abs(c100),
-                    abs(c101),
-                    abs(c110),
-                    abs(c111),
-                )
-                > 0
+            # Where every share is small, form the result again from the
+            # shares scaled by a common power of two, as in _interp_linear_1d,
+            # adding them as the blend does, along x, then y, and then z.
+            if abs(result) < _SMALL_RESULT and (
+                (c000 != 0)
+                | (c001 != 0)
+                | (c010 != 0)
+                | (c011 != 0)
+                | (c100 != 0)
+                | (c101 != 0)
+                | (c110 != 0)
+                | (c111 != 0)
             ):
                 mx0, px0 = math.frexp(wx0)
                 mx1, px1 = math.frexp(wx1)
@@ -674,16 +682,25 @@ def _get_interp_linear_3d():
                     exponent = qv + pxs[jx] + pys[jy] + pzs[jz]
                     if mantissa != 0.0 and exponent > top:
                         top = exponent
-                shift = 1020 - top
-                total = 0.0
-                for corner in range(8):
-                    jx, jy, jz = corner >> 2, (corner >> 1) & 1, corner & 1
-                    value = values[x0_idx + jx, y0_idx + jy, z0_idx + jz]
-                    mv, qv = math.frexp(np.float64(value))
-                    mantissa = mv * mxs[jx] * mys[jy] * mzs[jz]
-                    exponent = qv + pxs[jx] + pys[jy] + pzs[jz]
-                    total += math.ldexp(mantissa, exponent + shift)
-                result = math.ldexp(total, -shift)
+                if _NO_SHARE < top <= _SMALL_EXPONENT:
+                    shift = 1020 - top
+                    # Loop over the four edges along x; nested loops slowed the kernel.
+                    along_y = along_z = 0.0
+                    for edge in range(4):
+                        jy, jz = edge & 1, edge >> 1
+                        along_x = 0.0
+                        for jx in range(2):
+                            value = values[x0_idx + jx, y0_idx + jy, z0_idx + jz]
+                            mv, qv = math.frexp(np.float64(value))
+                            along_x += math.ldexp(
+                                mv * mxs[jx] * mys[jy] * mzs[jz],
+                                qv + pxs[jx] + pys[jy] + pzs[jz] + shift,
+                            )
+                        if jy == 0:
+                            along_y = along_x
+                        else:
+                            along_z += along_y + along_x
+                    result = math.ldexp(along_z, -shift)
 
             values_interp[i] = result
 
@@ -745,9 +762,10 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     Each point is weighted within its cell by the cell's own widths, so the
     values are those of linear interpolation between the coordinates given,
     however the spacing of an axis varies. Along each axis, the weights are
-    formed, and the values blended, as in :func:`interp_linear_1d`, and a
-    result below about 2e-292 is formed again from the shares, each corner's
-    value times its weights, scaled by one power of two, as there. The
+    formed, and the values blended, as in :func:`interp_linear_1d`, and
+    where the result and every share, each corner's value times its weights,
+    would be below about 2e-292, the shares are formed again scaled by one
+    power of two, as there, and added in the same order as the blend. The
     result is therefore correct to within a few roundings relative to the
     sum of the shares' magnitudes, plus up to about 2.5e-324 where it is
     below about 2.2e-308. A grid point lies in the cell above it along each
