@@ -43,6 +43,17 @@ class ViolationLevel(Enum):
 
 
 class Modality(Enum):
+    """Fractionation scheme of the plan being checked.
+
+    ``CONVENTIONAL`` describes fractionation alone (30-33 fx, 1.8-2.0 Gy/fx)
+    and does not by itself identify the radiation type. The conventional
+    limits in the constraint table are photon limits. A proton or mixed-beam
+    plan is assessed against its own protocol, in the dose quantity that
+    protocol specifies: absorbed dose in Gy is not Gy(RBE), and at a constant
+    relative biological effectiveness of 1.1 a 50 Gy absorbed maximum
+    corresponds to 55 Gy(RBE).
+    """
+
     CONVENTIONAL = "conventional"  # 30-33 fx, 1.8-2.0 Gy/fx
     SBRT_1FX = "sbrt_1fx"
     SBRT_3FX = "sbrt_3fx"
@@ -536,6 +547,12 @@ def check_plan(modality: Modality, metrics: dict[str, dict[str, float]]) -> dict
         or adjustment argument. Use ``bed`` / ``eqd2`` for biological
         calculations separately.
 
+        The conventional limits in the table are photon limits. A proton
+        or mixed-beam plan is assessed against its own protocol, in the
+        dose quantity that protocol specifies: absorbed dose in Gy is not
+        Gy(RBE), and at a constant relative biological effectiveness of
+        1.1 a 50 Gy absorbed maximum corresponds to 55 Gy(RBE).
+
     Returns
     -------
     dict
@@ -717,9 +734,12 @@ def compare_reirradiation_eqd2(
       conventional example from 60.0 to 48.0 Gy EQD2 cumulative. The
       international consensus on re-irradiation for recurrent head and
       neck squamous cell carcinoma (Biau et al., Lancet Oncol 2026,
-      PMID 42372755) covers dose accumulation among its domains; its
-      recommendations are not reproduced or implemented here. Treat this
-      comparison as a first-order number only.
+      PMID 42372755) states, in its Recovery modelling section (p e356),
+      that "Unless robust evidence supports such recovery, a conservative
+      approach should be used and cumulative doses should be considered
+      additive for high-risk organs at risk". Its recommendations are not
+      reproduced or implemented here. Treat this comparison as a
+      first-order number only.
     - No recovery is credited within or after the new course. Relative to
       a calculation that credits positive recovery, with the other
       assumptions fixed, this gives a larger cumulative estimate; whether

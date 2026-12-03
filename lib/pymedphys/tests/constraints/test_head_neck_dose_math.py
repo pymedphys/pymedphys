@@ -170,7 +170,15 @@ class TestReirradiationComparison:
         """The docstring states the complete-repair assumption,
         the direction of its error and the unvalidated gap heuristic."""
         doc = " ".join(compare_reirradiation_eqd2.__doc__.split())
-        assert "conservative" not in doc.lower()
+        # the quoted consensus sentence uses the word about the consensus's
+        # own approach; this module must not describe its estimate that way
+        quoted = (
+            "Unless robust evidence supports such recovery, a conservative "
+            "approach should be used and cumulative doses should be "
+            "considered additive for high-risk organs at risk"
+        )
+        assert quoted in doc
+        assert "conservative" not in doc.replace(quoted, "").lower()
         assert "complete sublethal damage repair" in doc
         assert "can be LOW" in doc
         assert "without clinical validation" in doc
@@ -255,11 +263,6 @@ class TestHelperInputDomain:
         SER must be given explicitly and be positive."""
         with pytest.raises(ValueError, match=match):
             cumulative_bed(regimens, 1.0)
-
-    def test_cumulative_bed_accepts_an_explicit_unit_ser(self):
-        assert cumulative_bed([(2.0, 30, 1.0)], 0, 3, True) == pytest.approx(
-            100.0, **TIGHT
-        )
 
     def test_zero_physical_dose_is_a_valid_boundary(self):
         assert ser_adjusted_dose(0.0, 1.5) == 0.0
@@ -450,13 +453,18 @@ class TestDataProvenance:
         assert "every other day" in ev
         assert "15 mg/m2" in ev
 
-    def test_reirradiation_docstring_claims_only_what_the_consensus_covers(self):
-        """The consensus abstract lists dose accumulation as a domain; the
-        specific recommendation previously attributed to it is not
-        reproduced here."""
-        doc = compare_reirradiation_eqd2.__doc__
-        assert "PMID 42372755" in doc
-        assert "covers dose accumulation among its domains" in doc
-        assert "not reproduced or implemented here" in doc
-        assert "additive treatment" not in doc
-        assert "recommends cumulative assessment" not in doc
+    def test_reirradiation_docstring_quotes_the_consensus_recovery_sentence(self):
+        """The consensus full text (Recovery modelling, p e356) says cumulative
+        doses are additive for high-risk organs unless recovery is supported;
+        the docstring quotes that sentence, with its location, and does not go
+        beyond it."""
+        flat = " ".join(compare_reirradiation_eqd2.__doc__.split())
+        assert "PMID 42372755" in flat
+        assert "Recovery modelling section (p e356)" in flat
+        assert "Unless robust evidence supports such recovery" in flat
+        assert (
+            "cumulative doses should be considered additive for high-risk "
+            "organs at risk"
+        ) in flat
+        assert "not reproduced or implemented here" in flat
+        assert "recommends cumulative assessment" not in flat

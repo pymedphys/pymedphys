@@ -31,6 +31,18 @@ then.
   dose expressed as 66.7 Gy BED at an alpha/beta of 3 Gy would be a hard
   failure against that limit). Use the `bed()` and `eqd2()` helpers for
   biological calculations separately.
+* **Photon dose basis for the conventional limits.** `Modality.CONVENTIONAL`
+  describes fractionation alone and does not identify the radiation type.
+  The conventional limits in the table are photon limits; for the brainstem
+  the QUANTEC abstract reads "the entire brainstem may be treated to 54 Gy
+  using conventional fractionation using photons with limited risk of severe
+  or permanent neurological effects", and Table 1 of that review lists photon
+  and particle constraints separately. A proton or mixed-beam plan is
+  assessed against its own protocol, in the dose quantity that protocol
+  specifies: absorbed dose in Gy is not Gy(RBE), and at a constant relative
+  biological effectiveness of 1.1 a 50 Gy absorbed maximum corresponds to
+  55 Gy(RBE). Each result's `source` carries the photon scope, so it travels
+  with the number.
 * Dose values are in **Gy**.
 * `dmax` is the maximum point dose to the structure.
 * `dmean` is the mean dose to the structure.
@@ -439,10 +451,12 @@ assumption can err is stated so the reader can judge the number:
   60.0 to 48.0 Gy EQD2. The international consensus on re-irradiation
   for recurrent head and neck squamous cell carcinoma (Biau J, Beddok A,
   Sharma M, et al. Lancet Oncol. 2026;27(7):e350-e361.
-  [PMID:42372755](https://pubmed.ncbi.nlm.nih.gov/42372755/)) covers dose
-  accumulation among its domains. This function does not reproduce or
-  implement its recommendations; treat this comparison as a first-order
-  number only.
+  [PMID:42372755](https://pubmed.ncbi.nlm.nih.gov/42372755/)) states in its
+  Recovery modelling section (p e356) that "Unless robust evidence supports
+  such recovery, a conservative approach should be used and cumulative doses
+  should be considered additive for high-risk organs at risk". This function
+  does not reproduce or implement its recommendations; treat this comparison
+  as a first-order number only.
 * No recovery is credited within or after the new course. Relative to a
   calculation that credits positive recovery, with the other assumptions
   fixed, this gives a larger cumulative estimate; whether recovery

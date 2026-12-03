@@ -115,10 +115,13 @@ HEAD_NECK_CONSTRAINTS: dict = {
         "sbrt_3fx": {"d0_035cc": 23.1},
         "sbrt_5fx": {"d0_035cc": 31.0},
         "source": (
-            "conventional 54 Gy: QUANTEC 2010 brainstem (Mayo et al., PMID "
-            "20171516) section 8 - 'the entire brainstem may be treated to 54 Gy "
-            "using conventional fractionation with limited risk of severe or "
-            "permanent neurological effects'; the check compares a supplied "
+            "conventional 54 Gy, photons: QUANTEC 2010 brainstem (Mayo et al., "
+            "PMID 20171516) - the abstract reads 'the entire brainstem may be "
+            "treated to 54 Gy using conventional fractionation using photons with "
+            "limited risk of severe or permanent neurological effects', section 8 "
+            "restates the 54 Gy recommendation without naming the radiation type, "
+            "and Table 1 lists photon and particle constraints separately; the "
+            "check compares a supplied "
             "maximum dose with 54 Gy and passes at equality. The sub-1% figure in "
             "section 6 belongs to an illustrative change of LKB model "
             "parameters, not to a recommendation. SBRT 15/23.1/31 Gy: UK SABR "
@@ -127,9 +130,9 @@ HEAD_NECK_CONSTRAINTS: dict = {
         ),
         "source_role": {
             "conventional": (
-                "QUANTEC 2010 recommendation, section 8 (whole-brainstem 54 Gy, "
-                "conventional fractionation, limited risk of severe or permanent "
-                "neurological effects)"
+                "QUANTEC 2010 recommendation, section 8, photon dose "
+                "(whole-brainstem 54 Gy, conventional fractionation, limited risk "
+                "of severe or permanent neurological effects)"
             ),
             "sbrt_1fx": "mandatory limit (UK SABR 2022 Table 6; optimal column 10 Gy not used)",
             "sbrt_3fx": "mandatory limit (UK SABR 2022 Table 6; optimal column 18 Gy not used)",

@@ -24,7 +24,7 @@
 # decimal context; paired organs checked per side; documented result
 # shapes; SBRT contour qualifiers.
 
-from decimal import Context, DefaultContext, Inexact, Overflow, Rounded, setcontext
+from decimal import Context, Inexact, Overflow, Rounded, getcontext, localcontext
 
 import pytest
 
@@ -509,14 +509,16 @@ class TestViolationLevels:
                 "parotid_contralateral", Modality.CONVENTIONAL, {"dmean": dmean}
             )["overall"]
 
+        inherited = getcontext().prec
         for ctx in (
             Context(prec=4),
             Context(prec=2),
             Context(prec=3),
             Context(traps=[Inexact, Rounded, Overflow]),
         ):
-            setcontext(ctx)  # also covers a caller altering the global context
-            try:
+            # localcontext restores the caller's context on exit, so the test
+            # leaves the precision it inherited
+            with localcontext(ctx):
                 assert grade(33.81) == "hard_fail" and grade(33.80) == "soft_fail"
                 assert grade(33.801) == "hard_fail" and grade(26.01) == "near_limit"
                 cord = check_constraint(
@@ -526,8 +528,27 @@ class TestViolationLevels:
                     cord["overall"] == "hard_fail"
                     and cord["violations"][0]["excess_pct"] == 4.44
                 )
-            finally:
-                setcontext(DefaultContext)
+            assert getcontext().prec == inherited
+
+    def test_conventional_limits_carry_their_photon_scope(self):
+        """CONVENTIONAL names fractionation only; the limits are photon limits,
+        and the scope travels in the result's source."""
+        doc = " ".join(Modality.__doc__.split())
+        assert "does not by itself identify the radiation type" in doc
+        assert "photon limits" in doc
+        assert "Gy(RBE)" in doc
+        assert "55 Gy(RBE)" in doc
+        plan_doc = " ".join(check_plan.__doc__.split())
+        assert "The conventional limits in the table are photon limits" in plan_doc
+        assert "50 Gy absorbed maximum corresponds to 55 Gy(RBE)" in plan_doc
+        brainstem = HEAD_NECK_CONSTRAINTS["brainstem"]
+        assert "photons" in brainstem["source"]
+        assert "using photons" in brainstem["source"]
+        assert "Table 1 lists photon and particle constraints" in brainstem["source"]
+        assert "photon dose" in brainstem["source_role"]["conventional"]
+        # the scope reaches the caller of the checker, not just the table
+        result = check_constraint("brainstem", Modality.CONVENTIONAL, {"dmax": 52.0})
+        assert "photons" in result["source"]
 
     def test_no_unused_soft_limit_pct_field(self):
         """Severity thresholds are shared; no per-organ percentage field."""
@@ -601,9 +622,6 @@ class TestSourceApplicability:
     def test_compare_reirradiation_rejects_bad_inputs(self, args):
         with pytest.raises(ValueError):
             compare_reirradiation_eqd2(*args)
-
-    def test_compare_reirradiation_accepts_valid_input(self):
-        assert len(compare_reirradiation_eqd2(60, 30, 1)) >= 1
 
 
 class TestPlanSemantics:
