@@ -241,21 +241,21 @@ def test_axis_structure_is_checked_even_when_skipping_checks(
         )
 
 
-def test_skipping_checks_tests_the_spacing_in_the_axis_dtype():
-    # With skip_checks=True the axis reaches the kernel uncast, so its width
+def test_skipping_checks_tests_the_spacing_in_the_coords_dtype():
+    # With skip_checks=True the coords reach the kernel uncast, so their width
     # there is formed in float32 and overflows, though float64 holds it.
-    axis = np.array([-3e38, 3e38], dtype=np.float32)
+    coord = np.array([-3e38, 3e38], dtype=np.float32)
 
     with pytest.raises(ValueError, match="too large for float32"):
         interp.interp(
-            (axis,),
+            (coord,),
             np.array([20.0, 100.0]),
             points_interp=np.array([[0.0]]),
             skip_checks=True,
         )
     np.testing.assert_allclose(
         interp.interp(
-            (axis,), np.array([20.0, 100.0]), points_interp=np.array([[0.0]])
+            (coord,), np.array([20.0, 100.0]), points_interp=np.array([[0.0]])
         ),
         [60.0],
     )
@@ -287,35 +287,35 @@ def _multilinear(points):
     return values
 
 
-# Evenly spaced axes, off-centre, each with its own number of values,
+# Evenly spaced coords, off-centre, each with its own number of values,
 # spacing and range, so that coordinates taken in the wrong order cannot
 # agree.
-EVEN_AXES = (
+EVEN_COORDS = (
     -3.0 + 0.5 * np.arange(9),
     10.0 + 2.0 * np.arange(7),
     -20.0 + 1.25 * np.arange(6),
 )
 
 
-def _grid_points(axes):
-    """Every point of the grid that the axes describe, as rows of an (n, d) array."""
-    meshes = np.meshgrid(*axes, indexing="ij")
-    return np.column_stack([mesh.ravel() for mesh in meshes])
+def _grid_points(coords):
+    """Every point of the grid that the coords describe, as rows of an (n, d) array."""
+    meshgrid = np.meshgrid(*coords, indexing="ij")
+    return np.column_stack([array.ravel() for array in meshgrid])
 
 
 def _multilinear_case(dimensions):
     """A grid, its values, query points and the values expected at them.
 
-    The grid is the first axes of EVEN_AXES. The last points are each
-    outside the grid along one dimension alone, where the fill value, here
-    infinity, is expected.
+    The grid's coords are the first ``dimensions`` of EVEN_COORDS. The
+    last points are each outside the grid along one dimension alone, where
+    the fill value, here infinity, is expected.
     """
-    axes = EVEN_AXES[:dimensions]
-    nodes = _grid_points(axes)
-    values = _multilinear(nodes).reshape([axis.size for axis in axes])
+    coords = EVEN_COORDS[:dimensions]
+    nodes = _grid_points(coords)
+    values = _multilinear(nodes).reshape([coord.size for coord in coords])
 
-    lower = np.array([axis[0] for axis in axes])
-    upper = np.array([axis[-1] for axis in axes])
+    lower = np.array([coord[0] for coord in coords])
+    upper = np.array([coord[-1] for coord in coords])
     fractions = np.array(
         [
             [0.13, 0.82, 0.47],
@@ -335,7 +335,7 @@ def _multilinear_case(dimensions):
     points = np.vstack([inside, outside])
     expected = np.concatenate([_multilinear(inside), np.full(len(outside), np.inf)])
 
-    return axes, values, points, expected
+    return coords, values, points, expected
 
 
 READ_ONLY_PATTERNS = [
@@ -442,30 +442,32 @@ def test_a_strided_coordinate_view_may_sit_beside_contiguous_ones(dimensions):
     np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
 
 
-def _interp_linear(axes, values, points, extrap_fill_value=None):
-    """Interpolate with the dimension-specific function for the axes given."""
-    if len(axes) == 1:
-        return interp.interp_linear_1d(axes[0], values, points, extrap_fill_value)
-    interp_linear = {2: interp.interp_linear_2d, 3: interp.interp_linear_3d}[len(axes)]
-    return interp_linear(axes, values, points, extrap_fill_value)
+def _interp_linear(coords, values, points, extrap_fill_value=None):
+    """Interpolate with the dimension-specific function for the coords given."""
+    if len(coords) == 1:
+        return interp.interp_linear_1d(coords[0], values, points, extrap_fill_value)
+    interp_linear = {2: interp.interp_linear_2d, 3: interp.interp_linear_3d}[
+        len(coords)
+    ]
+    return interp_linear(coords, values, points, extrap_fill_value)
 
 
-def _probe_coordinates(axis, rng):
-    """Coordinates that probe every cell of an axis.
+def _probe_coordinates(coord, rng):
+    """Coordinates that probe every cell of one dimension's coords.
 
-    They are the axis's own values, and in each cell its centre, the points a
+    They are the coords themselves, and in each cell its centre, the points a
     millionth of its width inside each of its ends, and three random points.
     """
-    lower, width = axis[:-1], np.diff(axis)
+    lower, width = coord[:-1], np.diff(coord)
     fractions = np.concatenate([[0.5, 1e-6, 1 - 1e-6], rng.uniform(0.0, 1.0, 3)])
     inside = lower[:, None] + fractions[None, :] * width[:, None]
-    return np.unique(np.concatenate([axis, inside.ravel()]))
+    return np.unique(np.concatenate([coord, inside.ravel()]))
 
 
-# Axes whose neighbouring cells differ in width by factors of up to 2e9. The
-# first cell of the first axis is its narrowest, and of the second its
-# widest. As in EVEN_AXES, each axis has its own number of values.
-UNEVEN_AXES = (
+# Coords whose neighbouring cells differ in width by factors of up to 2e9. The
+# first cell of the first dimension is its narrowest, and of the second its
+# widest. As in EVEN_COORDS, each dimension has its own number of values.
+UNEVEN_COORDS = (
     np.array([-3.0, -3.0 + 1e-9, -1.0, 0.0, 0.5, 6.0]),
     np.array([10.0, 14.0, 14.0 + 2e-9, 14.5, 15.0]),
     np.array([-20.0, -19.0, -18.75, -18.75 + 1e-6, -17.0, -16.999, -12.0]),
@@ -480,11 +482,13 @@ def test_each_cell_is_weighted_by_its_own_width(dimensions):
     # another, such as the first, does not, and makes the values jump at
     # the ends of the cell.
     rng = np.random.default_rng(dimensions)
-    axes = UNEVEN_AXES[:dimensions]
-    values = _multilinear(_grid_points(axes)).reshape([axis.size for axis in axes])
-    points = _grid_points([_probe_coordinates(axis, rng) for axis in axes])
+    coords = UNEVEN_COORDS[:dimensions]
+    values = _multilinear(_grid_points(coords)).reshape(
+        [coord.size for coord in coords]
+    )
+    points = _grid_points([_probe_coordinates(coord, rng) for coord in coords])
 
-    result = _interp_linear(axes, values, points)
+    result = _interp_linear(coords, values, points)
 
     np.testing.assert_allclose(
         result, _multilinear(points), rtol=0, atol=1e-12 * np.abs(values).max()
@@ -492,19 +496,19 @@ def test_each_cell_is_weighted_by_its_own_width(dimensions):
 
 
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
-def test_the_dimension_specific_functions_agree_with_scipy_on_uneven_axes(
+def test_the_dimension_specific_functions_agree_with_scipy_on_uneven_coords(
     dimensions,
 ):
-    # test_1d_vs_scipy, test_2d_vs_scipy, and test_3d_vs_scipy compare even
-    # axes.
+    # test_1d_vs_scipy, test_2d_vs_scipy, and test_3d_vs_scipy compare evenly
+    # spaced coords.
     rng = np.random.default_rng(10 * dimensions + 1)
-    axes = UNEVEN_AXES[:dimensions]
-    values = rng.uniform(90.0, 110.0, [axis.size for axis in axes])
-    points = _grid_points([_probe_coordinates(axis, rng) for axis in axes])
+    coords = UNEVEN_COORDS[:dimensions]
+    values = rng.uniform(90.0, 110.0, [coord.size for coord in coords])
+    points = _grid_points([_probe_coordinates(coord, rng) for coord in coords])
 
-    result = _interp_linear(axes, values, points)
+    result = _interp_linear(coords, values, points)
 
-    expected = scipy.interpolate.RegularGridInterpolator(axes, values)(points)
+    expected = scipy.interpolate.RegularGridInterpolator(coords, values)(points)
     np.testing.assert_allclose(result, expected, rtol=1e-12, atol=0)
 
 
@@ -512,13 +516,13 @@ def test_the_dimension_specific_functions_agree_with_scipy_on_uneven_axes(
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
 def test_each_grid_point_gives_its_own_value(dimensions, spacing):
     rng = np.random.default_rng(20 * dimensions + (spacing == "uneven"))
-    axes = {"even": EVEN_AXES, "uneven": UNEVEN_AXES}[spacing][:dimensions]
-    shape = [axis.size for axis in axes]
+    coords = {"even": EVEN_COORDS, "uneven": UNEVEN_COORDS}[spacing][:dimensions]
+    shape = [coord.size for coord in coords]
     # Magnitudes from 1e-20 to 1e20, so that arithmetic which is not exact at
     # a grid point, such as fast-math's v0 + (v1 - v0) * w, shows up.
     values = rng.uniform(-1.0, 1.0, shape) * 10.0 ** rng.uniform(-20.0, 20.0, shape)
 
-    result = _interp_linear(axes, values, _grid_points(axes))
+    result = _interp_linear(coords, values, _grid_points(coords))
 
     # A grid point lies in a cell with a weight of exactly 0 or 1 along each
     # axis, so its value is exact. A cell of zero width at the lowest corner
@@ -531,11 +535,11 @@ def test_each_grid_point_gives_its_own_value(dimensions, spacing):
 def test_grid_points_keep_their_values_beside_extreme_values(dimensions, spacing):
     # Neighbouring values of opposite sign near the largest float64 overflow
     # if their difference is formed, which a weight of 0 must not do.
-    axes = {"even": EVEN_AXES, "uneven": UNEVEN_AXES}[spacing][:dimensions]
-    indices = np.indices([axis.size for axis in axes]).sum(axis=0)
+    coords = {"even": EVEN_COORDS, "uneven": UNEVEN_COORDS}[spacing][:dimensions]
+    indices = np.indices([coord.size for coord in coords]).sum(axis=0)
     values = 1e308 * (1 - 2 * (indices % 2))
 
-    result = _interp_linear(axes, values, _grid_points(axes))
+    result = _interp_linear(coords, values, _grid_points(coords))
 
     np.testing.assert_array_equal(result, values.ravel())
 
@@ -557,14 +561,14 @@ def test_interp_keeps_a_stored_value_beside_extreme_values(skip_checks):
 def test_a_query_coordinate_that_is_not_finite_gets_the_fill_value(
     dimensions, coordinate
 ):
-    axes = EVEN_AXES[:dimensions]
-    values = np.ones([axis.size for axis in axes])
-    inside = [axis[1] for axis in axes]
+    coords = EVEN_COORDS[:dimensions]
+    values = np.ones([coord.size for coord in coords])
+    inside = [coord[1] for coord in coords]
     points = np.array(
         [inside[:k] + [coordinate] + inside[k + 1 :] for k in range(dimensions)]
     )
 
-    result = _interp_linear(axes, values, points, extrap_fill_value=-7.0)
+    result = _interp_linear(coords, values, points, extrap_fill_value=-7.0)
 
     np.testing.assert_array_equal(result, np.full(dimensions, -7.0))
 
@@ -573,12 +577,12 @@ def test_a_query_coordinate_that_is_not_finite_gets_the_fill_value(
 def test_a_cell_nearly_as_wide_as_float64_allows_is_interpolated(dimensions):
     # The cell from 1 to 1e308 is finite, but the product of its width and a
     # difference of values overflows, so the weight must be formed first.
-    axes = (np.array([0.0, 1.0, 1e308]),) * dimensions
+    coords = (np.array([0.0, 1.0, 1e308]),) * dimensions
     along_axis = np.array([18.0, 20.0, 100.0])
     values = sum(np.ix_(*[along_axis] * dimensions))
     midpoint = np.full((1, dimensions), 0.5 * 1e308)
 
-    result = _interp_linear(axes, values, midpoint)
+    result = _interp_linear(coords, values, midpoint)
 
     np.testing.assert_allclose(result, [60.0 * dimensions], rtol=1e-15, atol=0)
 
@@ -592,7 +596,7 @@ def test_a_point_just_below_a_cells_upper_end_keeps_the_lower_ends_share(
     # One float64 step below 1 on [-1, 1], the lower end's weight is 2**-54.
     # Formed as 1 - w, with w rounded to 1, it would be 0. Here the lower
     # end's value of 2**54 contributes 1, the whole exact result.
-    axes = (np.array([-1.0, 1.0]),) * dimensions
+    coords = (np.array([-1.0, 1.0]),) * dimensions
     values = np.zeros((2,) * dimensions)
     lower_end = [slice(None)] * dimensions
     lower_end[axis_index] = 0
@@ -600,7 +604,7 @@ def test_a_point_just_below_a_cells_upper_end_keeps_the_lower_ends_share(
     point = np.zeros((1, dimensions))
     point[0, axis_index] = np.nextafter(1.0, 0.0)
 
-    result = _interp_linear(axes, values, point)
+    result = _interp_linear(coords, values, point)
 
     np.testing.assert_array_equal(result, [1.0])
 
@@ -616,8 +620,8 @@ def test_a_far_ends_share_is_kept_where_its_weight_would_underflow(
     # weight of 2**-1076, which rounds to 0 in float64. The far end's value of
     # 2**1023 contributes 2**-53, the whole exact result, which float64
     # holds.
-    axis = np.array([0.0, 2.0**500] if far_end == "upper" else [-(2.0**500), 0.0])
-    axes = (axis,) * dimensions
+    coord = np.array([0.0, 2.0**500] if far_end == "upper" else [-(2.0**500), 0.0])
+    coords = (coord,) * dimensions
     values = np.zeros((2,) * dimensions)
     far_face = [slice(None)] * dimensions
     far_face[axis_index] = 1 if far_end == "upper" else 0
@@ -625,7 +629,7 @@ def test_a_far_ends_share_is_kept_where_its_weight_would_underflow(
     point = np.zeros((1, dimensions))
     point[0, axis_index] = 2.0**-576 if far_end == "upper" else -(2.0**-576)
 
-    result = _interp_linear(axes, values, point)
+    result = _interp_linear(coords, values, point)
 
     np.testing.assert_array_equal(result, [2.0**-53])
 
@@ -644,8 +648,8 @@ def test_both_ends_keep_their_shares_where_the_far_weight_is_subnormal(
     # precision.
     width, distance = 3e10, 3e-305
     near_value, far_value = 2e-15, 7e300
-    axis = np.array([0.0, width] if far_end == "upper" else [-width, 0.0])
-    axes = (axis,) * dimensions
+    coord = np.array([0.0, width] if far_end == "upper" else [-width, 0.0])
+    coords = (coord,) * dimensions
     values = np.full((2,) * dimensions, near_value)
     far_face = [slice(None)] * dimensions
     far_face[axis_index] = 1 if far_end == "upper" else 0
@@ -653,7 +657,7 @@ def test_both_ends_keep_their_shares_where_the_far_weight_is_subnormal(
     point = np.zeros((1, dimensions))
     point[0, axis_index] = distance if far_end == "upper" else -distance
 
-    result = _interp_linear(axes, values, point)
+    result = _interp_linear(coords, values, point)
 
     weight = fractions.Fraction(distance) / fractions.Fraction(width)
     expected = float(
@@ -671,12 +675,12 @@ def test_shares_are_kept_where_weights_would_underflow_along_every_axis(
     # is 2**-1076. The corners one step from the origin along a single axis
     # hold 2**1023 and contribute 2**-53 each; the others contribute less
     # than 2**-1074. Each axis's blend must apply its own power of two.
-    axes = (np.array([0.0, 2.0**500]),) * dimensions
+    coords = (np.array([0.0, 2.0**500]),) * dimensions
     values = np.full((2,) * dimensions, 2.0**1023)
     values[(0,) * dimensions] = 0.0
     point = np.full((1, dimensions), 2.0**-576)
 
-    result = _interp_linear(axes, values, point)
+    result = _interp_linear(coords, values, point)
 
     np.testing.assert_array_equal(result, [dimensions * 2.0**-53])
 
@@ -713,37 +717,37 @@ def test_a_tiny_result_is_rounded_once_where_its_shares_are_subnormal(
     # and the result 2; those of 1 and 1 would give 0, and of 3 and 3, 4.
     # Along the other axes the values do not change, and the weights are 0.5.
     unit = SMALLEST_POSITIVE_FLOAT64
-    axes = (np.array([0.0, 1.0]),) * dimensions
+    coords = (np.array([0.0, 1.0]),) * dimensions
     shape = [1] * dimensions
     shape[axis_index] = 2
     along_axis = unit * np.array(ends, dtype=np.float64).reshape(shape)
     values = np.broadcast_to(along_axis, (2,) * dimensions).copy()
     point = np.full((1, dimensions), 0.5)
 
-    result = _interp_linear(axes, values, point)
+    result = _interp_linear(coords, values, point)
 
     np.testing.assert_array_equal(result, [midpoint * unit])
 
 
-def _exact_linear_interpolation(axes, values, point):
+def _exact_linear_interpolation(coords, values, point):
     """Linear interpolation at a point inside the grid, in exact arithmetic.
 
-    The axes, the values, and the point's coordinates must be float64 or
+    The coords, the values, and the point's coordinates must be float64 or
     integers, which `fractions.Fraction` holds exactly.
     """
     lower_indices, upper_weights = [], []
-    for axis, coordinate in zip(axes, point):
+    for coord, coordinate in zip(coords, point):
         index = min(
-            int(np.searchsorted(axis, coordinate, side="right")) - 1, axis.size - 2
+            int(np.searchsorted(coord, coordinate, side="right")) - 1, coord.size - 2
         )
-        lower, upper = (fractions.Fraction(float(axis[k])) for k in (index, index + 1))
+        lower, upper = (fractions.Fraction(float(coord[k])) for k in (index, index + 1))
         lower_indices.append(index)
         upper_weights.append(
             (fractions.Fraction(float(coordinate)) - lower) / (upper - lower)
         )
 
     result = fractions.Fraction(0)
-    for corner in itertools.product([0, 1], repeat=len(axes)):
+    for corner in itertools.product([0, 1], repeat=len(coords)):
         weight = fractions.Fraction(1)
         for at_upper, upper_weight in zip(corner, upper_weights):
             weight *= upper_weight if at_upper else 1 - upper_weight
@@ -761,15 +765,15 @@ def test_tiny_values_are_interpolated_to_the_nearest_float64(dimensions):
     # with ties to even, as Python's round gives for a Fraction.
     unit = SMALLEST_POSITIVE_FLOAT64
     rng = np.random.default_rng(dimensions)
-    axis = np.array([0.0, 1.0, 2.0, 3.0])
-    axes = (axis,) * dimensions
-    counts = rng.integers(-40, 41, (axis.size,) * dimensions)
+    coord = np.array([0.0, 1.0, 2.0, 3.0])
+    coords = (coord,) * dimensions
+    counts = rng.integers(-40, 41, (coord.size,) * dimensions)
     points = rng.integers(0, 3 * 16 + 1, (300, dimensions)) / 16
 
-    result = _interp_linear(axes, unit * counts.astype(np.float64), points)
+    result = _interp_linear(coords, unit * counts.astype(np.float64), points)
 
     expected = [
-        round(_exact_linear_interpolation(axes, counts, point)) * unit
+        round(_exact_linear_interpolation(coords, counts, point)) * unit
         for point in points
     ]
     np.testing.assert_array_equal(result, expected)
@@ -796,15 +800,15 @@ def test_a_tiny_result_from_integer_minimum_values_is_rounded_once(dimensions, d
     # rounds to -5 units. Rounded each on its own, the shares gave -4.
     unit = SMALLEST_POSITIVE_FLOAT64
     integer_type = np.iinfo(dtype)
-    axes = (np.array([0.0, 2.0**integer_type.bits]),) * dimensions
+    coords = (np.array([0.0, 2.0**integer_type.bits]),) * dimensions
     values = np.zeros((2,) * dimensions, dtype=dtype)
     leading = (0,) * (dimensions - 2)
     values[leading + (0, 1)] = values[leading + (1, 0)] = integer_type.min
     point = np.array([[0.0] * (dimensions - 2) + [5 * unit, 5 * unit]])
 
-    result = _interp_linear(axes, values, point)
+    result = _interp_linear(coords, values, point)
 
-    exact = _exact_linear_interpolation(axes, values, point[0])
+    exact = _exact_linear_interpolation(coords, values, point[0])
     assert round(exact / fractions.Fraction(unit)) == -5
     np.testing.assert_array_equal(result, [-5 * unit])
 
@@ -824,7 +828,7 @@ def test_shares_that_cancel_are_added_in_the_order_of_the_blend(dimensions, scal
     # result stands; with tiny shares, they are formed again and added as the
     # blend adds them. In 3D, the plane at z = 1 holds 2, -5, -2, and 3, whose
     # blend along the first axis gives 0 and -1 too.
-    axis = np.array([0.0, 1.0])
+    coord = np.array([0.0, 1.0])
     values = scale * np.array([[1.0, -3.0], [-1.0, 1.0]])
     point = [0.5, y]
     if dimensions == 3:
@@ -832,7 +836,7 @@ def test_shares_that_cancel_are_added_in_the_order_of_the_blend(dimensions, scal
         values = np.stack([values, upper_plane], axis=-1)
         point.append(0.25)
 
-    result = _interp_linear((axis,) * dimensions, values, np.array([point]))
+    result = _interp_linear((coord,) * dimensions, values, np.array([point]))
 
     np.testing.assert_array_equal(result, [-scale * y])
 
@@ -842,7 +846,7 @@ def test_the_blend_stands_where_a_share_is_of_ordinary_size():
     # 1.5e-15. Formed again from the shares, which are of ordinary size, the
     # result would be 3.6e-15, within the same bound, but the shares are
     # formed again only where every share is below 2**-969.
-    axes = (np.array([0.0, 1.0]),) * 2
+    coords = (np.array([0.0, 1.0]),) * 2
     values = np.array(
         [
             [-62.54948605598039, 79.00835103268811],
@@ -850,7 +854,7 @@ def test_the_blend_stands_where_a_share_is_of_ordinary_size():
         ]
     )
 
-    result = interp.interp_linear_2d(axes, values, np.array([[0.375, 0.390625]]))
+    result = interp.interp_linear_2d(coords, values, np.array([[0.375, 0.390625]]))
 
     np.testing.assert_array_equal(result, [0.0])
 
@@ -861,68 +865,68 @@ def test_shares_of_ordinary_size_that_cancel_exactly_give_0():
     # the cell in y, and so is the exact result. Added in the order of the
     # corners instead, the shares gave 2.1e-15.
     w = 82.77025938204417
-    axes = (np.array([0.0, 1.0, 2.0]), np.array([0.0, 2097152.0, 4194304.0]))
+    coords = (np.array([0.0, 1.0, 2.0]), np.array([0.0, 2097152.0, 4194304.0]))
     values = np.array([[w, w, -w], [w, w, -w], [w, -w, w]])
     point = np.array([[1.5, 2097152.0000000005]])
 
-    result = interp.interp_linear_2d(axes, values, point)
+    result = interp.interp_linear_2d(coords, values, point)
 
-    assert _exact_linear_interpolation(axes, values, point[0]) == 0
+    assert _exact_linear_interpolation(coords, values, point[0]) == 0
     np.testing.assert_array_equal(result, [0.0])
 
 
 @pytest.mark.parametrize("query_zero", [0.0, -0.0], ids=["query+0", "query-0"])
-@pytest.mark.parametrize("axis_zero", [0.0, -0.0], ids=["axis+0", "axis-0"])
+@pytest.mark.parametrize("coord_zero", [0.0, -0.0], ids=["coord+0", "coord-0"])
 @pytest.mark.parametrize("place", ["lower", "middle", "upper"])
 @pytest.mark.parametrize("value", [0.0, -0.0], ids=["value+0", "value-0"])
 @pytest.mark.parametrize("neighbour", [-1.0, 1.0], ids=["neighbour-1", "neighbour+1"])
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
 def test_a_grid_point_keeps_the_sign_of_a_zero_value(
-    dimensions, neighbour, value, place, axis_zero, query_zero
+    dimensions, neighbour, value, place, coord_zero, query_zero
 ):
     # Every other corner of the cell has a weight of 0 at the grid point and
     # takes no part, so the grid point keeps the sign of its own value,
     # whatever the signs of its neighbours. The grid point is at a coordinate
-    # of 0 at the lower end, the middle, or the upper end of each axis, and
-    # the coordinate and the point may be zeros of opposite signs, whose
-    # difference, a weight of 0, can then be -0.0.
-    axis = {
-        "lower": [axis_zero, 1.0],
-        "middle": [-1.0, axis_zero, 1.0],
-        "upper": [-1.0, axis_zero],
+    # of 0 at the lower end, the middle, or the upper end of each dimension's
+    # coords, and the coordinate and the point may be zeros of opposite signs,
+    # whose difference, a weight of 0, can then be -0.0.
+    coord = {
+        "lower": [coord_zero, 1.0],
+        "middle": [-1.0, coord_zero, 1.0],
+        "upper": [-1.0, coord_zero],
     }[place]
-    axes = (np.array(axis),) * dimensions
-    values = np.full((len(axis),) * dimensions, neighbour)
-    values[(axis.index(axis_zero),) * dimensions] = value
+    coords = (np.array(coord),) * dimensions
+    values = np.full((len(coord),) * dimensions, neighbour)
+    values[(coord.index(coord_zero),) * dimensions] = value
     point = np.full((1, dimensions), query_zero)
 
-    result = _interp_linear(axes, values, point)
+    result = _interp_linear(coords, values, point)
 
     np.testing.assert_array_equal(result, [0.0])
     assert np.signbit(result[0]) == np.signbit(value)
 
 
 @pytest.mark.parametrize(
-    "axis, index, query_zero",
+    "coord, index, query_zero",
     [([0.0, 1.0], 0, -0.0), ([-1.0, -0.0], 1, 0.0)],
-    ids=["lower-axis+0-query-0", "upper-axis-0-query+0"],
+    ids=["lower-coord+0-query-0", "upper-coord-0-query+0"],
 )
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
 def test_interp_keeps_the_sign_of_a_zero_value_at_a_grid_point(
-    dimensions, axis, index, query_zero
+    dimensions, coord, index, query_zero
 ):
-    # interp converts the axes and values to float64 and passes them, with
-    # these float64 points, to the kernels, so one case at each end of an
-    # axis, where the coordinate and the point are zeros of opposite signs,
-    # stands for the kernels' cases above.
-    axes = (np.array(axis),) * dimensions
+    # interp converts the coords and values to float64 and passes them, with
+    # these float64 points, to the kernels, so one case at each end of a
+    # dimension's coords, where the coordinate and the point are zeros of
+    # opposite signs, stands for the kernels' cases above.
+    coords = (np.array(coord),) * dimensions
     values = np.ones((2,) * dimensions)
     values[(index,) * dimensions] = -0.0
     # interp's checks read a row of the points for each dimension, so the
     # point is given three times.
     points = np.full((3, dimensions), query_zero)
 
-    result = interp.interp(axes, values, points_interp=points)
+    result = interp.interp(coords, values, points_interp=points)
 
     np.testing.assert_array_equal(result, [0.0] * 3)
     assert np.all(np.signbit(result))
@@ -942,12 +946,12 @@ LINE_AND_PLANE_CASES = [
 
 @pytest.mark.parametrize("held", [False, True], ids=["ordinary", "held"])
 @pytest.mark.parametrize("query_zero", [0.0, -0.0], ids=["query+0", "query-0"])
-@pytest.mark.parametrize("axis_zero", [0.0, -0.0], ids=["axis+0", "axis-0"])
+@pytest.mark.parametrize("coord_zero", [0.0, -0.0], ids=["coord+0", "coord-0"])
 @pytest.mark.parametrize("place", ["lower", "upper"])
 @pytest.mark.parametrize("value", [0.0, -0.0], ids=["value+0", "value-0"])
 @pytest.mark.parametrize("dimensions, zero_axes", LINE_AND_PLANE_CASES)
 def test_a_point_on_a_line_or_plane_of_zeros_keeps_their_sign(
-    dimensions, zero_axes, value, place, axis_zero, query_zero, held
+    dimensions, zero_axes, value, place, coord_zero, query_zero, held
 ):
     # The point is on a coordinate of 0 at the lower or upper end of each axis
     # given, where the coordinate and the point may be zeros of opposite signs,
@@ -956,18 +960,18 @@ def test_a_point_on_a_line_or_plane_of_zeros_keeps_their_sign(
     # fraction and a power of two. Only the values on the line or plane
     # through the point take part, and they are zeros of one sign, which
     # linear interpolation keeps.
-    zero_axis = [axis_zero, 1.0] if place == "lower" else [-1.0, axis_zero]
+    coord_with_zero = [coord_zero, 1.0] if place == "lower" else [-1.0, coord_zero]
     zero_index = 0 if place == "lower" else 1
-    other_axis, other_point = (
+    other_coord, other_point = (
         ([0.0, 2.0**500], 2.0**-576) if held else ([1.0, 2.0], 1.5)
     )
     on_zero = [d in zero_axes for d in range(dimensions)]
-    axes = tuple(np.array(zero_axis if on else other_axis) for on in on_zero)
+    coords = tuple(np.array(coord_with_zero if on else other_coord) for on in on_zero)
     values = np.ones((2,) * dimensions)
     values[tuple(zero_index if on else slice(None) for on in on_zero)] = value
     point = np.array([[query_zero if on else other_point for on in on_zero]])
 
-    result = _interp_linear(axes, values, point)
+    result = _interp_linear(coords, values, point)
 
     np.testing.assert_array_equal(result, [0.0])
     assert np.signbit(result[0]) == np.signbit(value)
@@ -993,15 +997,15 @@ def test_a_value_with_a_weight_of_0_does_not_reach_the_result(
     # again from its shares, which must not reach the bad value either. That
     # path gives the blend's result here; the next test meets a result that
     # it changes.
-    axis = np.arange(5.0)
-    axes = (axis,) * dimensions
+    coord = np.arange(5.0)
+    coords = (coord,) * dimensions
     slopes = np.array([1.0, 2.0, 3.0])[:dimensions]
-    values = scale * (10 + sum(np.ix_(*[slope * axis for slope in slopes])))
+    values = scale * (10 + sum(np.ix_(*[slope * coord for slope in slopes])))
     values[(index,) * dimensions] = bad
     coordinates = np.array([0.0, 0.5, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 3.75, 4.0])
     points = np.array(list(itertools.product(coordinates, repeat=dimensions)))
 
-    result = _interp_linear(axes, values, points)
+    result = _interp_linear(coords, values, points)
 
     # The bad value contributes where each coordinate is `index`, or within 1
     # of it without being on a coordinate.
@@ -1027,32 +1031,34 @@ def test_a_tiny_result_beside_a_value_with_a_weight_of_0_is_formed_again(
     # which must take no part in that either. In one dimension a point on a
     # coordinate has one share, so no case there needs forming again.
     unit = 2.0**-1074
-    axes = (np.array([0.0, 1.0]),) * dimensions
+    coords = (np.array([0.0, 1.0]),) * dimensions
     values = np.full((2,) * dimensions, bad)
     values[(0,) * dimensions] = unit
     values[(0,) * (dimensions - 1) + (1,)] = 5 * unit
     point = np.array([[0.0] * (dimensions - 1) + [0.5]])
 
-    result = _interp_linear(axes, values, point)
+    result = _interp_linear(coords, values, point)
 
     np.testing.assert_array_equal(result, [3 * unit])
 
 
 @pytest.mark.parametrize("skip_checks", [False, True])
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
-def test_an_axis_whose_spacing_is_subnormal_is_interpolated_linearly(
+def test_coords_whose_spacing_is_subnormal_are_interpolated_linearly(
     dimensions, skip_checks
 ):
     # The reciprocal of 2**-1030 overflows float64, and v0.41.0 returned NaN
-    # and infinity on this axis. Each cell's weights here are 0, 0.5, or 1.
+    # and infinity on these coords. Each cell's weights here are 0, 0.5, or 1.
     spacing = 2.0**-1030
-    axes = (np.array([0.0, spacing, 2 * spacing]),) * dimensions
+    coords = (np.array([0.0, spacing, 2 * spacing]),) * dimensions
     along_axis = np.array([20.0, 100.0, 180.0])
     values = sum(np.ix_(*[along_axis] * dimensions))
     coordinates = spacing * np.array([0.0, 0.5, 1.0, 1.5, 2.0])
     points = np.repeat(coordinates[:, None], dimensions, axis=1)
 
-    result = interp.interp(axes, values, points_interp=points, skip_checks=skip_checks)
+    result = interp.interp(
+        coords, values, points_interp=points, skip_checks=skip_checks
+    )
 
     expected = dimensions * np.array([20.0, 60.0, 100.0, 140.0, 180.0])
     np.testing.assert_array_equal(result, expected)
@@ -1075,11 +1081,11 @@ def test_interp_keeps_a_large_values_share_near_the_other_end_of_its_cell(
     np.testing.assert_allclose(result, [21.0], rtol=1e-15, atol=0)
 
 
-# Axes that interp counts as evenly spaced, because each spacing matches the
+# Coords that interp counts as evenly spaced, because each spacing matches the
 # first within the default tolerances of np.allclose, relative 1e-5 and
-# absolute 1e-8, though the cells differ in width by the fraction of the
-# first spacing given. The absolute tolerance dominates on fine axes.
-NEARLY_EVEN_AXES = {
+# absolute 1e-8, though the cells differ in width by the fraction of the first
+# spacing given. The absolute tolerance dominates on finely spaced coords.
+NEARLY_EVEN_COORDS = {
     "9e-6 at a spacing of 1": np.array([0.0, 1.0, 2.000009, 3.000009]),
     "9e-3 at a spacing of 1e-6": np.array([0.0, 1e-6, 2.009e-6, 3.009e-6]),
     "0.9 at a spacing of 1e-8": np.array([0.0, 1e-8, 2.9e-8, 3.9e-8]),
@@ -1091,17 +1097,19 @@ NEARLY_EVEN_AXES = {
 
 @pytest.mark.parametrize("skip_checks", [False, True])
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
-@pytest.mark.parametrize("axis", NEARLY_EVEN_AXES.values(), ids=NEARLY_EVEN_AXES)
-def test_nearly_evenly_spaced_axes_are_interpolated_linearly(
-    axis, dimensions, skip_checks
+@pytest.mark.parametrize("coord", NEARLY_EVEN_COORDS.values(), ids=NEARLY_EVEN_COORDS)
+def test_nearly_evenly_spaced_coords_are_interpolated_linearly(
+    coord, dimensions, skip_checks
 ):
-    assert np.allclose(np.diff(axis), axis[1] - axis[0])
+    assert np.allclose(np.diff(coord), coord[1] - coord[0])
     rng = np.random.default_rng(dimensions)
-    axes = (axis,) * dimensions
-    values = rng.uniform(90.0, 110.0, [axis.size] * dimensions)
-    points = _grid_points([_probe_coordinates(axis, rng) for axis in axes])
+    coords = (coord,) * dimensions
+    values = rng.uniform(90.0, 110.0, [coord.size] * dimensions)
+    points = _grid_points([_probe_coordinates(coord, rng) for coord in coords])
 
-    result = interp.interp(axes, values, points_interp=points, skip_checks=skip_checks)
+    result = interp.interp(
+        coords, values, points_interp=points, skip_checks=skip_checks
+    )
 
-    expected = scipy.interpolate.RegularGridInterpolator(axes, values)(points)
+    expected = scipy.interpolate.RegularGridInterpolator(coords, values)(points)
     np.testing.assert_allclose(result, expected, rtol=1e-12, atol=0)

@@ -352,20 +352,19 @@ def test_the_same_result_at_two_steps_can_be_wrong():
     )
 
 
-# Evaluation grids on which the default interpolator once gave the wrong
-# gamma, because each axis's spacings match its first spacing only within
-# the tolerances that count it as evenly spaced, relative 1e-5 and absolute
-# 1e-8. The second cell of each axis is wider than the first by 9e-6, 9e-3,
-# 0.9, and 0.9 of the first spacing. In each, the reference point lies on a
-# grid point with an evaluation dose of 100, the highest anywhere on the
-# grid, and its dose is above that, so the exact gamma is the dose
-# difference there, in dose criteria. Weighted by the first spacing, the
-# evaluation dose at the reference point came out as 100.000009, 100.9,
-# 103.42, and 109, and gamma as 0.999996, a pass, 0.35, 0.58, and
-# hypot(0.1, 1), a fail. In the last, the dose there overshot the reference
-# dose, so the reported value came from a sample 0.1 distance criteria
-# away, where the dose was right, and exceeded the exact 0.5 by more than
-# the bound on the search's overestimate.
+# Evaluation grids on which the default interpolator once gave the wrong gamma,
+# because each dimension's spacings match its first spacing only within the
+# tolerances that count its coords as evenly spaced, relative 1e-5 and absolute
+# 1e-8. The second cell along each dimension is wider than the first by 9e-6,
+# 9e-3, 0.9, and 0.9 of the first spacing. In each, the reference point lies on
+# a grid point with an evaluation dose of 100, the highest anywhere on the
+# grid, and its dose is above that, so the exact gamma is the dose difference
+# there, in dose criteria. Weighted by the first spacing, the evaluation dose
+# at the reference point came out as 100.000009, 100.9, 103.42, and 109, and
+# gamma as 0.999996, a pass, 0.35, 0.58, and hypot(0.1, 1), a fail. In the
+# last, the dose there overshot the reference dose, so the reported value came
+# from a sample 0.1 distance criteria away, where the dose was right, and
+# exceeded the exact 0.5 by more than the bound on the search's overestimate.
 NEARLY_EVEN_GRIDS = {
     "9e-6 at a spacing of 1 mm": (
         (np.array([0.0, 1.0, 2.000009, 3.000009]),),
@@ -399,18 +398,18 @@ NEARLY_EVEN_GRIDS = {
 
 
 @pytest.mark.parametrize("grid", NEARLY_EVEN_GRIDS.values(), ids=NEARLY_EVEN_GRIDS)
-def test_the_default_interpolator_is_exact_on_nearly_even_axes(grid):
-    axes, dose, node, reference_dose, distance_criterion_mm = grid
-    for axis in axes:
-        assert np.allclose(np.diff(axis), axis[1] - axis[0])
-    reference_axes = tuple(axis[i : i + 1] for axis, i in zip(axes, node))
+def test_the_default_interpolator_is_exact_on_nearly_even_coords(grid):
+    coords, dose, node, reference_dose, distance_criterion_mm = grid
+    for coord in coords:
+        assert np.allclose(np.diff(coord), coord[1] - coord[0])
+    reference_coords = tuple(coord[i : i + 1] for coord, i in zip(coords, node))
     # The dose criterion is 1% of the normalisation dose of 100, a dose of 1.
     exact = reference_dose - dose[node]
 
     default = pymedphys.gamma(
-        reference_axes,
-        np.full((1,) * len(axes), reference_dose),
-        axes,
+        reference_coords,
+        np.full((1,) * len(coords), reference_dose),
+        coords,
         dose,
         1,
         distance_criterion_mm,
@@ -567,7 +566,7 @@ def test_a_masked_non_finite_dose_does_not_reach_a_grid_point_beside_it(bad):
     # infinite value at 2 mm, whose weight at 1 and 3 mm is 0. The evaluation
     # dose there is 10, equal to the reference dose, so gamma is 0. v0.41.0
     # multiplied the masked value by its weight of 0, which gave NaN at 3 mm.
-    axis = np.arange(5.0)
+    coord = np.arange(5.0)
     evaluation = np.ma.masked_array(
         [10.0, 10.0, bad, 10.0, 10.0], mask=[False, False, True, False, False]
     )
@@ -576,7 +575,7 @@ def test_a_masked_non_finite_dose_does_not_reach_a_grid_point_beside_it(bad):
         result = pymedphys.gamma(
             np.array([position]),
             np.array([10.0]),
-            axis,
+            coord,
             evaluation,
             1,
             0.5,
@@ -590,7 +589,7 @@ def test_a_masked_non_finite_dose_does_not_reach_a_grid_point_beside_it(bad):
 def test_a_masked_nan_that_the_search_meets_still_stops_gamma():
     # At 1.5 mm, the masked NaN at 2 mm has a weight of 0.5, so the dose
     # there is NaN, and gamma cannot be found.
-    axis = np.arange(5.0)
+    coord = np.arange(5.0)
     evaluation = np.ma.masked_array(
         [10.0, 10.0, np.nan, 10.0, 10.0], mask=[False, False, True, False, False]
     )
@@ -599,7 +598,7 @@ def test_a_masked_nan_that_the_search_meets_still_stops_gamma():
         pymedphys.gamma(
             np.array([1.5]),
             np.array([10.0]),
-            axis,
+            coord,
             evaluation,
             1,
             0.5,
@@ -607,7 +606,7 @@ def test_a_masked_nan_that_the_search_meets_still_stops_gamma():
         )
 
 
-def test_the_default_interpolator_keeps_the_bound_on_a_nearly_even_axis():
+def test_the_default_interpolator_keeps_the_bound_on_nearly_even_coords():
     # The cell from 1e-8 to 2.9e-8 mm is 0.9 of the first spacing wider than
     # it. With linear interpolation the slope there is 10 / 1.9 dose criteria
     # per distance criterion, and the exact gamma, a pass, is
@@ -615,15 +614,15 @@ def test_the_default_interpolator_keeps_the_bound_on_a_nearly_even_axis():
     # reached 105 only 1.4 distance criteria from the reference point, and
     # gamma came out as 1.4, a fail, beyond the bound on the search's
     # overestimate.
-    axis = np.array([0.0, 1e-8, 2.9e-8, 3.9e-8, 4.9e-8])
+    coord = np.array([0.0, 1e-8, 2.9e-8, 3.9e-8, 4.9e-8])
     dose = np.array([100.0, 100.0, 110.0, 110.0, 110.0])
-    assert np.allclose(np.diff(axis), axis[1] - axis[0])
+    assert np.allclose(np.diff(coord), coord[1] - coord[0])
 
     def gamma_at_the_third_grid_point(**options):
         return pymedphys.gamma(
-            axis[2:3],
+            coord[2:3],
             np.array([105.0]),
-            axis,
+            coord,
             dose,
             1,
             1e-8,

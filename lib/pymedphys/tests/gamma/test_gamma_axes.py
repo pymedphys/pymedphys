@@ -391,8 +391,10 @@ def test_nonfinite_evaluation_axis_is_rejected(axis):
 
 
 @pytest.mark.parametrize("interpolator", ["pymedphys", "scipy"])
-@pytest.mark.parametrize("axis", [np.array([-1e308, 1e308]), np.array([1e308, -1e308])])
-def test_an_evaluation_axis_whose_spacing_overflows_is_rejected(axis, interpolator):
+@pytest.mark.parametrize(
+    "coord", [np.array([-1e308, 1e308]), np.array([1e308, -1e308])]
+)
+def test_evaluation_coords_whose_spacing_overflows_are_rejected(coord, interpolator):
     # The spacing of these finite coordinates overflows float64 to infinity,
     # which passes the test for even spacing and gives a weight of 0, or NaN
     # near the top of the cell: gamma at 0 mm came out as 0 against a
@@ -401,7 +403,7 @@ def test_an_evaluation_axis_whose_spacing_overflows_is_rejected(axis, interpolat
         pymedphys.gamma(
             np.array([0.0]),
             np.array([20.0]),
-            axis,
+            coord,
             np.array([20.0, 100.0]),
             1,
             1,
