@@ -14,6 +14,7 @@
 
 # pylint: disable=invalid-name, redefined-outer-name
 
+import fractions
 import itertools
 
 from pymedphys._imports import numba as nb, numpy as np, pytest, scipy
@@ -629,10 +630,82 @@ def test_a_far_ends_share_is_kept_where_its_weight_would_underflow(
     np.testing.assert_array_equal(result, [2.0**-53])
 
 
+@pytest.mark.parametrize("far_end", ["upper", "lower"])
+@pytest.mark.parametrize(
+    "dimensions, axis_index", [(1, 0), (2, 0), (2, 1), (3, 0), (3, 1), (3, 2)]
+)
+def test_both_ends_keep_their_shares_where_the_far_weight_is_subnormal(
+    dimensions, axis_index, far_end
+):
+    # A point 3e-305 from one end of a cell 3e10 wide gives the far end a
+    # weight of 1e-315, a subnormal float64 with about 28 significant bits.
+    # The far value of 7e300 contributes about 7e-15 and the near value of
+    # 2e-15 nearly all of its own, so both shares must be kept to float64
+    # precision.
+    width, distance = 3e10, 3e-305
+    near_value, far_value = 2e-15, 7e300
+    axis = np.array([0.0, width] if far_end == "upper" else [-width, 0.0])
+    axes = (axis,) * dimensions
+    values = np.full((2,) * dimensions, near_value)
+    far_face = [slice(None)] * dimensions
+    far_face[axis_index] = 1 if far_end == "upper" else 0
+    values[tuple(far_face)] = far_value
+    point = np.zeros((1, dimensions))
+    point[0, axis_index] = distance if far_end == "upper" else -distance
+
+    result = _interp_linear(axes, values, point)
+
+    weight = fractions.Fraction(distance) / fractions.Fraction(width)
+    expected = float(
+        fractions.Fraction(near_value) * (1 - weight)
+        + fractions.Fraction(far_value) * weight
+    )
+    np.testing.assert_allclose(result, [expected], rtol=1e-14, atol=0)
+
+
+@pytest.mark.parametrize("dimensions", [2, 3])
+def test_shares_are_kept_where_weights_would_underflow_along_every_axis(
+    dimensions,
+):
+    # At 2**-576 along every axis of cells 2**500 wide, each far end's weight
+    # is 2**-1076. The corners one step from the origin along a single axis
+    # hold 2**1023 and contribute 2**-53 each; the others contribute less
+    # than 2**-1074. Each axis's blend must apply its own power of two.
+    axes = (np.array([0.0, 2.0**500]),) * dimensions
+    values = np.full((2,) * dimensions, 2.0**1023)
+    values[(0,) * dimensions] = 0.0
+    point = np.full((1, dimensions), 2.0**-576)
+
+    result = _interp_linear(axes, values, point)
+
+    np.testing.assert_array_equal(result, [dimensions * 2.0**-53])
+
+
+@pytest.mark.parametrize("skip_checks", [False, True])
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_an_axis_whose_spacing_is_subnormal_is_interpolated_linearly(
+    dimensions, skip_checks
+):
+    # The reciprocal of 2**-1030 overflows float64, and v0.41.0 returned NaN
+    # and infinity on this axis. Each cell's weights here are 0, 0.5, or 1.
+    spacing = 2.0**-1030
+    axes = (np.array([0.0, spacing, 2 * spacing]),) * dimensions
+    along_axis = np.array([20.0, 100.0, 180.0])
+    values = sum(np.ix_(*[along_axis] * dimensions))
+    coordinates = spacing * np.array([0.0, 0.5, 1.0, 1.5, 2.0])
+    points = np.repeat(coordinates[:, None], dimensions, axis=1)
+
+    result = interp.interp(axes, values, points_interp=points, skip_checks=skip_checks)
+
+    expected = dimensions * np.array([20.0, 60.0, 100.0, 140.0, 180.0])
+    np.testing.assert_array_equal(result, expected)
+
+
 @pytest.mark.parametrize("skip_checks", [False, True])
 def test_interp_keeps_a_share_whose_weight_would_underflow(skip_checks):
     # At 2**-576 on [0, 2**500], the upper end's weight is 2**-1076, below the
-    # smallest float64, and its value of 2**1023 contributes 2**-53.
+    # smallest positive float64, 2**-1074, and its value of 2**1023
+    # contributes 2**-53.
     result = interp.interp(
         (np.array([0.0, 2.0**500]),),
         np.array([0.0, 2.0**1023]),
