@@ -58,14 +58,10 @@ def _irradiated_run_masks(monitor_units, gantry, gantry_angles, gantry_tolerance
 
             if len(eligible) > 1:
                 eligible_distances = run_distances[eligible]
-                nearest = np.argmin(eligible_distances, axis=0)
-                candidate = int(nearest[0])
+                candidate = int(np.argmin(eligible_distances[:, 0]))
                 others = np.delete(eligible_distances, candidate, axis=0)
-                if not (
-                    np.all(nearest == candidate)
-                    and np.all(
-                        eligible_distances[candidate] + _ANGLE_ROUNDOFF_TOL < others
-                    )
+                if not np.all(
+                    eligible_distances[candidate] + _ANGLE_ROUNDOFF_TOL < others
                 ):
                     raise ValueError(
                         "Gantry angle assignment is ambiguous: the tolerances "
@@ -86,11 +82,11 @@ def _irradiated_run_masks(monitor_units, gantry, gantry_angles, gantry_tolerance
 
     assigned = np.any(masks, axis=0) if masks else np.zeros(n_points, dtype=bool)
     if not np.all(assigned):
-        out_of_tolerance = np.unique(gantry[~assigned]).tolist()
+        uncovered_readings = np.unique(gantry[~assigned]).tolist()
         raise ValueError(
             f"Not all beams were captured by the gantry tolerance of {gantry_tolerance}. "
             f"Requested gantry angles = {gantry_angles}; "
-            f"gantry angles out of tolerance = {out_of_tolerance}"
+            f"readings in runs that no single request covers = {uncovered_readings}"
         )
 
     empty_angles = [

@@ -119,9 +119,9 @@ _OUT_OF_TOLERANCE_RUN = (
 
 
 @pytest.mark.parametrize(
-    ("gantry", "mu", "gantry_angles", "gantry_tolerance"),
+    ("gantry", "mu", "gantry_angles", "gantry_tolerance", "expected_readings"),
     [
-        _OUT_OF_TOLERANCE_RUN,
+        (*_OUT_OF_TOLERANCE_RUN, [10.0]),
         # The 0 -> 40 MU run from 177 to 179.5 degrees is outside the 1.9
         # degree tolerance of 177 and of 181 (-179) degrees.
         (
@@ -129,21 +129,87 @@ _OUT_OF_TOLERANCE_RUN = (
             [0.0, 40.0, 40.0, 80.0, 80.0, 120.0],
             [177.0, -179.0],
             1.9,
+            [177.0, 179.5],
         ),
         # The 0 -> 40 MU run from 0 to 3.5 degrees has one end in each
-        # tolerance. main split it between the maps and lost its 40 MU.
-        ([0.0, 3.5, 5.0, 5.0], [0.0, 40.0, 40.0, 80.0], [0.0, 5.0], 3.0),
+        # tolerance: 0 is inside 0 +/- 3 and 3.5 is inside 5 +/- 3, but no
+        # single request covers the whole run. main split it between the maps
+        # and lost its 40 MU.
+        (
+            [0.0, 3.5, 5.0, 5.0],
+            [0.0, 40.0, 40.0, 80.0],
+            [0.0, 5.0],
+            3.0,
+            [0.0, 3.5],
+        ),
     ],
 )
 def test_metersetmap_rejects_run_outside_every_tolerance(
-    gantry, mu, gantry_angles, gantry_tolerance
+    gantry, mu, gantry_angles, gantry_tolerance, expected_readings
 ):
     delivery = _simple_beam_delivery(np.array(gantry), np.array(mu))
 
-    with pytest.raises(ValueError, match="gantry tolerance"):
+    with pytest.raises(
+        ValueError, match="readings in runs that no single request covers"
+    ) as exc_info:
         delivery.metersetmap(
             gantry_angles=gantry_angles, gantry_tolerance=gantry_tolerance
         )
+
+    message = str(exc_info.value)
+    assert (
+        f"readings in runs that no single request covers = {expected_readings}"
+        in message
+    )
+    assert "out of tolerance" not in message
+
+
+def test_metersetmap_keeps_run_reaching_binary_float_tolerance_boundary():
+    # abs(9.8 - 6.8) is slightly above 3.0 in IEEE-754 binary floating point.
+    # main split the first run at 9.8 degrees and returned 40/40 MU; the
+    # round-off allowance keeps the whole 0 -> 80 MU run with 6.8 degrees.
+    delivery = _simple_beam_delivery(
+        np.array([6.8, 6.8, 9.8, 12.0, 12.0]),
+        np.array([0.0, 40.0, 80.0, 80.0, 120.0]),
+    )
+
+    first_map, second_map = delivery.metersetmap(gantry_angles=[6.8, 12.0])
+
+    assert np.max(first_map) == pytest.approx(80.0)
+    assert np.max(second_map) == pytest.approx(40.0)
+
+
+def test_metersetmap_keeps_overlapping_runs_separate_under_python_optimise():
+    # Under python -O, main skipped its overlap assert and counted both 40 MU
+    # runs in both masks (80/80 MU).
+    probe = textwrap.dedent(
+        """
+        import numpy as np
+        from pymedphys.tests.delivery.test_gantry_angle_mask import (
+            _simple_beam_delivery,
+        )
+
+        delivery = _simple_beam_delivery(
+            np.array([10.0, 10.0, 12.0, 12.0]),
+            np.array([0.0, 40.0, 40.0, 80.0]),
+        )
+        first_map, second_map = delivery.metersetmap(gantry_angles=[10.0, 12.0])
+        if not (
+            np.isclose(np.max(first_map), 40.0)
+            and np.isclose(np.max(second_map), 40.0)
+        ):
+            raise SystemExit(
+                f"Unexpected maxima: {np.max(first_map)}, {np.max(second_map)}"
+            )
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-O", "-c", probe],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_metersetmap_rejects_run_outside_every_tolerance_under_python_optimise():

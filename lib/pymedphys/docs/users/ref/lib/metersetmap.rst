@@ -19,3 +19,5 @@ API
 .. autofunction:: pymedphys.metersetmap.grid
 
 .. autofunction:: pymedphys.metersetmap.display
+
+.. automethod:: pymedphys.Delivery.metersetmap
