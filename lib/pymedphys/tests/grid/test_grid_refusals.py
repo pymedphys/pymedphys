@@ -15,6 +15,7 @@
 """What a `pymedphys.Grid` refuses: it is not an array, and nothing can be set on it."""
 
 import copy
+import enum
 import operator
 
 from pymedphys._imports import numpy as np
@@ -166,3 +167,21 @@ def test_attributes_cannot_be_set_or_deleted(name):
 def test_setting_the_coordinate_system_points_to_with_coordinate_system():
     with pytest.raises(AttributeError, match=r"grid\.with_coordinate_system"):
         make_grid().coordinate_system = "DICOM patient"
+
+
+class _Attribute(str, enum.Enum):
+    """Attribute names held in an enumeration, whose repr is not the text."""
+
+    VALUES = "values"
+    COORDINATE_SYSTEM = "coordinate_system"
+
+
+def test_an_attribute_named_by_a_subclass_of_str_is_refused_by_its_text():
+    grid = make_grid()
+
+    with pytest.raises(AttributeError) as raised:
+        setattr(grid, _Attribute.VALUES, None)
+    assert "so 'values' cannot be set or deleted" in str(raised.value)
+
+    with pytest.raises(AttributeError, match=r"grid\.with_coordinate_system"):
+        delattr(grid, _Attribute.COORDINATE_SYSTEM)

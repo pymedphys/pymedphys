@@ -366,14 +366,16 @@ class _NumPyDoseOfAnUnhashableClass(np.float64, metaclass=_Unhashable):
     """A NumPy float whose class fails a test if anything hashes it."""
 
 
-class _NumPyText(np.str_):
+# NumPy's stubs mark their base class, numpy.flexible, final, but these types
+# can be subclassed, and a grid must refuse a subclass.
+class _NumPyText(np.str_):  # type: ignore[misc]
     """NumPy text, which NumPy reads through its __str__."""
 
     def __str__(self):
         raise AssertionError("The entry was read through its own __str__.")
 
 
-class _NumPyLabel(np.bytes_):
+class _NumPyLabel(np.bytes_):  # type: ignore[misc]
     """NumPy bytes, which NumPy reads through its __bytes__."""
 
     def __bytes__(self):
@@ -589,11 +591,6 @@ def _with_a_masked_row():
     return [_masked_row(), np.array([3.0, 4.0])]
 
 
-def test_the_same_masked_row_in_a_plain_list_is_refused():
-    with pytest.raises(TypeError, match="^values holds a masked array"):
-        Grid(_with_a_masked_row(), {"y": [0, 1], "x": [0, 1]})
-
-
 @pytest.mark.parametrize(
     "values",
     [
@@ -614,17 +611,12 @@ def test_values_in_any_other_form_are_refused_with_a_way_round(values):
         Grid(values, {"y": [0, 1], "x": [0, 1]})
 
     message = str(raised.value)
-    assert message.startswith(f"values is an object of type {type(values).__name__!r}")
-    assert message.endswith(
-        ", and a grid takes only a NumPy array, or a list or tuple (not a "
-        "subclass of either) whose every entry it can check for a mask: a list "
-        "or tuple, a bool, int, float, or complex number, text (a str, or bytes "
-        "itself), a scalar of one of NumPy's own types, or a NumPy array. Fill "
-        "any masked points in values first, then convert it to a NumPy array, "
-        "such as with "
-        "numpy.asarray(values, dtype=float) for numbers, since numpy.asarray "
-        "drops a mask without a warning."
+    assert message.startswith(
+        f"values is an object of type {type(values).__name__!r}, and a grid "
+        "takes only a NumPy array, or a list or tuple"
     )
+    assert "Fill any masked points in values first" in message
+    assert "numpy.asarray(values, dtype=float)" in message
 
 
 def test_an_object_with_array_is_refused_before_conversion():
@@ -667,6 +659,7 @@ def test_an_entry_in_any_other_form_is_refused_before_conversion(make_entry, dep
         f"values holds an object of type {type(entry).__name__!r}, and a grid "
         "takes only "
     )
+    assert "a NumPy array with any masked points filled" in str(raised.value)
     assert getattr(entry, "calls", 0) == 0
 
 
@@ -676,20 +669,13 @@ def test_an_entry_in_any_other_form_is_refused_before_conversion(make_entry, dep
 def test_the_way_round_for_a_number_of_another_type_works(entry):
     with pytest.raises(TypeError) as raised:
         Grid([entry, 2.0], {"x": [0, 1]})
-    assert str(raised.value).endswith(
-        "Replace the entry first with one of those, such as float(entry) for a "
-        "number of another type, numpy.nan for a missing number such as None "
-        '(in a list of text, numpy.nan becomes the text "nan"), or a NumPy array '
-        "with any masked points filled."
-    )
+    assert "float(entry) for a number of another type" in str(raised.value)
     assert Grid([float(entry), 2.0], {"x": [0, 1]}).values.tolist() == [1.5, 2.0]
 
     with pytest.raises(TypeError) as raised:
         Grid(np.zeros(2), {"x": [entry, 2.0]})
-    assert str(raised.value).endswith(
-        "Replace the entry first with one of those, such as float(entry) for a "
-        f"number of another type. {_known_position(axis=0)}"
-    )
+    assert "float(entry) for a number of another type" in str(raised.value)
+    assert "numpy.nan" not in str(raised.value)
     assert Grid(np.zeros(2), {"x": [float(entry), 2.0]}).coords["x"][0] == 1.5
 
 

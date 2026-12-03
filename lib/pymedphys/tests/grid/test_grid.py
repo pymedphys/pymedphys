@@ -407,6 +407,51 @@ def test_a_string_subclass_name_is_stored_as_str():
     assert type(grid.dims[0]) is str
 
 
+class _Truthy(str):
+    """Text that is true whatever it holds."""
+
+    def __bool__(self):
+        return True
+
+
+class _Falsy(str):
+    """Text that is false whatever it holds."""
+
+    def __bool__(self):
+        return False
+
+
+def test_an_empty_name_is_refused_whatever_its_truth_value():
+    # The grid stores the text, which transpose and copying check again.
+    with pytest.raises(ValueError, match="^Each dimension name must not be empty"):
+        Grid(np.zeros(2), {_Truthy(""): [0, 1]})
+    with pytest.raises(ValueError, match="^coordinate_system must not be an empty"):
+        Grid(np.zeros(2), {"x": [0, 1]}, coordinate_system=_Truthy(""))
+    with pytest.raises(ValueError, match="^coordinate_system must not be an empty"):
+        make_grid().with_coordinate_system(_Truthy(""))
+
+
+def test_a_name_is_taken_by_its_text_whatever_its_truth_value():
+    grid = Grid(
+        np.zeros((2, 3)),
+        {_Falsy("y"): [0, 1], "x": [0, 1, 2]},
+        coordinate_system=_Falsy("IEC fixed"),
+    )
+
+    assert grid.dims == ("y", "x")
+    assert grid.coordinate_system == "IEC fixed"
+    assert grid.transpose("x", "y").dims == ("x", "y")
+    for copied in (
+        copy.copy(grid),
+        copy.deepcopy(grid),
+        pickle.loads(pickle.dumps(grid)),
+    ):
+        assert copied.dims == ("y", "x")
+        assert copied.coordinate_system == "IEC fixed"
+    stated = make_grid().with_coordinate_system(_Falsy("DICOM patient"))
+    assert stated.coordinate_system == "DICOM patient"
+
+
 @pytest.mark.parametrize(
     "coords",
     [

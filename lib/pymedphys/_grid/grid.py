@@ -781,13 +781,15 @@ def _system_name(value: object, alternative: str = "") -> str:
             "coordinate_system must be a str naming the coordinate system, such "
             f"as 'DICOM patient'{alternative}, but is {value!r}."
         )
-    if not value:
+    # The text is checked, not the truth value, which a subclass can change.
+    name = _text(value)
+    if not name:
         raise ValueError(
             "coordinate_system must not be an empty string. A grid that "
             "states no coordinate system has None."
         )
 
-    return _text(value)
+    return name
 
 
 def _is_str(value: object) -> bool:
@@ -799,10 +801,12 @@ def _non_empty_str(value: object, what: str) -> str:
         raise TypeError(
             f"{what} must be a str, but {value!r} has type {type(value).__name__}."
         )
-    if not value:
+    # The text is checked, not the truth value, which a subclass can change.
+    name = _text(value)
+    if not name:
         raise ValueError(f"{what} must not be empty.")
 
-    return _text(value)
+    return name
 
 
 def _text(value: str) -> str:
@@ -826,6 +830,9 @@ def _names(names: list[str]) -> str:
 
 
 def _cannot_change(name: str) -> str:
+    # setattr takes a subclass of str, whose comparison and repr may not be
+    # those of its text.
+    name = _text(name)
     if name == "coordinate_system":
         return (
             "A Grid cannot be changed, so 'coordinate_system' cannot be set or "
