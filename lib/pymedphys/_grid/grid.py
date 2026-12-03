@@ -94,18 +94,20 @@ class Grid:
         types, or an ndarray of no subclass. An entry of a subclass of ``str``,
         ``int``, ``float``, or ``complex``, but not of a NumPy scalar type, such
         as a member of an ``enum.Enum`` that mixes in ``str``, is taken as the
-        plain text or number it holds. Everything else is refused by type, wherever it is
-        met: a masked array; an instance of any other subclass of ndarray,
-        since ``numpy.asarray`` drops any mask or units that such a class keeps
-        beside the array; and any other object, such as a ``pymedphys.Grid``,
-        in place of which pass ``grid.values``. Fill any masked points,
-        including any that the data of a masked array masks in its own class,
-        and convert any units, first, with the library of the class that keeps
-        them, then convert the result with ``numpy.asarray``. A missing number
-        can be ``numpy.nan``. Values of a structured dtype or of dtype object
-        are refused too, as is NumPy's variable-width ``StringDType``. The
-        PyMedPhys reference page for ``pymedphys.Grid`` lists each form that is
-        refused and how to convert it.
+        plain text or number it holds. Everything else is refused by type,
+        wherever it is met: a masked array; an instance of any other subclass of
+        ndarray, since ``numpy.asarray`` drops any mask or units that such a
+        class keeps beside the array; and any other object, such as a
+        ``pymedphys.Grid``, in place of which pass ``grid.values``. Fill every
+        masked or excluded point, including any that a subclass of
+        ``numpy.ma.MaskedArray``, or the class of a masked array's data,
+        excludes beside NumPy's mask, and convert any units, first, with the
+        library of each class that keeps them, then convert the result with
+        ``numpy.asarray``. A missing number can be ``numpy.nan``. Values of a
+        structured dtype or of dtype object are refused too, as is NumPy's
+        variable-width ``StringDType``. The PyMedPhys reference page for
+        ``pymedphys.Grid`` lists each form that is refused and how to convert
+        it.
     coords : Mapping[str, numpy.ndarray | list | tuple]
         The coordinates along each dimension, keyed by the dimension's name, in
         the order of the dimensions of ``values``, such as ``{"z": z, "y": y,
@@ -119,15 +121,16 @@ class Grid:
         single coordinate. The grid holds a float64 copy of them. Pass
         ``grid.coords[name]`` in place of a grid. Every point needs a known,
         finite coordinate, so a missing coordinate cannot be ``numpy.nan``, as a
-        missing number in values can. A masked coordinate, including one that
-        the data of a masked array masks in its own class, is one that cannot
-        be recovered. Where one cannot be recovered, remove it,
-        and its slice from ``values`` along that dimension, such as with
-        ``numpy.delete(values, index, axis=n)``, where ``index`` is the
-        coordinate's position and ``n`` is the dimension's position in
-        ``coords``; the refusal gives ``n``. Convert coordinates of another form
-        once each has a value, such as with ``numpy.asarray(coordinates,
-        dtype=float)``.
+        missing number in values can. A masked or excluded coordinate, including
+        one that a subclass of ``numpy.ma.MaskedArray``, or the class of a
+        masked array's data, excludes beside NumPy's mask, is one that cannot be
+        recovered: find every such coordinate before removing any. Where one
+        cannot be recovered, remove it, and its slice from ``values`` along that
+        dimension, such as with ``numpy.delete(values, index, axis=n)``, where
+        ``index`` is the coordinate's position and ``n`` is the dimension's
+        position in ``coords``; the refusal gives ``n``. Convert coordinates of
+        another form once each has a value, such as with
+        ``numpy.asarray(coordinates, dtype=float)``.
     coordinate_system : str, optional
         The coordinate system the coordinates are in, such as
         ``"DICOM patient"`` or ``"IEC fixed"``. None, the default, means

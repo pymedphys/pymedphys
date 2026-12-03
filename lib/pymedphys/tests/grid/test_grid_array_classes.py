@@ -18,8 +18,9 @@ A subclass can keep a mask or units beside the array, which NumPy drops as
 it converts or stacks the array, so a grid refuses every one, wherever it
 is met, and calls nothing of the class's as it does so. test_grid_inputs.py
 covers numpy.ma.MaskedArray and its subclasses, which have messages of their
-own; here, NumPy's masked array is met only around a class that keeps a mask
-of its own.
+own; here, NumPy's masked array is met around a class that keeps a mask of
+its own, and so are subclasses of it that keep exclusions beside NumPy's
+mask.
 """
 
 from pymedphys._imports import numpy as np
@@ -191,9 +192,14 @@ def test_values_masked_apart_inside_a_held_masked_array_are_refused():
     assert "so does the filled array, which can keep a mask or units" in str(
         raised.value
     )
-    grid = Grid(
-        [np.asarray(held.filled(np.nan).filled(np.nan))], {"y": [0], "x": [0, 1, 2]}
-    )
+    filled = held.filled(np.nan)
+    # The filled array keeps the class of the data, and its mask, as the
+    # message says, and so is refused in turn.
+    with pytest.raises(
+        TypeError, match="^values holds an array of type '_MaskKeptApart'"
+    ):
+        Grid([filled], {"y": [0], "x": [0, 1, 2]})
+    grid = Grid([np.asarray(filled.filled(np.nan))], {"y": [0], "x": [0, 1, 2]})
     np.testing.assert_array_equal(grid.values, [[np.nan, np.nan, 5.0]])
 
 
@@ -212,31 +218,26 @@ def test_coordinates_masked_apart_inside_a_masked_array_are_refused_with_a_way_r
         Grid(values, {"y": [0], "x": coordinates})
 
     message = str(raised.value)
+    # The actionable parts: the data's class is named, NumPy's compressed()
+    # is not offered, since it would move the masked array's mask but not
+    # the class's, and the axis is named.
+    assert _DATA_KEEPS in message
+    assert "compressed() gives" not in message
+    assert "numpy.delete(values, index, axis=1)" in message
     if any(outer):
-        # compressed() would move the masked array's mask, but not the class's.
-        assert "compressed() gives" not in message
-        assert message.endswith(
-            "numpy.ma.getdata(coords['x']) gives all of its coordinates, of the "
-            f"type of its data, {_DATA_KEEPS}find each coordinate that either mask "
-            "masks, numpy.ma.getmaskarray(coords['x']) or that class's own, "
-            "before removing any, since a step such as coords['x'].compressed() "
-            "need not move that class's mask with the coordinates. Then remove "
-            "each one, with its slice of values, and convert any units, with that "
-            "class's own library, and pass the result through numpy.asarray, "
-            "which gives the plain array of a subclass that carries neither, such "
-            "as numpy.memmap."
+        assert "numpy.ma.getdata(coords['x']) gives all of its coordinates" in message
+        assert (
+            "find each coordinate that either mask masks, "
+            "numpy.ma.getmaskarray(coords['x']) or that class's own, before "
+            "removing any" in message
         )
     else:
         assert message.startswith(
             "coords['x'] is a masked array whose own mask masks nothing"
         )
-        assert message.endswith(
-            "numpy.ma.getdata(coords['x']) gives its data, of type "
-            f"{_DATA_KEEPS}remove each coordinate that it masks, with its slice of "
-            "values, such as with numpy.delete(values, index, axis=1), and convert "
-            "any units with that class's own library, then pass the result "
-            "through numpy.asarray, which gives the plain array of a subclass that "
-            "carries neither, such as numpy.memmap."
+        assert "numpy.ma.getdata(coords['x']) gives its data" in message
+        assert (
+            "remove each coordinate that it masks, with its slice of values" in message
         )
     # As the message says: each coordinate that either mask masks, found at
     # full length, goes with its slice of values.
@@ -269,17 +270,12 @@ def test_coordinates_masked_apart_inside_a_masked_array_of_its_own_class_work():
         Grid(values, {"y": [0], "x": coordinates})
 
     message = str(raised.value)
-    # compressed() would move the masked array's mask, but not the data's.
-    assert "compressed() gives" not in message
-    assert message.endswith(
-        "Find each coordinate that its mask masks, "
-        "numpy.ma.getmaskarray(coords['x']), and any that the class of its data, "
-        "numpy.ma.getdata(coords['x']), masks in its own way, before removing "
-        "any, since a step such as coords['x'].compressed() need not move the "
-        "data's own mask with the coordinates. Then remove each one, with its "
-        "slice of values, and convert any units, with the library of the class "
-        "that keeps them, and pass the result through numpy.asarray."
+    assert message.startswith(
+        f"coords['x'] is a masked array of type '_MaskedOfItsOwn', {_MASKED_SUBCLASS}"
     )
+    _assert_the_way_round_for_coordinates_excluded_apart(message, axis=1)
+    # Here the class of its data, _MaskKeptApart, is the library that keeps the
+    # second mask.
     data = np.ma.getdata(coordinates)
     masked = np.flatnonzero(np.ma.getmaskarray(coordinates) | data.mask)
     grid = Grid(
@@ -289,6 +285,147 @@ def test_coordinates_masked_apart_inside_a_masked_array_of_its_own_class_work():
 
     assert grid.coords["x"].tolist() == [2.0]
     assert grid.values.tolist() == [[30.0]]
+
+
+# What a refusal says of a subclass of NumPy's masked array, which a grid
+# does not read: it can keep exclusions beside NumPy's mask.
+_MASKED_SUBCLASS = (
+    "a subclass of numpy.ma.MaskedArray, which can keep exclusions or units of "
+    "its own beside NumPy's mask, or hold its data in a class that does, and a "
+    "grid would drop them all."
+)
+
+
+def _assert_the_way_round_for_coordinates_excluded_apart(message, axis):
+    # The actionable parts: NumPy's own recipes are not offered, every
+    # exclusion is found before any is removed, and the axis is named.
+    assert "compressed() gives" not in message
+    assert (
+        "Find every coordinate that is excluded, with the library of each class "
+        "that keeps them: the masked array's own, and that of the class that "
+        "holds its data" in message
+    )
+    assert "before removing any" in message
+    assert f"numpy.delete(values, index, axis={axis})" in message
+    assert message.endswith("and pass the result through numpy.asarray.")
+
+
+class _ExcludesBesideItsMask(np.ma.MaskedArray):  # pylint: disable=abstract-method
+    """A masked array that keeps exclusions of its own beside NumPy's mask.
+
+    Its data is a plain ndarray. NumPy's own functions, such as filled and
+    compressed, read only NumPy's mask, so its own library is needed to
+    exclude the rest. MaskedArray.tofile raises NotImplementedError, which
+    Pylint takes for an abstract method.
+    """
+
+    excluded = None
+
+    def __array_finalize__(self, obj):
+        super().__array_finalize__(obj)
+        self.excluded = getattr(obj, "excluded", None)
+
+    def all_excluded(self):
+        """Each point that NumPy's mask, or the class's own, excludes."""
+        return np.ma.getmaskarray(self) | self.excluded
+
+    def filled_all(self, fill_value):
+        """Its values, with fill_value at each excluded point, as a plain array."""
+        return np.where(self.all_excluded(), fill_value, np.ma.getdata(self))
+
+
+def _excluding(values, mask, excluded):
+    array = _ExcludesBesideItsMask(np.array(values, dtype=float), mask=mask)
+    array.excluded = np.array(excluded)
+
+    return array
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["alone", "held"])
+def test_values_excluded_beside_the_mask_of_a_masked_array_are_refused(held):
+    values = _excluding([1.0, 99.0, 5.0], [True, False, False], [False, True, False])
+    # NumPy's own fill reads NumPy's mask only.
+    assert np.ma.getdata(values.filled(np.nan)).tolist()[1] == 99.0
+    coords = {"y": [0], "x": [0, 1, 2]} if held else {"x": [0, 1, 2]}
+
+    with pytest.raises(TypeError) as raised:
+        Grid([values] if held else values, coords)
+
+    message = str(raised.value)
+    refusal = "values holds" if held else "values is"
+    assert message.startswith(
+        f"{refusal} a masked array of type '_ExcludesBesideItsMask', {_MASKED_SUBCLASS}"
+    )
+    assert "filled(numpy.nan)" not in message
+    assert "Fill every point that is excluded" in message
+    assert "with the library of each class that keeps them" in message
+    filled = np.asarray(values.filled_all(np.nan))
+    grid = Grid([filled] if held else filled, coords)
+
+    np.testing.assert_array_equal(grid.values.ravel(), [np.nan, np.nan, 5.0])
+
+
+def test_coordinates_excluded_beside_the_mask_of_a_masked_array_are_refused():
+    # A dose plane: NumPy's mask excludes 0 mm, and the class's own 10 mm.
+    values = np.array([[1.0, 99.0, 5.0], [3.0, 98.0, 7.0]])
+    coordinates = _excluding(
+        [0.0, 10.0, 20.0], [True, False, False], [False, True, False]
+    )
+    # NumPy's own compression reads NumPy's mask only.
+    assert np.asarray(coordinates.compressed()).tolist() == [10.0, 20.0]
+
+    with pytest.raises(TypeError) as raised:
+        Grid(values, {"y": [0, 1], "x": coordinates})
+
+    message = str(raised.value)
+    assert message.startswith(
+        "coords['x'] is a masked array of type '_ExcludesBesideItsMask', "
+        f"{_MASKED_SUBCLASS}"
+    )
+    _assert_the_way_round_for_coordinates_excluded_apart(message, axis=1)
+    excluded = np.flatnonzero(coordinates.all_excluded())
+    grid = Grid(
+        np.delete(values, excluded, axis=1),
+        {"y": [0, 1], "x": np.delete(np.ma.getdata(coordinates), excluded)},
+    )
+
+    assert grid.coords["x"].tolist() == [20.0]
+    assert grid.values.tolist() == [[5.0], [7.0]]
+
+
+def test_a_coordinate_excluded_beside_the_mask_of_a_held_masked_array_is_refused():
+    held = _excluding(10.0, False, True)
+
+    with pytest.raises(TypeError) as raised:
+        Grid(np.zeros(3), {"x": [0.0, held, 20.0]})
+
+    message = str(raised.value)
+    assert message.startswith(
+        "coords['x'] holds a masked array of type '_ExcludesBesideItsMask', "
+        f"{_MASKED_SUBCLASS}"
+    )
+    assert "numpy.delete(values, index, axis=0)" in message
+    assert "Find whether each such coordinate is excluded, with the library" in message
+    assert message.endswith(
+        "Replace each other such entry with the number it holds, such as "
+        "float(entry), once any units are converted."
+    )
+    # The way round: the excluded coordinate goes, with its slice of values,
+    # and the one that is not excluded gives the number it holds.
+    kept = _excluding(15.0, False, False)
+    entries = [0.0, held, kept, 20.0]
+    excluded = [
+        index
+        for index, entry in enumerate(entries)
+        if isinstance(entry, _ExcludesBesideItsMask) and entry.all_excluded()
+    ]
+    grid = Grid(
+        np.delete(np.array([1.0, 99.0, 3.0, 4.0]), excluded),
+        {"x": [float(e) for i, e in enumerate(entries) if i not in excluded]},
+    )
+
+    assert grid.coords["x"].tolist() == [0.0, 15.0, 20.0]
+    assert grid.values.tolist() == [1.0, 3.0, 4.0]
 
 
 def test_coordinates_masked_apart_inside_a_held_masked_array_are_refused():
@@ -302,8 +439,67 @@ def test_coordinates_masked_apart_inside_a_held_masked_array_are_refused():
     assert str(raised.value).endswith(
         "numpy.delete(values, index, axis=0). The data of a masked array can be of "
         "a subclass of numpy.ndarray that keeps a mask of its own, and a "
-        "coordinate that either mask masks is one that cannot be recovered."
+        "coordinate that either mask masks is one that cannot be recovered. "
+        "Replace each other such entry with the number it holds, such as "
+        "float(entry), once any units are converted."
     )
+    # The way round: the coordinate that the data's mask excludes goes, with
+    # its slice of values, and the other masked entry gives its number.
+    kept = np.ma.MaskedArray(_kept_apart(1.5, False), mask=False)
+    entries = [0.0, held, kept, 2.0]
+    excluded = [
+        index
+        for index, entry in enumerate(entries)
+        if isinstance(entry, np.ma.MaskedArray)
+        and (np.ma.getmaskarray(entry) | np.ma.getdata(entry).mask).any()
+    ]
+    grid = Grid(
+        np.delete(np.array([1.0, 99.0, 3.0, 4.0]), excluded),
+        {"x": [float(e) for i, e in enumerate(entries) if i not in excluded]},
+    )
+
+    assert grid.coords["x"].tolist() == [0.0, 1.5, 2.0]
+    assert grid.values.tolist() == [1.0, 3.0, 4.0]
+
+
+def test_numpy_masked_in_a_list_is_taken_for_numpy_s_own_masked_array():
+    # Its class subclasses numpy.ma.MaskedArray, but is NumPy's own.
+    with pytest.raises(TypeError) as raised:
+        Grid([1.0, np.ma.masked], {"x": [0, 1]})
+    assert str(raised.value).startswith(
+        "values holds a masked array, or numpy.ma.masked, and a grid would drop "
+        "its mask. Fill the masked points first"
+    )
+    with pytest.raises(TypeError) as raised:
+        Grid(np.zeros(3), {"x": [0.0, np.ma.masked, 2.0]})
+    assert str(raised.value).startswith(
+        "coords['x'] holds a masked array, or numpy.ma.masked, and a grid would "
+        "drop its mask. Every point needs a known, finite coordinate"
+    )
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["alone", "held"])
+def test_values_of_a_masked_array_subclass_around_data_masked_apart_are_refused(held):
+    values = _MaskedOfItsOwn(
+        _kept_apart([1.0, 99.0, 5.0], [False, True, False]), mask=[True, False, False]
+    )
+    coords = {"y": [0], "x": [0, 1, 2]} if held else {"x": [0, 1, 2]}
+
+    with pytest.raises(TypeError) as raised:
+        Grid([values] if held else values, coords)
+
+    assert (
+        "with the library of each class that keeps them: the masked array's own, "
+        "and that of the class that holds its data, since what its filled, "
+        "compressed, or numpy.ma.getdata gives can keep that class"
+    ) in str(raised.value)
+    # The masked array's own library alone leaves the data's mask behind.
+    filled = values.filled(np.nan)
+    assert np.asarray(filled).tolist()[1] == 99.0
+    plain = np.asarray(filled.filled(np.nan))
+    grid = Grid([plain] if held else plain, coords)
+
+    np.testing.assert_array_equal(grid.values.ravel(), [np.nan, np.nan, 5.0])
 
 
 def test_the_way_round_for_coordinates_masked_apart_works():

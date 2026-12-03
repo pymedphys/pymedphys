@@ -100,7 +100,10 @@ def test_a_masked_array_of_a_class_of_its_own_is_refused_unread(masked, mask):
         _MaskedUnread.armed = False
 
     what = "values" if masked == "values" else "coords['x']"
-    assert str(raised.value).startswith(f"{what} is a masked array, and a grid would")
+    assert str(raised.value).startswith(
+        f"{what} is a masked array of type '_MaskedUnread', a subclass of "
+        "numpy.ma.MaskedArray, which can keep exclusions or units of its own"
+    )
 
 
 @pytest.mark.parametrize("dtype", [np.int16, np.bool_, np.float32])

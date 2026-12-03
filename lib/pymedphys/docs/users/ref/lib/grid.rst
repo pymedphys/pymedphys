@@ -53,67 +53,73 @@ catch that mislabelling: they move the statement of what each dimension is to
 the one place where the grid is made. Values of a structured dtype are refused,
 so make a grid of each field, such as ``pymedphys.Grid(table["dose"], coords)``,
 which views the field without copying it; for a list or tuple of records, take
-the field from each, such as ``[record["dose"] for record in records]``, or
-take it from the stacked array, such as ``numpy.asarray(records)["dose"]``, for
-records nested more deeply. Values of dtype object, or that NumPy converts to it, are refused too, since a deep
-copy of the grid would not keep an element's reference to the grid, and NumPy's
-write flag does not stop an element from changing: convert them first, such as
-with ``numpy.asarray(values, dtype=float)`` for numbers. For text, first replace
-each ``StringDType`` array in the values with the list its ``tolist()`` gives,
-and each missing entry, such as None or NaN, with a label of your choosing,
-since ``numpy.asarray(values, dtype=str)`` would write it as the text
-``"None"`` or ``"nan"``; then convert with ``numpy.asarray(values,
-dtype=str)``. NumPy's variable-width ``StringDType`` is
-refused too, since NumPy cannot give a view of it that stays read-only: once no
-string is missing, convert such text to a fixed width, such as with
-``numpy.array(values.tolist())`` for an array, or pass ``[row.tolist() for row
-in values]`` for a list or tuple of such rows.
+the field from each, such as ``[record["dose"] for record in records]``, or take
+it from the stacked array, such as ``numpy.asarray(records)["dose"]``, for
+records nested more deeply. Values of dtype object, or that NumPy converts to
+it, are refused too, since a deep copy of the grid would not keep an element's
+reference to the grid, and NumPy's write flag does not stop an element from
+changing: convert them first, such as with ``numpy.asarray(values,
+dtype=float)`` for numbers. For text, first replace each ``StringDType`` array
+in the values with the list its ``tolist()`` gives, and each missing entry, such
+as None or NaN, with a label of your choosing, since ``numpy.asarray(values,
+dtype=str)`` would write it as the text ``"None"`` or ``"nan"``; then convert
+with ``numpy.asarray(values, dtype=str)``. NumPy's variable-width
+``StringDType`` is refused too, since NumPy cannot give a view of it that stays
+read-only: once no string is missing, convert such text to a fixed width, such
+as with ``numpy.array(values.tolist())`` for an array, or pass ``[row.tolist()
+for row in values]`` for a list or tuple of such rows.
 
 **What a grid accepts.** Values and coordinates are taken only as NumPy arrays
 of no subclass, or as lists and tuples, since NumPy drops the mask of a masked
 array that it converts or stacks, and a grid must be able to check every entry
-for one. A masked array is refused; where NumPy's own masked array, passed as
-the values or coordinates, has a mask that masks nothing, the message names
-``numpy.ma.getdata``, which gives its data. That data, and what ``filled``
-gives, keep the class in which the masked array holds its data, such as
-``numpy.memmap``, and with it any mask or units that the class keeps beside the
-array, which the masked array does not read: with that class's own library,
-fill any points that it masks and convert any units before ``numpy.asarray``
-gives the plain array. For coordinates, see below. Where NumPy's own masked
-array is passed as the values or coordinates, the refusal names that class. An
-instance of any other subclass of ndarray is refused too, wherever it is met,
-since a grid cannot tell what such a class keeps beside the array, such as a
-mask or units, and ``numpy.asarray`` drops both: with the class's own library,
-fill any masked values, or remove each masked coordinate with its slice of the
-values (see below), and convert any units first. For a class that carries
-neither, such as ``numpy.memmap`` or ``numpy.recarray``, ``numpy.asarray`` gives
-the plain array without copying. A list or tuple is read once, and each of its
-entries is checked, at any depth. An entry can be a list or tuple, a bool, int,
-float, or complex number, text (a ``str``, or ``bytes`` itself), a scalar of one
-of NumPy's own types, or an ndarray of no subclass; NumPy then stacks exactly
-the entries checked. An entry of a subclass of ``str``, ``int``, ``float``, or
-``complex`` is taken as the plain text or number it holds, since NumPy can read
-it through the subclass's own methods: a member of an ``enum.Enum`` that mixes
-in ``str`` gives the text it holds, such as ``"lung"``, not its display text.
-Anything else such an entry keeps, such as units, is dropped. Another type of
-number, such as a ``decimal.Decimal``, is refused, and so is a subclass of a
-NumPy scalar type, since NumPy reads some of them, such as a subclass of
-``numpy.int64`` or ``numpy.str_``, through the subclass's own methods. A list or
-tuple that holds a masked array, or ``numpy.ma.masked``, is refused. So is any
-other object, whether passed as the values or coordinates or held as an entry,
-such as a ``collections.deque``, a subclass of list or tuple, a named tuple
-included, a pydicom ``MultiValue`` (as ``ds.PixelSpacing`` gives), a ``range``,
-an ``array.array``, a ``memoryview``, or an object with ``__array__``, such as a
-tensor, a table column, or a grid. A grid does not look inside these, and NumPy
-can read some of them, such as a deque of masked rows or a memoryview of a
-masked array, without the mask. Pass ``grid.values`` in place of a grid as
-values, and ``grid.coords[name]`` in place of a grid as coordinates. Otherwise
-fill any masked values first, then convert the object to a NumPy array, such as
-with ``numpy.asarray(values, dtype=float)`` for numbers, since ``numpy.asarray``
-drops a mask without a warning. Replace a number of another type with a float,
-such as ``float(entry)``. In values, replace a missing number, such as None,
-with ``numpy.nan``; in a list of text, ``numpy.nan`` would become the text
-``"nan"``.
+for one. One rule covers every array that a grid refuses for what it keeps
+beside its values: deal with every mask, exclusion, and unit in the class that
+keeps it, with that class's own library, before taking a plain array with
+``numpy.asarray``, since NumPy's own functions, such as ``filled`` and
+``compressed``, read only NumPy's mask. Fill an excluded value, such as with
+NaN; remove an excluded coordinate, with its slice of the values (see below).
+
+A masked array is refused. For NumPy's own masked array, passed as the values or
+coordinates, the refusal gives NumPy's recipe, such as ``filled`` for values,
+and names ``numpy.ma.getdata`` where its mask masks nothing. Where it holds its
+data in a subclass of ndarray, such as ``numpy.memmap``, the refusal names that
+class, since ``getdata`` and ``filled`` keep it, with any mask or units that it
+keeps beside the array. A subclass of ``numpy.ma.MaskedArray`` can keep
+exclusions or units of its own beside NumPy's mask, which a grid does not read,
+so its refusal gives no NumPy recipe: deal with every exclusion with the library
+of each class that keeps it, the masked array's own and that of the class that
+holds its data, since what its ``filled`` gives can keep the class of its data,
+with a mask of its own. An instance of any other subclass of ndarray is refused
+too, wherever it is met, since a grid cannot tell what such a class keeps beside
+the array, such as a mask or units, and ``numpy.asarray`` drops both. For a
+class that carries neither, such as ``numpy.memmap`` or ``numpy.recarray``,
+``numpy.asarray`` gives the plain array without copying. A list or tuple is read
+once, and each of its entries is checked, at any depth. An entry can be a list
+or tuple, a bool, int, float, or complex number, text (a ``str``, or ``bytes``
+itself), a scalar of one of NumPy's own types, or an ndarray of no subclass;
+NumPy then stacks exactly the entries checked. An entry of a subclass of
+``str``, ``int``, ``float``, or ``complex`` is taken as the plain text or number
+it holds, since NumPy can read it through the subclass's own methods: a member
+of an ``enum.Enum`` that mixes in ``str`` gives the text it holds, such as
+``"lung"``, not its display text. Anything else such an entry keeps, such as
+units, is dropped. Another type of number, such as a ``decimal.Decimal``, is
+refused, and so is a subclass of a NumPy scalar type, since NumPy reads some of
+them, such as a subclass of ``numpy.int64`` or ``numpy.str_``, through the
+subclass's own methods. A list or tuple that holds a masked array, or
+``numpy.ma.masked``, is refused. So is any other object, whether passed as the
+values or coordinates or held as an entry, such as a ``collections.deque``, a
+subclass of list or tuple, a named tuple included, a pydicom ``MultiValue`` (as
+``ds.PixelSpacing`` gives), a ``range``, an ``array.array``, a ``memoryview``,
+or an object with ``__array__``, such as a tensor, a table column, or a grid. A
+grid does not look inside these, and NumPy can read some of them, such as a
+deque of masked rows or a memoryview of a masked array, without the mask. Pass
+``grid.values`` in place of a grid as values, and ``grid.coords[name]`` in place
+of a grid as coordinates. Otherwise fill any masked values first, then convert
+the object to a NumPy array, such as with ``numpy.asarray(values, dtype=float)``
+for numbers, since ``numpy.asarray`` drops a mask without a warning. Replace a
+number of another type with a float, such as ``float(entry)``. In values,
+replace a missing number, such as None, with ``numpy.nan``; in a list of text,
+``numpy.nan`` would become the text ``"nan"``.
 
 **Every point needs a known position.** Coordinates are first checked for their
 form, as values are, and then as coordinates: along each dimension, they must be
@@ -123,18 +129,20 @@ with one coordinate for each point. So a missing coordinate cannot be
 recovered, remove it, and its slice from the values along that dimension, such
 as with ``numpy.delete(values, index, axis=n)``, where ``index`` is the
 coordinate's position and ``n`` is the dimension's position in the coordinates;
-the refusal gives ``n``. For a masked array of coordinates, ``compressed()``
-gives the coordinates that are not masked, as a plain array where the masked
-array holds its data as one. Where it holds its data as a subclass of ndarray,
-such as ``numpy.memmap``, which can keep a mask or units of its own, start from
-``numpy.ma.getdata``, which gives every coordinate. Find each coordinate that
-either mask masks, ``numpy.ma.getmaskarray`` or the class's own, before
-removing any, since a step such as ``compressed()`` need not move the class's
-own mask with the coordinates; then remove each one, with its slice of the
-values, and convert any units, with the class's own library, and pass the
-result through ``numpy.asarray``. Give every coordinate a
-value before converting coordinates of another form, such as with
-``numpy.asarray(coordinates, dtype=float)``.
+the refusal gives ``n``. Find every excluded coordinate before removing any,
+since a step such as ``compressed()`` need not move the other exclusions with
+the coordinates, so that removing them afterwards can remove the wrong ones. For
+NumPy's own masked array of coordinates whose data is a plain array,
+``compressed()`` gives the coordinates that are not masked. Where it holds its
+data in a subclass of ndarray, such as ``numpy.memmap``, which can keep a mask
+or units of its own, start from ``numpy.ma.getdata``, which gives every
+coordinate, and remove each that either ``numpy.ma.getmaskarray`` or the class's
+own mask excludes. For a subclass of ``numpy.ma.MaskedArray``, find each
+excluded coordinate with the library of each class that keeps it. Replace a
+masked entry of a list or tuple of coordinates that is not excluded with the
+number it holds, such as ``float(entry)``, once any units are converted. Give
+every coordinate a value before converting coordinates of another form, such as
+with ``numpy.asarray(coordinates, dtype=float)``.
 
 **A grid is not an array.** Unpacking, iterating, or indexing a grid,
 NumPy functions, arithmetic, and ``numpy.asarray`` all raise ``TypeError``,
