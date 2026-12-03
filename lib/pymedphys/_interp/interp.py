@@ -260,6 +260,12 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     points_interp : np.ndarray
         The points at which to interpolate, with shape ``(n, 1)``. Each row
         holds the coordinate of one point.
+        The kernel takes each coordinate as float64, which can round an
+        integer one beyond 2**53 in magnitude, and the accuracy given in the
+        notes applies at the rounded position. To keep differences of one
+        unit between such coordinates, subtract a common origin from the
+        integer coordinates of the points and the axis in integer
+        arithmetic, before converting them to float64.
     extrap_fill_value : float, optional
         The value given to each point that lies outside the grid. A point on
         the edge of the grid is inside it. Default is None, which gives
@@ -294,14 +300,15 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     the weight cannot round to 0. Where the result and both shares, each
     end's value times its weight, would be below about 2e-292, the shares
     are formed again scaled by the one power of two that brings the larger
-    just below 2**1020, and their sum is scaled back. The result is
-    therefore correct to within a few roundings relative to the sum of the
-    shares' magnitudes, plus up to about 2.5e-324, half the smallest
-    positive float64, where it is below about 2.2e-308. A value whose weight
-    is 0 takes no part, so a point on a coordinate gets the value there
-    exactly, as float64, even beside a NaN or infinite value. The kernel is
-    compiled without fast-math, so a query coordinate that is NaN or
-    infinite lies outside the grid and gets the fill value.
+    just below 2**1020, and their sum is scaled back. The result at the
+    point's coordinate as float64 is therefore correct to within a few
+    roundings relative to the sum of the shares' magnitudes, plus up to
+    about 2.5e-324, half the smallest positive float64, where it is below
+    about 2.2e-308. A value whose weight is 0 takes no part, so a point on a
+    coordinate gets the value there exactly, as float64, even beside a NaN
+    or infinite value. The kernel is compiled without fast-math, so a query
+    coordinate that is NaN or infinite lies outside the grid and gets the
+    fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -474,6 +481,12 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     points_interp : np.ndarray
         The points at which to interpolate, with shape ``(n, 2)``. Each row
         holds the ``x`` and ``y`` coordinates of one point.
+        The kernel takes each coordinate as float64, which can round an
+        integer one beyond 2**53 in magnitude, and the accuracy given in the
+        notes applies at the rounded position. To keep differences of one
+        unit between such coordinates, subtract a common origin from the
+        integer coordinates of the points and the axes in integer
+        arithmetic, before converting them to float64.
     extrap_fill_value : float, optional
         The value given to each point that lies outside the grid along
         either axis. A point on the edge of the grid is inside it. Default is
@@ -507,13 +520,14 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     where the result and every share, each corner's value times its weights,
     would be below about 2e-292, the shares are formed again scaled by one
     power of two, as there, and added in the same order as the blend. The
-    result is therefore correct to within a few roundings relative to the
-    sum of the shares' magnitudes, plus up to about 2.5e-324 where it is
-    below about 2.2e-308. A value whose weight along an axis is 0 takes no
-    part, so a grid point gets its value exactly, as float64, and a point on
-    a grid line only the values on it, even beside NaN or infinity. The
-    kernel is compiled without fast-math, so a point with a coordinate that
-    is NaN or infinite lies outside the grid and gets the fill value.
+    result at the point's coordinates as float64 is therefore correct to
+    within a few roundings relative to the sum of the shares' magnitudes,
+    plus up to about 2.5e-324 where it is below about 2.2e-308. A value
+    whose weight along an axis is 0 takes no part, so a grid point gets its
+    value exactly, as float64, and a point on a grid line only the values on
+    it, even beside NaN or infinity. The kernel is compiled without
+    fast-math, so a point with a coordinate that is NaN or infinite lies
+    outside the grid and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -741,6 +755,12 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     points_interp : np.ndarray
         The points at which to interpolate, with shape ``(n, 3)``. Each row
         holds the ``x``, ``y`` and ``z`` coordinates of one point.
+        The kernel takes each coordinate as float64, which can round an
+        integer one beyond 2**53 in magnitude, and the accuracy given in the
+        notes applies at the rounded position. To keep differences of one
+        unit between such coordinates, subtract a common origin from the
+        integer coordinates of the points and the axes in integer
+        arithmetic, before converting them to float64.
     extrap_fill_value : float, optional
         The value given to each point that lies outside the grid along any
         axis. A point on the edge of the grid is inside it. Default is None,
@@ -774,13 +794,14 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     where the result and every share, each corner's value times its weights,
     would be below about 2e-292, the shares are formed again scaled by one
     power of two, as there, and added in the same order as the blend. The
-    result is therefore correct to within a few roundings relative to the
-    sum of the shares' magnitudes, plus up to about 2.5e-324 where it is
-    below about 2.2e-308. A value whose weight along an axis is 0 takes no
-    part, so a grid point gets its value exactly, as float64, and a point on
-    a grid line or plane only the values on it, even beside NaN or infinity.
-    The kernel is compiled without fast-math, so a point with a coordinate
-    that is NaN or infinite lies outside the grid and gets the fill value.
+    result at the point's coordinates as float64 is therefore correct to
+    within a few roundings relative to the sum of the shares' magnitudes,
+    plus up to about 2.5e-324 where it is below about 2.2e-308. A value
+    whose weight along an axis is 0 takes no part, so a grid point gets its
+    value exactly, as float64, and a point on a grid line or plane only the
+    values on it, even beside NaN or infinity. The kernel is compiled
+    without fast-math, so a point with a coordinate that is NaN or infinite
+    lies outside the grid and gets the fill value.
 
     No requirement is checked, and breaking one need not raise an error. A
     descending axis gives the fill value at every point. An axis of another
@@ -898,10 +919,10 @@ def interp(
         for each point in these grids. Either `axes_interp` or `points_interp` must be
         provided, but not both.
     points_interp : np.ndarray, optional
-        The exact coordinates of the points where interpolation is desired.
+        The coordinates of the points where interpolation is desired.
         Shape should be (n, d) where n is the number of points and d is the number of
         dimensions. Either `axes_interp` or `points_interp` must be provided, but not
-        both.
+        both. The kernels take each coordinate as float64 (see Notes).
     keep_dims : bool, optional
         If True, return the interpolated values with the same shape as defined by
         `axes_interp`. Only applicable when `axes_interp` is provided. Default is False.
@@ -951,6 +972,15 @@ def interp(
     float64, about 1.8e308, which only an axis with a coordinate beyond
     about 9e307 in magnitude can break. These requirements are checked even
     with ``skip_checks=True``.
+
+    With float64 axes, which the checks form and ``skip_checks=True``
+    requires, the kernels take each coordinate of a point at which to
+    interpolate, whether given in `points_interp` or formed from
+    `axes_interp`, as float64, which can round an integer one beyond 2**53
+    in magnitude, and the result is the interpolation at the rounded
+    position. To keep differences of one unit between such coordinates,
+    subtract a common origin from the integer coordinates of the points and
+    the axes in integer arithmetic before passing them.
     """
     if axes_interp is not None and points_interp is None:
         mgrids = np.meshgrid(*axes_interp, indexing="ij")
