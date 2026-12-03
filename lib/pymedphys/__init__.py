@@ -3,6 +3,7 @@
 """Module docstring."""
 
 from . import (
+    coordinate_systems,
     dicom,
     electronfactors,
     interpolate,
