@@ -840,6 +840,14 @@ class TestRefusedObjectsAreNotRead:
         assert not _RecordsItsLookups.lookups
 
 
+def _refused_with_one_advice(points, match):
+    """Check that the points are refused as ``match`` says, with no recipe."""
+    with pytest.raises(TypeError, match=match) as refused:
+        convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+    message = str(refused.value)
+    assert not [recipe for recipe in _RECIPES if recipe in message]
+
+
 class TestRefusalMessages:
     """Each refusal names what was refused, and says what to give instead.
 
@@ -856,8 +864,6 @@ class TestRefusalMessages:
             [array.array("d", [1.0, 2.0, 3.0]), array.array("b", [4, 5, 6])],
             [range(1, 4), range(4, 7)],
             [_Vec3(1, 2, 3), _Vec3(4.0, 5.0, 6.0)],
-            [_Point(1, 2, 3), (4, 5, 6)],
-            type("Rows", (list,), {})(TWO_POINTS),
             (value for value in (1.0, 2.0, 3.0)),
             map(float, (1, 2, 3)),
             {"x": 1.0, "y": 2.0, "z": 3.0},
@@ -870,29 +876,16 @@ class TestRefusalMessages:
             _ArrayLike(np.array(TWO_POINTS)),
             [1.0, 2.0, object()],
             [[1.0, 2.0, datetime.timedelta(days=1)]],
-            # NumPy counts timedelta64 among its integer types.
-            [np.timedelta64(1, "ns"), 2, 3],
             [[1.0, 2.0, 3.0], [fractions.Fraction(9, 2), 5.0, 6.0]],
             # Such as a quantity whose values are in other units than mm.
             np.array(TWO_POINTS).view(_Millimetres),
             [np.array([1.0, 2.0, 3.0]).view(_Millimetres), [4.0, 5.0, 6.0]],
             _MaskedMillimetres(TWO_POINTS),
             [_MaskedMillimetres([1.0, 2.0, 3.0]), [4.0, 5.0, 6.0]],
-            # numpy.ma keeps the class that it holds.
-            np.ma.array(np.array(TWO_POINTS).view(_Millimetres)),
-            [
-                np.ma.array(np.array([1.0, 2.0, 3.0]).view(_Millimetres)),
-                [4.0, 5.0, 6.0],
-            ],
             np.zeros(2, dtype=_FIELDS_IN_REVERSE).view(np.recarray),
             np.zeros(2, dtype=_FIELDS_IN_REVERSE),
             np.ma.array(np.zeros(2, dtype=_FIELDS_IN_REVERSE)),
             [np.zeros(3, dtype=_FIELDS_IN_REVERSE)],
-            np.array([decimal.Decimal("1.5"), 2.0, 3.0], dtype=object),
-            [np.array([1.0, 2.0, 3.0], dtype=object)],
-            # Python integers beyond the range of NumPy's integer types make
-            # an object array, and no coordinate in mm needs them.
-            [2**64, 0, 0],
             np.zeros(3, dtype=complex),
         ],
         ids=[
@@ -901,8 +894,6 @@ class TestRefusalMessages:
             "array-module-arrays",
             "ranges",
             "a-sequence-by-its-protocol",
-            "named-tuple",
-            "list-subclass",
             "generator",
             "map",
             "mapping",
@@ -914,29 +905,20 @@ class TestRefusalMessages:
             "array-like",
             "object",
             "timedelta",
-            "numpy-duration",
             "fraction",
             "ndarray-subclass",
             "ndarray-subclass-in-a-list",
             "masked-array-subclass",
             "masked-array-subclass-in-a-list",
-            "masked-array-of-an-ndarray-subclass",
-            "masked-array-of-an-ndarray-subclass-in-a-list",
             "record-array",
             "structured-array",
             "masked-structured-array",
             "structured-array-in-a-list",
-            "object-array",
-            "object-array-in-a-list",
-            "integer-beyond-64-bits",
             "complex-array",
         ],
     )
     def test_other_points_are_refused_with_one_advice(self, points):
-        with pytest.raises(TypeError, match=_ASSEMBLE) as refused:
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
-        message = str(refused.value)
-        assert not [recipe for recipe in _RECIPES if recipe in message]
+        _refused_with_one_advice(points, _ASSEMBLE)
 
     @pytest.mark.parametrize(
         ("points", "where"),
@@ -951,13 +933,12 @@ class TestRefusalMessages:
         # NumPy counts timedelta64 among its integer types, and float() reads
         # a duration as its count of units. Among numbers, a duration is
         # refused as itself, before NumPy makes an array of durations.
-        with pytest.raises(
-            TypeError,
-            match=r"real numbers, as integers or floating-point numbers, not "
+        _refused_with_one_advice(
+            points,
+            r"real numbers, as integers or floating-point numbers, not "
             rf"durations \(timedelta64\){where}, which would be read as counts "
             r"of their unit\. " + _ASSEMBLE,
-        ):
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        )
 
     @pytest.mark.parametrize(
         ("points", "message"),
@@ -971,8 +952,7 @@ class TestRefusalMessages:
         ids=["named-tuple", "list-subclass"],
     )
     def test_a_subclass_of_a_list_or_a_tuple_is_named_as_such(self, points, message):
-        with pytest.raises(TypeError, match=message + r"\. " + _ASSEMBLE):
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        _refused_with_one_advice(points, message + r"\. " + _ASSEMBLE)
 
     @pytest.mark.parametrize(
         "points",
@@ -986,13 +966,12 @@ class TestRefusalMessages:
     def test_an_object_array_is_refused_with_where_it_comes_from(self, points):
         # Python integers beyond the range of NumPy's integer types also make
         # an object array, which the caller did not ask for.
-        with pytest.raises(
-            TypeError,
-            match=r"dtype object(?: among them)?, as NumPy makes from numbers that "
+        _refused_with_one_advice(
+            points,
+            r"dtype object(?: among them)?, as NumPy makes from numbers that "
             r"it cannot hold as numbers, such as a Decimal or an integer beyond 64 "
             r"bits, .*" + _ASSEMBLE,
-        ):
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        )
 
     @pytest.mark.parametrize(
         "points",
@@ -1006,13 +985,13 @@ class TestRefusalMessages:
         ids=["alone", "in-a-list"],
     )
     def test_a_masked_array_of_a_subclass_is_named_as_such(self, points):
-        with pytest.raises(
-            TypeError,
-            match=r"^points must not be a numpy\.ma\.MaskedArray of another class than "
+        # numpy.ma keeps the class that it holds.
+        _refused_with_one_advice(
+            points,
+            r"^points must not be a numpy\.ma\.MaskedArray of another class than "
             r"numpy\.ndarray or numpy\.memmap, such as _Millimetres, whose values may "
             r"be in other units\. " + _ASSEMBLE,
-        ):
-            convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        )
 
     def test_the_0d_masked_array_refusal_names_no_way_to_its_data(self):
         # A masked value later in the points is not reached by then, and the

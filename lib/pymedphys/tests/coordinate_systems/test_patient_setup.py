@@ -275,26 +275,6 @@ class _Keyed(dict):
 _KEYED = _Keyed({"x": 1.0, "y": 2.0, "z": 3.0})
 
 
-class _NamedRecord(collections.abc.Sequence):
-    """A row that names its values, registered as a Sequence by its library.
-
-    As the rows of pysqlite3, sqlean, and encode/databases are, beside those
-    of sqlite3 and SQLAlchemy.
-    """
-
-    def __init__(self, names, values):
-        self._names = names.split()
-        self._values = tuple(values)
-
-    def __len__(self):
-        return len(self._values)
-
-    def __getitem__(self, key):
-        if isinstance(key, str):
-            return self._values[self._names.index(key)]
-        return self._values[key]
-
-
 class _Unread(collections.abc.Sequence):
     """A sequence whose length and items must not be read."""
 
@@ -353,7 +333,6 @@ _NOT_A_LIST = (
         range(3),
         collections.UserList([1.5, -2.25, 3.0]),
         collections.UserString("123"),
-        _NamedRecord("z y x", _ISOCENTRE[::-1]),
         # Read all at once, it would give its last value three times.
         _ReusedScalar([1.0, 2.0, 3.0]),
         _Unread(),
@@ -375,7 +354,6 @@ _NOT_A_LIST = (
         "range",
         "user-list",
         "user-string",
-        "named-record",
         "reused-0d-buffer",
         "unread-sequence",
     ],
@@ -383,33 +361,6 @@ _NOT_A_LIST = (
 def test_the_isocentre_is_a_list_a_tuple_or_an_array(isocentre):
     with pytest.raises(TypeError, match=_NOT_A_LIST):
         _setup(isocentre=isocentre)
-
-
-def test_a_record_registered_as_a_sequence_is_taken_by_name():
-    # Read by position, a record stored as z, y, x would give x and z
-    # exchanged.
-    record = _NamedRecord("z y x", _ISOCENTRE[::-1])
-    with pytest.raises(TypeError, match=_NOT_A_LIST):
-        _setup(isocentre=record)
-    by_name = [record[name] for name in ("x", "y", "z")]
-    assert _setup(isocentre=by_name).isocentre == _ISOCENTRE
-
-
-def test_pyparsing_results_are_taken_by_name():
-    # pyparsing registers its ParseResults as a MutableSequence, and gives
-    # tokens in the order in which they were written.
-    pp = pytest.importorskip("pyparsing")
-    value = pp.pyparsing_common.number
-
-    def coordinate(name):
-        return pp.Suppress(pp.CaselessLiteral(name) + "=") + value(name)
-
-    line = pp.Each([coordinate("x"), coordinate("y"), coordinate("z")])
-    results = line.parse_string("z=30 y=-20 x=10", parse_all=True)
-    with pytest.raises(TypeError, match=_NOT_A_LIST):
-        _setup(isocentre=results)
-    by_name = [results[name] for name in ("x", "y", "z")]
-    assert _setup(isocentre=by_name).isocentre == _ISOCENTRE
 
 
 _Reversed = collections.namedtuple("_Reversed", "z y x")
@@ -482,7 +433,9 @@ def _sqlite_rows():
 
 def test_a_sqlite_row_is_not_an_isocentre():
     # sqlite3 registers its Row as a collections.abc.Sequence, which would be
-    # read by position, although it names its values.
+    # read by position, although it names its values. It stands for others
+    # that name their values by key, such as pyparsing's ParseResults and the
+    # rows of pysqlite3, sqlean, and encode/databases.
     for row in _sqlite_rows():
         with pytest.raises(TypeError, match=_NOT_A_LIST):
             _setup(isocentre=row)
@@ -501,7 +454,9 @@ def test_a_sqlalchemy_row_is_not_an_isocentre():
             ).one()
     finally:
         engine.dispose()
-    # A collections.abc.Sequence that acts as a named tuple, not a tuple.
+    # A collections.abc.Sequence that acts as a named tuple, with _fields,
+    # _mapping, and attribute access, which sqlite3.Row has not, but is not a
+    # tuple.
     assert not isinstance(row, tuple)
     with pytest.raises(TypeError, match=_NOT_A_LIST):
         _setup(isocentre=row)
