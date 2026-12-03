@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# pylint: disable = too-many-lines
+# The compiled kernels for one, two, and three dimensions share this module.
+
 import math
 from functools import cache
 from typing import Sequence
@@ -191,8 +194,13 @@ def _get_interp_linear_1d():
 
             # A value whose weight is 0 takes no part, even a NaN or infinite
             # one: -0.0 stands in for it, and x + -0.0 is x for every float64.
-            v0 = np.float64(values[x0_idx]) if wx0 != 0 else -0.0
-            v1 = np.float64(values[x1_idx]) if wx1 != 0 else -0.0
+            # The weight can be -0.0 only where the point and the coordinate are
+            # zeros of opposite signs, so it is made +0.0, keeping the share -0.0.
+            v0, v1 = np.float64(values[x0_idx]), np.float64(values[x1_idx])
+            if wx0 == 0:
+                v0, wx0 = -0.0, 0.0
+            elif wx1 == 0:
+                v1, wx1 = -0.0, 0.0
 
             if (ex0 | ex1) == 0:
                 result = v0 * wx0 + v1 * wx1
@@ -379,20 +387,20 @@ def _get_interp_linear_2d():
                 wy0, ey0 = 0.5 * md / mw, ed - ew + 1
 
             # A value whose weight along either axis is 0 takes no part, as in
-            # _interp_linear_1d, even a NaN or infinite one. Of the two weights
-            # along an axis, at most one is 0.
+            # _interp_linear_1d, even a NaN or infinite one, and that weight is
+            # made +0.0. Of the two weights along an axis, at most one is 0.
             c00 = np.float64(values[x0_idx, y0_idx])
             c01 = np.float64(values[x0_idx, y1_idx])
             c10 = np.float64(values[x1_idx, y0_idx])
             c11 = np.float64(values[x1_idx, y1_idx])
             if wx0 == 0:
-                c00 = c01 = -0.0
+                c00, c01, wx0 = -0.0, -0.0, 0.0
             elif wx1 == 0:
-                c10 = c11 = -0.0
+                c10, c11, wx1 = -0.0, -0.0, 0.0
             if wy0 == 0:
-                c00 = c10 = -0.0
+                c00, c10, wy0 = -0.0, -0.0, 0.0
             elif wy1 == 0:
-                c01 = c11 = -0.0
+                c01, c11, wy1 = -0.0, -0.0, 0.0
 
             if (ex0 | ex1 | ey0 | ey1) == 0:
                 c0 = c00 * wx0 + c10 * wx1
@@ -611,8 +619,8 @@ def _get_interp_linear_3d():
                 (md, ed), (mw, ew) = math.frexp(z1 - zpi), math.frexp(z1 - z0)
                 wz0, ez0 = 0.5 * md / mw, ed - ew + 1
 
-            # A value whose weight along any axis is 0 takes no part, as in
-            # _interp_linear_2d.
+            # A value whose weight along any axis is 0 takes no part, and that
+            # weight is made +0.0, as in _interp_linear_2d.
             c000 = np.float64(values[x0_idx, y0_idx, z0_idx])
             c001 = np.float64(values[x0_idx, y0_idx, z1_idx])
             c010 = np.float64(values[x0_idx, y1_idx, z0_idx])
@@ -622,17 +630,17 @@ def _get_interp_linear_3d():
             c110 = np.float64(values[x1_idx, y1_idx, z0_idx])
             c111 = np.float64(values[x1_idx, y1_idx, z1_idx])
             if wx0 == 0:
-                c000 = c001 = c010 = c011 = -0.0
+                c000, c001, c010, c011, wx0 = -0.0, -0.0, -0.0, -0.0, 0.0
             elif wx1 == 0:
-                c100 = c101 = c110 = c111 = -0.0
+                c100, c101, c110, c111, wx1 = -0.0, -0.0, -0.0, -0.0, 0.0
             if wy0 == 0:
-                c000 = c001 = c100 = c101 = -0.0
+                c000, c001, c100, c101, wy0 = -0.0, -0.0, -0.0, -0.0, 0.0
             elif wy1 == 0:
-                c010 = c011 = c110 = c111 = -0.0
+                c010, c011, c110, c111, wy1 = -0.0, -0.0, -0.0, -0.0, 0.0
             if wz0 == 0:
-                c000 = c010 = c100 = c110 = -0.0
+                c000, c010, c100, c110, wz0 = -0.0, -0.0, -0.0, -0.0, 0.0
             elif wz1 == 0:
-                c001 = c011 = c101 = c111 = -0.0
+                c001, c011, c101, c111, wz1 = -0.0, -0.0, -0.0, -0.0, 0.0
 
             if (ex0 | ex1 | ey0 | ey1 | ez0 | ez1) == 0:
                 c00 = c000 * wx0 + c100 * wx1
