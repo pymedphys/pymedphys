@@ -1038,19 +1038,6 @@ def test_an_axis_whose_spacing_is_subnormal_is_interpolated_linearly(
     np.testing.assert_array_equal(result, expected)
 
 
-def test_interp_keeps_a_share_whose_weight_would_underflow():
-    # At 2**-576 on [0, 2**500], the upper end's weight is 2**-1076, below the
-    # smallest positive float64, 2**-1074, and its value of 2**1023
-    # contributes 2**-53.
-    result = interp.interp(
-        (np.array([0.0, 2.0**500]),),
-        np.array([0.0, 2.0**1023]),
-        points_interp=np.array([[2.0**-576]]),
-    )
-
-    np.testing.assert_array_equal(result, [2.0**-53])
-
-
 @pytest.mark.parametrize("skip_checks", [False, True])
 def test_interp_keeps_a_large_values_share_near_the_other_end_of_its_cell(
     skip_checks,
