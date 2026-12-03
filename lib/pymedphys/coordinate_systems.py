@@ -30,10 +30,13 @@ shows how to apply the offset: add the frame's origin, converted to
 subtract it to express converted points in that frame.
 
 A conversion between "IEC fixed" and either patient system is for isocentric
-equipment in the nominal pose that the setup describes. It takes the
-isocentre to the origin of "IEC fixed", so the points and the isocentre must
-be in the same patient frame. Its supported domain of the Table Top
-Eccentric Angle is zero or a whole number of turns.
+equipment in the nominal pose that the setup describes, with the patient's
+axes along the table top's as the Patient Position says; a patient turned
+relative to the table top by other angles, such as on a pitched or rolled
+fixation device, is not covered. It takes the isocentre to the origin of
+"IEC fixed", so the points and the isocentre must be in the same patient
+frame. Its supported domain of the Table Top Eccentric Angle is zero or a
+whole number of turns.
 
 Points are a NumPy array (a ``numpy.ndarray``, a ``numpy.memmap``, or a
 ``numpy.ma.MaskedArray`` with no value masked), or a list or a tuple of real

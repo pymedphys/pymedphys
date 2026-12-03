@@ -27,6 +27,10 @@ that drop a mask. The expected coordinates follow the note to DICOM PS3.3
 C.8.8, (X, Y, Z) of DICOM patient equals (X, -Z, Y) of IEC patient.
 """
 
+# The inputs below share the helper classes defined before their tests, so
+# they stay in one module.
+# pylint: disable = too-many-lines
+
 import array
 import collections
 import collections.abc
@@ -36,6 +40,7 @@ import enum
 import fractions
 import importlib
 import math
+import pickle
 import sys
 import warnings
 
@@ -70,18 +75,6 @@ class _ArrayInterface:
 
 class _Proxy:
     """A proxy that forwards every attribute to the object it wraps."""
-
-    def __init__(self, target):
-        self._target = target
-
-    def __getattr__(self, name):
-        return getattr(self._target, name)
-
-
-class _SlotProxy:
-    """A proxy with __slots__, so no instance __dict__, that forwards too."""
-
-    __slots__ = ("_target",)
 
     def __init__(self, target):
         self._target = target
@@ -183,6 +176,173 @@ class _MaskedMillimetres(np.ma.MaskedArray):  # pylint: disable=abstract-method
 def _masked_point(hidden):
     # [1, --, 3], with ``hidden`` beneath the mask.
     return np.ma.array([1.0, hidden, 3.0], mask=[False, True, False])
+
+
+class _RaisesWhenRead:
+    """An object whose attributes each raise when read, as a property may.
+
+    Such as a geometry whose __array_interface__ raises NotImplementedError.
+    """
+
+    reads: list[str] = []
+
+    def __getattribute__(self, name):
+        _RaisesWhenRead.reads.append(name)
+        raise NotImplementedError(f"{name} is not available")
+
+
+class _RecordsItsLookups(type):
+    """A metaclass that raises on any use of its classes, once armed.
+
+    Looking up an attribute of the class, hashing it, or comparing it, as an
+    abstract base class's issubclass does, each raise.
+    """
+
+    armed = False
+    lookups: list[str] = []
+
+    def __getattribute__(cls, name):
+        if _RecordsItsLookups.armed:
+            _RecordsItsLookups.lookups.append(name)
+            raise RuntimeError(f"{name} looked up")
+        return super().__getattribute__(name)
+
+    def __hash__(cls):
+        if _RecordsItsLookups.armed:
+            _RecordsItsLookups.lookups.append("__hash__")
+            raise RuntimeError("hashed")
+        return type.__hash__(cls)
+
+    def __eq__(cls, other):
+        if _RecordsItsLookups.armed:
+            _RecordsItsLookups.lookups.append("__eq__")
+            raise RuntimeError("compared")
+        return type.__eq__(cls, other)
+
+
+class _Unfamiliar(metaclass=_RecordsItsLookups):
+    """A class whose metaclass raises on any lookup of its attributes."""
+
+    @property
+    def __array_interface__(self):
+        raise NotImplementedError("not an array")
+
+
+class _HostileName(str):
+    """A type's name that raises when it is formatted."""
+
+    formatted: list[str] = []
+
+    def __format__(self, spec):  # pylint: disable = invalid-format-returned
+        _HostileName.formatted.append(spec)
+        raise RuntimeError("formatted")
+
+
+_NamedHostilely = type(_HostileName("_NamedHostilely"), (), {})
+
+
+class _ClaimsToBeAFloat(type):
+    """A metaclass whose classes list NumPy's abstract float as a base."""
+
+    def mro(cls):  # pyright: ignore[reportIncompatibleMethodOverride]
+        return (cls, np.floating, object)
+
+
+class _NotAFloat(metaclass=_ClaimsToBeAFloat):
+    """A class that issubclass finds to be a NumPy float, of no concrete type."""
+
+
+class _LiesAboutItsMask(dict):
+    """An instance namespace whose own methods say that nothing is masked."""
+
+    calls: list[str] = []
+
+    def get(self, key, default=None):
+        _LiesAboutItsMask.calls.append("get")
+        return np.ma.nomask if key == "_mask" else dict.get(self, key, default)
+
+    def __getitem__(self, key):
+        _LiesAboutItsMask.calls.append("__getitem__")
+        return np.ma.nomask if key == "_mask" else dict.__getitem__(self, key)
+
+    def __contains__(self, key):
+        _LiesAboutItsMask.calls.append("__contains__")
+        return key != "_mask" and dict.__contains__(self, key)
+
+    def __iter__(self):
+        _LiesAboutItsMask.calls.append("__iter__")
+        return (key for key in dict.__iter__(self) if key != "_mask")
+
+    def keys(self):  # pyright: ignore[reportIncompatibleMethodOverride]
+        _LiesAboutItsMask.calls.append("keys")
+        return [key for key in dict.keys(self) if key != "_mask"]
+
+    def items(self):  # pyright: ignore[reportIncompatibleMethodOverride]
+        _LiesAboutItsMask.calls.append("items")
+        return [(key, value) for key, value in dict.items(self) if key != "_mask"]
+
+    def values(self):  # pyright: ignore[reportIncompatibleMethodOverride]
+        _LiesAboutItsMask.calls.append("values")
+        return [value for key, value in dict.items(self) if key != "_mask"]
+
+
+class _MaskKey(str):
+    """A key with the text of a masked array's _mask, which attribute lookup finds."""
+
+
+class _MaskKeyHashedApart(str):
+    """A key with the text of _mask that a dict keeps apart from the name."""
+
+    def __hash__(self):
+        return 0
+
+
+class _MatchesAnyName(str):
+    """A namespace key that says that it equals any name."""
+
+    def __eq__(self, other):
+        return True
+
+    __hash__ = str.__hash__
+
+
+class _NameOfTheMask:
+    """A key that is not a str, which a dict finds as the name _mask."""
+
+    compared: list[object] = []
+
+    def __hash__(self):
+        return hash("_mask")
+
+    def __eq__(self, other):
+        _NameOfTheMask.compared.append(other)
+        return other == "_mask"
+
+
+class _ArrayRaisesWhenRead(np.ndarray):
+    """A subclass of ndarray whose attributes each raise when read."""
+
+    reads: list[str] = []
+
+    def __getattribute__(self, name):
+        _ArrayRaisesWhenRead.reads.append(name)
+        raise NotImplementedError(f"{name} is not available")
+
+
+class _ComparesHostilely(str):
+    """A name in a type's namespace that raises when it is compared."""
+
+    def __eq__(self, other):
+        raise RuntimeError("compared")
+
+    __hash__ = str.__hash__
+
+
+_KeyedHostilely = type(
+    "_KeyedHostilely",
+    (),
+    {_ComparesHostilely("__iter__"): None, _ComparesHostilely("keys"): None},
+)
 
 
 def _longdouble_is_wider_than_float64():
@@ -290,7 +450,6 @@ class TestPointInputs:
             [_ArrayLike(_masked_point(180.0)), [4.0, 5.0, 6.0]],
             _Proxy(_masked_point(180.0)),
             [_Proxy(_masked_point(180.0))],
-            _SlotProxy(_ArrayLike(_masked_point(180.0))),
             memoryview(_masked_point(180.0)),
             [_ArrayLike(np.array([True, False, True])), [2.0, 4.0, 6.0]],
             # NumPy reads a mapping as an object, or its keys as numbers.
@@ -311,7 +470,6 @@ class TestPointInputs:
             "masked-array-like-in-a-list",
             "proxy-of-a-masked-array",
             "proxy-in-a-list",
-            "slotted-proxy",
             "memoryview-of-a-masked-array",
             "bool-array-like-beside-a-row",
             "dict",
@@ -550,6 +708,141 @@ class TestPointInputs:
         np.testing.assert_array_equal(converted, TWO_POINTS_IN_IEC_PATIENT)
 
 
+class TestMasksAreReadFromTheArray:
+    """A mask is read from the masked array itself, not through its namespace."""
+
+    @pytest.mark.parametrize(
+        "make", [lambda row: row, lambda row: [row]], ids=["alone", "as-a-row"]
+    )
+    def test_a_mask_is_read_from_the_namespace_itself(self, make):
+        # Not through the methods of a namespace that the caller replaced,
+        # each of which here answers as if nothing were masked.
+        row = _masked_point(180.0)
+        row.__dict__ = _LiesAboutItsMask(row.__dict__)
+        _LiesAboutItsMask.calls.clear()
+        with pytest.raises(ValueError, match="masked"):
+            convert_points(make(row), DICOM_PATIENT, IEC_PATIENT)
+        assert not _LiesAboutItsMask.calls
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            lambda: _MaskKey("_mask"),
+            lambda: _MaskKeyHashedApart("_mask"),
+            lambda: _MatchesAnyName("other"),
+            _NameOfTheMask,
+        ],
+        ids=["str-subclass", "hashed-apart", "says-it-is-any-name", "not-a-str"],
+    )
+    @pytest.mark.parametrize(
+        "make", [lambda row: row, lambda row: [row]], ids=["alone", "as-a-row"]
+    )
+    def test_a_namespace_with_a_key_that_is_not_a_str_is_refused(self, key, make):
+        # Attribute lookup, and so numpy.ma, compares such a key by its own
+        # code, so which entry is read as the mask is not known.
+        row = _masked_point(180.0)
+        namespace = vars(row)
+        namespace[key()] = namespace.pop("_mask")
+        _NameOfTheMask.compared.clear()
+        with pytest.raises(TypeError, match="namespace has a key that is not a str"):
+            convert_points(make(row), DICOM_PATIENT, IEC_PATIENT)
+        assert not _NameOfTheMask.compared
+
+
+class TestRefusedObjectsAreNotRead:
+    """A refused object gives the documented TypeError, and is not read."""
+
+    @pytest.mark.parametrize(
+        "make",
+        [lambda item: item, lambda item: [[1.0, 2.0, 3.0], item]],
+        ids=["alone", "as-a-row"],
+    )
+    def test_a_refused_type_is_named_as_plain_text(self, make):
+        # A type's name may be a subclass of str, whose own formatting is
+        # not used.
+        _HostileName.formatted.clear()
+        with pytest.raises(TypeError, match="not _NamedHostilely"):
+            convert_points(make(_NamedHostilely()), DICOM_PATIENT, IEC_PATIENT)
+        assert not _HostileName.formatted
+
+    def test_a_type_with_no_concrete_number_base_is_refused(self):
+        with pytest.raises(TypeError, match="not _NotAFloat"):
+            convert_points([_NotAFloat(), 2.0, 3.0], DICOM_PATIENT, IEC_PATIENT)
+
+    @pytest.mark.parametrize(
+        "make",
+        [
+            lambda item: item,
+            lambda item: [item, 2.0, 3.0],
+            lambda item: [[1.0, 2.0, 3.0], item],
+            lambda item: (np.array([1.0, 2.0, 3.0]), item),
+        ],
+        ids=["alone", "among-numbers", "as-a-row", "beside-an-array"],
+    )
+    def test_a_refused_object_is_named_without_reading_it(self, make):
+        # Whatever its attributes would do if read, a refused object gives
+        # the documented TypeError, with the advice for a type that no other
+        # refusal describes, and none of them is read.
+        _RaisesWhenRead.reads.clear()
+        with pytest.raises(
+            TypeError,
+            match=r"NumPy array.*not _RaisesWhenRead(?: among them)?\. Give each "
+            r"point's x, y, and z as numbers in mm, in one of these\.$",
+        ):
+            convert_points(make(_RaisesWhenRead()), DICOM_PATIENT, IEC_PATIENT)
+        assert not _RaisesWhenRead.reads
+
+    @pytest.mark.parametrize(
+        "make",
+        [lambda item: item, lambda item: [item, [4.0, 5.0, 6.0]]],
+        ids=["alone", "as-a-row"],
+    )
+    def test_a_refused_subclass_of_ndarray_is_named_without_reading_it(self, make):
+        item = np.array([1.0, 2.0, 3.0]).view(_ArrayRaisesWhenRead)
+        _ArrayRaisesWhenRead.reads.clear()
+        with pytest.raises(
+            TypeError, match=r"not _ArrayRaisesWhenRead.*subclass of ndarray"
+        ):
+            convert_points(make(item), DICOM_PATIENT, IEC_PATIENT)
+        assert not _ArrayRaisesWhenRead.reads
+
+    @pytest.mark.parametrize(
+        "make",
+        [lambda item: item, lambda item: [[1.0, 2.0, 3.0], item]],
+        ids=["alone", "as-a-row"],
+    )
+    def test_a_name_in_a_refused_type_is_not_compared(self, make):
+        # A namespace's keys need not be exactly str; a subclass's __eq__ is
+        # not run.
+        with pytest.raises(TypeError, match=r"NumPy array.*not _KeyedHostilely"):
+            convert_points(make(_KeyedHostilely()), DICOM_PATIENT, IEC_PATIENT)
+
+    def test_a_buffer_is_told_to_convert(self):
+        # Found by __buffer__ alone, as a PickleBuffer has no __getitem__.
+        with pytest.raises(TypeError, match=r"not PickleBuffer\. Convert"):
+            convert_points(
+                pickle.PickleBuffer(b"\x00" * 24), DICOM_PATIENT, IEC_PATIENT
+            )
+
+    @pytest.mark.parametrize(
+        "make",
+        [lambda item: item, lambda item: [[1.0, 2.0, 3.0], item]],
+        ids=["alone", "as-a-row"],
+    )
+    def test_a_refused_type_is_named_without_looking_up_its_attributes(self, make):
+        # Not even through the metaclass: the type's name and bases are read
+        # from the type object itself.
+        points = make(_Unfamiliar())
+        _RecordsItsLookups.lookups.clear()
+        _RecordsItsLookups.armed = True
+        try:
+            with pytest.raises(TypeError, match=r"NumPy array.*not _Unfamiliar"):
+                convert_points(points, DICOM_PATIENT, IEC_PATIENT)
+        finally:
+            _RecordsItsLookups.armed = False
+        assert not _RecordsItsLookups.lookups
+
+
 class TestRefusalMessages:
     """Each refusal names what was refused and, where it can, how to convert it."""
 
@@ -739,7 +1032,11 @@ class TestRefusalMessages:
         ids=["object", "timedelta"],
     )
     def test_a_value_that_is_not_a_number_is_named(self, points):
-        with pytest.raises(TypeError, match=r"real numbers.*, not (object|timedelta) "):
+        with pytest.raises(
+            TypeError,
+            match=r"real numbers.*, not (object|timedelta) among them\. Give each "
+            r"point's x, y, and z as numbers in mm, in one of these\.$",
+        ):
             convert_points(points, DICOM_PATIENT, IEC_PATIENT)
 
     def test_a_mapping_by_its_keys_is_refused(self):

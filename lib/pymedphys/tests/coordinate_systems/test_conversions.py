@@ -40,12 +40,14 @@ reference page says how far each IEC 61217 point was checked.
 
 import itertools
 import math
+import sys
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
 import pymedphys
 from pymedphys import coordinate_systems
+from pymedphys.tests.coordinate_systems.test_point_inputs import _RaisesWhenRead
 from pymedphys.coordinate_systems import (
     DICOM_PATIENT,
     IEC_FIXED,
@@ -688,6 +690,45 @@ class TestRefusals:
         with pytest.raises(ValueError, match="'DICOM patient', 'IEC patient'"):
             convert_points(np.zeros(3), "patient", DICOM_PATIENT)
 
+    def test_a_system_name_is_compared_as_plain_text(self):
+        # Not as a subclass of str says it compares.
+        class EqualsAnything(str):
+            def __eq__(self, other):
+                return True
+
+            def __hash__(self):
+                return str.__hash__(self)
+
+        with pytest.raises(ValueError, match="'nonsense' is not one"):
+            transform(EqualsAnything("nonsense"), DICOM_PATIENT)
+        np.testing.assert_array_equal(
+            transform(EqualsAnything(IEC_PATIENT), DICOM_PATIENT),
+            transform(IEC_PATIENT, DICOM_PATIENT),
+        )
+        with pytest.raises(ValueError, match="does not use a patient setup"):
+            convert_points(
+                np.zeros(3), EqualsAnything(DICOM_PATIENT), IEC_PATIENT, setup=_setup()
+            )
+
+    def test_a_misspelt_system_name_is_read_as_plain_text(self):
+        # Neither its own casefold() nor its own repr() is used.
+        calls = []
+
+        class OwnCase(str):
+            def casefold(self):
+                calls.append("casefold")
+                return "x"
+
+            def __repr__(self):
+                calls.append("__repr__")
+                return "'something else'"
+
+        with pytest.raises(
+            ValueError, match="'iec FIXED' is not one.*Did you mean 'IEC fixed'"
+        ):
+            transform(OwnCase("iec FIXED"), DICOM_PATIENT)
+        assert not calls
+
     @pytest.mark.parametrize("name", [None, 1, b"IEC fixed"])
     def test_a_system_must_be_a_string(self, name):
         with pytest.raises(TypeError, match="string"):
@@ -729,6 +770,18 @@ class TestRefusals:
         with pytest.raises(TypeError, match="PatientSetup"):
             transform(DICOM_PATIENT, IEC_FIXED, setup=setup)
 
+    def test_a_setup_that_is_not_one_is_refused_without_reading_it(self):
+        # Whatever its attributes would do if read, it gives the documented
+        # TypeError, and none of them is read.
+        _RaisesWhenRead.reads.clear()
+        with pytest.raises(
+            TypeError, match="PatientSetup or None, not _RaisesWhenRead"
+        ):
+            convert_points(
+                np.zeros(3), DICOM_PATIENT, IEC_FIXED, setup=_RaisesWhenRead()
+            )
+        assert not _RaisesWhenRead.reads
+
     @pytest.mark.parametrize(
         ("source", "target"),
         [
@@ -760,3 +813,64 @@ class TestRefusals:
             ),
             transform(DICOM_PATIENT, IEC_FIXED, setup=_setup()),
         )
+
+    @pytest.mark.parametrize(
+        ("source", "target"),
+        [
+            (DICOM_PATIENT, IEC_FIXED),
+            (IEC_PATIENT, IEC_FIXED),
+        ],
+    )
+    # Refused with the ValueError alone, with no RuntimeWarning from NumPy.
+    @pytest.mark.filterwarnings("error::RuntimeWarning")
+    def test_an_isocentre_whose_conversion_overflows_is_refused(self, source, target):
+        # Finite, but turned 45 degrees its x and z add beyond a float64.
+        largest = sys.float_info.max
+        setup = _setup(isocentre=(largest, 0.0, largest), patient_support_angle=45.0)
+        with pytest.raises(ValueError, match="isocentre.*overflows a float64"):
+            transform(source, target, setup=setup)
+        with pytest.raises(ValueError, match="isocentre.*overflows a float64"):
+            convert_points(np.zeros(3), source, target, setup=setup)
+
+    @pytest.mark.parametrize(
+        ("points", "angle"),
+        [([sys.float_info.max, 0.0, 0.0], 0.0), ([1e308, 0.0, 1e308], 45.0)],
+        ids=["shifted", "turned"],
+    )
+    @pytest.mark.filterwarnings("error::RuntimeWarning")
+    def test_points_whose_conversion_overflows_are_refused(self, points, angle):
+        # Each finite, as is the matrix, but not the converted point.
+        setup = _setup(isocentre=(-1e308, 0.0, 0.0), patient_support_angle=angle)
+        with pytest.raises(
+            ValueError, match="Converting the points.*overflows a float64"
+        ):
+            convert_points(points, DICOM_PATIENT, IEC_FIXED, setup=setup)
+
+    @pytest.mark.parametrize("target", [DICOM_PATIENT, IEC_PATIENT])
+    @pytest.mark.filterwarnings("error::RuntimeWarning")
+    def test_points_whose_conversion_from_iec_fixed_overflows_are_refused(self, target):
+        # The isocentre is added on the way back to a patient system.
+        setup = _setup(isocentre=(1e308, 0.0, 0.0))
+        with pytest.raises(
+            ValueError, match="Converting the points.*overflows a float64"
+        ):
+            convert_points(
+                [sys.float_info.max, 0.0, 0.0], IEC_FIXED, target, setup=setup
+            )
+
+    def test_a_target_is_named_as_plain_text_when_its_points_overflow(self):
+        class NamedHostilely(str):
+            def __repr__(self):
+                raise RuntimeError("repr")
+
+            def __format__(self, spec):  # pylint: disable = invalid-format-returned
+                raise RuntimeError("formatted")
+
+        setup = _setup(isocentre=(-1e308, 0.0, 0.0))
+        with pytest.raises(ValueError, match="to 'IEC fixed' overflows a float64"):
+            convert_points(
+                [sys.float_info.max, 0.0, 0.0],
+                DICOM_PATIENT,
+                NamedHostilely(IEC_FIXED),
+                setup=setup,
+            )

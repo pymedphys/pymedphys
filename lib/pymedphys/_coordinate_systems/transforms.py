@@ -24,16 +24,24 @@ Where the meaning of a value comes from IEC 61217, the reference page of
 from __future__ import annotations
 
 import collections
-import collections.abc
 import functools
 import itertools
+import decimal
 import math
 import numbers
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from pymedphys._imports import numpy as np
 
-from .setup import PatientPosition, PatientSetup, masked_values_in, plain
+from .setup import (
+    PatientPosition,
+    PatientSetup,
+    masked_values_in,
+    names_defined_by,
+    plain,
+    type_mro,
+    type_name,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -115,9 +123,11 @@ def transform(
         If ``source`` or ``target`` is not one of the three names; if a
         conversion between "IEC fixed" and either patient system is not given
         a ``setup``; if a ``setup`` is given to a conversion that does not use
-        one; or if a conversion between "IEC fixed" and either patient system
+        one; if a conversion between "IEC fixed" and either patient system
         is given a setup whose Table Top Eccentric Angle is outside the
-        supported domain of zero or a whole number of turns.
+        supported domain of zero or a whole number of turns; or if, for a
+        conversion to "IEC fixed", turning the isocentre into "IEC fixed"
+        overflows a float64.
 
     Notes
     -----
@@ -149,7 +159,12 @@ def transform(
     must be that of the beam and control point the points are wanted for.
     The result is for isocentric equipment in the nominal pose: the planned
     isocentre at the machine's isocentre, and the patient lying as the
-    Patient Position says.
+    Patient Position says, with the patient's axes along the table top's. A
+    patient turned relative to the table top by other angles, such as on a
+    pitched or rolled fixation device (Fixation Device Pitch Angle and
+    Fixation Device Roll Angle, PS3.3 C.8.8.12), is not in that pose, and
+    points for such a setup need a verified mapping of the patient to the
+    room instead.
 
     Examples
     --------
@@ -179,13 +194,14 @@ def transform(
     [0.0, -1.0, 0.0, -20.0]
     [0.0, 0.0, 0.0, 1.0]
     """
-    _check_system(source, "source")
-    _check_system(target, "target")
-    # For callers whose code is not type checked.
-    if setup is not None and not isinstance(setup, PatientSetup):  # pyright: ignore[reportUnnecessaryIsInstance]
+    source = _checked_system(source, "source")
+    target = _checked_system(target, "target")
+    # For callers whose code is not type checked. Decided from the type, so
+    # that no attribute of the object, such as its __class__, is read.
+    if setup is not None and not issubclass(type(setup), PatientSetup):  # pyright: ignore[reportUnnecessaryIsInstance]
         raise TypeError(
             "setup must be a pymedphys.coordinate_systems.PatientSetup or None, "
-            f"not {type(setup).__name__}."
+            f"not {type_name(type(setup))}."
         )
 
     uses_setup = (source == IEC_FIXED) != (target == IEC_FIXED)
@@ -224,10 +240,21 @@ def transform(
         _check_eccentric_angle(setup)
         rotation = _dicom_patient_to_iec_fixed_rotation(setup)
         isocentre = np.array(setup.isocentre, dtype=np.float64)
-        from_dicom[IEC_FIXED] = _rigid(rotation, -(rotation @ isocentre))
+        # Refused below if the isocentre, turned, is beyond a float64.
+        with np.errstate(over="ignore", invalid="ignore"):
+            from_dicom[IEC_FIXED] = _rigid(rotation, -(rotation @ isocentre))
         to_dicom[IEC_FIXED] = _rigid(rotation.T, isocentre)
 
-    return from_dicom[target] @ to_dicom[source]
+    with np.errstate(over="ignore", invalid="ignore"):
+        matrix = from_dicom[target] @ to_dicom[source]
+    if not np.all(np.isfinite(matrix)):
+        raise ValueError(
+            'The isocentre is too far from the origin of "DICOM patient" to '
+            f"convert from {source!r} to {target!r}: turning it into "
+            f"{IEC_FIXED!r} overflows a float64. Coordinates in mm are far "
+            "smaller; check the isocentre."
+        )
+    return matrix
 
 
 def convert_points(
@@ -285,7 +312,9 @@ def convert_points(
     ------
     TypeError
         If ``points`` are not real numbers in a NumPy array or in lists and
-        tuples, as above, or for the reasons :func:`transform` gives. Other
+        tuples, as above, or for the reasons :func:`transform` gives. An
+        object refused as points gives this TypeError whatever its
+        attributes would do if read, as none of them is read. Other
         sequences, subclasses of list, tuple, the numbers, or ndarray (other
         than a memmap or a MaskedArray), other array-likes, mappings, sets,
         iterators, and buffers such as memoryviews are refused wherever they
@@ -307,9 +336,10 @@ def convert_points(
         within itself; if the lists and tuples are ragged, or nested deeper
         than NumPy allows; if the last dimension of ``points`` is not of length 3; if
         any value is not finite, or is finite but beyond the range of
-        float64; or for the reasons :func:`transform` gives.
-        Non-finite values are refused rather than carried, because a single
-        NaN or infinity would spread to every coordinate of its point.
+        float64; if converting the points overflows a float64; or for the
+        reasons :func:`transform` gives. Non-finite
+        values are refused rather than carried, because a single NaN or
+        infinity would spread to every coordinate of its point.
 
     Notes
     -----
@@ -318,7 +348,10 @@ def convert_points(
     system takes ``setup.isocentre`` to the origin of "IEC fixed", so the
     points and the isocentre must be in the same patient frame, and the
     setup must be that of the beam and control point the points are wanted
-    for. See :func:`transform`.
+    for. The result is for the nominal pose, with the patient's axes along
+    the table top's as the Patient Position says; a patient turned relative
+    to the table top by other angles, such as on a pitched or rolled
+    fixation device, is not covered. See :func:`transform`.
 
     Examples
     --------
@@ -365,26 +398,44 @@ def convert_points(
     >>> cs.convert_points(in_frame + shift, cs.IEC_PATIENT, cs.DICOM_PATIENT)
     array([ 11., -22.,  33.])
     """
+    # The names as plain text, which the message below gives.
+    source = _checked_system(source, "source")
+    target = _checked_system(target, "target")
     matrix = transform(source, target, setup=setup)
     array = _as_points(points)
-    return array @ matrix[:3, :3].T + matrix[:3, 3]
+    # Finite points and a finite matrix can still overflow a float64, which
+    # is refused rather than returned as an infinity.
+    with np.errstate(over="ignore", invalid="ignore"):
+        converted = array @ matrix[:3, :3].T + matrix[:3, 3]
+    if not np.all(np.isfinite(converted)):
+        raise ValueError(
+            f"Converting the points to {target!r} overflows a float64. "
+            "Coordinates in mm are far smaller; check the points and the "
+            "isocentre."
+        )
+    return converted
 
 
-def _check_system(name: object, role: str) -> None:
-    if not isinstance(name, str):
+def _checked_system(name: object, role: str) -> str:
+    """The system's name, one of the three, once the given name matches it."""
+    if not issubclass(type(name), str):
         raise TypeError(
             f"The {role} coordinate system must be a string, such as "
-            f"{IEC_FIXED!r}, not {type(name).__name__}."
+            f"{IEC_FIXED!r}, not {type_name(type(name))}."
         )
-    if name in _SYSTEMS:
-        return
+    # Compared as plain text, not as a subclass of str says it compares;
+    # str.__str__ gives a subclass's text as a str.
+    plain_name = str.__str__(cast(str, name))
+    for system in _SYSTEMS:
+        if plain_name == system:
+            return system
     known = f"{_SYSTEMS[0]!r}, {_SYSTEMS[1]!r}, or {_SYSTEMS[2]!r}"
     message = (
-        f"The {role} coordinate system {name!r} is not one that "
+        f"The {role} coordinate system {plain_name!r} is not one that "
         f"pymedphys.coordinate_systems converts. Use {known}."
     )
     for system in _SYSTEMS:
-        if name.casefold() == system.casefold():
+        if plain_name.casefold() == system.casefold():
             message += f" Did you mean {system!r}? Names must match exactly."
     raise ValueError(message)
 
@@ -416,10 +467,15 @@ _HOW_TO_CONVERT: Final = (
     "DataFrame with .to_numpy(dtype=float), after dealing with any missing "
     "values."
 )
+_HOW_TO_GIVE: Final = "Give each point's x, y, and z as numbers in mm, in one of these."
 # The attributes through which NumPy reads an object as an array, rather
-# than as a sequence or a scalar.
-_ARRAY_ATTRIBUTES: Final = ("__array__", "__array_interface__", "__array_struct__")
-_TEXT: Final = (str, collections.UserString)
+# than as a sequence or a scalar, or as a buffer.
+_ARRAY_ATTRIBUTES: Final = (
+    "__array__",
+    "__array_interface__",
+    "__array_struct__",
+    "__buffer__",
+)
 # What a type stands for in points.
 _Role = Literal["number", "array", "sequence"]
 
@@ -540,9 +596,20 @@ def _checked_array(points: object) -> NDArray[Any]:
 def _refused(  # pylint: disable = too-many-return-statements
     item: object, *, nested: bool
 ) -> TypeError:
-    """The error for an item of a type that cannot stand in points."""
+    """The error for an item of a type that cannot stand in points.
+
+    The message is chosen from the item's type, through ``type`` and
+    ``issubclass`` of NumPy's and Python's own types, which read the type
+    object itself, and the names that the type's namespaces define; for a
+    subclass of ndarray, the advice also depends on its dtype, read through
+    ndarray's own view. No attribute of the item, nor of its type, is
+    looked up, and the type is
+    neither hashed nor compared, as an abstract base class's issubclass
+    would, so that nothing of the caller's runs, and the error is this
+    TypeError whatever the item's attributes would do if read.
+    """
     kind = type(item)
-    name = kind.__name__
+    name = type_name(kind)
     where = " among them" if nested else ""
     # Each test is made through a separate name, so that ``kind`` is not
     # narrowed to a generic NumPy type.
@@ -556,9 +623,11 @@ def _refused(  # pylint: disable = too-many-return-statements
             "bytearray as character codes."
         )
     roles = _roles()
+    # The first of the type's bases that may stand in points, if any: a
+    # metaclass's mro() can give a type no such base.
+    base = next((base for base in type_mro(kind) if id(base) in roles), None)
     tested = kind
-    if issubclass(tested, np.ndarray):
-        base = next(base for base in kind.__mro__ if id(base) in roles)
+    if issubclass(tested, np.ndarray) and base is not None:
         how = (
             "numpy.lib.recfunctions.structured_to_unstructured(numpy.asarray(points))"
             if plain(item).dtype.names is not None
@@ -567,50 +636,60 @@ def _refused(  # pylint: disable = too-many-return-statements
         return TypeError(
             "points must be a NumPy array of type numpy.ndarray, numpy.memmap, "
             f"or numpy.ma.MaskedArray, not {name}{where}, which is a subclass "
-            f"of {base.__name__}. Convert it to a plain NumPy array of floats "
+            f"of {type_name(base)}. Convert it to a plain NumPy array of floats "
             f"in mm first, such as with {how}, after dealing with any missing "
             "values."
         )
     tested = kind
-    if issubclass(tested, (int, float, np.integer, np.floating)) and not issubclass(
-        tested, np.timedelta64
+    if (
+        issubclass(tested, (int, float, np.integer, np.floating))
+        and not issubclass(tested, np.timedelta64)
+        and base is not None
     ):
-        base = next(base for base in kind.__mro__ if id(base) in roles)
         return TypeError(
             f"{_REAL_NUMBERS} of Python's or NumPy's own types, not "
-            f"{name}{where}, which is a subclass of {base.__name__}: NumPy can "
+            f"{name}{where}, which is a subclass of {type_name(base)}: NumPy can "
             "run a subclass's code while it converts the points. Convert each "
             "value with float() first."
         )
     tested = kind
-    if issubclass(tested, (*_TEXT, complex, np.generic, type(None))):
+    # UserString is an abstract base class's subclass, so is found by
+    # identity among the type's bases, as numbers.Number is below.
+    if issubclass(tested, (str, complex, np.generic, type(None))) or any(
+        base is collections.UserString for base in type_mro(kind)
+    ):
         return TypeError(f"{_REAL_NUMBERS}, not {name}{where}.")
     tested = kind
-    if issubclass(tested, numbers.Number):
-        # Such as a Decimal, as pydicom gives with its use_DS_decimal
-        # option, or a Fraction, which NumPy would hold as objects.
+    # Such as a Decimal, which numbers.Number registers, as pydicom gives
+    # with its use_DS_decimal option, or a Fraction, a subclass of it, which
+    # NumPy would hold as objects. A registration is not looked up, as that
+    # can run the __subclasshook__ of any subclass of an abstract base class.
+    if issubclass(tested, decimal.Decimal) or any(
+        base is numbers.Number for base in type_mro(kind)
+    ):
         return TypeError(
             f"{_REAL_NUMBERS}, not {name}{where}. Convert each value with "
             "float() first."
         )
-    if any(
-        hasattr(item, attribute) for attribute in ("__buffer__", *_ARRAY_ATTRIBUTES)
-    ):
+    names = names_defined_by(kind)
+    if not names.isdisjoint(_ARRAY_ATTRIBUTES):
         return TypeError(f"{_CONTAINERS}, not {name}{where}. {_HOW_TO_CONVERT}")
-    if hasattr(item, "keys") or isinstance(item, collections.abc.Set):
+    # A set, a frozenset, a collections.abc.Set, and a dict's keys and items
+    # each define isdisjoint.
+    if "keys" in names or "isdisjoint" in names:
         return TypeError(
             f"{_CONTAINERS}, not {name}{where}: a mapping or a set does not "
             "give coordinates as x, y, and z in order."
         )
-    if hasattr(item, "__getitem__") and hasattr(item, "__len__"):
+    if "__getitem__" in names and "__len__" in names:
         return TypeError(f"{_CONTAINERS}, not {name}{where}. {_HOW_TO_CONVERT}")
-    if hasattr(item, "__iter__") or hasattr(item, "__next__"):
+    if "__iter__" in names or "__next__" in names:
         # Such as a generator, which NumPy would hold as an object.
         return TypeError(
             f"{_CONTAINERS}, not {name}{where}. Convert it to a list first, "
             "such as with list()."
         )
-    return TypeError(f"{_REAL_NUMBERS}, not {name}{where}.")
+    return TypeError(f"{_CONTAINERS}, not {name}{where}. {_HOW_TO_GIVE}")
 
 
 def _dtype_refused(dtype: np.dtype[Any], *, where: str) -> TypeError:
@@ -652,7 +731,7 @@ def _checked_ndarray(item: object, *, nested: bool) -> None:
         raise _dtype_refused(array.dtype, where=" among them")
     # NumPy converts a 0-d masked array among other values through numpy.ma's
     # own code, which reads attributes that the caller can set on the array.
-    if array.ndim == 0 and np.ma.MaskedArray in type(item).__mro__:
+    if array.ndim == 0 and issubclass(type(item), np.ma.MaskedArray):
         raise TypeError(
             "points must not hold a 0-d masked array among other values. Give "
             "its value as a number instead, such as with "

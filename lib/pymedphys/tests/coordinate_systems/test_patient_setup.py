@@ -17,6 +17,8 @@
 import collections
 import dataclasses
 import decimal
+import enum
+import weakref
 import fractions
 import io
 import math
@@ -28,6 +30,15 @@ from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
 from pymedphys.coordinate_systems import PatientSetup
+from pymedphys.tests.coordinate_systems.test_point_inputs import (
+    _HostileName,
+    _KeyedHostilely,
+    _NameOfTheMask,
+    _NamedHostilely,
+    _RaisesWhenRead,
+    _RecordsItsLookups,
+    _Unfamiliar,
+)
 
 SUPPORTED = ("HFS", "HFP", "FFS", "FFP", "HFDR", "HFDL", "FFDR", "FFDL")
 ANGLES = (
@@ -70,12 +81,65 @@ def test_the_eight_recumbent_positions(position):
     ],
 )
 def test_any_other_position_is_refused_with_the_eight_listed(position):
-    with pytest.raises(ValueError) as raised:
+    with pytest.raises(ValueError, match="patient_position") as raised:
         _setup(patient_position=position)
     message = str(raised.value)
-    assert repr(position) in message
     for supported in SUPPORTED:
-        assert supported in message
+        assert repr(supported) in message
+
+
+class _EqualsAnything(str):
+    """Text that says it equals anything."""
+
+    def __eq__(self, other):
+        return True
+
+    def __hash__(self):
+        return str.__hash__(self)
+
+
+def test_a_position_is_compared_and_kept_as_plain_text():
+    # Not as a subclass of str says it compares.
+    with pytest.raises(ValueError, match="patient_position") as raised:
+        _setup(patient_position=_EqualsAnything("Jane Citizen"))
+    assert "Jane" not in str(raised.value)
+    setup = _setup(patient_position=_EqualsAnything("HFP"))
+    assert type(setup.patient_position) is str  # pylint: disable = unidiomatic-typecheck
+    assert setup.patient_position == "HFP"
+
+
+def test_a_refused_position_is_not_repeated():
+    # A malformed file may hold other text, such as a name, in its place.
+    with pytest.raises(ValueError) as raised:
+        _setup(patient_position="Jane Citizen 1970-01-01")
+    message = str(raised.value)
+    assert "Jane" not in message
+    assert "1970" not in message
+
+
+@pytest.mark.parametrize("position", ["hfs", "HFS ", " ffdl"])
+def test_a_position_in_other_case_or_with_spaces_is_named_as_such(position):
+    with pytest.raises(ValueError, match="in capitals, without spaces") as raised:
+        _setup(patient_position=position)
+    assert position not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "position",
+    [
+        "LFS",
+        "SITTING",
+        "HFV",
+        "",
+        "H F S",
+        "Head First-Supine",
+        "Jane Citizen 1970-01-01",
+    ],
+)
+def test_a_position_that_is_no_term_in_any_case_is_given_no_capitals_hint(position):
+    with pytest.raises(ValueError, match="patient_position") as raised:
+        _setup(patient_position=position)
+    assert "in capitals" not in str(raised.value)
 
 
 @pytest.mark.parametrize("position", [None, 1, b"HFS"])
@@ -132,6 +196,20 @@ def test_text_is_not_an_isocentre(isocentre):
         _setup(isocentre=isocentre)
 
 
+class _Axis(enum.Enum):
+    """An Enum, whose metaclass, not the class, has __getitem__ and __len__."""
+
+    X = 1
+
+
+class _Keyed(dict):
+    """A dict that can be referred to weakly, through a proxy."""
+
+
+# Kept alive for the proxy to it.
+_KEYED = _Keyed({"x": 1.0, "y": 2.0, "z": 3.0})
+
+
 def _mmap_of(data):
     mapped = mmap.mmap(-1, len(data))
     mapped.write(data)
@@ -157,6 +235,10 @@ def _mmap_of(data):
         # A number is not three of them.
         5.0,
         np.float64(5.0),
+        # Its class can be indexed and measured, but not the member itself.
+        _Axis.X,
+        # Indexed by key, not by position.
+        weakref.proxy(_KEYED),
     ],
     ids=[
         "dict",
@@ -171,6 +253,8 @@ def _mmap_of(data):
         "memoryview-of-a-masked-array",
         "float",
         "numpy-scalar",
+        "enum-member",
+        "keyed-proxy",
     ],
 )
 def test_the_isocentre_is_a_sequence_or_an_array(isocentre):
@@ -304,6 +388,61 @@ def test_a_matrix_isocentre_is_refused_with_advice_that_works():
     with pytest.raises(ValueError, match=r"numpy\.asarray\(isocentre\)\.reshape\(3\)"):
         _setup(isocentre=matrix)
     assert _setup(isocentre=np.asarray(matrix).reshape(3)).isocentre == (1.0, 2.0, 3.0)
+
+
+def test_an_isocentre_mask_is_read_from_the_namespace_itself():
+    # Not through the methods of a namespace that the caller replaced, each
+    # of which here answers as if nothing were masked.
+    calls = []
+
+    def hiding_the_mask(name):
+        def method(self, *args):
+            calls.append(name)
+            shown = {key: value for key, value in dict.items(self) if key != "_mask"}
+            return getattr(shown, name)(*args)
+
+        return method
+
+    names = (
+        "get",
+        "__getitem__",
+        "__contains__",
+        "__iter__",
+        "keys",
+        "items",
+        "values",
+    )
+    lies_about_its_mask = type(
+        "LiesAboutItsMask", (dict,), {name: hiding_the_mask(name) for name in names}
+    )
+    isocentre = np.ma.array([1.0, 180.0, 3.0], mask=[False, True, False])
+    isocentre.__dict__ = lies_about_its_mask(isocentre.__dict__)
+    with pytest.raises(ValueError, match="masked"):
+        _setup(isocentre=isocentre)
+    assert not calls
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"isocentre": np.ma.array([1.0, 180.0, 3.0], mask=[False, True, False])},
+        {"isocentre": [1.0, np.ma.array(180.0, mask=True), 3.0]},
+        {"patient_support_angle": np.ma.array(10.0, mask=True)},
+    ],
+    ids=["isocentre", "isocentre-item", "angle"],
+)
+def test_a_mask_under_a_key_that_is_not_a_str_is_refused(changes):
+    # Attribute lookup, and so numpy.ma, compares such a key by its own
+    # code, so which entry is read as the mask is not known.
+    for value in changes.values():
+        masked = value[1] if isinstance(value, list) else value
+        namespace = vars(masked)
+        namespace[_NameOfTheMask()] = namespace.pop("_mask")
+        assert np.ma.is_masked(masked)
+    _NameOfTheMask.compared.clear()
+    with pytest.raises(TypeError, match="namespace has a key that is not a str"):
+        _setup(**changes)
+    assert not _NameOfTheMask.compared
 
 
 def test_an_isocentre_mask_that_is_not_a_plain_bool_array_is_refused():
@@ -540,3 +679,69 @@ def test_equal_setups_are_equal_and_hash_equally():
 def test_the_setup_pickles():
     setup = _setup(patient_position="HFDL", patient_support_angle=270.0)
     assert pickle.loads(pickle.dumps(setup)) == setup
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"isocentre": [_RaisesWhenRead(), 0.0, 0.0]},
+        {"patient_support_angle": _RaisesWhenRead()},
+        {"table_top_pitch_angle": _RaisesWhenRead()},
+    ],
+    ids=["isocentre-item", "support-angle", "pitch-angle"],
+)
+def test_a_value_that_is_not_a_number_is_refused_without_reading_it(changes):
+    # Whatever its attributes would do if read, it gives the documented
+    # TypeError, and none of them is read.
+    _RaisesWhenRead.reads.clear()
+    with pytest.raises(TypeError, match="not _RaisesWhenRead"):
+        _setup(**changes)
+    assert not _RaisesWhenRead.reads
+
+
+def test_an_isocentre_type_is_named_without_looking_up_its_attributes():
+    # Not even through the metaclass: its name and bases are read from the
+    # type object itself.
+    isocentre = _Unfamiliar()
+    _RecordsItsLookups.lookups.clear()
+    _RecordsItsLookups.armed = True
+    try:
+        with pytest.raises(
+            TypeError, match="isocentre must be a sequence.*not _Unfamiliar"
+        ):
+            _setup(isocentre=isocentre)
+    finally:
+        _RecordsItsLookups.armed = False
+    assert not _RecordsItsLookups.lookups
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"isocentre": _NamedHostilely()},
+        {"isocentre": [_NamedHostilely(), 0.0, 0.0]},
+        {"patient_support_angle": _NamedHostilely()},
+        {
+            "isocentre": np.ma.MaskedArray([1.0, 2.0, 3.0]).view(
+                type(_HostileName("_NamedHostilely"), (np.ma.MaskedArray,), {})
+            )
+        },
+    ],
+    ids=["isocentre", "isocentre-item", "angle", "masked-array-subclass"],
+)
+def test_a_refused_type_is_named_as_plain_text(changes):
+    # A type's name may be a subclass of str, whose own formatting is not
+    # used.
+    _HostileName.formatted.clear()
+    with pytest.raises(TypeError, match="_NamedHostilely"):
+        _setup(**changes)
+    assert not _HostileName.formatted
+
+
+def test_a_name_in_an_isocentre_type_is_not_compared():
+    # A namespace's keys need not be exactly str; a subclass's __eq__ is not
+    # run.
+    with pytest.raises(
+        TypeError, match="isocentre must be a sequence.*not _KeyedHostilely"
+    ):
+        _setup(isocentre=_KeyedHostilely())

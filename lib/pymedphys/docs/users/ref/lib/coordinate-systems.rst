@@ -55,7 +55,7 @@ a subclass of a number, such as pydicom's ``DSfloat``, or a Decimal, such as
 pydicom gives with its ``use_DS_decimal`` option, with :func:`float`. The
 examples in the API section below run as tests.
 
-Two preconditions apply, each to some conversions. First, by the module's
+Three preconditions apply, each to some conversions. First, by the module's
 convention, "IEC patient" has the origin of "DICOM patient", so coordinates
 in an IEC patient frame centred elsewhere need an offset: the frame's origin,
 converted to "IEC patient", added before converting them, or subtracted to
@@ -63,7 +63,11 @@ express converted points in that frame. Second, a conversion between
 "IEC fixed" and either patient system takes the setup's isocentre to the
 origin of "IEC fixed", so the points and the isocentre must be in the same
 patient frame, and the setup must be that of the beam and control point the
-points are wanted for. `Origins`_ says how to meet both.
+points are wanted for. Third, such a conversion gives the planned pose only
+when the patient's axes lie along the table top's, as one of the eight
+Patient Positions says; a patient turned relative to the table top by other
+angles, such as on a pitched or rolled fixation device, needs a verified
+mapping of the patient to the room instead. `Origins`_ says more on each.
 
 The definitions on this page come from DICOM PS3.3 (2026e) where it states
 them. The points that DICOM's text does not settle were checked against
@@ -169,10 +173,29 @@ patient system takes the setup's isocentre to that origin. So:
   "IEC patient", whose origin is that of "DICOM patient", for "IEC patient"
   points;
 - the isocentre and the angles must be those of the beam and control point
-  that the points are wanted for; and
-- the result places the patient as the plan does, with the planned isocentre
-  at the machine's isocentre and the patient lying as the Patient Position
-  says.
+  that the points are wanted for;
+- the patient's axes must lie along the table top's, as one of the eight
+  Patient Positions says (the table in `The conversion to "IEC fixed"`_);
+  and
+- the result then places the patient as the plan does, with the planned
+  isocentre at the machine's isocentre and the patient lying as the Patient
+  Position says.
+
+A plan can turn the patient relative to the table top while the table top
+itself is level, for example on a fixation device that is pitched or rolled.
+DICOM gives a fixation device's angles apart from the table top's: Fixation
+Device Pitch Angle (300A,0199) and Fixation Device Roll Angle (300A,019A),
+each optional (Type 3), give the orientation of the device, its pitch relative
+to the IEC patient support system and its roll relative to the pitched device
+(PS3.3 C.8.8.12). IEC 61217:2011 gives the patient system rotations of its own
+relative to the table top (clause 3.11, read in its Russian adoption), of
+which the eight positions are whole quarter turns. A
+:class:`~pymedphys.coordinate_systems.PatientSetup` has no place for a
+fixation device's angles, nor for other angles of those rotations, and a
+device's angles give the device's orientation, not necessarily the patient's.
+Where the patient's axes are not along the table top's as one of the eight
+positions says, the result is not the planned pose: convert such points with a
+verified mapping of the patient to the room instead.
 
 The reverse conversion, from "IEC fixed", gives patient points in the frame
 of the supplied isocentre.
@@ -187,7 +210,7 @@ or to a conversion from a system to itself, is refused. A conversion between
 in the room depends on:
 
 - the Patient Position (0018,5100), which says how the patient lies on the
-  table top;
+  table top, with the patient's axes along the table top's (see `Origins`_);
 - the isocentre, in "DICOM patient" coordinates as Isocenter Position
   (300A,012C) gives it, which becomes the origin of "IEC fixed", and must be
   known;
@@ -203,7 +226,12 @@ Additional Position (300A,0184), a user-defined description, and the defined
 term must then be found another way (PS3.3 C.8.8.12). A beam names its item
 with Referenced Patient Setup Number (300C,006A), which is optional (Type 3),
 so a beam may name none, and its setup must then be identified another way,
-for example as the plan's only item.
+for example as the plan's only item. The same item can list fixation devices
+in its Fixation Device Sequence (300A,0190). A pitched or rolled device may
+turn the patient relative to the table top, as other causes may. Where the
+patient is so turned, the patient's axes are not along the table top's as
+the Patient Position says, and the conversion does not give the planned pose
+(see `Origins`_).
 
 The points must be in the same frame of reference as the plan's isocentre;
 points from another frame of reference must first be registered to it (see
@@ -453,6 +481,12 @@ Not covered
   are refused, with the eight listed.
 - **A measured position.** The module takes the nominal Patient Position
   only, not a measured registration of the patient to the room.
+- **A patient turned on the table top.** The patient's axes are taken to lie
+  along the table top's, as one of the eight Patient Positions says. A
+  patient turned relative to the table top by other angles, such as on a
+  pitched or rolled fixation device (PS3.3 C.8.8.12), or by other angles of
+  the patient system's own rotations of IEC 61217:2011 clause 3.11, read in
+  its Russian adoption, needs a verified mapping of the patient to the room.
 - **Quadrupeds.** The patient axes are DICOM's biped axes. A frame whose
   Anatomical Orientation Type (0010,2210) is QUADRUPED is not covered.
 
