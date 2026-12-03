@@ -78,10 +78,12 @@ HEAD_NECK_CONSTRAINTS: dict = {
             "PMID 20171517, section 8) associates with about 0.2% myelopathy risk "
             "at 2 Gy per fraction, an estimate from the Schultheiss 2008 human "
             "cervical-cord model (PMID 18243570); SBRT 14/20.3/25.3 Gy: UK SABR "
-            "2022 (PMID 35272913) Table 5, D0.035 cc, mandatory column; the "
+            "2022 (PMID 35272913) Table 5, D0.035 cc, mandatory column. That "
             "table's endpoint column reads 'Radiation myelopathy (1-5% risk for "
-            "1-5#)' citing its reference 29, the CCTG SC.24/TROG 17.06 trial "
-            "report (PMID 33427654)"
+            "1-5#)' and cites Sahgal et al. HyTEC (PMID 31606528) for it; HyTEC "
+            "modelled the risk from de novo spinal SBRT point maximum doses. The "
+            "CCTG SC.24/TROG 17.06 trial (PMID 33427654) used the same cord "
+            "constraint and observed no radiation myelopathy"
         ),
         "note": (
             "The 45 Gy conventional maximum is a departmental selection; the "
@@ -283,10 +285,11 @@ HEAD_NECK_CONSTRAINTS: dict = {
     "mandible": {
         "name": "Mandible",
         "level": "soft",
-        "conventional": {"dmax": 70.0, "v60": 30.0, "unit": "Gy"},
+        "conventional": {"dmax": 70.0, "v60": 30.0},
         "source": (
             "Departmental H&N protocol (the QUANTEC 2010 supplement has no "
-            "mandible review)"
+            "mandible review); dmax is a dose in Gy and v60 is a percentage of "
+            "the structure volume, so the two limits are not in the same unit"
         ),
         "source_role": {"conventional": "departmental planning target"},
     },

@@ -41,8 +41,10 @@ then.
   assessed against its own protocol, in the dose quantity that protocol
   specifies: absorbed dose in Gy is not Gy(RBE), and at a constant relative
   biological effectiveness of 1.1 a 50 Gy absorbed maximum corresponds to
-  55 Gy(RBE). Each result's `source` carries the photon scope, so it travels
-  with the number.
+  55 Gy(RBE). Of the conventional rows only the brainstem's `source` names
+  the photon scope; the other conventional limits are photon limits too, but
+  their `source` strings do not repeat it. Keep the dose basis with any
+  record you export, because the other rows do not carry it.
 * Dose values are in **Gy**.
 * `dmax` is the maximum point dose to the structure.
 * `dmean` is the mean dose to the structure.
@@ -381,10 +383,15 @@ main sources behind the table are:
   and 6 (optimal and mandatory columns) and general principles 6, 7 and
   9, quoted above under "Scope of the SBRT values".
 * The UK SABR spinal cord row's endpoint column ("Radiation myelopathy
-  (1-5% risk for 1-5#)") cites the CCTG SC.24/TROG 17.06 trial report:
-  Sahgal A, Myrehaug SD, Siva S, et al. Int J Radiat Oncol Biol Phys.
-  2020;108(5):1397-1398.
-  [PMID:33427654](https://pubmed.ncbi.nlm.nih.gov/33427654/).
+  (1-5% risk for 1-5#)") cites HyTEC, which modelled that risk from de novo
+  spinal SBRT point maximum doses: Sahgal A, Chang JH, Ma L, et al. *Spinal
+  cord dose tolerance to stereotactic body radiation therapy.* Int J Radiat
+  Oncol Biol Phys. 2021;110(1):124-136.
+  [PMID:31606528](https://pubmed.ncbi.nlm.nih.gov/31606528/). The CCTG
+  SC.24/TROG 17.06 trial (Sahgal A, Myrehaug SD, Siva S, et al. Int J Radiat
+  Oncol Biol Phys. 2020;108(5):1397-1398.
+  [PMID:33427654](https://pubmed.ncbi.nlm.nih.gov/33427654/)) used the same
+  cord constraint and observed no radiation myelopathy.
 * **NRG-HN005** (NCT03952585, protocol version 21 August 2023), Table
   5.2.7C: BrachialPlexus_R/L D0.03cc <=66 Gy, with maximum dose defined as
   D0.03cc. The checker's conventional brachial plexus value is a
@@ -502,8 +509,10 @@ assumption can err is stated so the reader can judge the number:
   [PMID:42313403](https://pubmed.ncbi.nlm.nih.gov/42313403/)) are what
   enters the calculation; immunotherapy timing does not.
 * Cumulative EQD2 uses alpha/beta = 3 Gy; see the function docstring for
-  the discussion of alternative values (QUANTEC cord fitted about
-  0.87 Gy, Nieder 2006 used 2 Gy) and how to calculate with them.
+  the discussion of alternative values (the QUANTEC cord review reports
+  about 0.87 Gy fitted to Schultheiss's human cervical-cord data,
+  [PMID:18243570](https://pubmed.ncbi.nlm.nih.gov/18243570/); Nieder 2006
+  used 2 Gy) and how to calculate with them.
 * Each prior course passed to `cumulative_bed` is a
   `(dose_per_fx, n_fractions, ser)` tuple with an explicit SER, and the
   gap repair is applied once to their combined BED. `ser_adjusted_dose`

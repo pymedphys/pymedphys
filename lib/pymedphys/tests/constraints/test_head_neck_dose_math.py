@@ -177,7 +177,7 @@ class TestReirradiationComparison:
             "approach should be used and cumulative doses should be "
             "considered additive for high-risk organs at risk"
         )
-        assert quoted in doc
+        # its presence is pinned by the recovery-sentence test
         assert "conservative" not in doc.replace(quoted, "").lower()
         assert "complete sublethal damage repair" in doc
         assert "can be LOW" in doc
@@ -384,19 +384,24 @@ class TestDataProvenance:
         r4 = check_plan(Modality.CONVENTIONAL, {"mandible": {"dmax": 60.0, "v60": 0.0}})
         assert r4["plan_pass"] is True
 
-    def test_cord_source_cites_section_8_and_the_table_endpoint(self):
+    def test_cord_source_separates_the_risk_model_from_the_trial(self):
         """The 0.2% figure is a section-8 estimate at 50 Gy from the
-        Schultheiss human cord model; the UK SABR endpoint column cites the
-        SC.24/TROG 17.06 trial report, not the HyTEC review."""
+        Schultheiss human cord model. The UK SABR endpoint column cites
+        HyTEC, which modelled the risk from point maximum doses; the SC.24
+        trial used the same constraint and observed no myelopathy."""
         cord = HEAD_NECK_CONSTRAINTS["spinal_cord"]
         src = cord["source"]
         assert "section 8" in src
         assert "50 Gy Dmax" in src
         assert "PMID 18243570" in src
         assert "departmental selection" in src
-        assert "Radiation myelopathy (1-5% risk for 1-5#)" in src
-        assert "PMID 33427654" in src
-        assert "HyTEC" not in src
+        flat = " ".join(src.split())
+        assert "Radiation myelopathy (1-5% risk for 1-5#)" in flat
+        assert "Sahgal et al. HyTEC (PMID 31606528)" in flat
+        assert "modelled the risk from de novo spinal SBRT point maximum" in flat
+        assert "PMID 33427654" in flat
+        assert "used the same cord constraint" in flat
+        assert "observed no radiation myelopathy" in flat
         assert "tail of the dose-response function" in cord["note"]
 
     def test_larynx_and_constrictor_sources_cite_rancati_sections(self):
@@ -453,21 +458,22 @@ class TestDataProvenance:
         assert "every other day" in ev
         assert "15 mg/m2" in ev
 
-    def test_citation_details_added_by_the_provenance_pass(self):
-        """Volume/issue/pages and the Echevarria PMID were added from PubMed
-        esummary, not from memory; pin them so they cannot drift."""
+    def test_citations_added_by_the_provenance_pass(self):
+        """Study identity, schedule and applicability of the citations added
+        from PubMed esummary, rather than from memory. Page ranges and exact
+        punctuation are deliberately not asserted: those change with a copy
+        edit, the identity does not."""
         ev = REIRRADIATION_REGIMENS["sbrt_continuous"]["evidence"]
-        assert "PMID 37105404" in ev
-        qe = REIRRADIATION_REGIMENS["quad_shot_io"]["evidence"]
-        assert (
-            "Hughes RT et al., JAMA Otolaryngol Head Neck Surg 2026;152(8):768-775"
-            in " ".join(qe.split())
-        )
+        flat = " ".join(ev.split())
+        assert "Echevarria et al. 2023 phase 1 (PMID 37105404)" in flat
+        assert "6-8 Gy x 5 every other day" in flat
+        assert "a different schedule" in flat
+        qe = " ".join(REIRRADIATION_REGIMENS["quad_shot_io"]["evidence"].split())
+        assert "Hughes RT et al." in qe and "PMID 42313403" in qe
+        assert "twice-daily delivery" in qe
         doc = " ".join(ser_adjusted_dose.__doc__.split())
-        assert (
-            "Lewis CD et al., Clin Cancer Res 2021;27(11):3224-3233, PMID:34074654"
-            in doc
-        )
+        assert "Lewis CD et al." in doc and "PMID:34074654" in doc
+        assert "A549/H1299" in doc
 
     def test_reirradiation_docstring_quotes_the_consensus_recovery_sentence(self):
         """The consensus full text (Recovery modelling, p e356) says cumulative

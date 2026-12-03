@@ -341,7 +341,10 @@ def check_constraint(
         Key from HEAD_NECK_CONSTRAINTS.
     modality : Modality
         Fractionation scheme whose limits are to be applied. Conventional
-        limits are never borrowed for SBRT.
+        limits are never borrowed for SBRT, and they are photon limits: a
+        proton or mixed-beam plan is assessed against its own protocol, in
+        the dose quantity that protocol specifies (absorbed dose in Gy is
+        not Gy(RBE)).
     metrics : dict of str to float
         Measured values, e.g. {"dmax": 47.2}. Every metric defined for this
         OAR under this modality must be present and finite, otherwise the
@@ -758,11 +761,13 @@ def compare_reirradiation_eqd2(
       They are illustrative: the listed three-cycle Quad-Shot course
       alone contributes about 59.5 Gy EQD2, so its flag is False against
       the 50 Gy departmental reference at every gap.
-    - alpha/beta = 3 Gy is fixed here. The choice is debatable: QUANTEC's
-      spinal cord review (Kirkpatrick 2010) fitted alpha/beta ~0.87 Gy and
-      Nieder et al. 2006 used 2 Gy for cervical/thoracic cord, and it
-      materially moves cumulative EQD2. Callers computing their own totals
-      can use cumulative_bed(alpha_beta=...).
+    - alpha/beta = 3 Gy is fixed here. The choice is debatable: the QUANTEC
+      spinal cord review (Kirkpatrick et al. 2010, PMID 20171517) reports an
+      alpha/beta of about 0.87 Gy fitted to Schultheiss's human
+      cervical-cord data (PMID 18243570), and Nieder et al. 2006 used 2 Gy
+      for cervical/thoracic cord; it materially moves cumulative EQD2.
+      Callers computing their own totals can use
+      cumulative_bed(alpha_beta=...).
     - ``min_gap_years`` only filters which options are displayed. Those
       filters are departmental display rules, documented per option in
       ``gap_basis``, not eligibility criteria.
