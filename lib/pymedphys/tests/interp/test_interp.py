@@ -686,12 +686,24 @@ def test_shares_are_kept_where_weights_would_underflow_along_every_axis(
 SMALLEST_POSITIVE_FLOAT64 = 2.0**-1074
 
 
-@pytest.mark.parametrize(
-    "ends, midpoint", [((1, 5), 3), ((1, 1), 1), ((3, 3), 3)], ids=str
-)
-@pytest.mark.parametrize(
-    "dimensions, axis_index", [(1, 0), (2, 0), (2, 1), (3, 0), (3, 1), (3, 2)]
-)
+# Equal ends give the same values along every axis, so they need only one
+# axis per number of dimensions; ends of 1 and 5 run along each axis.
+TINY_MIDPOINT_CASES = [
+    pytest.param(
+        dimensions,
+        axis_index,
+        ends,
+        midpoint,
+        id=f"{dimensions}d-axis{axis_index}-{ends}",
+    )
+    for dimensions in (1, 2, 3)
+    for axis_index in range(dimensions)
+    for ends, midpoint in (((1, 5), 3), ((1, 1), 1), ((3, 3), 3))
+    if axis_index == 0 or ends[0] != ends[1]
+]
+
+
+@pytest.mark.parametrize("dimensions, axis_index, ends, midpoint", TINY_MIDPOINT_CASES)
 def test_a_tiny_result_is_rounded_once_where_its_shares_are_subnormal(
     dimensions, axis_index, ends, midpoint
 ):
