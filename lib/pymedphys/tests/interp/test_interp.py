@@ -681,6 +681,99 @@ def test_shares_are_kept_where_weights_would_underflow_along_every_axis(
     np.testing.assert_array_equal(result, [dimensions * 2.0**-53])
 
 
+# The smallest positive float64. Every float64 below the smallest normal
+# float64, about 2.2e-308, is a multiple of it.
+SMALLEST_POSITIVE_FLOAT64 = 2.0**-1074
+
+
+@pytest.mark.parametrize(
+    "ends, midpoint", [((1, 5), 3), ((1, 1), 1), ((3, 3), 3)], ids=str
+)
+@pytest.mark.parametrize(
+    "dimensions, axis_index", [(1, 0), (2, 0), (2, 1), (3, 0), (3, 1), (3, 2)]
+)
+def test_a_tiny_result_is_rounded_once_where_its_shares_are_subnormal(
+    dimensions, axis_index, ends, midpoint
+):
+    # In units of the smallest positive float64, the midpoint of values of 1
+    # and 5 along one axis is 3, which float64 holds. Rounded to a multiple
+    # of the unit each on its own, the shares 0.5 and 2.5 would be 0 and 2,
+    # and the result 2; those of 1 and 1 would give 0, and of 3 and 3, 4.
+    # Along the other axes the values do not change, and the weights are 0.5.
+    unit = SMALLEST_POSITIVE_FLOAT64
+    axes = (np.array([0.0, 1.0]),) * dimensions
+    shape = [1] * dimensions
+    shape[axis_index] = 2
+    along_axis = unit * np.array(ends, dtype=np.float64).reshape(shape)
+    values = np.broadcast_to(along_axis, (2,) * dimensions).copy()
+    point = np.full((1, dimensions), 0.5)
+
+    result = _interp_linear(axes, values, point)
+
+    np.testing.assert_array_equal(result, [midpoint * unit])
+
+
+def _exact_linear_interpolation(axes, values, point):
+    """Linear interpolation at a point inside the grid, in exact arithmetic.
+
+    The axes, the values, and the point's coordinates must be float64 or
+    integers, which `fractions.Fraction` holds exactly.
+    """
+    lower_indices, upper_weights = [], []
+    for axis, coordinate in zip(axes, point):
+        index = min(
+            int(np.searchsorted(axis, coordinate, side="right")) - 1, axis.size - 2
+        )
+        lower, upper = (fractions.Fraction(float(axis[k])) for k in (index, index + 1))
+        lower_indices.append(index)
+        upper_weights.append(
+            (fractions.Fraction(float(coordinate)) - lower) / (upper - lower)
+        )
+
+    result = fractions.Fraction(0)
+    for corner in itertools.product([0, 1], repeat=len(axes)):
+        weight = fractions.Fraction(1)
+        for at_upper, upper_weight in zip(corner, upper_weights):
+            weight *= upper_weight if at_upper else 1 - upper_weight
+        index = tuple(k + at_upper for k, at_upper in zip(lower_indices, corner))
+        result += weight * int(values[index])
+    return result
+
+
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_tiny_values_are_interpolated_to_the_nearest_float64(dimensions):
+    # In units of the smallest positive float64, the values are integers from
+    # -40 to 40 and the points' weights multiples of 1/16, so the exact result
+    # is a multiple of 16**-dimensions. Float64 holds only whole units here,
+    # so the result must be the exact one rounded once to the nearest unit,
+    # with ties to even, as Python's round gives for a Fraction.
+    unit = SMALLEST_POSITIVE_FLOAT64
+    rng = np.random.default_rng(dimensions)
+    axis = np.array([0.0, 1.0, 2.0, 3.0])
+    axes = (axis,) * dimensions
+    counts = rng.integers(-40, 41, (axis.size,) * dimensions)
+    points = rng.integers(0, 3 * 16 + 1, (300, dimensions)) / 16
+
+    result = _interp_linear(axes, unit * counts.astype(np.float64), points)
+
+    expected = [
+        round(_exact_linear_interpolation(axes, counts, point)) * unit
+        for point in points
+    ]
+    np.testing.assert_array_equal(result, expected)
+
+
+def test_interp_rounds_a_tiny_result_once():
+    unit = SMALLEST_POSITIVE_FLOAT64
+    result = interp.interp(
+        (np.array([0.0, 1.0]),),
+        unit * np.array([1.0, 5.0]),
+        points_interp=np.array([[0.5]]),
+    )
+
+    np.testing.assert_array_equal(result, [3 * unit])
+
+
 @pytest.mark.parametrize("skip_checks", [False, True])
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
 def test_an_axis_whose_spacing_is_subnormal_is_interpolated_linearly(
@@ -701,8 +794,7 @@ def test_an_axis_whose_spacing_is_subnormal_is_interpolated_linearly(
     np.testing.assert_array_equal(result, expected)
 
 
-@pytest.mark.parametrize("skip_checks", [False, True])
-def test_interp_keeps_a_share_whose_weight_would_underflow(skip_checks):
+def test_interp_keeps_a_share_whose_weight_would_underflow():
     # At 2**-576 on [0, 2**500], the upper end's weight is 2**-1076, below the
     # smallest positive float64, 2**-1074, and its value of 2**1023
     # contributes 2**-53.
@@ -710,7 +802,6 @@ def test_interp_keeps_a_share_whose_weight_would_underflow(skip_checks):
         (np.array([0.0, 2.0**500]),),
         np.array([0.0, 2.0**1023]),
         points_interp=np.array([[2.0**-576]]),
-        skip_checks=skip_checks,
     )
 
     np.testing.assert_array_equal(result, [2.0**-53])

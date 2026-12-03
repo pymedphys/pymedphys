@@ -498,6 +498,32 @@ def test_a_dose_whose_weight_would_underflow_keeps_its_share():
     np.testing.assert_array_equal(result.gamma, [2.0])
 
 
+def test_a_tiny_dose_that_fails_is_not_reported_as_passing():
+    # In units of the smallest positive float64, 2**-1074, the evaluation
+    # dose on [0, 1] mm is 1 + 4 * x, and the dose criterion is 1, 0.78125%
+    # of 128. Within the distance criterion of 0.1 mm of 0.5 mm, the dose is
+    # 2.6 to 3.4, at least 1.6 dose criteria above the reference dose of 1,
+    # and float64 rounds it to 3. Farther points fail on distance alone, so
+    # gamma is above 1. Rounding the shares 0.5 and 2.5 each on its own gave
+    # 2 at 0.5 mm, and gamma 1, a pass.
+    unit = 2.0**-1074
+    result = pymedphys.gamma(
+        np.array([0.5]),
+        np.array([unit]),
+        np.array([0.0, 1.0]),
+        unit * np.array([1.0, 5.0]),
+        0.78125,
+        0.1,
+        normalisation_dose=128 * unit,
+        lower_dose_cutoff_percent=0,
+        gamma_cap=2,
+    )
+
+    assert result.settings.interpolator == "pymedphys"
+    assert result.analysed == 1
+    assert result.gamma[0] > 1
+
+
 def test_the_default_interpolator_keeps_the_bound_on_a_nearly_even_axis():
     # The cell from 1e-8 to 2.9e-8 mm is 0.9 of the first spacing wider than
     # it. With linear interpolation the slope there is 10 / 1.9 dose criteria
