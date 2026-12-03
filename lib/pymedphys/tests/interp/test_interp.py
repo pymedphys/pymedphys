@@ -797,23 +797,50 @@ def test_a_tiny_result_from_integer_minimum_values_is_rounded_once(dimensions, d
     np.testing.assert_array_equal(result, [-5 * unit])
 
 
+@pytest.mark.parametrize(
+    "scale, y",
+    [(1.0, 2.0**-1000), (2.0**-980, 2.0**-60)],
+    ids=["ordinary shares", "tiny shares"],
+)
 @pytest.mark.parametrize("dimensions", [2, 3])
-def test_shares_that_cancel_are_added_in_the_order_of_the_blend(dimensions):
-    # The blend along the first axis gives 0 at y = 0, from 1 and -1, and -1
-    # at y = 1, from -3 and 1, so at y = 2**-1000 the result is exactly
-    # -2**-1000. Added in the order of the corners instead, the share of -3,
-    # -1.5 * 2**-1000, was lost beside that of 1, 0.5, and the result came
-    # out as 2**-1001, of the wrong sign.
+def test_shares_that_cancel_are_added_in_the_order_of_the_blend(dimensions, scale, y):
+    # In units of the scale, the blend along the first axis gives 0 at y = 0,
+    # from 1 and -1, and -1 at y = 1, from -3 and 1, so the result is exactly
+    # -y. Added in the order of the corners instead, the share of -3, -1.5 * y,
+    # is lost beside that of 1, 0.5, and the result comes out as y / 2, of
+    # the wrong sign. With ordinary shares, whose sum is tiny, the blend's
+    # result stands; with tiny shares, they are formed again and added as the
+    # blend adds them. In 3D, the plane at z = 1 holds 2, -5, -2, and 3, whose
+    # blend along the first axis gives 0 and -1 too.
     axis = np.array([0.0, 1.0])
-    values = np.array([[1.0, -3.0], [-1.0, 1.0]])
-    point = [0.5, 2.0**-1000]
+    values = scale * np.array([[1.0, -3.0], [-1.0, 1.0]])
+    point = [0.5, y]
     if dimensions == 3:
-        values = np.stack([values, values], axis=-1)
-        point.append(0.5)
+        upper_plane = scale * np.array([[2.0, -5.0], [-2.0, 3.0]])
+        values = np.stack([values, upper_plane], axis=-1)
+        point.append(0.25)
 
     result = _interp_linear((axis,) * dimensions, values, np.array([point]))
 
-    np.testing.assert_array_equal(result, [-(2.0**-1000)])
+    np.testing.assert_array_equal(result, [-scale * y])
+
+
+def test_the_blend_stands_where_a_share_is_of_ordinary_size():
+    # The blend gives exactly 0 here, within its rounding of the exact value,
+    # 1.5e-15. Formed again from the shares, which are of ordinary size, the
+    # result would be 3.6e-15, within the same bound, but the shares are
+    # formed again only where every share is below 2**-969.
+    axes = (np.array([0.0, 1.0]),) * 2
+    values = np.array(
+        [
+            [-62.54948605598039, 79.00835103268811],
+            [-30.807866885653382, 79.00835103268811],
+        ]
+    )
+
+    result = interp.interp_linear_2d(axes, values, np.array([[0.375, 0.390625]]))
+
+    np.testing.assert_array_equal(result, [0.0])
 
 
 def test_shares_of_ordinary_size_that_cancel_exactly_give_0():
