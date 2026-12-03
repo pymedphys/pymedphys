@@ -336,7 +336,11 @@ def gamma(
         percentage passed can be the same at two steps and still be wrong.
     interpolator : {"pymedphys", "scipy"}, optional
         The implementation that interpolates the evaluation dose. Both
-        interpolate linearly between the coordinates given. By default the
+        interpolate linearly between the coordinates given, taken as
+        float64, as are the reference coordinates, which can round an
+        integer coordinate beyond ``2**53`` in magnitude; to keep their
+        differences exact, subtract a common origin from the reference and
+        evaluation coordinates in integer arithmetic first. By default the
         calculation uses "pymedphys", or "scipy" where the evaluation axes
         are unevenly spaced, without a warning, and the result records which
         was used in ``result.settings.interpolator``. Asking for "pymedphys"

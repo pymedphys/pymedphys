@@ -873,10 +873,10 @@ def _check_axes_structure(axes_known):
                 f"axes_known[{i}] must have at least two points to interpolate"
             )
         # Two finite coordinates, one beyond about 9e307 in magnitude, can be
-        # further apart than float64 holds. The spacing is then infinite,
-        # which passes the tests below and gives wrong values in the cell: a
-        # weight of 0, or NaN where a point's offset from the cell's start
-        # overflows too. With skip_checks=True the axis is not cast, so for a
+        # further apart than float64 holds. The spacing is then infinite, which
+        # passes the tests below and gives wrong values in the cell: a weight
+        # of 0 at the end farther from the point, so the point takes the nearer
+        # end's value. With skip_checks=True the axis is not cast, so for a
         # floating-point axis the kernel forms its widths in the axis's own
         # dtype, as np.diff does.
         with np.errstate(over="ignore"):

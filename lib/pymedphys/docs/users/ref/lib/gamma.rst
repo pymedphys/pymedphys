@@ -106,7 +106,9 @@ Gamma at a reference point is a minimum over the whole evaluation dose.
 the point, ``search_step_fraction`` of the distance criterion apart, with the
 evaluation dose interpolated linearly at points no farther apart on each
 shell. Both interpolators, ``"pymedphys"`` and ``"scipy"``, interpolate
-linearly between the coordinates given.
+linearly between the coordinates given, and the search places each reference
+point at its coordinates, all taken as float64, which can round an integer
+coordinate beyond ``2**53`` in magnitude.
 
 - In exact arithmetic, the search can only overestimate gamma, because
   every point it samples is a candidate for the minimum, although values
@@ -209,7 +211,8 @@ reference point. The bound does not apply to values below 1 with
 reported as ``gamma_cap``, which can be below the exact minimum.
 
 Here :math:`\gamma` is the exact minimum for the evaluation dose
-interpolated linearly between the coordinates given.
+interpolated linearly between the coordinates given, with the reference and
+evaluation coordinates taken as float64.
 
 The points of the exact minimum lie within :math:`\gamma\,\Delta d` of the
 reference point. So the condition holds for every reference point that lies
