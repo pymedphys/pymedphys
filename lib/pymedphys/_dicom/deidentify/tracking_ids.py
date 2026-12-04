@@ -52,7 +52,8 @@ only when case is ignored give tokens that are equal only when case is
 ignored, and other labels give tokens that differ, however they are
 compared: a recipient that compares tokens as the source's labels are
 compared, exactly, or ignoring case only where TID 4108 gives them, finds
-the matches that the source's labels have, and no others.
+the matches that the source's labels have, and, but for a chance collision
+of digests (below), no others.
 
 Trailing SPACE is UT's padding (PS3.5 Table 6.2-1), so it is not part of
 the label. NUL is not UT's padding, but some writers pad with it, and

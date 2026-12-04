@@ -416,6 +416,9 @@ def test_a_measurement_names_its_segment_as_the_segment_does():
     # Two segments whose labels differ only in case.
     findings = (NEAR_FINDINGS[0], NEAR_FINDINGS[2])
     source = _segmentation(findings)
+    # The report's patient, whose findings the report measures.
+    source.PatientID = reports.PATIENT_ID
+    source.PatientName = reports.PATIENTS_NAME
     segmentation = _written(source, composed)
     # One measurement gives the first segment's label alone, and another the
     # second segment's label with its UID. The report lists the Segmentation
