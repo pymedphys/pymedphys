@@ -225,10 +225,14 @@ class DeliveryDicom(DeliveryBase):
 
         Notes
         -----
-        Gantry and collimator angles are returned from -180 to 180
-        degrees. An angle of exactly 180 degrees takes the sign of the
-        beam's nearest control point at another angle, and stays 180
-        where that control point is at 0 or 360 degrees.
+        Gantry and collimator angles given from 0 to 360 degrees, as
+        IEC 61217 holds them, are returned from -180 to 180 degrees: an
+        angle above 180 has 360 subtracted once. An angle outside 0 to
+        360 degrees, which DICOM permits as an equivalent encoding, is
+        not wrapped into that range, so 541 is returned as 181. An angle
+        of exactly 180 degrees takes the sign of the beam's nearest
+        control point at another angle, and stays 180 where that control
+        point is at 0 or 360 degrees.
         """
 
         if isinstance(rtplan, pydicom.Dataset):
@@ -340,7 +344,8 @@ class DeliveryDicom(DeliveryBase):
         but not at 180.5 degrees. Each direction of rotation is written
         from the sign of the change in angle, so a collimator that turns
         across 180 degrees, such as from 179 to -179 degrees, is written
-        turning the long way round.
+        turning the long way round. A change of 360 degrees, as between
+        the two signed forms of 180 degrees, is written as no rotation.
         """
         filtered = self._filter_cps()
         if fraction_group_number is None:
@@ -362,8 +367,9 @@ class DeliveryDicom(DeliveryBase):
         _refuse_monitor_units_between_beams(filtered.monitor_units, masks)
         _refuse_collimator_half_turns(filtered.monitor_units, filtered.collimator)
 
-        all_masked_delivery_data = filtered._mask_by_gantry(  # pylint: disable = protected-access
-            template_gantry_angles, gantry_tol
+        all_masked_delivery_data = tuple(
+            filtered._apply_mask_to_delivery_data(mask)  # pylint: disable = protected-access
+            for mask in masks
         )
 
         fraction_index = _pmp_rtplan.get_fraction_group_index(

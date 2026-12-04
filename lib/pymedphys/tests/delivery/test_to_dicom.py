@@ -571,3 +571,73 @@ def test_a_static_collimator_at_180_is_written():
     assert [point.BeamLimitingDeviceRotationDirection for point in control_points] == [
         "NONE"
     ] * 4
+
+
+def _plan_with_angles(gantry, collimator, weights, beam_angle):
+    """Return a one-beam RT Plan of 50 MU with the angles of each control point."""
+    plan = _plan({**DELIVERED, "metersets": [50.0]}, beam_angles=[(1, beam_angle)])
+    control_points = plan.BeamSequence[0].ControlPointSequence
+    for point, gantry_angle, collimator_angle, weight in zip(
+        control_points, gantry, collimator, weights, strict=True
+    ):
+        point.GantryAngle = gantry_angle
+        point.BeamLimitingDeviceAngle = collimator_angle
+        point.CumulativeMetersetWeight = weight
+        point.GantryRotationDirection = "NONE"
+        point.BeamLimitingDeviceRotationDirection = "NONE"
+
+    return plan
+
+
+def test_a_stationary_collimator_at_180_is_not_written_as_a_full_turn():
+    # PS3.3 C.8.8.14.5: 50 MU are delivered at a collimator angle of 180
+    # degrees, with no rotation. The delivery holds that angle as +180 and
+    # -180, whose difference of 360 degrees is no motion, and equal angles
+    # with a direction of rotation would be a full turn (C.8.8.14.8).
+    source = _plan_with_angles(
+        [180.0] * 4, [0.0, 180.0, 180.0, 270.0], [0.0, 0.0, 1.0, 1.0], 180.0
+    )
+    delivery = pymedphys.Delivery.from_dicom(source)
+    np.testing.assert_array_equal(delivery.collimator, [0.0, 180.0, -180.0, -90.0])
+
+    template = _plan({**TEMPLATE, "metersets": [50.0]}, beam_angles=[(1, 180.0)])
+    written = delivery.to_dicom(template)
+
+    control_points = written.BeamSequence[0].ControlPointSequence
+    assert [float(point.BeamLimitingDeviceAngle) for point in control_points] == [
+        180.0,
+        180.0,
+    ]
+    assert [point.BeamLimitingDeviceRotationDirection for point in control_points] == [
+        "NONE",
+        "NONE",
+    ]
+    assert [point.GantryRotationDirection for point in control_points] == [
+        "NONE",
+        "NONE",
+    ]
+    assert [float(m) for m in _metersets(written)[0]] == [0.0, 50.0]
+
+
+def test_a_metersetmap_by_angle_needs_the_angle_as_the_delivery_holds_it():
+    # The angles are compared as held, from -180 to 180, without wrapping.
+    monitor_units = _delivery().mu
+    positions = _delivery()
+    jaw = np.tile([-10.0, 10.0], (len(monitor_units), 1))
+
+    def _by_angle(gantry, angles):
+        delivery = pymedphys.Delivery(
+            monitor_units, gantry, [0.0] * 8, positions.mlc, jaw
+        )
+
+        return delivery.metersetmap(gantry_angles=angles, leaf_pair_widths=(10,) * 4)
+
+    # 179 selects the beam held at +180, and not the one held at -180.
+    assert len(_by_angle([180.0] * 8, (179,)).shape) == 2
+    with pytest.raises(AssertionError):
+        _by_angle([-180.0] * 8, (179,))
+    assert len(_by_angle([-180.0] * 8, (-180,)).shape) == 2
+
+    # A requested angle with no control points raises ValueError.
+    with pytest.raises(ValueError):
+        _by_angle([0.0] * 4 + [180.0] * 4, (0, 180, 90))
