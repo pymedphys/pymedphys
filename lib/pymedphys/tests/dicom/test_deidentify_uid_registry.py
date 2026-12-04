@@ -267,9 +267,13 @@ def test_the_uid_tables_agree_with_pydicom():
             ours = ("Well-known frame of reference", frames[uid].keyword, False)
         elif uid in uids:
             # pydicom types every SOP Class "SOP Class", as editions before
-            # 2026e did.
+            # 2026e did; a release that gives the specific type is compared
+            # as it is.
             uid_type_ours = uids[uid].uid_type
-            if uid_type_ours in uid_registry.SOP_CLASS_UID_TYPES:
+            if (
+                uid_type == "SOP Class"
+                and uid_type_ours in uid_registry.SOP_CLASS_UID_TYPES
+            ):
                 uid_type_ours = "SOP Class"
             ours = (uid_type_ours, uids[uid].keyword, uids[uid].retired)
         else:

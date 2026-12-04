@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
-from . import dummy_values
+from . import dummy_values, tracking_ids
 from .conformance import ConformanceStatement
 from .conformance_prose import code, join
 from .element_rules import IOD_DEFINED_VRS, KEPT_VRS
@@ -68,7 +68,22 @@ def reviewed_items(named: Callable[[str], str]) -> list[str]:
             + elsewhere
         )
     lines.append(_icc_profile(named))
+    lines.append(_tracking_id(named))
     return lines
+
+
+def _tracking_id(named: Callable[[str], str]) -> str:
+    """Describe the token that D writes in place of Tracking ID."""
+    first, _ = dummy_values.CONSTANTS["UT"]
+    return (
+        f"D on {named(tracking_ids.TRACKING_ID)} writes, for each value, "
+        f"`{tracking_ids.TOKEN_PREFIX}` and the base32 form of the first "
+        f"{tracking_ids.TOKEN_BYTES} bytes of the value's keyed digest, "
+        "without its trailing padding, so a tracked finding has the same token in "
+        "every instance of the run, and different findings have different "
+        "tokens, as PS3.3 requires. Where the attribute has no value, or "
+        f"an empty one, D writes `{first}`, as for other text."
+    )
 
 
 def _reviewed_place(tag: str) -> tuple[str, ...]:

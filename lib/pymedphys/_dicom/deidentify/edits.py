@@ -123,6 +123,7 @@ from .retained_private import is_private
 from .series_numbers import SERIES_NUMBER, SeriesNumberings, series_number
 from .source import SourceEvidence
 from .standard import dictionary_attribute
+from .tracking_ids import TRACKING_ID, tracking_tokens
 from .uid_roles import UIDRole, load_uid_roles
 from .uids import UIDOutcome, normalise_uid, transform_uid, well_known_uids
 from .walker import (
@@ -541,6 +542,11 @@ def _dummy(
             outcome = icc_profile_outcome(value.values[0])
             values: tuple[str | int | float | bytes, ...] = (outcome.profile,)
             refusal = outcome.refusal
+        elif path.tag == TRACKING_ID and (
+            tokens := tracking_tokens([str(each) for each in value.values], key)
+        ):
+            # Each tracked finding keeps a label of its own (D-064).
+            values = tokens
         else:
             values = values_for_d(value.vr, vm, value.values, key)
     except NoDummyValueError:
