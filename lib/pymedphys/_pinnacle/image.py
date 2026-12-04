@@ -79,7 +79,7 @@ def create_image_files(image, export_path):
             ]
             allframeslist.append(frame_array)
     image.logger.debug("Length of frames list: %s", len(allframeslist))
-    image.logger.debug(image_info[0])
+    image.logger.debug("Loaded %d Pinnacle image record(s)", len(image_info))
 
     curframe = 0
     for info in image_info:
@@ -179,7 +179,7 @@ def create_image_files(image, export_path):
         ds.PixelData = allframeslist[curframe].tobytes()
 
         output_file = os.path.join(export_path, image_file_name)
-        image.logger.info("Creating image: %s", output_file)
+        image.logger.info("Creating a Pinnacle DICOM image")
         ds.save_as(output_file)
         curframe = curframe + 1
 
@@ -210,7 +210,7 @@ def convert_image(image, export_path):
         imageds.PatientBirthDate = image.pinnacle.patient_info["DOB"]
 
         if "SOPInstanceUID" not in imageds:
-            image.logger.warn("Unable to process image: %s", file)
+            image.logger.warning("Skipping Pinnacle image without a SOP Instance UID")
             continue
 
         preamble = getattr(imageds, "preamble", None)
@@ -222,4 +222,4 @@ def convert_image(image, export_path):
         )
 
         imageds.save_as(output_file, enforce_file_format=True)
-        image.logger.info("Exported: %s to %s", file, output_file)
+        image.logger.info("Exported a Pinnacle DICOM image")

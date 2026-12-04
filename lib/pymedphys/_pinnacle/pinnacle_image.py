@@ -128,10 +128,10 @@ class PinnacleImage:
 
             # Make sure the ImageInfo file really exists
             if not os.path.exists(path_image_info):
-                self.logger.warning("ImageInfo path doesn't exist: %s", path_image_info)
+                self.logger.warning("Pinnacle ImageInfo file is unavailable")
                 return None
 
-            self.logger.debug("Reading image data from: %s", path_image_info)
+            self.logger.debug("Reading the selected Pinnacle ImageInfo file")
             self._image_info = pinn_to_dict(path_image_info)
 
         return self._image_info
@@ -153,12 +153,10 @@ class PinnacleImage:
 
             # Make sure the ImageInfo file really exists
             if not os.path.exists(path_image_header):
-                self.logger.warning(
-                    "ImageHeader path doesn't exist: %s", path_image_header
-                )
+                self.logger.warning("Pinnacle ImageHeader file is unavailable")
                 return None
 
-            self.logger.debug("Reading image data from: %s", path_image_header)
+            self.logger.debug("Reading the selected Pinnacle ImageHeader file")
             self._image_header = {}
             with open(path_image_header) as f:
                 for line in f:
@@ -191,10 +189,10 @@ class PinnacleImage:
 
             # Make sure the ImageInfo file really exists
             if not os.path.exists(path_image_set):
-                self.logger.warning("ImageSet path doesn't exist: %s", path_image_set)
+                self.logger.warning("Pinnacle ImageSet file is unavailable")
                 return None
 
-            self.logger.debug("Reading image data from: %s", path_image_set)
+            self.logger.debug("Reading the selected Pinnacle ImageSet file")
             self._image_set = pinn_to_dict(path_image_set)
 
             parts = self._image_set["ScanTimeFromScanner"].split(" ")
