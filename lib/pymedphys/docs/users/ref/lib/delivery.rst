@@ -90,10 +90,16 @@ write as delivered: one with monitor units delivered between control points
 that match different beams of the template, as in an arc from one beam's gantry
 angle to another's, and one whose collimator turns by 180 degrees while monitor
 units are delivered, because the angles do not tell the direction of that turn.
-It writes each direction of rotation from the sign of the change in angle, so a
-collimator that turns across 180 degrees, such as from 179 to -179 degrees, is
-written turning the long way round. A change of 360 degrees, as between the two
-signed forms of 180 degrees, is no rotation and is written as ``NONE``.
+It writes each direction of rotation from the sign of the change in angle,
+except across 180 degrees: a step between two control points on opposite sides
+of 180 degrees that are less than 10 degrees apart, such as a collimator from
+179 to -179 degrees, is the short turn across 180 degrees, here 2 degrees. This
+assumes that the control points of a device that turns through 180 degrees are
+less than 10 degrees apart there. An increasing angle is written ``CW`` for the
+gantry, viewed from the isocentre towards the gantry, and ``CC`` for the
+collimator, which DICOM views from the radiation source (PS3.3 C.8.8.14). A
+change of 360 degrees, as between the two signed forms of 180 degrees, is no
+rotation and is written as ``NONE``.
 
 ***
 API

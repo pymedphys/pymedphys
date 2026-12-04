@@ -341,17 +341,23 @@ class DeliveryDicom(DeliveryBase):
         -180 to 180 degrees without wrapping round at 180 degrees, so
         beams at 179 and 181 degrees count as 358 degrees apart, and a
         lone beam at 180 degrees takes control points at 179.5 degrees
-        but not at 180.5 degrees. A step between two control points whose
-        angles are both at least 175 degrees in magnitude and on opposite
-        sides of 180 is a turn across 180 degrees, and its direction of
-        rotation is written from the shorter turn, so a collimator that
-        goes from 179 to -179 degrees is written turning clockwise by 2
-        degrees. Every other step is written from the sign of the change
-        in angle, so -170 to 20 degrees is a clockwise turn. The
-        angles of a turn of exactly 180 degrees do not tell its
-        direction, which is why such a turn is refused above.
-        A change of 360 degrees, as between the two signed forms of 180
-        degrees, is written as no rotation.
+        but not at 180.5 degrees. A step between two control points on
+        opposite sides of 180 degrees whose angles are less than 10
+        degrees apart, such as 179 to -179 degrees, is a turn across 180
+        degrees, and its direction of rotation is written from that
+        short turn. This assumes that retained control points of a
+        device turning through 180 degrees are less than 10 degrees
+        apart there; a longer step across 180 degrees is read as a turn
+        through 0 degrees. Every other step is written from the sign of
+        the change in angle, so -170 to 20 degrees is a turn of 190
+        degrees in the direction of increasing angle. The angles of a
+        turn of exactly 180 degrees do not tell its direction, which is
+        why such a turn is refused above. A change of 360 degrees, as
+        between the two signed forms of 180 degrees, is written as no
+        rotation. An increasing angle is written as clockwise for the
+        gantry, viewed from the isocentre towards the gantry, and as
+        counter-clockwise for the collimator, viewed from the radiation
+        source (PS3.3 C.8.8.14.8, IEC 61217).
         """
         filtered = self._filter_cps()
         if fraction_group_number is None:
@@ -648,8 +654,10 @@ class DeliveryDicom(DeliveryBase):
         monitor_units = self.monitor_units
         mlc = utilities.mlc_dd2dcm(self.mlc)
         jaw = utilities.jaw_dd2dcm(self.jaw)
-        gantry_angle, gantry_movement = utilities.angle_dd2dcm(self.gantry)
-        collimator_angle, collimator_movement = utilities.angle_dd2dcm(self.collimator)
+        gantry_angle, gantry_movement = utilities.angle_dd2dcm(self.gantry, "gantry")
+        collimator_angle, collimator_movement = utilities.angle_dd2dcm(
+            self.collimator, "collimator"
+        )
 
         return {
             "monitor_units": monitor_units,

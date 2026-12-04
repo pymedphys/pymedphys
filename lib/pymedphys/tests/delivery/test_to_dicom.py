@@ -576,60 +576,78 @@ def test_a_static_collimator_at_180_is_written():
 @pytest.mark.parametrize(
     "collimator, written_angles, directions",
     [
-        # IEC 280.1 angles turning clockwise through 180 degrees, as DICOM
-        # holds them: 176, 178, 180 and 182 degrees.
+        # IEC angles of 176, 178, 180 and 182 degrees, increasing through 180
+        # degrees. DICOM views the collimator from the radiation source, so an
+        # increasing collimator angle is counter-clockwise there.
         (
             [176.0, 178.0, -180.0, -178.0],
             [176.0, 178.0, 180.0, 182.0],
-            ["CW", "CW", "CW", "NONE"],
+            ["CC", "CC", "CC", "NONE"],
         ),
         (
             [180.0, -178.0, -176.0, -174.0],
             [180.0, 182.0, 184.0, 186.0],
-            ["CW"] * 3 + ["NONE"],
+            ["CC"] * 3 + ["NONE"],
         ),
         (
             [178.0, 179.0, -179.0, -177.0],
             [178.0, 179.0, 181.0, 183.0],
-            ["CW"] * 3 + ["NONE"],
+            ["CC"] * 3 + ["NONE"],
         ),
-        # Turning anticlockwise through 180 degrees.
+        # Decreasing through 180 degrees.
         (
             [-174.0, -176.0, -178.0, 180.0],
             [186.0, 184.0, 182.0, 180.0],
-            ["CC", "CC", "CC", "NONE"],
+            ["CW", "CW", "CW", "NONE"],
         ),
         (
             [-176.0, -178.0, 180.0, 178.0],
             [184.0, 182.0, 180.0, 178.0],
-            ["CC"] * 3 + ["NONE"],
+            ["CW"] * 3 + ["NONE"],
         ),
         (
             [-177.0, -179.0, 179.0, 178.0],
             [183.0, 181.0, 179.0, 178.0],
-            ["CC"] * 3 + ["NONE"],
+            ["CW"] * 3 + ["NONE"],
+        ),
+        # A 7 degree crossing, outside a window around 180 degrees.
+        (
+            [174.0, -179.0, -177.0, -177.0],
+            [174.0, 181.0, 183.0, 183.0],
+            ["CC", "CC", "NONE", "NONE"],
+        ),
+        (
+            [-177.0, -179.0, 174.0, 174.0],
+            [183.0, 181.0, 174.0, 174.0],
+            ["CW", "CW", "NONE", "NONE"],
+        ),
+        # An ordinary move.
+        (
+            [177.0, 179.0, 179.0, 179.0],
+            [177.0, 179.0, 179.0, 179.0],
+            ["CC", "NONE", "NONE", "NONE"],
         ),
         # Controls that do not cross 180 degrees.
         (
             [-10.0, 0.0, 10.0, 10.0],
             [350.0, 0.0, 10.0, 10.0],
-            ["CW", "CW", "NONE", "NONE"],
+            ["CC", "CC", "NONE", "NONE"],
         ),
         (
             [170.0, 160.0, 150.0, 150.0],
             [170.0, 160.0, 150.0, 150.0],
-            ["CC", "CC", "NONE", "NONE"],
+            ["CW", "CW", "NONE", "NONE"],
         ),
         (
             [-170.0, -160.0, -150.0, -150.0],
             [190.0, 200.0, 210.0, 210.0],
-            ["CW", "CW", "NONE", "NONE"],
+            ["CC", "CC", "NONE", "NONE"],
         ),
         # A 190 degree turn clockwise through 0 does not cross 180 degrees.
         (
             [-170.0, 20.0, 20.0, 20.0],
             [190.0, 20.0, 20.0, 20.0],
-            ["CW", "NONE", "NONE", "NONE"],
+            ["CC", "NONE", "NONE", "NONE"],
         ),
     ],
 )
@@ -651,6 +669,30 @@ def test_the_collimator_direction_is_that_of_the_shorter_turn(
     ] == directions
     # The gantry does not turn.
     assert [point.GantryRotationDirection for point in control_points] == ["NONE"] * 4
+
+
+@pytest.mark.parametrize(
+    "gantry, written_angles, directions",
+    [
+        # The gantry direction is viewed from the isocentre towards the
+        # gantry, so an increasing angle is clockwise.
+        # Integer angles on one side of 180 degrees.
+        (np.array([180, 181, 182, 183], dtype=np.int16), [180, 181, 182, 183], "CW"),
+        (np.array([183, 182, 181, 180], dtype=np.int16), [183, 182, 181, 180], "CC"),
+    ],
+)
+def test_the_gantry_direction_follows_its_angle(gantry, written_angles, directions):
+    delivery = _one_beam_delivery([0.0, 19.744, 40.0, 80.0], gantry, [0.0] * 4)
+
+    written = delivery.to_dicom(_plan(ONE_BEAM_TEMPLATE, beam_angles=[(1, 180.0)]))
+
+    control_points = written.BeamSequence[0].ControlPointSequence
+    assert [float(point.GantryAngle) for point in control_points] == [
+        float(angle) for angle in written_angles
+    ]
+    assert [point.GantryRotationDirection for point in control_points] == [
+        directions
+    ] * 3 + ["NONE"]
 
 
 def test_a_collimator_turn_across_180_reads_back_as_the_same_angles():
