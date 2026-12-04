@@ -45,16 +45,20 @@ class ViolationLevel(Enum):
 class Modality(Enum):
     """Fractionation scheme of the plan being checked.
 
-    ``CONVENTIONAL`` describes fractionation alone (30-33 fx, 1.8-2.0 Gy/fx)
-    and does not by itself identify the radiation type. The conventional
-    limits in the constraint table are photon limits. A proton or mixed-beam
-    plan is assessed against its own protocol, in the dose quantity that
-    protocol specifies: absorbed dose in Gy is not Gy(RBE), and at a constant
-    relative biological effectiveness of 1.1 a 50 Gy absorbed maximum
-    corresponds to 55 Gy(RBE).
+    ``CONVENTIONAL`` selects the conventional-fractionation rows (1.8-2.0
+    Gy per fraction; schedules such as 30-33 or 35 daily fractions are
+    examples, not a built-in restriction). The checker receives no fraction
+    count, so whether the table's conventional limits apply to a given
+    schedule follows the applicable organ-specific protocol.
+    ``CONVENTIONAL`` describes fractionation alone and does not by itself
+    identify the radiation type. The conventional limits in the constraint
+    table are photon limits. A proton or mixed-beam plan is assessed against
+    its own protocol, in the dose quantity that protocol specifies: absorbed
+    dose in Gy is not Gy(RBE), and at a constant relative biological
+    effectiveness of 1.1 a 50 Gy absorbed maximum corresponds to 55 Gy(RBE).
     """
 
-    CONVENTIONAL = "conventional"  # 30-33 fx, 1.8-2.0 Gy/fx
+    CONVENTIONAL = "conventional"  # 1.8-2.0 Gy/fx (e.g. 30-35 fx; see docstring)
     SBRT_1FX = "sbrt_1fx"
     SBRT_3FX = "sbrt_3fx"
     SBRT_5FX = "sbrt_5fx"

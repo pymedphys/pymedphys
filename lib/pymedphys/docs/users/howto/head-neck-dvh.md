@@ -94,26 +94,33 @@ then.
   A measurement outside those ranges is reported as `incomplete` rather
   than checked against the limit.
 * Fractionation is selected with `Modality`: `CONVENTIONAL` (1.8-2.0
-  Gy/fx), `SBRT_1FX`, `SBRT_3FX` or `SBRT_5FX`. A modality without a
-  defined limit returns `not_evaluated` rather than borrowing another
-  modality's limit.
+  Gy/fx; schedules such as 30-33 or 35 daily fractions are examples, not
+  a built-in restriction — the checker receives no fraction count, so
+  whether the conventional limits apply to a given schedule follows the
+  applicable organ-specific protocol), `SBRT_1FX`, `SBRT_3FX` or
+  `SBRT_5FX`. A modality without a defined limit returns `not_evaluated`
+  rather than borrowing another modality's limit.
 
 ### Paired organs
 
 Several organs exist on both sides but have a single key in the table:
-`cochlea`, `lens`, `lacrimal_gland`, `brachial_plexus`, and `optic_nerve`
-under conventional fractionation. For these the limit applies to **each
-side's own measurement** — a criterion derived per ear or per nerve is not
-a criterion on the average of the two. Check each side with its own
-`check_constraint` call and keep the side in your own record, or, when
-the same upper limit applies to both sides and you report one value per
-organ, supply the **higher** of the two independently measured values.
-Never pool the sides: two equal-volume cochleae at 62 Gy and 20 Gy pool to
-41 Gy, which passes the 45 Gy QUANTEC mean, while the 62 Gy ear alone is
-37.8% over it and is a hard failure.
+`cochlea`, `lens`, `lacrimal_gland`, `brachial_plexus`, and (under
+conventional fractionation) `optic_nerve`. For these the limit applies
+to **each side's own measurement** — a criterion derived per ear or per
+nerve is not a criterion on the average of the two. Check each side with
+its own `check_constraint` call and keep the side in your own record.
+Only reduce the two sides to one value when the same upper limit applies
+to both sides, **both expected sides are present**, and **both per-side
+checks completed** (not `incomplete`, `not_evaluated`, or `error`); if
+either side is missing, `NaN`, or out of domain, keep the individual
+per-side results instead of taking `max()`, because `max(20.0, float("nan"))`
+or `max(20.0, -1.0)` hides the invalid side. Never pool the sides: two
+equal-volume cochleae at 62 Gy and 20 Gy pool to 41 Gy, which passes the
+45 Gy QUANTEC mean, while the 62 Gy ear alone is 37.8% over it and is a
+hard failure.
 
 ```python
-from pymedphys._constraints.head_neck_dvh import Modality, check_constraint, check_plan
+from pymedphys._constraints.head_neck_dvh import Modality, check_constraint
 
 ears = {"left": 62.0, "right": 20.0}
 per_side = {
@@ -122,9 +129,20 @@ per_side = {
 }
 print(per_side["left"]["overall"], per_side["right"]["overall"])
 # hard_fail pass
-one_value = check_plan(Modality.CONVENTIONAL, {"cochlea": {"dmean": max(ears.values())}})
-print(one_value["plan_pass"], one_value["plan_status"])
-# False fail
+
+for case in (
+    {"left": 20.0, "right": float("nan")},
+    {"left": float("nan"), "right": 20.0},
+    {"left": 20.0, "right": -1.0},
+):
+    checked = {
+        side: check_constraint("cochlea", Modality.CONVENTIONAL, {"dmean": mean})
+        for side, mean in case.items()
+    }
+    print(checked["left"]["overall"], checked["right"]["overall"])
+# pass incomplete
+# incomplete pass
+# pass incomplete
 ```
 
 The SBRT `optic_pathway` row is the opposite case: the UK SABR limit is

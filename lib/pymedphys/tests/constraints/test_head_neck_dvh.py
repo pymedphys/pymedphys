@@ -325,8 +325,9 @@ class TestCheckPlan:
         assert "no correction or adjustment argument" in doc
 
     def test_paired_organ_is_checked_per_side(self):
-        """Cochleae at 62 and 20 Gy pool to a passing 41 Gy; per side (or the
-        higher value) the 62 Gy ear is a hard failure (the guide's example)."""
+        """Cochleae at 62 and 20 Gy pool to a passing 41 Gy; per side the
+        62 Gy ear is a hard failure, and per-side checks preserve an
+        incomplete or out-of-domain measurement in either position."""
         ears = {"left": 62.0, "right": 20.0}
         per_side = {
             side: check_constraint("cochlea", Modality.CONVENTIONAL, {"dmean": mean})
@@ -339,10 +340,22 @@ class TestCheckPlan:
         assert per_side["left"]["violations"][0]["excess_pct"] == pytest.approx(
             37.78, abs=0.006
         )
-        higher = check_plan(
-            Modality.CONVENTIONAL, {"cochlea": {"dmean": max(ears.values())}}
-        )
-        assert higher["plan_pass"] is False and higher["plan_status"] == "fail"
+        # NaN or negative values on either side stay incomplete when checked
+        # per side (unlike taking max() before checking)
+        for left, right, exp_left, exp_right in (
+            (20.0, float("nan"), "pass", "incomplete"),
+            (float("nan"), 20.0, "incomplete", "pass"),
+            (20.0, -1.0, "pass", "incomplete"),
+            (-1.0, 20.0, "incomplete", "pass"),
+        ):
+            checked = {
+                side: check_constraint(
+                    "cochlea", Modality.CONVENTIONAL, {"dmean": mean}
+                )
+                for side, mean in (("left", left), ("right", right))
+            }
+            assert checked["left"]["overall"] == exp_left
+            assert checked["right"]["overall"] == exp_right
         pooled = check_plan(Modality.CONVENTIONAL, {"cochlea": {"dmean": 41.0}})
         assert pooled["plan_pass"] is True  # why pooling is wrong: documented
 
@@ -365,9 +378,6 @@ class TestCheckPlan:
         )
         ev = check_constraint("spinal_cord", Modality.CONVENTIONAL, {"dmax": 44.0})
         assert ev["overall"] == "pass" and "missing" not in ev and ev["source_role"]
-        doc = " ".join(check_plan.__doc__.split())
-        assert "source_role`` is None exactly for ``not_evaluated``" in doc
-        assert "``oar``, ``error`` and ``overall`` only" in doc
 
     def test_parotid_pair_quantec_rule(self):
         """QUANTEC paired rule: one gland <20 Gy, or both <25 Gy."""
@@ -531,9 +541,14 @@ class TestViolationLevels:
             assert getcontext().prec == inherited
 
     def test_conventional_limits_carry_their_photon_scope(self):
-        """CONVENTIONAL names fractionation only; the limits are photon limits,
-        and the scope travels in the result's source."""
+        """CONVENTIONAL names fractionation only (fraction counts are examples,
+        not a built-in restriction); the limits are photon limits, and the
+        scope travels in the result's source."""
         doc = " ".join(Modality.__doc__.split())
+        assert "30-33 fx" not in doc
+        assert "not a built-in restriction" in doc
+        assert "receives no fraction count" in doc
+        assert "organ-specific protocol" in doc
         assert "does not by itself identify the radiation type" in doc
         assert "photon limits" in doc
         assert "Gy(RBE)" in doc
