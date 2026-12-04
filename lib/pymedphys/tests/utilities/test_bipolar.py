@@ -138,36 +138,3 @@ def test_to_dicom_refuses_a_half_arc_template():
 
     with pytest.raises(ValueError, match="Only a single gantry angle per beam"):
         delivery.to_dicom(_two_control_point_arc(0.0, 180.0))
-
-
-def _static_tel_segment(gantry, monitor_units):
-    leaf_rows = "\n".join([",".join(["0.00"] * 10)] * 16)
-    flag_rows = "\n".join([",".join(["2"] * 6)] * 13)
-
-    return "\n".join(
-        [
-            leaf_rows,
-            flag_rows,
-            "2,2",
-            f"0.0,{gantry:.1f}",
-            "0.0",
-            "0.0,0.0,0.0,0.0",
-            f"{monitor_units:.1f},0.0,0.0,0.0",
-            "0.0,10.0,0.0,0.0",
-        ]
-    )
-
-
-def test_monaco_beam_at_180_after_one_at_0(tmp_path):
-    # Monaco's static beams are converted together, so the second beam of this
-    # AP/PA pair, whose nearest segment at another angle is in the beam at 0,
-    # read as 0.
-    tel_path = tmp_path / "tel.1"
-    tel_path.write_text(
-        "\n".join([_static_tel_segment(0.0, 50.0), _static_tel_segment(180.0, 50.0)]),
-        encoding="utf-8",
-    )
-
-    delivery = pymedphys.Delivery.from_monaco(tel_path)
-
-    assert np.array_equal(delivery.gantry, [0.0, 0.0, 180.0, 180.0])

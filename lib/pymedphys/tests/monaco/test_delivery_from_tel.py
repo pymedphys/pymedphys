@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Cancer Care Associates and Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -199,3 +200,129 @@ def test_static_beam_at_180_after_an_arc(tmp_path):
     delivery = _delivery_from_records(tmp_path, records)
 
     assert np.array_equal(delivery.gantry, [-170.0, -160.0, -150.0, 180.0, 180.0])
+
+
+def test_static_beam_at_180_after_one_at_0(tmp_path):
+    # The two beams of an AP/PA pair: the segment at 180 degrees has no
+    # neighbour at another angle but 0, which gives no sign, and reads 180.
+    delivery = _delivery_from_records(
+        tmp_path, [_tel_record(0.0, 50.0), _tel_record(180.0, 50.0)]
+    )
+
+    assert np.array_equal(delivery.gantry, [0.0, 0.0, 180.0, 180.0])
+
+
+def test_dynamic_run_ending_at_180_then_a_static_beam_at_180(tmp_path):
+    # Within the dynamic run 180 takes the sign of 190, and the static record
+    # after it is converted on its own.
+    records = [
+        _tel_record(angle, 10.0 * number, static=False)
+        for number, angle in ((1, 190.0), (2, 180.0))
+    ]
+    records.append(_tel_record(180.0, 50.0))
+    delivery = _delivery_from_records(tmp_path, records)
+
+    assert np.array_equal(delivery.gantry, [-170.0, -180.0, 180.0, 180.0])
+
+
+def test_dynamic_run_with_180_between_170_and_190_is_ambiguous(tmp_path):
+    # The sign of 180 is not defined by two equally near neighbours of
+    # opposite signs.
+    records = [
+        _tel_record(angle, 10.0 * number, static=False)
+        for number, angle in ((1, 170.0), (2, 180.0), (3, 190.0))
+    ]
+
+    with pytest.raises(ValueError):
+        _delivery_from_records(tmp_path, records)
+
+
+def _template_plan(gantry_angle):
+    """Return a one-beam RT Plan template for an 80 leaf pair MLCX."""
+
+    def item(**elements):
+        dataset = pydicom.Dataset()
+        for keyword, value in elements.items():
+            setattr(dataset, keyword, value)
+
+        return dataset
+
+    points = []
+    for index in range(4):
+        point = item(
+            ControlPointIndex=index,
+            CumulativeMetersetWeight=index / 3,
+            BeamLimitingDevicePositionSequence=[
+                item(RTBeamLimitingDeviceType="ASYMY", LeafJawPositions=[0.0, 0.0]),
+                item(RTBeamLimitingDeviceType="MLCX", LeafJawPositions=[0.0] * 160),
+            ],
+        )
+        if index == 0:
+            point.GantryAngle = gantry_angle
+            point.BeamLimitingDeviceAngle = 0.0
+        points.append(point)
+
+    beam = item(
+        BeamNumber=1,
+        FinalCumulativeMetersetWeight=1.0,
+        NumberOfControlPoints=4,
+        ControlPointSequence=points,
+        BeamLimitingDeviceSequence=[
+            item(RTBeamLimitingDeviceType="ASYMY", NumberOfLeafJawPairs=1),
+            item(
+                RTBeamLimitingDeviceType="MLCX",
+                NumberOfLeafJawPairs=80,
+                LeafPositionBoundaries=[float(row) for row in range(-400, 401, 10)],
+            ),
+        ],
+    )
+
+    return item(
+        BeamSequence=[beam],
+        FractionGroupSequence=[
+            item(
+                FractionGroupNumber=1,
+                NumberOfBeams=1,
+                ReferencedBeamSequence=[
+                    item(ReferencedBeamNumber=1, BeamMeterset=80.0)
+                ],
+            )
+        ],
+    )
+
+
+@pytest.mark.pydicom
+def test_a_collimator_held_at_180_after_a_dynamic_run_is_written_without_rotation(
+    tmp_path,
+):
+    # A dynamic run that turns the collimator from 190 to 180 degrees is
+    # converted as one run, so it ends at -180, and the static record at 180
+    # after it reads +180: the same angle in two signed forms (PS3.3
+    # C.8.8.14.5). Equal angles with a direction of rotation would be a full
+    # turn (C.8.8.14.8), so the zero-MU gap between the two and the static
+    # interval must have no rotation, and only the turn from 190 to 180
+    # degrees is written as one.
+    records = [
+        _tel_record(0.0, 10.0 * number, collimator=angle, static=False)
+        for number, angle in ((1, 190.0), (2, 180.0))
+    ]
+    records.append(_tel_record(0.0, 50.0, collimator=180.0))
+    delivery = _delivery_from_records(tmp_path, records)
+
+    assert np.array_equal(delivery.collimator, [-170.0, -180.0, 180.0, 180.0])
+
+    written = delivery.to_dicom(_template_plan(0.0))
+
+    control_points = written.BeamSequence[0].ControlPointSequence
+    assert [float(point.BeamLimitingDeviceAngle) for point in control_points] == [
+        190.0,
+        180.0,
+        180.0,
+        180.0,
+    ]
+    assert [point.BeamLimitingDeviceRotationDirection for point in control_points] == [
+        "CC",
+        "NONE",
+        "NONE",
+        "NONE",
+    ]

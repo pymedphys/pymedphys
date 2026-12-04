@@ -46,6 +46,19 @@ rotation, so a half arc from 0 to 180 degrees ends at 180, whichever way the
 gantry turned. ``from_trf`` and ``from_icom`` keep the angles as the logfile or
 the iCOM stream records them.
 
+:meth:`pymedphys.Delivery.from_monaco` applies the rule above to the control
+points of one dynamic run, the records of a TEL file marked ``1,1`` that follow
+one another with increasing monitor units, so an arc stays continuous through
+0 and 180 degrees. Each static segment, a record marked ``2,2``, is converted
+on its own, so a static segment at 180 degrees is 180 whatever beams are beside
+it: three static segments at 90, 180 and 0 degrees read 90, 180 and 0, and the
+four fields of a box at 0, 90, 180 and 270 read 0, 90, 180 and -90. The sign of
+an angle of 180 degrees that is the end of a dynamic run, such as an arc from
+190 to 180 degrees, which is -180, can therefore differ from that of a static
+segment at 180 degrees after it. A dynamic run in which an angle of 180 degrees
+has two equally near control points of different signs, such as 170, 180 and
+190 degrees, still raises ``ValueError``.
+
 MetersetMaps by gantry angle
 ----------------------------
 
@@ -93,13 +106,18 @@ units are delivered, because the angles do not tell the direction of that turn.
 It writes each direction of rotation from the sign of the change in angle, so a
 collimator that turns across 180 degrees, such as from 179 to -179 degrees, is
 written turning the long way round. A change of 360 degrees, as between the two
-signed forms of 180 degrees, is no rotation and is written as ``NONE``.
+signed forms of 180 degrees, is no rotation and is written as ``NONE``. So a
+collimator held at 180 degrees, whether read as 180 or -180, is written at 180
+degrees with no rotation, including across the step between the end of a
+dynamic Monaco run at -180 and a static segment at 180.
 
 ***
 API
 ***
 
 .. automethod:: pymedphys.Delivery.from_dicom
+
+.. automethod:: pymedphys.Delivery.from_monaco
 
 .. automethod:: pymedphys.Delivery.metersetmap
 

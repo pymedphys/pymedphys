@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Cancer Care Associates and Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -28,6 +29,46 @@ class DeliveryMonaco(
 ):
     @classmethod
     def from_monaco(cls, tel_path):
+        """Create a Delivery from a Monaco TEL file.
+
+        Parameters
+        ----------
+        tel_path : path-like
+            The Monaco TEL file of the plan.
+
+        Returns
+        -------
+        Delivery
+            The cumulative monitor units, the gantry and collimator
+            angles, and the MLC and jaw positions at each control point.
+            A static segment gives a control point at its start and one
+            at its end.
+
+        Raises
+        ------
+        ValueError
+            If, within one dynamic run, an angle of exactly 180 degrees
+            has two equally near control points at other angles whose
+            signs differ, as for 170, 180 and 190 degrees.
+
+        Notes
+        -----
+        Gantry and collimator angles are returned from -180 to 180
+        degrees. Each static segment (a record marked ``2,2``) is
+        converted on its own: its angle of exactly 180 degrees is
+        returned as 180 whatever beams are beside it, as for the four
+        fields of a box at 0, 90, 180 and 270 degrees, which read 0, 90,
+        180 and -90. The records of a dynamic beam (marked ``1,1``) that
+        follow one another with increasing monitor units are converted
+        together, so an arc stays continuous. Within such a run an angle
+        of exactly 180 degrees takes the sign of the nearest control
+        point at another angle, and stays 180 where that control point
+        is at 0 or 360 degrees. An arc that ends at 180 degrees after
+        190 degrees therefore ends at -180, and a static segment at 180
+        degrees after it is 180. A selection by gantry angle in
+        ``Delivery.metersetmap`` compares the angles as held, so it
+        needs the angle that the delivery holds.
+        """
         read_tel_contents = utility.create_read_monaco_file()
         tel_contents = read_tel_contents(tel_path)
 
