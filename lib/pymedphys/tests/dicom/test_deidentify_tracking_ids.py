@@ -37,6 +37,7 @@ from pymedphys._dicom.deidentify.tracking_ids import (
     TRACKING_UID,
     tracking_token,
 )
+from pymedphys._dicom.deidentify.uids import replacement_uid
 
 from . import _synthetic_head as head
 from . import _synthetic_head_dicom as files
@@ -163,16 +164,12 @@ def _structure_set(sop_instance, findings):
     return dataset
 
 
-def _transformed(dataset, composed=None):
+def _written(dataset, composed=None):
     data = synthetic.written(dataset)
     transform = InstanceTransform(
         composed or policy.compose_policy("basic"), KEY, unvalidated_policy=True
     )
-    return transform(data, InstanceRecord.from_file(data))
-
-
-def _written(dataset, composed=None):
-    result = _transformed(dataset, composed)
+    result = transform(data, InstanceRecord.from_file(data))
     assert isinstance(result, run.Transformed), result
     assert SENTINEL.encode() not in result.data.upper()
     return synthetic.read(result.data)
@@ -234,18 +231,23 @@ def test_each_tracked_finding_keeps_a_label_of_its_own_through_the_writer():
 # with the same text, which takes Text Value's own rule.
 UNLISTED_NOTE = reports.Code("NOTE", "99SYNTH", "Synthetic note")
 REFERENCED_SEGMENT = reports.Code("121191", "DCM", "Referenced Segment")
+SOURCE_SERIES = "Source series for segmentation"
 SEGMENTATION = "1.2.826.0.1.3680043.10.190.89"
 
 
-def _measurement_report(findings, segments=()):
+def _measurement_report(findings, segmentation=None):
     """Return a measurement report with one volumetric group for each finding.
 
     Each group has the finding's Tracking Identifier (112039, DCM), TID 1411
     row 2, its Tracking Unique Identifier (112040, DCM), row 3, where its
     UID is not None, and an unlisted TEXT item with the same text as the
-    identifier. With ``segments``, each group's region is the segment of
-    :data:`SEGMENTATION` of that number, its Referenced Segment, row 7, in
-    place of its Volume Surface, row 10.
+    identifier. With a Segmentation, ``segmentation``, the region of the
+    group of each finding is the segment of that position in it, from 1,
+    its Referenced Segment, row 7, in place of its Volume Surface, row 10;
+    its Source series for segmentation, row 12, is the series from which
+    ``segmentation`` was derived; and the report's Current Requested
+    Procedure Evidence Sequence lists ``segmentation`` beside the image of
+    its Image Library.
     """
     dataset = reports.measurement_report(("TID 1411 row 2", "TID 1411 row 3"))
     measurements = dataset.ContentSequence[-1]
@@ -262,27 +264,63 @@ def _measurement_report(findings, segments=()):
                 if uid is None:
                     continue
                 content_item.UID = uid
-            elif meaning == "Volume Surface" and segments:
-                content_item = _referenced_segment(segments[position])
+            elif segmentation is not None and meaning == "Volume Surface":
+                content_item = _referenced_segment(segmentation, position + 1)
+            elif segmentation is not None and meaning == SOURCE_SERIES:
+                (source,) = segmentation.ReferencedSeriesSequence
+                content_item.UID = source.SeriesInstanceUID
             kept.append(content_item)
         kept.append(reports.item("CONTAINS", "TEXT", UNLISTED_NOTE, text=label))
         group.ContentSequence = kept
         groups.append(group)
     measurements.ContentSequence = groups
+    if segmentation is not None:
+        dataset.CurrentRequestedProcedureEvidenceSequence.append(
+            _evidence(segmentation)
+        )
     return dataset
 
 
-def _referenced_segment(number):
-    """Return TID 1411 row 7: the segment ``number`` of :data:`SEGMENTATION`."""
+def _referenced_segment(segmentation, number):
+    """Return TID 1411 row 7: the segment ``number`` of ``segmentation``."""
     content_item = reports.item(
         "CONTAINS",
         "IMAGE",
         REFERENCED_SEGMENT,
-        sop_class=files.SEGMENTATION_STORAGE,
-        sop_instance=SEGMENTATION,
+        sop_class=segmentation.SOPClassUID,
+        sop_instance=segmentation.SOPInstanceUID,
     )
     content_item.ReferencedSOPSequence[0].ReferencedSegmentNumber = number
     return content_item
+
+
+def _evidence(instance):
+    """Return an evidence item, of PS3.3 C.17.2.3, for ``instance`` alone."""
+    referenced = pydicom.Dataset()
+    referenced.ReferencedSOPClassUID = instance.SOPClassUID
+    referenced.ReferencedSOPInstanceUID = instance.SOPInstanceUID
+    in_series = pydicom.Dataset()
+    in_series.SeriesInstanceUID = instance.SeriesInstanceUID
+    in_series.ReferencedSOPSequence = pydicom.Sequence([referenced])
+    in_study = pydicom.Dataset()
+    in_study.StudyInstanceUID = instance.StudyInstanceUID
+    in_study.ReferencedSeriesSequence = pydicom.Sequence([in_series])
+    return in_study
+
+
+def _evidenced(report):
+    """Return the study, series, class, and instance UIDs of ``report``'s evidence."""
+    return {
+        (
+            str(study.StudyInstanceUID),
+            str(series.SeriesInstanceUID),
+            str(instance.ReferencedSOPClassUID),
+            str(instance.ReferencedSOPInstanceUID),
+        )
+        for study in report.CurrentRequestedProcedureEvidenceSequence
+        for series in study.ReferencedSeriesSequence
+        for instance in series.ReferencedSOPSequence
+    }
 
 
 def _report_tracked(written):
@@ -386,12 +424,14 @@ def test_a_measurement_names_its_segment_as_the_segment_does():
     composed = policy.compose_custom_policy((policy.CLEAN_STRUCTURED_CONTENT,))
     # Two segments whose labels differ only in case.
     findings = (NEAR_FINDINGS[0], NEAR_FINDINGS[2])
-    segmentation = _written(_segmentation(findings), composed)
+    source = _segmentation(findings)
+    segmentation = _written(source, composed)
     # One measurement gives the first segment's label alone, and another the
-    # second segment's label with its UID.
+    # second segment's label with its UID. The report lists the Segmentation
+    # in its evidence, and names its source series in each measurement.
     (first_label, _), second = findings
     report = _written(
-        _measurement_report([(first_label, None), second], segments=(1, 2)),
+        _measurement_report([(first_label, None), second], source),
         composed,
     )
 
@@ -409,7 +449,10 @@ def test_a_measurement_names_its_segment_as_the_segment_does():
     assert (with_uid, written_uid) == segments[1]
     assert alone != with_uid
     assert alone.casefold() == with_uid.casefold()
-    # Each references its segment of the written Segmentation.
+    # Each references its segment of the written Segmentation, which the
+    # report's evidence lists, and the series from which the Segmentation
+    # was derived, under that series' replaced UID.
+    (derived_from,) = source.ReferencedSeriesSequence
     for number, group in enumerate(report.ContentSequence[-1].ContentSequence, 1):
         (referenced,) = [
             content_item.ReferencedSOPSequence[0]
@@ -418,6 +461,19 @@ def test_a_measurement_names_its_segment_as_the_segment_does():
         ]
         assert referenced.ReferencedSOPInstanceUID == segmentation.SOPInstanceUID
         assert referenced.ReferencedSegmentNumber == number
+        (source_series,) = [
+            content_item.UID
+            for content_item in group.ContentSequence
+            if "ConceptNameCodeSequence" in content_item
+            and content_item.ConceptNameCodeSequence[0].CodeMeaning == SOURCE_SERIES
+        ]
+        assert source_series == replacement_uid(KEY, derived_from.SeriesInstanceUID)
+    assert (
+        str(segmentation.StudyInstanceUID),
+        str(segmentation.SeriesInstanceUID),
+        str(segmentation.SOPClassUID),
+        str(segmentation.SOPInstanceUID),
+    ) in _evidenced(report)
 
 
 def _chest_cad_report(sop_instance, label, uid=None):
