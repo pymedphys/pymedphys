@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeff
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -174,6 +175,15 @@ def xml_frame_based_database(
         PIMG_DBID : int
             The DBID column from the PATIMG database.
 
+    Raises
+    ------
+    ValueError
+        If any selected ``_Frame.xml`` is larger than the PyMedPhys
+        16 MiB per-document input limit. Files exactly at the limit
+        proceed to XML parsing. An oversized document aborts loading
+        the entire selected frame table; the error text omits the
+        filename and document contents.
+
     """
     xml_filepaths = _calc_xml_filepaths(filtered_table)
 
@@ -232,12 +242,30 @@ def _final_frame_column_adjustment(table):
     ]
 
 
+MAX_IVIEW_FRAME_XML_BYTES = 16 * 1024 * 1024
+
+
 @st.cache_data()
 def _load_xml(filepath):
-    with open(filepath) as fd:
-        doc = xmltodict.parse(fd.read())
+    """Parse one iView frame XML document with a bounded raw read.
 
-    return doc
+    The 16 MiB per-document limit is a PyMedPhys memory-safety policy,
+    not an established size ceiling for native iView exports. An input
+    exactly at the limit is passed to the XML parser.
+
+    Raises
+    ------
+    ValueError
+        If the document exceeds 16 MiB. The error message excludes
+        the filename and XML content.
+    """
+    with open(filepath, "rb") as fd:
+        # One extra byte distinguishes oversize input from an exact-limit file.
+        raw = fd.read(MAX_IVIEW_FRAME_XML_BYTES + 1)
+    if len(raw) > MAX_IVIEW_FRAME_XML_BYTES:
+        # Do not echo the patient-bearing filename or XML content.
+        raise ValueError("iView frame XML exceeds its permitted size")
+    return xmltodict.parse(raw)
 
 
 @st.cache_data()
