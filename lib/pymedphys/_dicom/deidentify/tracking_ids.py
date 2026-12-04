@@ -34,24 +34,25 @@ lower case, 38 characters in all, which VR UT, Tracking ID's, allows.
 
 DICOM compares tracking labels in two ways. UT makes case and leading
 spaces significant, so an RT Structure Set or Segmentation may track two
-findings whose labels differ only in case. PS3.16 TID 4108, which the
-general measurement templates, such as TID 300 and TID 1400, and the CAD
-templates include, makes a tracking identifier's case not significant, and
-lets a report track a finding by its identifier alone, without a Tracking
-Unique Identifier; and TID 1401, TID 1402, and TID 1411 require the
-identifier of a measurement to match the Tracking ID of the segment that it
-measures. A
-token keeps both comparisons. Its letters, in upper case, encode the first
-128 bits of the label's HMAC-SHA256, with its case folded
-(:meth:`str.casefold`), in the ``"tracking-id"`` domain
+findings whose labels differ only in case, and so do the PS3.16 templates
+that give a Tracking Identifier directly, such as TID 1411, which requires
+it, where given, to match the Tracking ID of the segment that it measures.
+TID 4108, which the general measurement templates, such as TID 300, TID
+1401, and TID 1402, and the CAD templates include, makes a tracking
+identifier's case not significant; TID 1401 and TID 1402 too require it to
+match the Tracking ID of the segment measured. Either may give the
+identifier alone, without a Tracking Unique Identifier. A token keeps both
+comparisons. Its letters, in upper case, encode the first 128 bits of the
+label's HMAC-SHA256, with its case folded (:meth:`str.casefold`), in the
+``"tracking-id"`` domain
 (:meth:`~pymedphys._dicom.deidentify.keys.DeidKey.derive`), and 32 bits of
 the HMAC-SHA256 of the label as it is decide which of them are in lower
 case. So labels that are equal give equal tokens, labels that are equal
 only when case is ignored give tokens that are equal only when case is
 ignored, and other labels give tokens that differ, however they are
-compared: a recipient that compares tokens as DICOM compares the labels,
-exactly or ignoring case, finds the matches that the source's labels have,
-and no others.
+compared: a recipient that compares tokens as the source's labels are
+compared, exactly, or ignoring case only where TID 4108 gives them, finds
+the matches that the source's labels have, and no others.
 
 Trailing SPACE is UT's padding (PS3.5 Table 6.2-1), so it is not part of
 the label. NUL is not UT's padding, but some writers pad with it, and

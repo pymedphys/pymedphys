@@ -237,21 +237,21 @@ REFERENCED_SEGMENT = reports.Code("121191", "DCM", "Referenced Segment")
 SEGMENTATION = "1.2.826.0.1.3680043.10.190.89"
 
 
-def _measurement_report(findings, segment=None):
+def _measurement_report(findings, segments=()):
     """Return a measurement report with one volumetric group for each finding.
 
     Each group has the finding's Tracking Identifier (112039, DCM), TID 1411
     row 2, its Tracking Unique Identifier (112040, DCM), row 3, where its
     UID is not None, and an unlisted TEXT item with the same text as the
-    identifier. With ``segment``, each group's region is the first segment
-    of :data:`SEGMENTATION`, its Referenced Segment, row 7, in place of
-    its Volume Surface, row 10.
+    identifier. With ``segments``, each group's region is the segment of
+    :data:`SEGMENTATION` of that number, its Referenced Segment, row 7, in
+    place of its Volume Surface, row 10.
     """
     dataset = reports.measurement_report(("TID 1411 row 2", "TID 1411 row 3"))
     measurements = dataset.ContentSequence[-1]
     (template,) = measurements.ContentSequence
     groups = []
-    for label, uid in findings:
+    for position, (label, uid) in enumerate(findings):
         group = copy.deepcopy(template)
         kept = []
         for content_item in group.ContentSequence:
@@ -262,8 +262,8 @@ def _measurement_report(findings, segment=None):
                 if uid is None:
                     continue
                 content_item.UID = uid
-            elif meaning == "Volume Surface" and segment:
-                content_item = _referenced_segment()
+            elif meaning == "Volume Surface" and segments:
+                content_item = _referenced_segment(segments[position])
             kept.append(content_item)
         kept.append(reports.item("CONTAINS", "TEXT", UNLISTED_NOTE, text=label))
         group.ContentSequence = kept
@@ -272,8 +272,8 @@ def _measurement_report(findings, segment=None):
     return dataset
 
 
-def _referenced_segment():
-    """Return TID 1411 row 7: the first segment of :data:`SEGMENTATION`."""
+def _referenced_segment(number):
+    """Return TID 1411 row 7: the segment ``number`` of :data:`SEGMENTATION`."""
     content_item = reports.item(
         "CONTAINS",
         "IMAGE",
@@ -281,7 +281,7 @@ def _referenced_segment():
         sop_class=files.SEGMENTATION_STORAGE,
         sop_instance=SEGMENTATION,
     )
-    content_item.ReferencedSOPSequence[0].ReferencedSegmentNumber = 1
+    content_item.ReferencedSOPSequence[0].ReferencedSegmentNumber = number
     return content_item
 
 
@@ -358,53 +358,66 @@ def test_a_report_names_each_tracked_finding_as_its_structure_set_does(
     assert not notes.pop().startswith(TOKEN_PREFIX)
 
 
-def _segmentation(label, uid):
-    """Return a Segmentation, :data:`SEGMENTATION`, of one tracked segment."""
+def _segmentation(findings):
+    """Return a Segmentation, :data:`SEGMENTATION`, with a segment for each finding."""
     scan = head.axial(spacing=10.0, thickness=10.0, extent=((-20, 20),) * 3)
-    mask = np.zeros((len(scan.positions), *scan.shape), bool)
-    mask[2, 2, 2] = True
+    masks = []
+    for number in range(len(findings)):
+        mask = np.zeros((len(scan.positions), *scan.shape), bool)
+        mask[number, 2, 2] = True
+        masks.append(mask)
     dataset = pydicom.dcmread(
-        io.BytesIO(files.segmentation(scan, [mask], instance=SEGMENTATION))
+        io.BytesIO(files.segmentation(scan, masks, instance=SEGMENTATION))
     )
-    (segment,) = dataset.SegmentSequence
-    segment.add_new(0x00620020, "UT", label)
-    segment.add_new(0x00620021, "UI", uid)
+    for segment, (label, uid) in zip(dataset.SegmentSequence, findings):
+        segment.add_new(0x00620020, "UT", label)
+        segment.add_new(0x00620021, "UI", uid)
     return dataset
 
 
 @pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
 @pytest.mark.deid_requirement("PS3.15-E.1.1-01", "PS3.15-E.3.4-01")
-def test_a_measurement_that_gives_only_its_segments_label_names_it_alike():
-    # TID 4108 lets a measurement give its segment's Tracking Identifier
-    # without its Tracking Unique Identifier, and TID 1401, TID 1402, and TID 1411
-    # require the identifier to match the segment's Tracking ID.
+def test_a_measurement_names_its_segment_as_the_segment_does():
+    # TID 1411 rows 2 and 3 give a measurement's Tracking Identifier and
+    # Tracking Unique Identifier, each optional, and require them to match
+    # the Tracking ID and Tracking UID of the segment that row 7 references,
+    # compared exactly, as UT compares them.
     composed = policy.compose_custom_policy((policy.CLEAN_STRUCTURED_CONTENT,))
-    label, uid = FINDINGS[0]
-    segmentation = _written(_segmentation(label, uid), composed)
-    (segment,) = segmentation.SegmentSequence
-    # One measurement gives the label alone, and another the label in
-    # upper case with the UID.
+    # Two segments whose labels differ only in case.
+    findings = (NEAR_FINDINGS[0], NEAR_FINDINGS[2])
+    segmentation = _written(_segmentation(findings), composed)
+    # One measurement gives the first segment's label alone, and another the
+    # second segment's label with its UID.
+    (first_label, _), second = findings
     report = _written(
-        _measurement_report([(label, None), (label.upper(), uid)], segment=True),
+        _measurement_report([(first_label, None), second], segments=(1, 2)),
         composed,
     )
 
-    token = str(segment[0x00620020].value)
-    assert token == tracking_token(label, KEY)
-    (alone, _, _), (with_uid, written_uid, _) = _report_tracked(report)
-    assert alone == token
-    assert with_uid.casefold() == token.casefold()
-    assert written_uid == str(segment[0x00620021].value)
-    # Both reference the segment of the written Segmentation.
-    for group in report.ContentSequence[-1].ContentSequence:
+    segments = [
+        (str(segment[0x00620020].value), str(segment[0x00620021].value))
+        for segment in segmentation.SegmentSequence
+    ]
+    assert [token for token, _ in segments] == [
+        tracking_token(label, KEY) for label, _ in findings
+    ]
+    (alone, alone_uid, _), (with_uid, written_uid, _) = _report_tracked(report)
+    # Each measurement's token equals its own segment's exactly, and the
+    # other's only when case is ignored, as their source labels do.
+    assert (alone, alone_uid) == (segments[0][0], None)
+    assert (with_uid, written_uid) == segments[1]
+    assert alone != with_uid
+    assert alone.casefold() == with_uid.casefold()
+    # Each references its segment of the written Segmentation.
+    for number, group in enumerate(report.ContentSequence[-1].ContentSequence, 1):
         (referenced,) = [
             content_item.ReferencedSOPSequence[0]
             for content_item in group.ContentSequence
             if content_item.ValueType == "IMAGE"
         ]
         assert referenced.ReferencedSOPInstanceUID == segmentation.SOPInstanceUID
-        assert referenced.ReferencedSegmentNumber == 1
+        assert referenced.ReferencedSegmentNumber == number
 
 
 def _chest_cad_report(sop_instance, label, uid=None):
@@ -496,7 +509,8 @@ def test_the_statement_says_how_to_compare_tokens(options, described):
         "equal only when case is ignored"
     ) in section
     assert (
-        "compare tokens as the source's labels are compared, exactly or ignoring case"
+        "Compare tokens as the source's labels are compared: exactly, or "
+        "ignoring case only where TID 4108 gives them"
     ) in section
     assert "match findings by their tokens only within the domain" in section
     # Only where a report's tree is kept does it describe the token that a

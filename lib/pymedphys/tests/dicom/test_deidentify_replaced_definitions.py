@@ -23,10 +23,6 @@ institution's root, or a UID that only an earlier edition gave. PS3.16 Table
 """
 
 import json
-import os
-import shutil
-import tempfile
-from pathlib import Path
 
 from pymedphys._imports import pydicom, pytest
 
@@ -53,6 +49,11 @@ from pymedphys._dicom.deidentify.run_report import (
 from pymedphys._dicom.deidentify.uids import UIDOutcome
 
 from . import _synthetic_references as synthetic
+
+# The run module's fixture, for a base directory short enough for Windows.
+from .test_deidentify_run import (  # noqa: F401  # pylint: disable = unused-import
+    _short_tmp_path,
+)
 
 KEY = DeidKey(bytes(range(32)))
 CODING_SCHEME_IDENTIFICATION = "(0008,0110)"
@@ -227,17 +228,6 @@ def test_the_report_refuses_counts_of_another_form(counts, field):
         release_report.to_json(_report(counts))
 
     assert OLD_ISO_3166_1 not in str(raised.value)
-
-
-@pytest.fixture(name="tmp_path")
-def _short_tmp_path(tmp_path):
-    # A run refuses output paths that could exceed Windows' 259 characters.
-    if os.name != "nt":
-        yield tmp_path
-        return
-    directory = Path(tempfile.mkdtemp(prefix="d"))
-    yield directory
-    shutil.rmtree(directory, ignore_errors=True)
 
 
 def _scheme(designator, uid):
