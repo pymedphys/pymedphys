@@ -504,9 +504,7 @@ def replaced_definitions_of(
             attribute = dictionary_attribute(edit.path.tag)
             found.append(
                 ReplacedDefinitionMaterial(
-                    edit.path,
-                    attribute.tag if attribute else edit.path.tag,
-                    replaced,
+                    attribute.tag if attribute else edit.path.tag, replaced
                 )
             )
     return tuple(found)

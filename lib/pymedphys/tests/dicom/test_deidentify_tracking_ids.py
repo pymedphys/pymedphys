@@ -275,8 +275,13 @@ def _measurement_report(findings, segmentation=None):
         groups.append(group)
     measurements.ContentSequence = groups
     if segmentation is not None:
-        dataset.CurrentRequestedProcedureEvidenceSequence.append(
-            _evidence(segmentation)
+        dataset.CurrentRequestedProcedureEvidenceSequence.extend(
+            specialised.evidence_sequence(
+                segmentation.SeriesInstanceUID,
+                segmentation.SOPClassUID,
+                segmentation.SOPInstanceUID,
+                segmentation.StudyInstanceUID,
+            )
         )
     return dataset
 
@@ -292,20 +297,6 @@ def _referenced_segment(segmentation, number):
     )
     content_item.ReferencedSOPSequence[0].ReferencedSegmentNumber = number
     return content_item
-
-
-def _evidence(instance):
-    """Return an evidence item, of PS3.3 C.17.2.3, for ``instance`` alone."""
-    referenced = pydicom.Dataset()
-    referenced.ReferencedSOPClassUID = instance.SOPClassUID
-    referenced.ReferencedSOPInstanceUID = instance.SOPInstanceUID
-    in_series = pydicom.Dataset()
-    in_series.SeriesInstanceUID = instance.SeriesInstanceUID
-    in_series.ReferencedSOPSequence = pydicom.Sequence([referenced])
-    in_study = pydicom.Dataset()
-    in_study.StudyInstanceUID = instance.StudyInstanceUID
-    in_study.ReferencedSeriesSequence = pydicom.Sequence([in_series])
-    return in_study
 
 
 def _evidenced(report):

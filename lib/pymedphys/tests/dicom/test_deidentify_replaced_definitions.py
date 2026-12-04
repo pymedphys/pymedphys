@@ -116,11 +116,22 @@ def test_material_counts_each_elements_replaced_definitions():
         )
     )
 
+    # Each item's Coding Scheme UID is an element of its own, with its own
+    # record.
+    nested = _edits(
+        _uid_edit(PATH, (UIDOutcome.REPLACED_UNREGISTERED_DEFINITION,)),
+        _uid_edit(other, (UIDOutcome.REPLACED_UNREGISTERED_DEFINITION,)),
+    )
+
     assert instance_transform.replaced_definitions_of(edits) == (
-        ReplacedDefinitionMaterial(PATH, CODING_SCHEME_UID, 1),
+        ReplacedDefinitionMaterial(CODING_SCHEME_UID, 1),
     )
     assert instance_transform.replaced_definitions_of(multiple) == (
-        ReplacedDefinitionMaterial(several, "(0008,001A)", 2),
+        ReplacedDefinitionMaterial("(0008,001A)", 2),
+    )
+    assert instance_transform.replaced_definitions_of(nested) == (
+        ReplacedDefinitionMaterial(CODING_SCHEME_UID, 1),
+        ReplacedDefinitionMaterial(CODING_SCHEME_UID, 1),
     )
 
 
@@ -132,20 +143,21 @@ def test_the_run_counts_released_and_held_instances_once_each_by_attribute():
         run.Outcome(2, run.Status.SEQUESTERED),
         run.Outcome(3, run.Status.DUPLICATE, duplicate_of=0),
     ]
-    sop_class = ElementPath((), SOP_CLASS_UID)
     material = {
+        # Two elements of one attribute, as in two items, each counted.
         0: (
-            ReplacedDefinitionMaterial(PATH, CODING_SCHEME_UID, 1),
-            ReplacedDefinitionMaterial(sop_class, SOP_CLASS_UID, 1),
+            ReplacedDefinitionMaterial(CODING_SCHEME_UID, 1),
+            ReplacedDefinitionMaterial(CODING_SCHEME_UID, 1),
+            ReplacedDefinitionMaterial(SOP_CLASS_UID, 1),
         ),
-        1: (ReplacedDefinitionMaterial(PATH, CODING_SCHEME_UID, 2),),
-        2: (ReplacedDefinitionMaterial(PATH, CODING_SCHEME_UID, 5),),
-        3: (ReplacedDefinitionMaterial(PATH, CODING_SCHEME_UID, 7),),
+        1: (ReplacedDefinitionMaterial(CODING_SCHEME_UID, 2),),
+        2: (ReplacedDefinitionMaterial(CODING_SCHEME_UID, 5),),
+        3: (ReplacedDefinitionMaterial(CODING_SCHEME_UID, 7),),
     }
 
     assert run_report.replaced_definition_counts(outcomes, material) == (
         release_report.ReplacedDefinitions(SOP_CLASS_UID, 1),
-        release_report.ReplacedDefinitions(CODING_SCHEME_UID, 3),
+        release_report.ReplacedDefinitions(CODING_SCHEME_UID, 4),
     )
 
 

@@ -177,7 +177,6 @@ class ReplacedDefinitionMaterial:
 
     Attributes
     ----------
-    path : ElementPath
     attribute : str
         The tag of the element's attribute in the data dictionary, whose UID
         role is ``definition``.
@@ -185,7 +184,6 @@ class ReplacedDefinitionMaterial:
         How many of the element's values were replaced, at least one.
     """
 
-    path: ElementPath
     attribute: str
     replaced: int
 
