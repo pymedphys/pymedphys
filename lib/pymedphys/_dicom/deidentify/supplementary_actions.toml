@@ -31,8 +31,8 @@
 # replaces the value.
 
 schema = "pymedphys-deid-supplementary-actions/1"
-edition = "2026d"
-acknowledgement = "DICOM PS3.6 2026d, © NEMA"
+edition = "2026e"
+acknowledgement = "DICOM PS3.6 2026e, © NEMA"
 link = "https://www.dicomstandard.org/"
 notice = "DICOM® is the registered trademark of the National Electrical Manufacturers Association (NEMA) for its standards publications relating to digital communications of medical information. NEMA does not endorse, sponsor, or certify PyMedPhys."
 
