@@ -282,13 +282,13 @@ PyMedPhys includes third-party code and data under their own licences, whose
 files the package lists in its metadata.
 
 PyMedPhys's DICOM de-identification includes tables generated from the DICOM
-Standard, edition 2026d, and rule files that name its attributes and codes:
+Standard, edition 2026e, and rule files that name its attributes and codes:
 
-* DICOM PS3.3 2026d, © NEMA
-* DICOM PS3.4 2026d, © NEMA
-* DICOM PS3.6 2026d, © NEMA
-* DICOM PS3.15 2026d, © NEMA
-* DICOM PS3.16 2026d, © NEMA
+* DICOM PS3.3 2026e, © NEMA
+* DICOM PS3.4 2026e, © NEMA
+* DICOM PS3.6 2026e, © NEMA
+* DICOM PS3.15 2026e, © NEMA
+* DICOM PS3.16 2026e, © NEMA
 
 The National Electrical Manufacturers Association (NEMA) publishes the DICOM
 Standard at https://www.dicomstandard.org/. The tables were extracted
