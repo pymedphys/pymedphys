@@ -158,13 +158,13 @@ item's Value Type (0040,A040) and the code of its Concept Name Code Sequence
   agent or component, the outermost Content Sequence takes its Basic
   Profile action (:data:`AGENT_IDENTIFIER`, :attr:`ContentItemPlan.dummy_texts`).
   The Text Value of a Tracking Identifier (112039, DCM) takes D under every
-  option too, writing the keyed token that D writes in a required Tracking
-  ID (0062,0020) of the same label, so that a report and the object that
+  option too, writing the keyed token of its finding that D writes in a
+  required Tracking ID (0062,0020), so that a report and the object that
   tracks its finding name the finding alike (:data:`TRACKING_IDENTIFIER`,
   :attr:`ContentItemPlan.tracking_labels`, D-064). The UID of the Tracking
   Unique Identifier beside it, if any, is listed with it
-  (:attr:`ContentItemPlan.tracking_uids`), so that two findings that one
-  token would merge sequester the instance.
+  (:attr:`ContentItemPlan.tracking_uids`), as the token derives from it,
+  as a Tracking ID's derives from the Tracking UID (0062,0021) beside it.
 
 Waveform Annotation Sequence (0040,B020), which only IODs outside the first
 supported release define, takes its Basic Profile action, as any sequence
@@ -336,12 +336,13 @@ CONNECTED_COMPONENT = ("DCM", "112374")
 # C.8-41 says a Structured Report gives as the Text Value of this concept,
 # as Tracking ID (0062,0020) gives it in a structure set or segmentation, and
 # which Table E.3.4-1 does not list. Its Text Value takes D under every
-# option, and D writes the keyed token that it writes in Tracking ID from
-# the same label, in place of its constant, so that the two name a finding
+# option, and D writes the keyed token of its finding that it writes in
+# Tracking ID, in place of its constant, so that the two name a finding
 # alike (D-064). Tracking Unique Identifier (112040, DCM), which the table
 # lists, takes its keyed replacement, or keeps its value under Retain UIDs,
-# as Tracking UID (0062,0021) does; its UID, beside a Tracking Identifier in
-# one content item's Content Sequence, tells that identifier's finding apart.
+# as Tracking UID (0062,0021) does; the token of a Tracking Identifier in
+# one content item's Content Sequence derives from its source UID, as a
+# Tracking ID's derives from the Tracking UID beside it.
 TRACKING_IDENTIFIER = ("DCM", "112039", "TEXT")
 TRACKING_UNIQUE_IDENTIFIER = ("DCM", "112040", "UIDREF")
 # D-021's constant for Text Value, UT, with the identified item's rank.
@@ -1386,12 +1387,13 @@ class ContentItemPlan(Mapping[ElementPath, str]):
         (:data:`AGENT_IDENTIFIER`).
     tracking_labels : frozenset of ElementPath
         The Text Value of each kept Tracking Identifier, in which D writes,
-        in place of its constant, the keyed token that it writes in Tracking
-        ID (0062,0020) from the same label (:data:`TRACKING_IDENTIFIER`).
+        in place of its constant, the keyed token of its finding that it
+        writes in Tracking ID (0062,0020) (:data:`TRACKING_IDENTIFIER`).
     tracking_uids : mapping of ElementPath to ElementPath
         The UID (0040,A124) of the one Tracking Unique Identifier in the same
         Content Sequence as each of ``tracking_labels`` that has one, as
-        TID 4108 and TID 1411 place them, whatever its action.
+        TID 4108 and TID 1411 place them, whatever its action, from which
+        the label's token derives.
     annotations : frozenset of ElementPath
         The elements among ``actions`` whose action Clean Graphics gives a
         Presentation State's graphic annotations from a reviewer's decisions

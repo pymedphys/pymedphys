@@ -288,10 +288,6 @@ class SequesterReason(enum.Enum):
     # Frame Increment Pointer (0028,0009) indexes the frames by, so that it
     # would no longer give a value for each frame (PS3.3 Section C.7.6.6.1.1)
     FRAME_INDEX = "frame-index"
-    # a tracked finding's label whose keyed token, which ignores case and
-    # outer spaces, another finding of the instance, with another tracking
-    # UID, would share, as its label differs only in those (D-064)
-    AMBIGUOUS_TRACKING_LABEL = "ambiguous-tracking-label"
 
 
 _EXPLANATIONS = {
@@ -316,11 +312,6 @@ _EXPLANATIONS = {
     SequesterReason.FRAME_INDEX: (
         "{action} on {path} writes fewer values than its source holds, and "
         "Frame Increment Pointer indexes the frames by it"
-    ),
-    SequesterReason.AMBIGUOUS_TRACKING_LABEL: (
-        "{action} on {path} writes a token that ignores case and outer "
-        "spaces, and another tracked finding of the instance, with another "
-        "tracking UID, has a label that differs from it only in those"
     ),
 }
 

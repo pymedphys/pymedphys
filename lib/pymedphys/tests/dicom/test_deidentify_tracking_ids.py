@@ -26,7 +26,6 @@ from pymedphys._dicom.deidentify import (
     run,
     values,
 )
-from pymedphys._dicom.deidentify.file_layout import ElementPath
 from pymedphys._dicom.deidentify.instance_transform import InstanceTransform
 from pymedphys._dicom.deidentify.iods import load_iod_tables
 from pymedphys._dicom.deidentify.references import InstanceRecord
@@ -34,10 +33,8 @@ from pymedphys._dicom.deidentify.tracking_ids import (
     TOKEN_PREFIX,
     TRACKING_ID,
     TRACKING_UID,
-    ambiguous_label,
     tracking_token,
 )
-from pymedphys._dicom.deidentify.walker import SequesterReason, Sequestration
 
 from . import _synthetic_references as synthetic
 from . import _synthetic_specialised_reports as specialised
@@ -53,7 +50,7 @@ FINDINGS = (
     (f"{SENTINEL} lesion B", "1.2.826.0.1.3680043.10.190.72"),
 )
 # Three findings whose labels differ only in a leading space or in case,
-# which one token would merge.
+# each with its own Tracking UID.
 NEAR_FINDINGS = (
     (f"{SENTINEL} nodule", "1.2.826.0.1.3680043.10.190.73"),
     (f" {SENTINEL} nodule", "1.2.826.0.1.3680043.10.190.74"),
@@ -61,8 +58,12 @@ NEAR_FINDINGS = (
 )
 
 
-def test_a_token_is_a_valid_ut_value_that_names_nothing_of_the_label():
-    token = tracking_token(f"{SENTINEL} lesion A", KEY)
+TRACKED_UID = "1.2.826.0.1.3680043.10.190.91"
+
+
+@pytest.mark.parametrize("uid", [None, TRACKED_UID])
+def test_a_token_is_a_valid_ut_value_that_names_nothing_of_its_finding(uid):
+    token = tracking_token(f"{SENTINEL} lesion A", KEY, uid)
 
     assert token is not None
     assert token.startswith("TRACK-")
@@ -71,59 +72,48 @@ def test_a_token_is_a_valid_ut_value_that_names_nothing_of_the_label():
     assert SENTINEL not in token
 
 
-def test_case_and_outer_spaces_do_not_change_a_token():
-    # PS3.16 TID 4108 compares tracking identifiers ignoring case, and
-    # forbids leading and trailing spaces; a trailing NUL is a reader's
-    # tolerance, which pydicom removes when it reads a value.
-    first = tracking_token("Lesion 1", KEY)
+def test_with_a_tracking_uid_a_token_depends_on_the_uid_alone():
+    # The Tracking UID identifies the finding, whatever its label (PS3.3
+    # Sections C.8.8.5 and C.8.20.4). NUL is UI's padding, and SPACE a
+    # reader's tolerance, which pydicom removes when it reads a value.
+    first = tracking_token("Lesion 1", KEY, TRACKED_UID)
 
-    for same in ("LESION 1", "lesion 1", " Lesion 1", "Lesion 1  ", "Lesion 1\x00"):
-        assert first == tracking_token(same, KEY), same
-    # Spaces within the label are part of it.
-    assert first != tracking_token("Lesion  1", KEY)
+    for label in ("LESION 1", " Lesion 1", "Nodule"):
+        assert first == tracking_token(label, KEY, TRACKED_UID), label
+    for padded in (TRACKED_UID + "\x00", TRACKED_UID + " "):
+        assert first == tracking_token("Lesion 1", KEY, padded)
+    assert first != tracking_token("Lesion 1", KEY, TRACKED_UID[:-1] + "2")
+    assert first != tracking_token("Lesion 1", OTHER_KEY, TRACKED_UID)
 
 
-def test_different_labels_and_keys_give_different_tokens():
-    first = tracking_token("Lesion 1", KEY)
+@pytest.mark.parametrize("uid", [None, "", " \x00"])
+def test_without_a_tracking_uid_case_and_trailing_padding_do_not_change_a_token(
+    uid,
+):
+    # PS3.16 TID 4108 compares tracking identifiers ignoring case. SPACE is
+    # UT's padding, and a trailing NUL a reader's tolerance, which pydicom
+    # removes when it reads a value.
+    first = tracking_token("Lesion 1", KEY, uid)
 
-    assert first != tracking_token("Lesion 2", KEY)
-    assert first != tracking_token("Lesion 1", OTHER_KEY)
+    for same in ("LESION 1", "lesion 1", "Lesion 1  ", "Lesion 1\x00"):
+        assert first == tracking_token(same, KEY, uid), same
+    # UT's leading spaces, and spaces within the label, are significant.
+    assert first != tracking_token(" Lesion 1", KEY, uid)
+    assert first != tracking_token("Lesion  1", KEY, uid)
+    assert first != tracking_token("Lesion 2", KEY, uid)
+    assert first != tracking_token("Lesion 1", OTHER_KEY, uid)
+
+
+def test_a_label_never_gives_the_token_of_a_tracking_uid():
+    assert tracking_token(TRACKED_UID, KEY) != tracking_token(
+        "Lesion 1", KEY, TRACKED_UID
+    )
 
 
 @pytest.mark.parametrize("label", ["", "   ", " \x00"])
-def test_a_label_that_is_empty_gives_no_token(label):
-    assert tracking_token(label, KEY) is None
-
-
-@pytest.mark.parametrize(
-    "tracked, ambiguous",
-    [
-        # Labels that differ only in case or outer spaces, with their own
-        # tracking UIDs: one token would merge two findings.
-        ((("a", "Nodule", "1.2.3"), ("b", "NODULE", "1.2.4")), "b"),
-        ((("a", "Nodule", "1.2.3"), ("b", " Nodule", "1.2.4")), "b"),
-        (
-            (
-                ("a", "Lesion", "1.2.2"),
-                ("b", "Nodule", "1.2.3"),
-                ("c", "nodule", "1.2.4"),
-            ),
-            "c",
-        ),
-        # One finding, by its tracking UID, or without one to tell them apart.
-        ((("a", "Nodule", "1.2.3"), ("b", "NODULE", "1.2.3")), None),
-        ((("a", "Nodule", "1.2.3"), ("b", "NODULE", None)), None),
-        ((("a", "Nodule", None), ("b", "NODULE", None)), None),
-        # Trailing padding is not part of a label, and the source's own clash
-        # of identical labels is kept rather than made.
-        ((("a", "Nodule", "1.2.3"), ("b", "Nodule ", "1.2.4")), None),
-        # Different labels, and a label that cannot be read.
-        ((("a", "Nodule 1", "1.2.3"), ("b", "NODULE 2", "1.2.4")), None),
-        ((("a", "Nodule", "1.2.3"), ("b", None, "1.2.4")), None),
-    ],
-)
-def test_only_findings_that_one_token_would_merge_are_ambiguous(tracked, ambiguous):
-    assert ambiguous_label(tracked) == ambiguous
+@pytest.mark.parametrize("uid", [None, TRACKED_UID])
+def test_a_label_that_is_empty_gives_no_token(label, uid):
+    assert tracking_token(label, KEY, uid) is None
 
 
 def test_the_structure_set_and_segments_require_tracking_id_with_its_uid():
@@ -197,7 +187,7 @@ def test_each_tracked_finding_keeps_a_label_of_its_own_through_the_writer():
 
     tokens = [token for token, _ in first]
     replaced = [uid for _, uid in first]
-    assert tokens == [tracking_token(label, KEY) for label, _ in FINDINGS]
+    assert tokens == [tracking_token(label, KEY, uid) for label, uid in FINDINGS]
     assert len(set(tokens)) == len(FINDINGS)
     assert len(set(replaced)) == len(FINDINGS)
     assert not set(replaced) & {uid for _, uid in FINDINGS}
@@ -208,38 +198,28 @@ def test_each_tracked_finding_keeps_a_label_of_its_own_through_the_writer():
 @pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
 @pytest.mark.deid_requirement("PS3.15-E.1.1-01")
-@pytest.mark.parametrize(
-    "findings, ambiguous",
-    [
-        (NEAR_FINDINGS[:2], 1),
-        (NEAR_FINDINGS[::2], 1),
-        (NEAR_FINDINGS, 1),
-        # Two observations of one finding, by its Tracking UID.
-        (((NEAR_FINDINGS[0][0], NEAR_FINDINGS[0][1]),) * 2, None),
-    ],
-    ids=["leading-space", "case", "three", "same-uid"],
-)
-def test_findings_that_one_token_would_merge_sequester_the_structure_set(
-    findings, ambiguous
-):
-    dataset = _structure_set("1.2.826.0.1.3680043.10.190.84", findings)
-    if ambiguous is None:
-        (first, second) = _tracked(_written(dataset))
-        assert first == second
-        return
-
-    result = _transformed(dataset)
-
-    assert isinstance(result, run.Sequestered), result
-    assert result.reasons == (
-        Sequestration(
-            ElementPath(((STRUCTURE_SET_ROI_SEQUENCE, ambiguous),), TRACKING_ID),
-            "D",
-            "UT",
-            SequesterReason.AMBIGUOUS_TRACKING_LABEL,
-        ),
+def test_findings_whose_labels_differ_only_in_case_or_a_leading_space_stay_apart():
+    # In one structure set, and in one structure set each of one study, as
+    # where each finding is contoured separately.
+    together = _tracked(
+        _written(_structure_set("1.2.826.0.1.3680043.10.190.84", NEAR_FINDINGS))
     )
-    assert SENTINEL not in str(result.reasons[0])
+    apart = [
+        _tracked(
+            _written(_structure_set(f"1.2.826.0.1.3680043.10.190.{85 + i}", [found]))
+        )
+        for i, found in enumerate(NEAR_FINDINGS)
+    ]
+    # A later structure set that observes the first finding twice.
+    repeated = _tracked(
+        _written(_structure_set("1.2.826.0.1.3680043.10.190.88", NEAR_FINDINGS[:1] * 2))
+    )
+
+    tokens = [token for token, _ in together]
+    assert tokens == [tracking_token(label, KEY, uid) for label, uid in NEAR_FINDINGS]
+    assert len(set(tokens)) == len(NEAR_FINDINGS)
+    assert apart == [[found] for found in together]
+    assert repeated == together[:1] * 2
 
 
 # A TEXT item whose concept no table lists, beside each Tracking Identifier,
@@ -324,7 +304,7 @@ def test_a_report_names_each_tracked_finding_as_its_structure_set_does(
     second = _report_tracked(_written(_measurement_report([FINDINGS[1]]), composed))
 
     tokens = [token for token, _ in structure_set]
-    assert tokens == [tracking_token(label, KEY) for label, _ in FINDINGS]
+    assert tokens == [tracking_token(label, KEY, uid) for label, uid in FINDINGS]
     assert len(set(tokens)) == len(FINDINGS)
     # Under Retain UIDs, each Tracking UID, and each Tracking Unique
     # Identifier, keeps its source value, while each label takes its token.
@@ -342,29 +322,28 @@ def test_a_report_names_each_tracked_finding_as_its_structure_set_does(
 @pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
 @pytest.mark.deid_requirement("PS3.15-E.3.4-01")
-def test_findings_that_one_token_would_merge_sequester_the_report():
+def test_a_reports_findings_whose_labels_differ_only_in_case_stay_apart():
     composed = policy.compose_custom_policy((policy.CLEAN_STRUCTURED_CONTENT,))
-
-    result = _transformed(_measurement_report(NEAR_FINDINGS[::2]), composed)
-
-    assert isinstance(result, run.Sequestered), result
-    ((sequestration),) = result.reasons
-    assert sequestration.reason is SequesterReason.AMBIGUOUS_TRACKING_LABEL
-    assert sequestration.path.tag == "(0040,A160)"
-    # The second group's Tracking Identifier.
-    assert sequestration.path.items[-2:] == (
-        ("(0040,A730)", 1),
-        ("(0040,A730)", 0),
+    structure_set = _tracked(
+        _written(
+            _structure_set("1.2.826.0.1.3680043.10.190.89", NEAR_FINDINGS), composed
+        )
     )
 
+    report = _report_tracked(_written(_measurement_report(NEAR_FINDINGS), composed))
 
-def _chest_cad_report(label):
+    assert [(label, uid) for label, uid, _ in report] == structure_set
+    assert len({label for label, _, _ in report}) == len(NEAR_FINDINGS)
+
+
+def _chest_cad_report(sop_instance, label):
     """Return a Chest CAD SR whose one finding is tracked by ``label`` alone.
 
     Its Tracking Identifier is TID 4108 row 1, without row 2's Tracking
     Unique Identifier, as the template allows.
     """
     dataset = specialised.chest_cad_report(specialised.with_holders("TID 4108 row 1"))
+    dataset.SOPInstanceUID = sop_instance
     (tracking,) = _tracking_identifiers(dataset)
     tracking.TextValue = label
     return dataset
@@ -386,26 +365,28 @@ def _tracking_identifiers(dataset):
 @pytest.mark.deid_requirement("PS3.15-E.3.4-01")
 def test_chest_cad_reports_that_track_a_finding_by_text_alone_share_its_token():
     composed = policy.compose_custom_policy((policy.CLEAN_STRUCTURED_CONTENT,))
-    # One finding observed three times, its label once in another case and
-    # with trailing spaces, as TID 4108 allows, and another finding.
+    # Two reports that observe one finding, its label in another case and
+    # with trailing spaces, as TID 4108 allows, and a third of another.
     labels = (
         f"{SENTINEL} NODULE 1",
         f"{SENTINEL.lower()} Nodule 1  ",
-        f"{SENTINEL} NODULE 1",
         f"{SENTINEL} NODULE 2",
     )
 
     tokens = []
-    for label in labels:
+    for i, label in enumerate(labels):
         (tracking,) = _tracking_identifiers(
-            _written(_chest_cad_report(label), composed)
+            _written(
+                _chest_cad_report(f"1.2.826.0.1.3680043.10.190.{93 + i}", label),
+                composed,
+            )
         )
         assert "UID" not in tracking
         tokens.append(str(tracking.TextValue))
 
-    assert tokens[0] == tokens[1] == tokens[2] == tracking_token(labels[0], KEY)
-    assert tokens[3] != tokens[0]
-    assert tokens[3] == tracking_token(labels[3], KEY)
+    assert tokens[0] == tokens[1] == tracking_token(labels[0], KEY)
+    assert tokens[2] != tokens[0]
+    assert tokens[2] == tracking_token(labels[2], KEY)
 
 
 def _values_written(options):
@@ -426,20 +407,23 @@ def _values_written(options):
     [((policy.CLEAN_STRUCTURED_CONTENT,), True), ((), False)],
     ids=["option", "no-option"],
 )
-def test_the_statement_scopes_a_tokens_uniqueness_to_its_domain(options, described):
+def test_the_statement_says_what_a_token_derives_from(options, described):
     section = _values_written(options)
 
-    # Under every option, the statement describes the token, how it folds
-    # the label, when it sequesters, and tells recipients where it is unique.
+    # Under every option, the statement describes the token, what it derives
+    # from, and where a label's token is unique.
     assert "Tracking ID (0062,0020) writes, for each value, `TRACK-`" in section
-    assert "without leading or trailing spaces and with its case folded" in section
+    assert "finding's source Tracking UID (0062,0021)" in section
+    assert "different tracking UIDs give different tokens" in section
     assert (
-        "two tracked findings with different tracking UIDs have labels that "
-        "differ only in case or in outer spaces is sequestered"
+        "the token derives from the label without trailing spaces and with its "
+        "case folded"
     ) in section
-    assert "Separate domains that reuse a label" in section
-    assert "match findings by their tokens only within the domain" in section
-    assert "different findings have different tokens" not in section
+    assert "match such findings only within the domain" in section
     # Only where a report's tree is kept does it describe the token that a
-    # Tracking Identifier takes.
+    # Tracking Identifier takes, and the UID that it derives from.
     assert ("of a Tracking Identifier (112039, DCM)" in section) is described
+    assert (
+        "derived from the source UID of the Tracking Unique Identifier "
+        "(112040, DCM)" in section
+    ) is described

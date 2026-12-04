@@ -64,8 +64,8 @@ Component ID, or of a reference to one, the dummy value of its agent's or
 component's rank
 (:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.dummy_texts`).
 A required Tracking ID (0062,0020), and the Text Value of a Tracking
-Identifier, takes under D a keyed token of its label, and an instance in
-which one token would merge two findings is sequestered
+Identifier, takes under D a keyed token of its finding, derived from the
+tracking UID beside it where there is one, and otherwise from its label
 (:mod:`~pymedphys._dicom.deidentify.tracking_ids`, D-064). C cleans the value
 (D-009), so its edit is pending, for a later step to give.
 
@@ -127,7 +127,7 @@ from .retained_private import is_private
 from .series_numbers import SERIES_NUMBER, SeriesNumberings, series_number
 from .source import SourceEvidence
 from .standard import dictionary_attribute
-from .tracking_ids import TRACKING_ID, TRACKING_UID, ambiguous_label, tracking_token
+from .tracking_ids import TRACKING_ID, TRACKING_UID, tracking_token
 from .uid_roles import UIDRole, load_uid_roles
 from .uids import UIDOutcome, normalise_uid, transform_uid, well_known_uids
 from .walker import (
@@ -535,13 +535,14 @@ def _dummy(
     value: ElementValue,
     key: DeidKey,
     given: str | None = None,
-    tracking_label: bool = False,
+    tracked: tuple[str | None] | None = None,
 ) -> Edit:
     """Return D's edit, which writes ``given``, the run's ranked value, if any.
 
-    A required Tracking ID (0062,0020), or a Text Value that
-    ``tracking_label`` says is a Tracking Identifier's, takes the keyed token
-    of its label where it has one (D-064). Both are UT, which has one value.
+    A required Tracking ID (0062,0020), or a Tracking Identifier's Text
+    Value, for which ``tracked`` gives the value of the tracking UID beside
+    it, or None, takes the keyed token of its finding where its label is
+    not empty (D-064). Both are UT, which has one value.
     """
     if given is not None:
         return Edit(path, "D", EditKind.REPLACE, (given,))
@@ -556,9 +557,9 @@ def _dummy(
             values: tuple[str | int | float | bytes, ...] = (outcome.profile,)
             refusal = outcome.refusal
         elif (
-            (path.tag == TRACKING_ID or tracking_label)
+            tracked is not None
             and len(value.values) == 1
-            and (token := tracking_token(str(value.values[0]), key))
+            and (token := tracking_token(str(value.values[0]), key, tracked[0]))
         ):
             # Each tracked finding keeps a label of its own (D-064).
             values = (token,)
@@ -614,9 +615,12 @@ def _edit(
     identity: SubjectIdentity | None,
     numberings: SeriesNumberings | None,
     ranked_values: Mapping[ElementPath, str],
-    tracking_labels: frozenset[ElementPath] = frozenset(),
+    tracked: Mapping[ElementPath, str | None] | None = None,
 ) -> Edit:
-    """Return the edit of an element whose needed value, if any, is read."""
+    """Return the edit of an element whose needed value, if any, is read.
+
+    ``tracked`` gives the tracking UID beside each tracked label, or None.
+    """
     kind = _kind(element, container)
     path = element.path
     if identity is not None and _takes_pseudonym(element):
@@ -646,7 +650,7 @@ def _edit(
                 value,
                 key,
                 ranked_values.get(path),
-                path in tracking_labels,
+                (tracked[path],) if tracked and path in tracked else None,
             )
         )
     return _uids(element.path, value, key)
@@ -940,18 +944,15 @@ def edit_instance(
     tracking_uids : mapping of ElementPath to ElementPath, optional
         The UID (0040,A124) of the Tracking Unique Identifier beside each of
         ``tracking_labels`` that has one
-        (:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.tracking_uids`).
-        A Tracking ID's is the Tracking UID (0062,0021) in its item.
-        Defaults to none.
+        (:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.tracking_uids`),
+        of which D derives the label's token. A Tracking ID's is the
+        Tracking UID (0062,0021) in its item. Defaults to none.
 
     Returns
     -------
     InstanceEdits
         With no edits if the plan, or reading a value it needs, sequesters
-        the instance, but with every value to collect that can be read. Two
-        tracked findings with different tracking UIDs whose labels differ
-        only in case or outer spaces, to which D would give one token,
-        sequester it (:func:`~.tracking_ids.ambiguous_label`).
+        the instance, but with every value to collect that can be read.
     """
     sequestrations = list(plan.sequestrations)
     found: list[Edit] = []
@@ -967,16 +968,11 @@ def edit_instance(
         reader.check_character_set()
     except _Sequester as raised:
         _record(sequestrations, raised)
-    if not sequestrations and (
-        ambiguous := _ambiguous_tracking(
-            reader, source, plan, tracking_labels, tracking_uids or {}
-        )
-    ):
-        sequestrations.append(
-            Sequestration(
-                ambiguous, "D", "UT", SequesterReason.AMBIGUOUS_TRACKING_LABEL
-            )
-        )
+    tracked = (
+        {}
+        if sequestrations
+        else _tracked(reader, source, plan, tracking_labels, tracking_uids or {})
+    )
     for element in plan.elements:
         try:
             if sequestrations:
@@ -998,7 +994,7 @@ def edit_instance(
                 identity,
                 series_numberings,
                 ranked_values or {},
-                tracking_labels,
+                tracked,
             )
             _check_colour_space(edit, colour_space_required)
             if edit.kind is EditKind.KEEP and element.path in plan.renumbered:
@@ -1022,21 +1018,20 @@ def edit_instance(
     return gathered.result(found, reviewed, sequestrations, key)
 
 
-def _ambiguous_tracking(
+def _tracked(
     reader: _Reader,
     source: SourceEvidence,
     plan: InstancePlan,
     tracking_labels: frozenset[ElementPath],
     tracking_uids: Mapping[ElementPath, ElementPath],
-) -> ElementPath | None:
-    """Return a tracked label that would share another finding's token, if any.
+) -> dict[ElementPath, str | None]:
+    """Return the tracking UID beside each label to which D writes a token.
 
-    Each label to which D writes a token is read with the tracking UID
-    beside it: a Tracking ID's in its item, and a Tracking Identifier's
-    from ``tracking_uids`` (D-064). A value that cannot be read is left to
-    the edit that reads it.
+    A Tracking ID's is the Tracking UID in its item, and a Tracking
+    Identifier's that of ``tracking_uids``; None where there is none, or it
+    cannot be read (D-064).
     """
-    tracked = []
+    tracked = {}
     for element in plan.elements:
         path = element.path
         if element.action != "D" or not (
@@ -1048,14 +1043,8 @@ def _ambiguous_tracking(
             if path.tag == TRACKING_ID
             else tracking_uids.get(path)
         )
-        tracked.append(
-            (
-                path,
-                _single_text(reader, source, path),
-                _single_text(reader, source, uid),
-            )
-        )
-    return ambiguous_label(tracked)
+        tracked[path] = _single_text(reader, source, uid)
+    return tracked
 
 
 def _single_text(
