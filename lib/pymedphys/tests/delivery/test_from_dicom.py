@@ -20,6 +20,7 @@ from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 import pymedphys
+from pymedphys._dicom import rtplan
 from pymedphys._dicom import create
 
 # Leaf/Jaw Positions (mm) at each of three control points: Y1 then Y2 for
@@ -317,14 +318,6 @@ NO_METERSET_BEAMS = {
         {"delivery_type": "SETUP", "weights": (0.0, 1.0), "final_weight": 1.0},
         10.0,
     ),
-    "beam-without-beam-meterset": (
-        {"delivery_type": None, "weights": (0.0, 1.0), "final_weight": 1.0},
-        ABSENT,
-    ),
-    "beam-with-empty-beam-meterset": (
-        {"delivery_type": None, "weights": (0.0, 1.0), "final_weight": 1.0},
-        None,
-    ),
     "beam-with-zero-beam-meterset": (
         {"weights": (0.0, 1.0), "final_weight": 1.0},
         0.0,
@@ -390,11 +383,15 @@ def test_a_setup_beam_with_zero_meterset_weights_adds_nothing_to_the_metersetmap
         ((0.0, 0.0), 0.0, "Final Cumulative Meterset Weight"),
         ((0.0, 1.0), ABSENT, "Final Cumulative Meterset Weight"),
         ((None, None), ABSENT, "Cumulative Meterset weight not set"),
+        ((0.0, "", 1.0), 1.0, "Cumulative Meterset weight not set"),
+        ((0.0, None, 1.0), 1.0, "Cumulative Meterset weight not set"),
     ],
     ids=[
         "zero-weights",
         "no-final-cumulative-meterset-weight",
         "empty-weights",
+        "blank-string-intermediate-weight",
+        "none-intermediate-weight",
     ],
 )
 def test_a_beam_meterset_without_meterset_weights_is_an_error(
@@ -462,3 +459,127 @@ def test_all_fraction_groups_is_an_error_when_none_delivers_a_meterset():
 
     with pytest.raises(ValueError, match="No beam in any fraction group"):
         pymedphys.Delivery.from_dicom(plan, "all")
+
+
+# A beam that is not a SETUP beam and whose Beam Meterset (300A,0086) is
+# absent or empty may deliver any meterset: DICOM gives a zero-length value
+# the meaning of an absent one, and neither is a recorded zero.
+@pytest.mark.parametrize(
+    "beam_meterset", [ABSENT, None, ""], ids=["absent", "none", "empty"]
+)
+@pytest.mark.parametrize("delivery_type", ["TREATMENT", None])
+@pytest.mark.parametrize("fraction_group_number", [None, 1, "all"])
+def test_a_treatment_beam_with_an_unknown_beam_meterset_is_an_error(
+    beam_meterset, delivery_type, fraction_group_number
+):
+    first, second = _treatment_beams()
+    unknown = _beam(
+        3,
+        gantry_angle=270.0,
+        weights=(0.0, 1.0),
+        final_weight=1.0,
+        delivery_type=delivery_type,
+    )
+    plan = _plan_referencing(first, (unknown, beam_meterset), second)
+
+    with pytest.raises(ValueError, match=r"Beam Meterset \(300A,0086\)"):
+        pymedphys.Delivery.from_dicom(plan, fraction_group_number)
+
+
+def test_an_unknown_beam_meterset_is_an_error_when_read_from_a_file(tmp_path):
+    first, second = _treatment_beams()
+    unknown = _beam(3, gantry_angle=270.0, weights=(0.0, 1.0), final_weight=1.0)
+    plan = _plan_referencing(first, (unknown, ABSENT), second)
+    plan.file_meta = pydicom.dataset.FileMetaDataset()
+    plan.file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+    plan.file_meta.MediaStorageSOPClassUID = pydicom.uid.RTPlanStorage
+    plan.file_meta.MediaStorageSOPInstanceUID = pydicom.uid.generate_uid()
+    filepath = tmp_path / "plan.dcm"
+    plan.save_as(filepath)
+
+    with pytest.raises(ValueError, match=r"Beam Meterset \(300A,0086\)"):
+        pymedphys.Delivery.from_dicom(filepath, "all")
+
+
+def test_a_setup_beam_with_an_unknown_beam_meterset_is_left_out_of_all_groups():
+    plan = _two_fraction_group_plan([(_setup_beam(2), ABSENT), (_setup_beam(3), None)])
+
+    all_fraction_groups = pymedphys.Delivery.from_dicom(plan, "all")
+
+    assert list(all_fraction_groups) == [1]
+
+
+def _plan_with_a_group_that_references_no_beam(number_of_beams, with_sequence):
+    plan = _plan_referencing(_treatment_beams()[0])
+    group = _item(FractionGroupNumber=2, NumberOfBeams=number_of_beams)
+    if with_sequence:
+        group.ReferencedBeamSequence = []
+
+    plan.FractionGroupSequence.append(group)
+
+    return plan
+
+
+@pytest.mark.parametrize("with_sequence", [False, True])
+def test_a_fraction_group_that_references_no_beam_has_no_delivery(with_sequence):
+    plan = _plan_with_a_group_that_references_no_beam(0, with_sequence)
+
+    all_fraction_groups = pymedphys.Delivery.from_dicom(plan, "all")
+    first_group = pymedphys.Delivery.from_dicom(plan, 1)
+
+    assert list(all_fraction_groups) == [1]
+    np.testing.assert_array_equal(all_fraction_groups[1].mu, first_group.mu)
+
+    with pytest.raises(ValueError, match="No beam in this fraction group"):
+        pymedphys.Delivery.from_dicom(plan, 2)
+
+
+@pytest.mark.parametrize("fraction_group_number", [2, "all"])
+def test_missing_beam_references_with_a_positive_beam_count_stay_an_error(
+    fraction_group_number,
+):
+    plan = _plan_with_a_group_that_references_no_beam(1, with_sequence=False)
+
+    with pytest.raises(AttributeError, match="ReferencedBeamSequence"):
+        pymedphys.Delivery.from_dicom(plan, fraction_group_number)
+
+
+def test_the_rtplan_helper_for_export_still_needs_every_beam_meterset():
+    # Delivery.to_dicom reads the template's Beam Metersets through this helper,
+    # and an absent one is not a meterset that an export may pass over.
+    plan = _plan_referencing((_treatment_beams()[0][0], ABSENT))
+
+    with pytest.raises(AttributeError, match="BeamMeterset"):
+        rtplan.get_fraction_group_beam_sequence_and_meterset(plan, 1)
+
+
+# Group 1 holds a 100 MU treatment beam at 0 degrees and one beam that
+# delivers no meterset at 4 degrees; group 2 holds a 100 MU beam at 2
+# degrees. The delivery of group 1 is 100 MU at 0 degrees, which is also
+# within 3 degrees and 0.5 MU of group 2's only beam.
+@pytest.mark.parametrize(
+    "no_meterset_beam, beam_meterset",
+    [
+        (_setup_beam(2), 10.0),
+        (_setup_beam(2), 0.0),
+        (_beam(2, gantry_angle=4.0, weights=(0.0, 0.0), final_weight=0.0), 0.0),
+    ],
+    ids=["setup-with-meterset", "setup-without-meterset", "zero-meterset"],
+)
+def test_to_dicom_does_not_choose_another_fraction_group_for_a_plan_it_read(
+    no_meterset_beam, beam_meterset
+):
+    no_meterset_beam.ControlPointSequence[0].GantryAngle = 4.0
+    first = (_beam(1, gantry_angle=0.0, weights=(0.0, 1.0), final_weight=1.0), 100.0)
+    third = (_beam(3, gantry_angle=2.0, weights=(0.0, 1.0), final_weight=1.0), 100.0)
+
+    plan = _plan_referencing(first, (no_meterset_beam, beam_meterset))
+    other = _plan_referencing(third)
+    plan.BeamSequence.extend(other.BeamSequence)
+    other.FractionGroupSequence[0].FractionGroupNumber = 2
+    plan.FractionGroupSequence.append(other.FractionGroupSequence[0])
+
+    delivery = pymedphys.Delivery.from_dicom(plan, 1)
+
+    with pytest.raises(ValueError, match="manually define the fraction group number"):
+        delivery.to_dicom(plan)
