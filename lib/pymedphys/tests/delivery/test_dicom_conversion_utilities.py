@@ -140,7 +140,7 @@ def test_the_collimator_direction_is_the_gantrys_the_other_way_round():
 @pytest.mark.parametrize("dtype", [np.int16, np.int32, np.float32])
 def test_angles_of_a_narrow_type_do_not_overflow(dtype):
     # 180 and 183 degrees are on one side of 180: the 3 degree turn increases
-    # the angle. The product of the two, 32940, does not fit an int16.
+    # the angle. Their difference is taken in floating point.
     angles = np.array([180, 183], dtype=dtype)
 
     _, gantry = utilities.angle_dd2dcm(angles, "gantry")
@@ -153,3 +153,22 @@ def test_angles_of_a_narrow_type_do_not_overflow(dtype):
 def test_an_unknown_device_is_refused():
     with pytest.raises(ValueError, match="gantry"):
         utilities.angle_dd2dcm([0.0, 1.0], "table")
+
+
+@pytest.mark.parametrize(
+    "angles, expected",
+    [
+        # A step from or to 0 is never a turn across 180 degrees.
+        ([0, 179], ["CW", "NONE"]),
+        ([-179, 0], ["CW", "NONE"]),
+        ([179, 0], ["CC", "NONE"]),
+        ([0, -179], ["CC", "NONE"]),
+        # Across 180 degrees, the short turn.
+        ([179, -179], ["CW", "NONE"]),
+        ([-179, 179], ["CC", "NONE"]),
+    ],
+)
+def test_the_gantry_direction_at_zero_and_across_180(angles, expected):
+    _, gantry = utilities.angle_dd2dcm(angles, "gantry")
+
+    assert gantry == expected

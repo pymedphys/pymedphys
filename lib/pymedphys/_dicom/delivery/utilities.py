@@ -60,7 +60,7 @@ def angle_dd2dcm(angle, device="gantry"):
 
     angle = np.asarray(angle)
     # Differences are taken in floating point, because those of integer
-    # angles can overflow, and so can the product of two of them.
+    # angles can overflow.
     values = angle.astype(float)
     diff = np.diff(values)
     # The readers return angles in (-180, 180]. A large step is normally a
@@ -75,7 +75,7 @@ def angle_dd2dcm(angle, device="gantry"):
     crossing = (
         (np.abs(diff) > 180)
         & (360 - np.abs(diff) < _CROSSING_STEP)
-        & (values[:-1] * values[1:] < 0)
+        & (np.sign(values[:-1]) != np.sign(values[1:]))
     )
     diff = np.where(crossing, np.where(diff > 0, diff - 360, diff + 360), diff)
     diff = np.append(diff, 0)
