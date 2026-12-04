@@ -15,8 +15,10 @@
 """Tests for the keyed tokens that replace a required Tracking ID (D-064)."""
 
 import copy
+import io
 
-from pymedphys._imports import pytest
+from pymedphys._imports import numpy as np
+from pymedphys._imports import pydicom, pytest
 
 from pymedphys._dicom.deidentify import (
     conformance,
@@ -36,6 +38,8 @@ from pymedphys._dicom.deidentify.tracking_ids import (
     tracking_token,
 )
 
+from . import _synthetic_head as head
+from . import _synthetic_head_dicom as files
 from . import _synthetic_references as synthetic
 from . import _synthetic_specialised_reports as specialised
 from . import _synthetic_structured_reports as reports
@@ -58,62 +62,74 @@ NEAR_FINDINGS = (
 )
 
 
-TRACKED_UID = "1.2.826.0.1.3680043.10.190.91"
-
-
-@pytest.mark.parametrize("uid", [None, TRACKED_UID])
-def test_a_token_is_a_valid_ut_value_that_names_nothing_of_its_finding(uid):
-    token = tracking_token(f"{SENTINEL} lesion A", KEY, uid)
+def test_a_token_is_a_valid_ut_value_that_names_nothing_of_the_label():
+    token = tracking_token(f"{SENTINEL} lesion A", KEY)
 
     assert token is not None
     assert token.startswith("TRACK-")
-    assert len(token) == 22
+    assert len(token) == 38
     assert values.value_problem("UT", token) is None
-    assert SENTINEL not in token
+    assert SENTINEL.casefold() not in token.casefold()
 
 
-def test_with_a_tracking_uid_a_token_depends_on_the_uid_alone():
-    # The Tracking UID identifies the finding, whatever its label (PS3.3
-    # Sections C.8.8.5 and C.8.20.4). NUL is UI's padding, and SPACE a
+def test_trailing_padding_does_not_change_a_token():
+    # SPACE is UT's padding (PS3.5 Table 6.2-1); a trailing NUL is a
     # reader's tolerance, which pydicom removes when it reads a value.
-    first = tracking_token("Lesion 1", KEY, TRACKED_UID)
+    first = tracking_token("Lesion 1", KEY)
 
-    for label in ("LESION 1", " Lesion 1", "Nodule"):
-        assert first == tracking_token(label, KEY, TRACKED_UID), label
-    for padded in (TRACKED_UID + "\x00", TRACKED_UID + " "):
-        assert first == tracking_token("Lesion 1", KEY, padded)
-    assert first != tracking_token("Lesion 1", KEY, TRACKED_UID[:-1] + "2")
-    assert first != tracking_token("Lesion 1", OTHER_KEY, TRACKED_UID)
+    for same in ("Lesion 1  ", "Lesion 1\x00", "Lesion 1 \x00"):
+        assert first == tracking_token(same, KEY), repr(same)
 
 
-@pytest.mark.parametrize("uid", [None, "", " \x00"])
-def test_without_a_tracking_uid_case_and_trailing_padding_do_not_change_a_token(
-    uid,
-):
-    # PS3.16 TID 4108 compares tracking identifiers ignoring case. SPACE is
-    # UT's padding, and a trailing NUL a reader's tolerance, which pydicom
-    # removes when it reads a value.
-    first = tracking_token("Lesion 1", KEY, uid)
+@pytest.mark.parametrize("other", ["LESION 1", "lesion 1", "LeSiOn 1"])
+def test_a_label_in_another_case_gives_a_token_that_differs_only_in_case(other):
+    # UT makes case significant, and PS3.16 TID 4108 compares tracking
+    # identifiers ignoring it.
+    first = tracking_token("Lesion 1", KEY)
+    token = tracking_token(other, KEY)
 
-    for same in ("LESION 1", "lesion 1", "Lesion 1  ", "Lesion 1\x00"):
-        assert first == tracking_token(same, KEY, uid), same
-    # UT's leading spaces, and spaces within the label, are significant.
-    assert first != tracking_token(" Lesion 1", KEY, uid)
-    assert first != tracking_token("Lesion  1", KEY, uid)
-    assert first != tracking_token("Lesion 2", KEY, uid)
-    assert first != tracking_token("Lesion 1", OTHER_KEY, uid)
+    assert token is not None and first is not None
+    assert token != first
+    assert token.casefold() == first.casefold()
 
 
-def test_a_label_never_gives_the_token_of_a_tracking_uid():
-    assert tracking_token(TRACKED_UID, KEY) != tracking_token(
-        "Lesion 1", KEY, TRACKED_UID
-    )
+@pytest.mark.parametrize(
+    "other, key",
+    [
+        # UT makes leading spaces significant, as it does those within.
+        (" Lesion 1", KEY),
+        ("Lesion  1", KEY),
+        ("Lesion 2", KEY),
+        ("Lesion 1", OTHER_KEY),
+    ],
+    ids=["leading-space", "inner-space", "label", "key"],
+)
+def test_other_labels_and_keys_give_tokens_that_differ_ignoring_case(other, key):
+    first = tracking_token("Lesion 1", KEY)
+    token = tracking_token(other, key)
+
+    assert token is not None and first is not None
+    assert token.casefold() != first.casefold()
+
+
+def test_every_case_of_a_label_gives_a_token_of_its_own():
+    # Each of the 64 ways to write "lesion" in upper and lower case.
+    labels = {
+        "".join(
+            letter.upper() if mask >> position & 1 else letter
+            for position, letter in enumerate("lesion")
+        )
+        for mask in range(64)
+    }
+    tokens = {tracking_token(label, KEY) for label in labels}
+
+    assert len(labels) == len(tokens) == 64
+    assert len({str(token).casefold() for token in tokens}) == 1
 
 
 @pytest.mark.parametrize("label", ["", "   ", " \x00"])
-@pytest.mark.parametrize("uid", [None, TRACKED_UID])
-def test_a_label_that_is_empty_gives_no_token(label, uid):
-    assert tracking_token(label, KEY, uid) is None
+def test_a_label_that_is_empty_gives_no_token(label):
+    assert tracking_token(label, KEY) is None
 
 
 def test_the_structure_set_and_segments_require_tracking_id_with_its_uid():
@@ -173,66 +189,63 @@ def _tracked(written):
 @pytest.mark.usefixtures("pydicom_behaviour")
 @pytest.mark.deid_requirement("PS3.15-E.1.1-01")
 def test_each_tracked_finding_keeps_a_label_of_its_own_through_the_writer():
-    first = _tracked(
-        _written(_structure_set("1.2.826.0.1.3680043.10.190.81", FINDINGS))
-    )
-    # A later structure set that observes the second finding again, giving
-    # its label in another case.
-    label, uid = FINDINGS[1]
-    second = _tracked(
-        _written(
-            _structure_set("1.2.826.0.1.3680043.10.190.82", [(label.upper(), uid)])
-        )
-    )
-
-    tokens = [token for token, _ in first]
-    replaced = [uid for _, uid in first]
-    assert tokens == [tracking_token(label, KEY, uid) for label, uid in FINDINGS]
-    assert len(set(tokens)) == len(FINDINGS)
-    assert len(set(replaced)) == len(FINDINGS)
-    assert not set(replaced) & {uid for _, uid in FINDINGS}
-    # The repeated observation has the same label and Tracking UID.
-    assert second == [first[1]]
-
-
-@pytest.mark.pydicom
-@pytest.mark.usefixtures("pydicom_behaviour")
-@pytest.mark.deid_requirement("PS3.15-E.1.1-01")
-def test_findings_whose_labels_differ_only_in_case_or_a_leading_space_stay_apart():
-    # In one structure set, and in one structure set each of one study, as
+    # Findings whose labels differ only in a leading space or in case, in
+    # one structure set, and in one structure set each of one study, as
     # where each finding is contoured separately.
     together = _tracked(
         _written(_structure_set("1.2.826.0.1.3680043.10.190.84", NEAR_FINDINGS))
     )
     apart = [
-        _tracked(
-            _written(_structure_set(f"1.2.826.0.1.3680043.10.190.{85 + i}", [found]))
+        found
+        for i, finding in enumerate(NEAR_FINDINGS)
+        for found in _tracked(
+            _written(_structure_set(f"1.2.826.0.1.3680043.10.190.{85 + i}", [finding]))
         )
-        for i, found in enumerate(NEAR_FINDINGS)
     ]
-    # A later structure set that observes the first finding twice.
-    repeated = _tracked(
-        _written(_structure_set("1.2.826.0.1.3680043.10.190.88", NEAR_FINDINGS[:1] * 2))
+    # A later structure set that observes the first finding again, giving
+    # its label in another case.
+    label, uid = NEAR_FINDINGS[0]
+    (repeated,) = _tracked(
+        _written(
+            _structure_set("1.2.826.0.1.3680043.10.190.88", [(label.swapcase(), uid)])
+        )
     )
 
     tokens = [token for token, _ in together]
-    assert tokens == [tracking_token(label, KEY, uid) for label, uid in NEAR_FINDINGS]
+    replaced = [uid for _, uid in together]
+    assert tokens == [tracking_token(label, KEY) for label, _ in NEAR_FINDINGS]
     assert len(set(tokens)) == len(NEAR_FINDINGS)
-    assert apart == [[found] for found in together]
-    assert repeated == together[:1] * 2
+    # Only labels that differ only in case give tokens that do.
+    assert [token.casefold() == tokens[0].casefold() for token in tokens] == [
+        True,
+        False,
+        True,
+    ]
+    assert len(set(replaced)) == len(NEAR_FINDINGS)
+    assert not set(replaced) & {uid for _, uid in NEAR_FINDINGS}
+    assert apart == together
+    # The repeated observation has the token of its label, equal ignoring
+    # case to the first's, and the same Tracking UID.
+    assert repeated == (tracking_token(label.swapcase(), KEY), replaced[0])
+    assert repeated[0].casefold() == tokens[0].casefold()
 
 
 # A TEXT item whose concept no table lists, beside each Tracking Identifier,
 # with the same text, which takes Text Value's own rule.
 UNLISTED_NOTE = reports.Code("NOTE", "99SYNTH", "Synthetic note")
+REFERENCED_SEGMENT = reports.Code("121191", "DCM", "Referenced Segment")
+SEGMENTATION = "1.2.826.0.1.3680043.10.190.89"
 
 
-def _measurement_report(findings):
+def _measurement_report(findings, segment=None):
     """Return a measurement report with one volumetric group for each finding.
 
-    Each group has the finding's Tracking Identifier (112039, DCM) and
-    Tracking Unique Identifier (112040, DCM), TID 1411 rows 2 and 3, and an
-    unlisted TEXT item with the same text as the identifier.
+    Each group has the finding's Tracking Identifier (112039, DCM), TID 1411
+    row 2, its Tracking Unique Identifier (112040, DCM), row 3, where its
+    UID is not None, and an unlisted TEXT item with the same text as the
+    identifier. With ``segment``, each group's region is the first segment
+    of :data:`SEGMENTATION`, its Referenced Segment, row 7, in place of
+    its Volume Surface, row 10.
     """
     dataset = reports.measurement_report(("TID 1411 row 2", "TID 1411 row 3"))
     measurements = dataset.ContentSequence[-1]
@@ -240,22 +253,40 @@ def _measurement_report(findings):
     groups = []
     for label, uid in findings:
         group = copy.deepcopy(template)
+        kept = []
         for content_item in group.ContentSequence:
             meaning = content_item.ConceptNameCodeSequence[0].CodeMeaning
             if meaning == "Tracking Identifier":
                 content_item.TextValue = label
             elif meaning == "Tracking Unique Identifier":
+                if uid is None:
+                    continue
                 content_item.UID = uid
-        group.ContentSequence.append(
-            reports.item("CONTAINS", "TEXT", UNLISTED_NOTE, text=label)
-        )
+            elif meaning == "Volume Surface" and segment:
+                content_item = _referenced_segment()
+            kept.append(content_item)
+        kept.append(reports.item("CONTAINS", "TEXT", UNLISTED_NOTE, text=label))
+        group.ContentSequence = kept
         groups.append(group)
     measurements.ContentSequence = groups
     return dataset
 
 
+def _referenced_segment():
+    """Return TID 1411 row 7: the first segment of :data:`SEGMENTATION`."""
+    content_item = reports.item(
+        "CONTAINS",
+        "IMAGE",
+        REFERENCED_SEGMENT,
+        sop_class=files.SEGMENTATION_STORAGE,
+        sop_instance=SEGMENTATION,
+    )
+    content_item.ReferencedSOPSequence[0].ReferencedSegmentNumber = 1
+    return content_item
+
+
 def _report_tracked(written):
-    """Return each group's tracking label and UID, and its unlisted note."""
+    """Return each group's tracking label and UID, or None, and its unlisted note."""
     found = []
     for group in written.ContentSequence[-1].ContentSequence:
         by_meaning = {
@@ -265,10 +296,11 @@ def _report_tracked(written):
             for content_item in group.ContentSequence
             if "ConceptNameCodeSequence" in content_item
         }
+        uid = by_meaning.get("Tracking Unique Identifier")
         found.append(
             (
                 str(by_meaning["Tracking Identifier"]),
-                str(by_meaning["Tracking Unique Identifier"]),
+                None if uid is None else str(uid),
                 str(by_meaning[UNLISTED_NOTE.meaning]),
             )
         )
@@ -294,7 +326,7 @@ def test_a_report_names_each_tracked_finding_as_its_structure_set_does(
         _written(_structure_set("1.2.826.0.1.3680043.10.190.83", FINDINGS), composed)
     )
     # A report that measures each finding, giving its label in upper case,
-    # then one that measures the second again.
+    # then one that measures the second again, as the structure set gives it.
     first = _report_tracked(
         _written(
             _measurement_report([(label.upper(), uid) for label, uid in FINDINGS]),
@@ -304,14 +336,21 @@ def test_a_report_names_each_tracked_finding_as_its_structure_set_does(
     second = _report_tracked(_written(_measurement_report([FINDINGS[1]]), composed))
 
     tokens = [token for token, _ in structure_set]
-    assert tokens == [tracking_token(label, KEY, uid) for label, uid in FINDINGS]
-    assert len(set(tokens)) == len(FINDINGS)
+    assert tokens == [tracking_token(label, KEY) for label, _ in FINDINGS]
+    assert len({token.casefold() for token in tokens}) == len(FINDINGS)
     # Under Retain UIDs, each Tracking UID, and each Tracking Unique
     # Identifier, keeps its source value, while each label takes its token.
     tracking_uids = {uid for _, uid in structure_set}
     assert (tracking_uids == {uid for _, uid in FINDINGS}) is retained
     assert len(tracking_uids) == len(FINDINGS)
-    assert [(label, uid) for label, uid, _ in first] == structure_set
+    # A label in upper case gives a token equal to the structure set's when
+    # case is ignored, as TID 4108 compares them.
+    assert [label for label, _, _ in first] == [
+        tracking_token(label.upper(), KEY) for label, _ in FINDINGS
+    ]
+    assert [(label.casefold(), uid) for label, uid, _ in first] == [
+        (token.casefold(), uid) for token, uid in structure_set
+    ]
     assert [(label, uid) for label, uid, _ in second] == [structure_set[1]]
     # Unrelated text keeps its own rule, even where it equals a label.
     notes = {note for _, _, note in (*first, *second)}
@@ -319,74 +358,113 @@ def test_a_report_names_each_tracked_finding_as_its_structure_set_does(
     assert not notes.pop().startswith(TOKEN_PREFIX)
 
 
-@pytest.mark.pydicom
-@pytest.mark.usefixtures("pydicom_behaviour")
-@pytest.mark.deid_requirement("PS3.15-E.3.4-01")
-def test_a_reports_findings_whose_labels_differ_only_in_case_stay_apart():
-    composed = policy.compose_custom_policy((policy.CLEAN_STRUCTURED_CONTENT,))
-    structure_set = _tracked(
-        _written(
-            _structure_set("1.2.826.0.1.3680043.10.190.89", NEAR_FINDINGS), composed
-        )
+def _segmentation(label, uid):
+    """Return a Segmentation, :data:`SEGMENTATION`, of one tracked segment."""
+    scan = head.axial(spacing=10.0, thickness=10.0, extent=((-20, 20),) * 3)
+    mask = np.zeros((len(scan.positions), *scan.shape), bool)
+    mask[2, 2, 2] = True
+    dataset = pydicom.dcmread(
+        io.BytesIO(files.segmentation(scan, [mask], instance=SEGMENTATION))
     )
-
-    report = _report_tracked(_written(_measurement_report(NEAR_FINDINGS), composed))
-
-    assert [(label, uid) for label, uid, _ in report] == structure_set
-    assert len({label for label, _, _ in report}) == len(NEAR_FINDINGS)
-
-
-def _chest_cad_report(sop_instance, label):
-    """Return a Chest CAD SR whose one finding is tracked by ``label`` alone.
-
-    Its Tracking Identifier is TID 4108 row 1, without row 2's Tracking
-    Unique Identifier, as the template allows.
-    """
-    dataset = specialised.chest_cad_report(specialised.with_holders("TID 4108 row 1"))
-    dataset.SOPInstanceUID = sop_instance
-    (tracking,) = _tracking_identifiers(dataset)
-    tracking.TextValue = label
+    (segment,) = dataset.SegmentSequence
+    segment.add_new(0x00620020, "UT", label)
+    segment.add_new(0x00620021, "UI", uid)
     return dataset
 
 
-def _tracking_identifiers(dataset):
-    """Return each Tracking Identifier content item of a report's tree."""
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.deid_requirement("PS3.15-E.1.1-01", "PS3.15-E.3.4-01")
+def test_a_measurement_that_gives_only_its_segments_label_names_it_alike():
+    # TID 4108 lets a measurement give its segment's Tracking Identifier
+    # without its Tracking Unique Identifier, and TID 1401, TID 1402, and TID 1411
+    # require the identifier to match the segment's Tracking ID.
+    composed = policy.compose_custom_policy((policy.CLEAN_STRUCTURED_CONTENT,))
+    label, uid = FINDINGS[0]
+    segmentation = _written(_segmentation(label, uid), composed)
+    (segment,) = segmentation.SegmentSequence
+    # One measurement gives the label alone, and another the label in
+    # upper case with the UID.
+    report = _written(
+        _measurement_report([(label, None), (label.upper(), uid)], segment=True),
+        composed,
+    )
+
+    token = str(segment[0x00620020].value)
+    assert token == tracking_token(label, KEY)
+    (alone, _, _), (with_uid, written_uid, _) = _report_tracked(report)
+    assert alone == token
+    assert with_uid.casefold() == token.casefold()
+    assert written_uid == str(segment[0x00620021].value)
+    # Both reference the segment of the written Segmentation.
+    for group in report.ContentSequence[-1].ContentSequence:
+        (referenced,) = [
+            content_item.ReferencedSOPSequence[0]
+            for content_item in group.ContentSequence
+            if content_item.ValueType == "IMAGE"
+        ]
+        assert referenced.ReferencedSOPInstanceUID == segmentation.SOPInstanceUID
+        assert referenced.ReferencedSegmentNumber == 1
+
+
+def _chest_cad_report(sop_instance, label, uid=None):
+    """Return a Chest CAD SR whose one finding is tracked by ``label``.
+
+    Its Tracking Identifier is TID 4108 row 1, with row 2's Tracking Unique
+    Identifier only where ``uid`` is given, as the template allows.
+    """
+    rows = specialised.with_holders("TID 4108 row 1")
+    if uid is not None:
+        rows += specialised.with_holders("TID 4108 row 2")
+    dataset = specialised.chest_cad_report(rows)
+    dataset.SOPInstanceUID = sop_instance
+    (tracking,) = _tracking_items(dataset, "112039")
+    tracking.TextValue = label
+    if uid is not None:
+        (unique,) = _tracking_items(dataset, "112040")
+        unique.UID = uid
+    return dataset
+
+
+def _tracking_items(dataset, code_value):
+    """Return each content item of a report's tree with the concept ``code_value``."""
     found = []
     for content_item in dataset.get("ContentSequence", []):
         concept = content_item.get("ConceptNameCodeSequence")
-        if concept and concept[0].CodeValue == "112039":
+        if concept and concept[0].CodeValue == code_value:
             found.append(content_item)
-        found.extend(_tracking_identifiers(content_item))
+        found.extend(_tracking_items(content_item, code_value))
     return found
 
 
 @pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
 @pytest.mark.deid_requirement("PS3.15-E.3.4-01")
-def test_chest_cad_reports_that_track_a_finding_by_text_alone_share_its_token():
+def test_chest_cad_reports_of_one_finding_give_it_tokens_equal_ignoring_case():
     composed = policy.compose_custom_policy((policy.CLEAN_STRUCTURED_CONTENT,))
-    # Two reports that observe one finding, its label in another case and
-    # with trailing spaces, as TID 4108 allows, and a third of another.
-    labels = (
-        f"{SENTINEL} NODULE 1",
-        f"{SENTINEL.lower()} Nodule 1  ",
-        f"{SENTINEL} NODULE 2",
+    # Two reports that observe one finding, the first with its Tracking
+    # Unique Identifier and the second by its label alone, in another case,
+    # as TID 4108 allows, and with UT's trailing padding, and a third of
+    # another.
+    observed = (
+        (f"{SENTINEL} NODULE 1", "1.2.826.0.1.3680043.10.190.76"),
+        (f"{SENTINEL.lower()} Nodule 1  ", None),
+        (f"{SENTINEL} NODULE 2", None),
     )
 
     tokens = []
-    for i, label in enumerate(labels):
-        (tracking,) = _tracking_identifiers(
-            _written(
-                _chest_cad_report(f"1.2.826.0.1.3680043.10.190.{93 + i}", label),
-                composed,
-            )
+    for i, (label, uid) in enumerate(observed):
+        written = _written(
+            _chest_cad_report(f"1.2.826.0.1.3680043.10.190.{93 + i}", label, uid),
+            composed,
         )
-        assert "UID" not in tracking
+        (tracking,) = _tracking_items(written, "112039")
+        assert len(_tracking_items(written, "112040")) == (uid is not None)
         tokens.append(str(tracking.TextValue))
 
-    assert tokens[0] == tokens[1] == tracking_token(labels[0], KEY)
-    assert tokens[2] != tokens[0]
-    assert tokens[2] == tracking_token(labels[2], KEY)
+    assert tokens == [tracking_token(label, KEY) for label, _ in observed]
+    assert tokens[0].casefold() == tokens[1].casefold()
+    assert tokens[2].casefold() != tokens[0].casefold()
 
 
 def _values_written(options):
@@ -407,23 +485,20 @@ def _values_written(options):
     [((policy.CLEAN_STRUCTURED_CONTENT,), True), ((), False)],
     ids=["option", "no-option"],
 )
-def test_the_statement_says_what_a_token_derives_from(options, described):
+def test_the_statement_says_how_to_compare_tokens(options, described):
     section = _values_written(options)
 
-    # Under every option, the statement describes the token, what it derives
-    # from, and where a label's token is unique.
+    # Under every option, the statement describes the token, how its tokens
+    # compare, and where a token is unique.
     assert "Tracking ID (0062,0020) writes, for each value, `TRACK-`" in section
-    assert "finding's source Tracking UID (0062,0021)" in section
-    assert "different tracking UIDs give different tokens" in section
     assert (
-        "the token derives from the label without trailing spaces and with its "
-        "case folded"
+        "values that are equal only when case is ignored give tokens that are "
+        "equal only when case is ignored"
     ) in section
-    assert "match such findings only within the domain" in section
-    # Only where a report's tree is kept does it describe the token that a
-    # Tracking Identifier takes, and the UID that it derives from.
-    assert ("of a Tracking Identifier (112039, DCM)" in section) is described
     assert (
-        "derived from the source UID of the Tracking Unique Identifier "
-        "(112040, DCM)" in section
-    ) is described
+        "compare tokens as the source's labels are compared, exactly or ignoring case"
+    ) in section
+    assert "match findings by their tokens only within the domain" in section
+    # Only where a report's tree is kept does it describe the token that a
+    # Tracking Identifier takes.
+    assert ("of a Tracking Identifier (112039, DCM)" in section) is described

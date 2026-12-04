@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Replace a required Tracking ID with a keyed token of its finding (D-064).
+"""Replace a required Tracking ID with a keyed token of its label (D-064).
 
 Tracking ID (0062,0020) is a text label that tracks a finding or feature,
 such as a lesion, across reporting objects, and PS3.3 requires it to be
@@ -25,54 +25,59 @@ IOD requires it, D writes a dummy value. PS3.3 Table C.8-41 says that it
 has the value of the Tracking Identifier (112039, DCM) content item of a
 Structured Report that references the ROI, whose Text Value (0040,A160) D
 writes in the same way under Clean Structured Content
-(:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.tracking_labels`),
-beside the UID (0040,A124) of a Tracking Unique Identifier (112040, DCM)
-where the report has one
-(:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.tracking_uids`).
+(:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.tracking_labels`).
 
 D's generic dummy value for text is one constant, which would give every
 tracked finding the same label. In its place, D writes a token of the run's
-key: ``TRACK-`` followed by the base32 encoding (RFC 4648) of the first 10
-bytes of an HMAC-SHA256 in the ``"tracking-id"`` domain
-(:meth:`~pymedphys._dicom.deidentify.keys.DeidKey.derive`), 22 characters
-in all, each an upper-case letter, a digit from 2 to 7, or the hyphen, which
-VR UT, Tracking ID's, allows.
+key: ``TRACK-`` followed by 32 letters from ``A`` to ``P``, each in upper or
+lower case, 38 characters in all, which VR UT, Tracking ID's, allows.
 
-The token is derived from the label's tracking UID where it has one, which
-every Tracking ID that its IOD requires has, so it tells findings apart, and
-matches observations of one finding, exactly as their tracking UIDs do:
-labels that differ only in case or spaces, which may name different
-findings in a structure set, in one instance or in several, never share a
-token, and a finding whose label a later object gives in another case keeps
-its token. A Tracking Identifier may have no Tracking Unique Identifier,
-since PS3.16 TID 4108, which the general measurement templates, such as TID
-300 and TID 1400, and the CAD templates include, needs only one of the two,
-and makes a tracking identifier's case not significant. Such a label takes a
-token of its text without trailing spaces, with its case folded, so that
-text-only observations of one finding share a token whatever their case;
-leading spaces, which VR UT makes significant and TID 4108 forbids, are
-kept. The two derivations have different inputs, so a label's token never
-equals a tracking UID's, and a text-only observation is not linked by its
-token to observations that carry the UID.
+DICOM compares tracking labels in two ways. UT makes case and leading
+spaces significant, so an RT Structure Set or Segmentation may track two
+findings whose labels differ only in case. PS3.16 TID 4108, which the
+general measurement templates, such as TID 300 and TID 1400, and the CAD
+templates include, makes a tracking identifier's case not significant, and
+lets a report track a finding by its identifier alone, without a Tracking
+Unique Identifier; and TID 1401, TID 1402, and TID 1411 require the
+identifier of a measurement to match the Tracking ID of the segment that it
+measures. A
+token keeps both comparisons. Its letters, in upper case, encode the first
+128 bits of the label's HMAC-SHA256, with its case folded
+(:meth:`str.casefold`), in the ``"tracking-id"`` domain
+(:meth:`~pymedphys._dicom.deidentify.keys.DeidKey.derive`), and 32 bits of
+the HMAC-SHA256 of the label as it is decide which of them are in lower
+case. So labels that are equal give equal tokens, labels that are equal
+only when case is ignored give tokens that are equal only when case is
+ignored, and other labels give tokens that differ, however they are
+compared: a recipient that compares tokens as DICOM compares the labels,
+exactly or ignoring case, finds the matches that the source's labels have,
+and no others.
 
-SPACE is UT's padding (PS3.5 Table 6.2-1). NUL is not, but some writers pad
-with it, and pydicom removes a trailing one when it reads a value, so it is
-removed too: a reader's tolerance, not the standard's. A UID's trailing NUL
-is its padding.
+Trailing SPACE is UT's padding (PS3.5 Table 6.2-1), so it is not part of
+the label. NUL is not UT's padding, but some writers pad with it, and
+pydicom removes a trailing one when it reads a value, so it is removed too:
+a reader's tolerance, not the standard's. Leading spaces, which UT makes
+significant and TID 4108 forbids, are kept.
 
-Within a run, and across runs under one project key, one tracking UID, or
-one text-only label, always gives the same token, and different ones give
-different tokens, unless two of 80 bits collide, which for a million
-findings has a probability below one in 10**12. Text-only labels have no UID
-to tell domains apart, so two patients' text-only "Lesion 1" share a token,
-as they shared the label. A token holds nothing of the label or the UID but
-its keyed digest, so tokens agree across runs only under one project key,
-never under run-scoped keys (D-004).
+Labels that differ when case is ignored give tokens that differ when case
+is ignored unless two digests of 128 bits collide, which for a million
+labels has a probability below one in 10**26. Labels that differ only in
+case give different tokens unless two digests of 32 bits collide, a
+probability of one in 2**32 for each pair of such labels, which are rare.
+
+The token depends on the label and the key alone. Within a run, and across
+runs under one project key, a label always gives the same token, so an
+observation of a finding has the same token in every instance that tracks
+it, whichever object it is in, and whether or not it has a tracking UID.
+Separate domains that reuse a label, such as two patients' "Lesion 1", get
+the same token, as they had the same label, so findings are matched by
+token only within the domain in which their labels are unique, as in the
+source. A token holds nothing of the label but its keyed digests, so tokens
+agree across runs only under one project key, never under run-scoped keys
+(D-004).
 """
 
 from __future__ import annotations
-
-import base64
 
 from .keys import DeidKey
 
@@ -81,76 +86,59 @@ TRACKING_UID = "(0062,0021)"
 # The derivation domain of the tokens, one of keys.DOMAINS.
 DOMAIN = "tracking-id"
 TOKEN_PREFIX = "TRACK-"
-# 80 bits of the derivation, written as 16 base32 characters.
-TOKEN_BYTES = 10
+# Each letter of a token writes 4 bits of the folded label's derivation, and
+# its case 1 bit of the label's own.
+TOKEN_LETTERS = 32
+_LETTERS = "ABCDEFGHIJKLMNOP"
 # SPACE is UT's padding (PS3.5 Table 6.2-1). NUL is not, but some writers
 # pad with it, and pydicom removes a trailing one when it reads a value, so
-# it is removed too: a reader's tolerance, not the standard's. A UI value's
-# padding is NUL.
+# it is removed too: a reader's tolerance, not the standard's.
 _TRAILING = " \x00"
-# What each derivation's message starts with, so that a label's never
-# equals a UID's.
-_FROM_UID = "uid:"
-_FROM_LABEL = "label:"
 
 
-def folded_label(label: str) -> str:
-    """Return a text-only label as its token compares it.
-
-    Trailing padding is removed and case folded (:meth:`str.casefold`), as
-    PS3.16 TID 4108 compares tracking identifiers; leading spaces are kept,
-    since VR UT makes them significant.
-
-    Examples
-    --------
-    >>> folded_label("Lesion 1  ") == folded_label("LESION 1")
-    True
-    >>> folded_label(" Lesion 1") == folded_label("Lesion 1")
-    False
-    """
-    return label.rstrip(_TRAILING).casefold()
-
-
-def tracking_token(label: str, key: DeidKey, uid: str | None = None) -> str | None:
-    """Return the token that replaces one tracking label, or None for an empty one.
+def tracking_token(label: str, key: DeidKey) -> str | None:
+    """Return the keyed token that D writes in place of a tracking label.
 
     Parameters
     ----------
     label : str
-        The decoded value of a Tracking ID, or of a Tracking Identifier's
-        Text Value.
+        The source label of a Tracking ID (0062,0020), or the Text Value of
+        a Tracking Identifier (112039, DCM).
     key : DeidKey
         The run's key.
-    uid : str, optional
-        The decoded value of the tracking UID beside it, if any: a Tracking
-        ID's Tracking UID, or the UID of a Tracking Identifier's Tracking
-        Unique Identifier.
 
     Returns
     -------
     str or None
-        ``TRACK-`` and 16 base32 characters: of the tracking UID where there
-        is one, and otherwise of the label as :func:`folded_label` folds it.
-        None where the label is empty once its padding is removed, which
-        identifies no finding.
+        ``TRACK-`` and 32 letters, or None for a label that is empty once
+        its trailing padding is removed, for which D writes its constant.
 
     Examples
     --------
+    >>> from pymedphys._dicom.deidentify.keys import DeidKey
     >>> key = DeidKey(bytes(32))
-    >>> token = tracking_token("Lesion 1", key, "1.2.3")
-    >>> len(token), token.startswith("TRACK-"), token == tracking_token("LESION 1", key, "1.2.3")
-    (22, True, True)
-    >>> token == tracking_token("Lesion 1", key, "1.2.4")
-    False
-    >>> tracking_token("Lesion 1", key) == tracking_token("lesion 1  ", key) != token
+    >>> token = tracking_token("Lesion 1", key)
+    >>> len(token), token.startswith("TRACK-")
+    (38, True)
+    >>> tracking_token("Lesion 1  ", key) == token
     True
-    >>> tracking_token("  ", key, "1.2.3") is None
+    >>> other_case = tracking_token("LESION 1", key)
+    >>> other_case == token, other_case.casefold() == token.casefold()
+    (False, True)
+    >>> tracking_token(" Lesion 1", key).casefold() == token.casefold()
+    False
+    >>> tracking_token("   ", key) is None
     True
     """
-    folded = folded_label(label)
-    if not folded:
+    exact = label.rstrip(_TRAILING)
+    if not exact:
         return None
-    tracked = (uid or "").rstrip(_TRAILING)
-    message = _FROM_UID + tracked if tracked else _FROM_LABEL + folded
-    digest = key.derive(DOMAIN, message)[:TOKEN_BYTES]
-    return TOKEN_PREFIX + base64.b32encode(digest).decode("ascii")
+    folded = key.derive(DOMAIN, "folded", exact.casefold())[: TOKEN_LETTERS // 2]
+    case = int.from_bytes(
+        key.derive(DOMAIN, "exact", exact)[: TOKEN_LETTERS // 8], "big"
+    )
+    letters = "".join(_LETTERS[byte >> 4] + _LETTERS[byte & 0xF] for byte in folded)
+    return TOKEN_PREFIX + "".join(
+        letter.lower() if case >> position & 1 else letter
+        for position, letter in enumerate(letters)
+    )
