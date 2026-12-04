@@ -22,8 +22,6 @@ institution's root, or a UID that only an earlier edition gave. PS3.16 Table
 1.0.3166.1.2.2 from 2026e, so an older object's 2.16.1 is now one of them.
 """
 
-import dataclasses
-import enum
 import json
 import os
 import shutil
@@ -67,19 +65,6 @@ NEW_ISO_3166_1 = "1.0.3166.1.2.2"
 LOCAL_SCHEME = "1.2.826.0.1.3680043.10.190.99"
 DCM = "1.2.840.10008.2.16.4"
 PATH = ElementPath(((CODING_SCHEME_IDENTIFICATION, 0),), CODING_SCHEME_UID)
-
-
-class _Status(enum.Enum):
-    RELEASED = "released"
-    HELD = "held-for-review"
-    SEQUESTERED = "sequestered"
-
-
-@dataclasses.dataclass
-class _Outcome:
-    position: int
-    status: _Status
-    duplicate_of: int | None = None
 
 
 def _report(counts):
@@ -140,11 +125,11 @@ def test_material_counts_each_elements_replaced_definitions():
 
 def test_the_run_counts_released_and_held_instances_once_each_by_attribute():
     outcomes = [
-        _Outcome(0, _Status.RELEASED),
-        _Outcome(1, _Status.HELD),
+        run.Outcome(0, run.Status.RELEASED),
+        run.Outcome(1, run.Status.HELD_FOR_REVIEW),
         # Not written, and a copy of a counted instance.
-        _Outcome(2, _Status.SEQUESTERED),
-        _Outcome(3, _Status.RELEASED, duplicate_of=0),
+        run.Outcome(2, run.Status.SEQUESTERED),
+        run.Outcome(3, run.Status.DUPLICATE, duplicate_of=0),
     ]
     sop_class = ElementPath((), SOP_CLASS_UID)
     material = {

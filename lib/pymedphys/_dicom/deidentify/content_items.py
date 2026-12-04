@@ -157,6 +157,11 @@ item's Value Type (0040,A040) and the code of its Concept Name Code Sequence
   an identifier is not unique in its tree, or a reference names no kept
   agent or component, the outermost Content Sequence takes its Basic
   Profile action (:data:`AGENT_IDENTIFIER`, :attr:`ContentItemPlan.dummy_texts`).
+  The Text Value of a Tracking Identifier (112039, DCM) takes D under every
+  option too, writing the keyed token that D writes in a required Tracking
+  ID (0062,0020) of the same label, so that a report and the object that
+  tracks its finding name the finding alike (:data:`TRACKING_IDENTIFIER`,
+  :attr:`ContentItemPlan.tracking_labels`, D-064).
 
 Waveform Annotation Sequence (0040,B020), which only IODs outside the first
 supported release define, takes its Basic Profile action, as any sequence
@@ -324,6 +329,15 @@ AGENT_REFERENCE = ("DCM", "130255", "TEXT")
 COMPONENT_ID = ("DCM", "112347", "TEXT")
 SELECTED_COMPONENT = ("DCM", "112346")
 CONNECTED_COMPONENT = ("DCM", "112374")
+# Tracking Identifier, the label of a tracked finding, which PS3.3 Table
+# C.8-41 says a Structured Report gives as the Text Value of this concept,
+# as Tracking ID (0062,0020) gives it in a structure set or segmentation, and
+# which Table E.3.4-1 does not list. Its Text Value takes D under every
+# option, and D writes the keyed token that it writes in Tracking ID from
+# the same label, in place of its constant, so that the two name a finding
+# alike (D-064). Tracking Unique Identifier (112040, DCM), which the table
+# lists, takes U's replacement, as Tracking UID (0062,0021) does.
+TRACKING_IDENTIFIER = ("DCM", "112039", "TEXT")
 # D-021's constant for Text Value, UT, with the identified item's rank.
 LINK_DUMMY = CONSTANTS["UT"][0] + " {}"
 # A Procedure Log's entries, the targets of "CONTAINS" from its root, each
@@ -632,6 +646,8 @@ class _Sequences:
     # item rather than naming another, and its Text Value, by its item
     # (:data:`AGENT_IDENTIFIER`).
     links: dict[tuple, tuple[str, bool, str]] = dataclasses.field(default_factory=dict)
+    # The Text Value of each Tracking Identifier read (:data:`TRACKING_IDENTIFIER`).
+    tracked: set[ElementPath] = dataclasses.field(default_factory=set)
 
     def outermost(self, path: ElementPath) -> _Outcome:
         """Return what is done with a kept sequence that no other one holds.
@@ -758,6 +774,9 @@ class _Sequences:
         key = (designator, value, value_type)
         if key == PHASE_IDENTIFIER:
             return self._phase_action(items)
+        if key == TRACKING_IDENTIFIER:
+            self.tracked.add(ElementPath(items, TEXT_VALUE))
+            return DUMMY
         if key in (AGENT_IDENTIFIER, AGENT_REFERENCE):
             return self._linked_action(items, "agent", key == AGENT_IDENTIFIER)
         if key == COMPONENT_ID:
@@ -1350,6 +1369,10 @@ class ContentItemPlan(Mapping[ElementPath, str]):
         Connected Implantation Plan Component: the dummy value of the rank
         of the agent or component that it identifies or names
         (:data:`AGENT_IDENTIFIER`).
+    tracking_labels : frozenset of ElementPath
+        The Text Value of each kept Tracking Identifier, in which D writes,
+        in place of its constant, the keyed token that it writes in Tracking
+        ID (0062,0020) from the same label (:data:`TRACKING_IDENTIFIER`).
     annotations : frozenset of ElementPath
         The elements among ``actions`` whose action Clean Graphics gives a
         Presentation State's graphic annotations from a reviewer's decisions
@@ -1368,6 +1391,7 @@ class ContentItemPlan(Mapping[ElementPath, str]):
     dummy_texts: Mapping[ElementPath, str] = dataclasses.field(
         default_factory=lambda: types.MappingProxyType({})
     )
+    tracking_labels: frozenset[ElementPath] = frozenset()
     annotations: frozenset[ElementPath] = frozenset()
 
     def __getitem__(self, path: ElementPath) -> str:
@@ -1428,8 +1452,10 @@ def content_item_actions(
     emptied: set[ElementPath] = set()
     renumbered: dict[ElementPath, tuple[int, ...]] = {}
     dummy_texts: dict[ElementPath, str] = {}
+    tracked: set[ElementPath] = set()
     if candidates:
         sequences = _Sequences(_Reader(source), concept_actions(policy.options), iod)
+        tracked = sequences.tracked
         held = frozenset(candidates)
         for path in candidates:
             if _held(path, held):
@@ -1455,4 +1481,6 @@ def content_item_actions(
         frozenset(emptied),
         types.MappingProxyType(renumbered),
         types.MappingProxyType(dummy_texts),
+        # Only those that are kept, with D.
+        frozenset(path for path in tracked if found.get(path) == DUMMY),
     )

@@ -21,6 +21,11 @@ unique within the domain in which it is used. It accompanies Tracking UID
 of an RT Structure Set (from DICOM 2026e) and in the Segment Description
 Macro of a Segmentation or Surface Segmentation. Its supplementary rule
 removes it by Type, so where the IOD requires it, D writes a dummy value.
+PS3.3 Table C.8-41 says that it has the value of the Tracking Identifier
+(112039, DCM) content item of a Structured Report that references the ROI,
+whose Text Value (0040,A160) D writes in the same way under Clean
+Structured Content
+(:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.tracking_labels`).
 
 D's generic dummy value for text is one constant, which would give every
 tracked finding the same label. In its place, D writes a token of the run's
@@ -30,15 +35,16 @@ bytes of the label's HMAC-SHA256 in the ``"tracking-id"`` domain
 in all, each an upper-case letter, a digit from 2 to 7, or the hyphen, which
 VR UT, Tracking ID's, allows.
 
-A token is derived from the label alone, once the trailing spaces that VR UT
-lets a reader ignore, and any NUL padding, are removed; leading spaces are
-significant in UT (PS3.5 Table 6.2-1), so they are kept. So
-within a run a finding has the same token in every instance that tracks it,
-as Tracking UID's keyed replacement does, and different findings have
-different tokens, unless two of 80 bits collide, which for a million labels
-has a probability below one in 10**12. A token holds nothing of the label but
-its keyed digest, so tokens agree across runs only under one project key,
-never under run-scoped keys (D-004).
+A token is derived from the label alone, without leading or trailing spaces
+or NUL padding, and with its case folded (:meth:`str.casefold`): PS3.16
+TID 4108 says that a tracking identifier's case is not significant and that
+it has no leading or trailing spaces, and the attribute and the content item
+have one value. So within a run a finding has the same token in every
+instance that tracks it, as Tracking UID's keyed replacement does, and
+different findings have different tokens, unless two of 80 bits collide,
+which for a million labels has a probability below one in 10**12. A token
+holds nothing of the label but its keyed digest, so tokens agree across runs
+only under one project key, never under run-scoped keys (D-004).
 """
 
 from __future__ import annotations
@@ -55,7 +61,8 @@ TOKEN_PREFIX = "TRACK-"
 # 80 bits of the derivation, written as 16 base32 characters.
 TOKEN_BYTES = 10
 # UT values may be padded with trailing spaces (PS3.5 Table 6.2-1); some
-# writers pad with NUL instead.
+# writers pad with NUL instead. PS3.16 TID 4108 forbids leading and trailing
+# spaces in a tracking identifier, so neither is part of the label.
 _PADDING = " \x00"
 
 
@@ -73,25 +80,25 @@ def tracking_token(label: str, key: DeidKey) -> str | None:
     -------
     str or None
         ``TRACK-`` and 16 base32 characters, the same for every spelling of
-        the label that differs only in trailing padding; None where the
-        label is empty once its padding is removed, which identifies no
-        finding.
+        the label that differs only in case or in leading or trailing
+        padding; None where the label is empty once its padding is removed,
+        which identifies no finding.
 
     Examples
     --------
     >>> key = DeidKey(bytes(32))
     >>> token = tracking_token("Lesion 1  ", key)
-    >>> len(token), token.startswith("TRACK-"), token == tracking_token("Lesion 1", key)
+    >>> len(token), token.startswith("TRACK-"), token == tracking_token("LESION 1", key)
     (22, True, True)
     >>> token == tracking_token("Lesion 2", key)
     False
     >>> tracking_token("  ", key) is None
     True
     """
-    stripped = label.rstrip(_PADDING)
+    stripped = label.strip(_PADDING)
     if not stripped:
         return None
-    digest = key.derive(DOMAIN, stripped)[:TOKEN_BYTES]
+    digest = key.derive(DOMAIN, stripped.casefold())[:TOKEN_BYTES]
     return TOKEN_PREFIX + base64.b32encode(digest).decode("ascii")
 
 

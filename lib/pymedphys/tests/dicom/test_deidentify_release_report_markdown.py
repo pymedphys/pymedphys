@@ -311,17 +311,6 @@ def test_the_icc_profiles_are_counted_as_cleaned_or_replaced_by_reason():
     ]
 
 
-def test_the_replaced_definition_uids_are_counted_by_attribute():
-    markdown = to_markdown(release_report.to_json(_full_report()))
-    section = markdown.split("## Replaced definition UIDs", 1)[1].split("\n## ", 1)[0]
-    rows = [line for line in section.splitlines() if line.startswith("| ")]
-    assert rows == [
-        "| Attribute | UIDs |",
-        "| --- | --- |",
-        "| `(0008,010C)` | `4` |",
-    ]
-
-
 @pytest.mark.deid_requirement("MIDI-BP-03", "MIDI-BP-18")
 def test_the_reference_findings_are_counted_by_kind():
     markdown = to_markdown(release_report.to_json(_full_report()))

@@ -78,8 +78,10 @@ def _tracking_id(named: Callable[[str], str]) -> str:
     return (
         f"D on {named(tracking_ids.TRACKING_ID)} writes, for each value, "
         f"`{tracking_ids.TOKEN_PREFIX}` and the base32 form of the first "
-        f"{tracking_ids.TOKEN_BYTES} bytes of the value's keyed digest, "
-        "without its trailing padding, so a tracked finding has the same token in "
+        f"{tracking_ids.TOKEN_BYTES} bytes of the keyed digest of the value, "
+        "without leading or trailing padding and with its case folded, as "
+        "PS3.16 TID 4108 makes a tracking identifier's case not significant, "
+        "so a tracked finding has the same token in "
         "every instance of the run, and different findings have different "
         "tokens, as PS3.3 requires. Where the attribute has no value, or "
         f"an empty one, D writes `{first}`, as for other text."

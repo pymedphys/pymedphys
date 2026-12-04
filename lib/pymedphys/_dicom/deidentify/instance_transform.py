@@ -2215,6 +2215,7 @@ class InstanceTransform:
                 **content_items.dummy_texts,
             },
             colour_space_required=iod.name in COLOUR_SPACE_IODS,
+            tracking_labels=content_items.tracking_labels,
         )
         kept_uids = retained_uid_paths(plan.elements, self._retained_uids)
         evidence: Coverage | HeldEvidence = coverage_of(
@@ -2291,6 +2292,7 @@ class InstanceTransform:
                         **actions.dummy_texts,
                     },
                     colour_space_required=iod.name in COLOUR_SPACE_IODS,
+                    tracking_labels=actions.tracking_labels,
                 )
 
             try:

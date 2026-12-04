@@ -62,8 +62,11 @@ the run gives
 the Text Value (0040,A160) of an Imaging Agent Identifier or an implant
 Component ID, or of a reference to one, the dummy value of its agent's or
 component's rank
-(:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.dummy_texts`). C
-cleans the value (D-009), so its edit is pending, for a later step to give.
+(:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.dummy_texts`).
+A required Tracking ID (0062,0020), and the Text Value of a Tracking
+Identifier, takes under D a keyed token of each of its labels
+(:mod:`~pymedphys._dicom.deidentify.tracking_ids`, D-064). C cleans the value
+(D-009), so its edit is pending, for a later step to give.
 
 It also collects, for the residual search
 (:mod:`~pymedphys._dicom.deidentify.residuals`), each value that is removed
@@ -527,9 +530,18 @@ def _kind(element: ElementPlan, container: bool) -> EditKind:
 
 
 def _dummy(
-    path: ElementPath, value: ElementValue, key: DeidKey, given: str | None = None
+    path: ElementPath,
+    value: ElementValue,
+    key: DeidKey,
+    given: str | None = None,
+    tracking_label: bool = False,
 ) -> Edit:
-    """Return D's edit, which writes ``given``, the run's ranked value, if any."""
+    """Return D's edit, which writes ``given``, the run's ranked value, if any.
+
+    A required Tracking ID (0062,0020), or a Text Value that
+    ``tracking_label`` says is a Tracking Identifier's, takes the keyed token
+    of each of its labels where it has them (D-064).
+    """
     if given is not None:
         return Edit(path, "D", EditKind.REPLACE, (given,))
     attribute = dictionary_attribute(path.tag)
@@ -542,7 +554,7 @@ def _dummy(
             outcome = icc_profile_outcome(value.values[0])
             values: tuple[str | int | float | bytes, ...] = (outcome.profile,)
             refusal = outcome.refusal
-        elif path.tag == TRACKING_ID and (
+        elif (path.tag == TRACKING_ID or tracking_label) and (
             tokens := tracking_tokens([str(each) for each in value.values], key)
         ):
             # Each tracked finding keeps a label of its own (D-064).
@@ -599,6 +611,7 @@ def _edit(
     identity: SubjectIdentity | None,
     numberings: SeriesNumberings | None,
     ranked_values: Mapping[ElementPath, str],
+    tracking_labels: frozenset[ElementPath] = frozenset(),
 ) -> Edit:
     """Return the edit of an element whose needed value, if any, is read."""
     kind = _kind(element, container)
@@ -625,7 +638,13 @@ def _edit(
         return (
             Edit(element.path, element.action, EditKind.PENDING)
             if element.path == ENCAPSULATED_DOCUMENT
-            else _dummy(element.path, value, key, ranked_values.get(path))
+            else _dummy(
+                element.path,
+                value,
+                key,
+                ranked_values.get(path),
+                path in tracking_labels,
+            )
         )
     return _uids(element.path, value, key)
 
@@ -874,6 +893,7 @@ def edit_instance(
     series_numberings: SeriesNumberings | None = None,
     ranked_values: Mapping[ElementPath, str] | None = None,
     colour_space_required: bool = False,
+    tracking_labels: frozenset[ElementPath] = frozenset(),
 ) -> InstanceEdits:
     """Return what each element of a planned data set becomes.
 
@@ -907,6 +927,12 @@ def edit_instance(
         level, as :data:`COLOUR_SPACE_IODS` do; if so, a top-level ICC
         Profile that D replaces with the fixed sRGB profile sequesters the
         instance. Defaults to False.
+    tracking_labels : frozenset of ElementPath, optional
+        The Text Value (0040,A160) of each Tracking Identifier in which D
+        writes the keyed token of its label, as it does in a required
+        Tracking ID (0062,0020)
+        (:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.tracking_labels`,
+        D-064). Defaults to none.
 
     Returns
     -------
@@ -949,6 +975,7 @@ def edit_instance(
                 identity,
                 series_numberings,
                 ranked_values or {},
+                tracking_labels,
             )
             _check_colour_space(edit, colour_space_required)
             if edit.kind is EditKind.KEEP and element.path in plan.renumbered:
