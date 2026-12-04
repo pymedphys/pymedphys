@@ -48,7 +48,7 @@ def _irradiated_run_masks(monitor_units, gantry, gantry_angles, gantry_tolerance
         )
         split_indices = np.where(np.diff(monitor_units) == 0)[0] + 1
         runs = np.split(np.arange(n_points), split_indices)
-        tolerance = gantry_tolerance + _ANGLE_ROUNDOFF_TOL
+        tolerance = float(gantry_tolerance) + _ANGLE_ROUNDOFF_TOL
 
         for run in runs:
             run_distances = distances[:, run]
@@ -182,6 +182,14 @@ class DeliveryMetersetMap(DeliveryBase):
         control points are closest to different angles, the run is
         ambiguous. Tolerance comparisons allow 1e-12 degree for
         floating-point round-off.
+
+        Use per-angle maps for known fixed fields or for records that sample
+        the gantry path throughout irradiation. Selection checks the supplied
+        readings. In a two-control-point RT Plan, angles of 179.9 and 180.1
+        degrees can describe either 0.2 or 359.8 degrees of travel, depending
+        on the rotation direction. Both endpoints qualify for a request at
+        180 degrees. Use ``gantry_angles=None`` for the integrated map of a
+        sparsely sampled arc.
         """
         filtered_delivery = self._filter_cps()
 

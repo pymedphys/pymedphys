@@ -24,6 +24,12 @@ from pymedphys._imports import pytest
 import pymedphys
 
 
+# The default 3 degree tolerance as a Python int, a Python float, and NumPy
+# scalars. np.float32 cannot hold the 1e-12 degree round-off allowance, so the
+# tolerance is converted to a Python float before the allowance is added.
+_DEFAULT_TOLERANCES = [3, 3.0, np.float64(3.0), np.float32(3.0)]
+
+
 def _simple_beam_delivery(gantry_angles, mu):
     """Build an 80-leaf-pair delivery with a fixed rectangular MLC opening."""
     n_cp = len(gantry_angles)
@@ -107,6 +113,34 @@ def test_metersetmap_reassigns_separate_run_across_180_boundary():
     assert np.max(second_map) == pytest.approx(80.0)
 
 
+@pytest.mark.parametrize(
+    ("gantry", "gantry_angles"),
+    [
+        # Requests at 2 and 358.5 degrees on a 0 to 360 degree scale. The
+        # 0 degree run is 1.5 degrees from 358.5 across 0/360 and 2 degrees
+        # from 2, so it goes to 358.5 degrees: 40/80 MU, where main gave
+        # 80/40 MU.
+        ([2.0, 2.0, 0.0, 0.0, 358.5, 358.5], [2.0, 358.5]),
+        # Requests at +/-177 degrees are exactly twice the tolerance apart,
+        # so their tolerances touch at 180 degrees. Only -177 covers the
+        # 180 -> -177 degree run, so it goes there: 40/80 MU, where main split
+        # the run and gave 40/40 MU.
+        ([177.0, 177.0, 180.0, -177.0, -177.0, -177.0], [177.0, -177.0]),
+    ],
+)
+def test_metersetmap_assigns_runs_across_the_wrap_of_the_supplied_scale(
+    gantry, gantry_angles
+):
+    delivery = _simple_beam_delivery(
+        np.array(gantry), np.array([0.0, 40.0, 40.0, 80.0, 80.0, 120.0])
+    )
+
+    first_map, second_map = delivery.metersetmap(gantry_angles=gantry_angles)
+
+    assert np.max(first_map) == pytest.approx(40.0)
+    assert np.max(second_map) == pytest.approx(80.0)
+
+
 _OUT_OF_TOLERANCE_RUN = (
     # The 40 -> 80 MU run at 10 degrees is outside the 3 degree tolerance of
     # 0 degrees. main raised AssertionError, and under python -O left the run
@@ -164,7 +198,10 @@ def test_metersetmap_rejects_run_outside_every_tolerance(
     assert "out of tolerance" not in message
 
 
-def test_metersetmap_keeps_run_reaching_binary_float_tolerance_boundary():
+@pytest.mark.parametrize("gantry_tolerance", _DEFAULT_TOLERANCES)
+def test_metersetmap_keeps_run_reaching_binary_float_tolerance_boundary(
+    gantry_tolerance,
+):
     # abs(9.8 - 6.8) is slightly above 3.0 in IEEE-754 binary floating point.
     # main split the first run at 9.8 degrees and returned 40/40 MU; the
     # round-off allowance keeps the whole 0 -> 80 MU run with 6.8 degrees.
@@ -173,7 +210,9 @@ def test_metersetmap_keeps_run_reaching_binary_float_tolerance_boundary():
         np.array([0.0, 40.0, 80.0, 80.0, 120.0]),
     )
 
-    first_map, second_map = delivery.metersetmap(gantry_angles=[6.8, 12.0])
+    first_map, second_map = delivery.metersetmap(
+        gantry_angles=[6.8, 12.0], gantry_tolerance=gantry_tolerance
+    )
 
     assert np.max(first_map) == pytest.approx(80.0)
     assert np.max(second_map) == pytest.approx(40.0)
@@ -263,13 +302,22 @@ def test_metersetmap_raises_for_requested_angle_without_control_points():
         # Both tolerances cover the run, and its ends are closest to
         # different requested angles.
         ([179.0, -179.0], [179.0, -179.5], [0.0, 40.0]),
+        # Both tolerances cover the 9.2 -> 9.8 degree run only with the
+        # round-off allowance (abs(9.8 - 6.8) is slightly above 3.0), and its
+        # ends are closest to different requested angles.
+        ([6.8, 12.0], [6.8, 6.8, 9.2, 9.8], [0.0, 40.0, 40.0, 80.0]),
     ],
 )
-def test_metersetmap_rejects_ambiguous_gantry_assignment(gantry_angles, gantry, mu):
+@pytest.mark.parametrize("gantry_tolerance", _DEFAULT_TOLERANCES)
+def test_metersetmap_rejects_ambiguous_gantry_assignment(
+    gantry_angles, gantry, mu, gantry_tolerance
+):
     delivery = _simple_beam_delivery(np.array(gantry), np.array(mu))
 
     with pytest.raises(ValueError, match="ambiguous"):
-        delivery.metersetmap(gantry_angles=gantry_angles)
+        delivery.metersetmap(
+            gantry_angles=gantry_angles, gantry_tolerance=gantry_tolerance
+        )
 
 
 @pytest.mark.parametrize(
