@@ -2,6 +2,8 @@
 
 Guidance for every coding agent working in this repository. Follow it, and
 the [contributor language policy](CONTRIBUTING.md#language), for every change.
+Code, tests, and documentation that handle coordinates, array dimensions, or
+grids also follow [Coordinates, dimensions, and grids](#coordinates-dimensions-and-grids).
 
 ## Development Commands
 
@@ -200,7 +202,9 @@ Use this list wherever metadata needs the maintainers.
 - Test coordinate and geometry code against values derived independently
   from the governing definition (for DICOM, the voxel position formula in
   PS3.3), on off-centre grids with non-square spacing and every supported
-  orientation. Never use a stored snapshot of the implementation's own
+  orientation, and with the test grids that
+  [Coordinates, dimensions, and grids](#coordinates-dimensions-and-grids)
+  asks for. Never use a stored snapshot of the implementation's own
   output as the expected value: such snapshots can enshrine sign errors.
 - Keep the mapping from array dimensions to physical coordinates explicit
   when reordering or comparing grids. Matching coordinate sets alone does
@@ -363,6 +367,51 @@ Extras (`[project.optional-dependencies]`) are published and are for people who 
    - never describe output as "anonymised", or as "de-identified" without naming the PS3.15 edition, profile, and options it has been validated against;
    - claim the Clean Pixel Data Option, and set Burned In Annotation to NO, or the Clean Recognizable Visual Features Option, and set Recognizable Visual Features to NO, only in an instance that satisfies the option as the design document specifies;
    - regenerate rule tables generated from the DICOM standard, and vocabularies converted from source spreadsheets, with their generators; never edit them by hand.
+
+### Coordinates, dimensions, and grids
+
+PyMedPhys has one convention for the order of coordinates and of array dimensions, and one meaning for each word that names them. Follow it in new code, public and private, in what a change adds to existing code, and in tests and documentation. Its design note, [Coordinates, dimensions, and grids](lib/pymedphys/docs/contrib/info/grid-convention-design.md), is the reference for each term: it shows the problem the convention solves with worked examples, and lists what names cannot catch, the names of the stable surface that still depart from it with what replaces each, and the decisions behind it. This section repeats the rules and the vocabulary for coding agents.
+
+Leave existing private names that depart from it to the sweep: gamma's change as gamma moves to grids, and the rest change in one pass from an inventory the maintainers review first, which stays the one record of what is renamed. Existing public names change only through the replacements in the design note's table. Correcting code that gets an order wrong is a fix of its own, in a pull request of its own.
+
+The three rules:
+
+1. **A position or direction is ordered (x, y, z).** An array of positions holds the components along its last dimension, shape `(..., 3)`. A position in a two-dimensional system keeps that system's two components in its order, shape `(..., 2)`, such as the (x, y) of RT Image Position, and is not padded to three.
+2. **Anything with one entry per array dimension follows the array.** Coordinates, shape, spacing, index tuples, and the rows or columns of a direction matrix: entry *i* describes dimension *i* of the array it belongs to. No function returns per-dimension values in (x, y, z) order for an array that is not laid out (x, y, z).
+3. **A grid carries a name for each dimension, and functions match by name.** A public function that returns a gridded array returns a grid: the array with its dimension names, its coordinates, and its coordinate system. A public function that takes two grids matches their dimensions by name and refuses grids in different coordinate systems. No public function needs its caller to know the order of a grid's dimensions, so one that acts along a dimension of a grid takes its name and not its number.
+
+Rule 3 needs `pymedphys.Grid`, which [#2811](https://github.com/pymedphys/pymedphys/issues/2811) is adding. Until it exists, a new public function that takes or returns a gridded array departs from rule 3: add it to the design note's table of departures in the same pull request, with its grid form as what replaces it. The existing functions of `pymedphys.interpolate` are an exception to rule 3: as #2811 plans, they stay on bare arrays, with coords in the order of the array's dimensions under rule 2, and only their parameters are renamed. Do not change what they return. `Grid.sample` is a second exception: it is pointwise, and returns the value at each position it is given, shaped as the positions broadcast, and not a grid, even where the positions form one.
+
+**Default layout.** A function that reads patient data into a scalar grid aligned with the axes of the DICOM patient coordinate system returns dimensions `("z", "y", "x")`, or `("y", "x")` for a transverse array that has no slice dimension, with ascending coordinates. A single-slice RT Dose keeps z as a dimension of length one. Until such a function returns a grid, it returns an array indexed `[z, y, x]`, or `[y, x]` where there is no slice dimension. Where stored coordinates descend, such as the slices of an RT Dose with Image Orientation (Patient) (1, 0, 0, 0, 1, 0) whose slice offsets decrease, reverse the values along that dimension together with its coordinates. For DICOM data, decide that from Image Orientation (Patient) and the slice offsets, never from Patient Position, which is nominal. Never resample or relabel data that no such grid represents to fit this default: refuse it, as the RT Dose loader refuses an RT Dose oblique by more than the 1e-4 within which it snaps direction cosines, or keep its geometry and name its own dimensions, as the de-identification previews do for an oblique RT Dose, and as for an array with colour samples or cine frames. The stored-layout grid that #2811 plans for writing a result back to an RT Dose does not follow this default either: it keeps `pixel_array` as stored, names each dimension by the patient axis it runs along, such as `("z", "x", "y")` for a decubitus RT Dose, and leaves descending coordinates descending. Under rule 3 this default is a convenience and not a contract: a function that receives a grid reads its names.
+
+**Vocabulary.** Where NumPy or xarray already has a word, use it with their meaning:
+
+| Word | Meaning | Whose word |
+| --- | --- | --- |
+| `dims` | The names of an array's dimensions, in the array's order: `("z", "y", "x")`, `("jaw", "mlc")`, `("depth",)`. | xarray |
+| `coords` | For each dimension, the coordinate of every index along it: a 1D array. On a grid, `coords` maps each dimension's name to that array, in the order of the dimensions. A function that takes bare arrays takes them as a sequence in that order. | xarray |
+| `values` | The array itself. | xarray |
+| `axis` | The number of a dimension of a bare array, as in `axis=0`. A function that takes a grid takes the dimension's name instead. | NumPy |
+| `meshgrid` | The coordinates of every grid point: for each dimension, an array that broadcasts to the grid's shape. Always with "ij" indexing. | NumPy |
+| grid | Values with coords: a `Grid`. Coordinates without values are `coords`. | PyMedPhys |
+| `points` | Positions, with their components along the last array dimension. In a named three-dimensional coordinate system they are (x, y, z), shape `(..., 3)`, and in a two-dimensional one they are its two components, shape `(..., 2)`. For a function that takes bare arrays they follow its coords, as `points_interp` does. | PyMedPhys |
+| `coordinate_system` | Which x, y, and z are meant, such as "DICOM patient" or "IEC fixed". Spelt in full. | DICOM and IEC 61217 |
+| spacing | The distance between neighbouring coordinates along a dimension. | DICOM |
+| x, y, z | The directions of a named coordinate system, and the names of dimensions that run along them. Not "first, second, third". | DICOM and IEC 61217 |
+| slice, row, column | The spatial dimensions of an image or dose as stored, in the order of its `pixel_array`: (slice, row, column) for a multi-frame RT Dose. Used only for storage order. | DICOM |
+
+As names of dimensions, slice, row, and column describe storage order only. In other names and in prose, a 2D section of an image or a dose is still called a slice.
+
+These uses end: `axes` and `axis` for coordinates; `coords` for anything else, since the coordinates of every voxel are a `meshgrid`, a list of positions is `points`, and a coordinate system is a `coordinate_system`; `grid` for coordinates without values, and for meshgrid arrays; `mesh` for a meshgrid; "DICOM order" and `zyx` for (z, y, x); and "resolution" for spacing.
+
+Also:
+
+- State a layout in a docstring one way: "indexed `[z, y, x]`" for an array, and "dimensions `("z", "y", "x")`" for a grid.
+- Call `numpy.meshgrid` with `indexing="ij"` and its arguments in the order of the array's dimensions, as `yy, xx = np.meshgrid(y, x, indexing="ij")` for an array indexed `[y, x]`. To convert a call that uses "xy" indexing, by default or by name, also swap its first two arguments and its first two outputs: adding `indexing="ij"` alone swaps the first two dimensions of every output, which no check of shape catches on a square grid.
+- Keep names that a standard or another library owns, in its meaning: DICOM attribute and module names such as Grid Frame Offset Vector and Surface Mesh, NumPy's `axis=`, Matplotlib's `Axes`, and SciPy's parameter names. Leave serialised names alone: renaming a key in a report, an input to a digest, a field of a stored format, or a fixture on disk is a format change, made in a pull request of its own that says so.
+- Test code that could get an order wrong with grids that would show it: a different length along every dimension, and values that no flip or transpose preserves. On a square or cubic grid a transpose passes every check of shape and length.
+- A rename never changes behaviour. A private function whose behaviour breaks rule 1 or 2 is renamed to say what it does, and its behaviour is listed as a follow-up.
+- Change this section and the design note together.
 
 ## Common Development Patterns
 
