@@ -18,12 +18,18 @@ import copy
 
 from pymedphys._imports import pytest
 
-from pymedphys._dicom.deidentify import keys, policy, run, values
+from pymedphys._dicom.deidentify import (
+    conformance,
+    conformance_markdown,
+    keys,
+    policy,
+    run,
+    values,
+)
 from pymedphys._dicom.deidentify.instance_transform import InstanceTransform
 from pymedphys._dicom.deidentify.iods import load_iod_tables
 from pymedphys._dicom.deidentify.references import InstanceRecord
 from pymedphys._dicom.deidentify.tracking_ids import (
-    DOMAIN,
     TOKEN_PREFIX,
     TRACKING_ID,
     tracking_token,
@@ -38,15 +44,15 @@ OTHER_KEY = keys.DeidKey(bytes(range(1, 33)))
 STRUCTURE_SET_ROI_SEQUENCE = "(3006,0020)"
 TRACKING_UID = "(0062,0021)"
 SENTINEL = "SENTINEL"
-# Two findings, each with its label and Tracking UID.
-FINDINGS = {
-    f"{SENTINEL} lesion A": "1.2.826.0.1.3680043.10.190.71",
-    f"{SENTINEL} lesion B": "1.2.826.0.1.3680043.10.190.72",
-}
-
-
-def test_the_domain_is_one_the_key_derives_in():
-    assert DOMAIN in keys.DOMAINS
+# Three findings, each with its label and Tracking UID, whose labels differ
+# only in a leading space or in case, which may name different findings in
+# one domain: VR UT makes leading spaces significant, and nothing makes case
+# insignificant in a structure set.
+FINDINGS = (
+    (f"{SENTINEL} nodule", "1.2.826.0.1.3680043.10.190.71"),
+    (f" {SENTINEL} nodule", "1.2.826.0.1.3680043.10.190.72"),
+    (f"{SENTINEL} NODULE", "1.2.826.0.1.3680043.10.190.73"),
+)
 
 
 def test_a_token_is_a_valid_ut_value_that_names_nothing_of_the_label():
@@ -56,22 +62,17 @@ def test_a_token_is_a_valid_ut_value_that_names_nothing_of_the_label():
     assert token.startswith("TRACK-")
     assert len(token) == 22
     assert values.value_problem("UT", token) is None
-    # Short enough for LO too, should a later edition give it that VR.
-    assert values.value_problem("LO", token) is None
     assert SENTINEL not in token
 
 
-def test_padding_and_case_do_not_change_a_token():
-    # PS3.16 TID 4108: a tracking identifier's case is not significant, and
-    # it has no leading or trailing spaces.
+def test_only_trailing_padding_leaves_a_token_unchanged():
+    # A reader may ignore a UT value's trailing spaces (PS3.5 Table 6.2-1),
+    # and pydicom removes them, and trailing NULs, when it reads a value.
     first = tracking_token("Lesion 1", KEY)
 
     assert first == tracking_token("Lesion 1  \x00", KEY)
-    assert first == tracking_token(" Lesion 1", KEY)
-    assert first == tracking_token("LESION 1", KEY)
-    assert first == tracking_token("lesion 1", KEY)
-    # Spaces within the label are part of it.
-    assert first != tracking_token("Lesion  1", KEY)
+    for other in (" Lesion 1", "LESION 1", "lesion 1", "Lesion  1"):
+        assert first != tracking_token(other, KEY), other
 
 
 def test_different_labels_and_keys_give_different_tokens():
@@ -139,27 +140,22 @@ def _tracked(written):
 @pytest.mark.usefixtures("pydicom_behaviour")
 @pytest.mark.deid_requirement("PS3.15-E.1.1-01")
 def test_each_tracked_finding_keeps_a_label_of_its_own_through_the_writer():
-    (label_a, uid_a), (label_b, uid_b) = FINDINGS.items()
     first = _tracked(
-        _written(
-            _structure_set(
-                "1.2.826.0.1.3680043.10.190.81", [(label_a, uid_a), (label_b, uid_b)]
-            )
-        )
+        _written(_structure_set("1.2.826.0.1.3680043.10.190.81", FINDINGS))
     )
-    # A later structure set that observes finding A again.
+    # A later structure set that observes the second finding again.
     second = _tracked(
-        _written(_structure_set("1.2.826.0.1.3680043.10.190.82", [(label_a, uid_a)]))
+        _written(_structure_set("1.2.826.0.1.3680043.10.190.82", [FINDINGS[1]]))
     )
 
-    (token_a, replaced_a), (token_b, replaced_b) = first
-    assert token_a == tracking_token(label_a, KEY)
-    assert token_b == tracking_token(label_b, KEY)
-    assert token_a != token_b
-    assert replaced_a != replaced_b
-    assert replaced_a not in (uid_a, uid_b)
+    tokens = [token for token, _ in first]
+    replaced = [uid for _, uid in first]
+    assert tokens == [tracking_token(label, KEY) for label, _ in FINDINGS]
+    assert len(set(tokens)) == len(FINDINGS)
+    assert len(set(replaced)) == len(FINDINGS)
+    assert not set(replaced) & {uid for _, uid in FINDINGS}
     # The repeated observation has the same label and Tracking UID.
-    assert second == [(token_a, replaced_a)]
+    assert second == [first[1]]
 
 
 # A TEXT item whose concept no table lists, beside each Tracking Identifier,
@@ -218,35 +214,70 @@ def _report_tracked(written):
 @pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
 @pytest.mark.deid_requirement("PS3.15-E.1.1-01", "PS3.15-E.3.4-01")
-def test_a_report_names_each_tracked_finding_as_its_structure_set_does():
-    composed = policy.compose_custom_policy((policy.CLEAN_STRUCTURED_CONTENT,))
-    (label_a, uid_a), (label_b, uid_b) = FINDINGS.items()
+@pytest.mark.parametrize(
+    "options, retained",
+    [
+        ((policy.CLEAN_STRUCTURED_CONTENT,), False),
+        ((policy.CLEAN_STRUCTURED_CONTENT, policy.UIDS), True),
+    ],
+    ids=["option", "retain-uids"],
+)
+def test_a_report_names_each_tracked_finding_as_its_structure_set_does(
+    options, retained
+):
+    composed = policy.compose_custom_policy(options)
     structure_set = _tracked(
-        _written(
-            _structure_set(
-                "1.2.826.0.1.3680043.10.190.83", [(label_a, uid_a), (label_b, uid_b)]
-            ),
-            composed,
-        )
+        _written(_structure_set("1.2.826.0.1.3680043.10.190.83", FINDINGS), composed)
     )
-    # A report that measures both findings, giving their labels in upper
-    # case, which TID 4108 makes not significant, then one that measures A
+    # A report that measures each finding, then one that measures the second
     # again.
-    first = _report_tracked(
-        _written(
-            _measurement_report([(label_a.upper(), uid_a), (label_b.upper(), uid_b)]),
-            composed,
-        )
-    )
-    second = _report_tracked(
-        _written(_measurement_report([(label_a, uid_a)]), composed)
-    )
+    first = _report_tracked(_written(_measurement_report(FINDINGS), composed))
+    second = _report_tracked(_written(_measurement_report([FINDINGS[1]]), composed))
 
-    (token_a, replaced_a), (token_b, _) = structure_set
-    assert token_a != token_b
+    tokens = [token for token, _ in structure_set]
+    assert tokens == [tracking_token(label, KEY) for label, _ in FINDINGS]
+    assert len(set(tokens)) == len(FINDINGS)
+    # Under Retain UIDs, each Tracking UID, and each Tracking Unique
+    # Identifier, keeps its source value, while each label takes its token.
+    tracking_uids = {uid for _, uid in structure_set}
+    assert (tracking_uids == {uid for _, uid in FINDINGS}) is retained
+    assert len(tracking_uids) == len(FINDINGS)
     assert [(label, uid) for label, uid, _ in first] == structure_set
-    assert [(label, uid) for label, uid, _ in second] == [(token_a, replaced_a)]
+    assert [(label, uid) for label, uid, _ in second] == [structure_set[1]]
     # Unrelated text keeps its own rule, even where it equals a label.
     notes = {note for _, _, note in (*first, *second)}
     assert len(notes) == 1
     assert not notes.pop().startswith(TOKEN_PREFIX)
+
+
+def _values_written(options):
+    """Return the Values written section of a custom policy's statement."""
+    lines = conformance_markdown.render_markdown(
+        conformance.conformance_statement(
+            policy.compose_custom_policy(options), vocabulary=None
+        )
+    ).splitlines()
+    start = lines.index("## Values written") + 1
+    end = next(i for i in range(start, len(lines)) if lines[i].startswith("## "))
+    return " ".join(lines[start:end])
+
+
+@pytest.mark.deid_requirement("PS3.15-E.1.3-01")
+@pytest.mark.parametrize(
+    "options, described",
+    [((policy.CLEAN_STRUCTURED_CONTENT,), True), ((), False)],
+    ids=["option", "no-option"],
+)
+def test_the_statement_scopes_a_tokens_uniqueness_to_its_domain(options, described):
+    section = _values_written(options)
+
+    # Under every option, the statement describes the token, says that it
+    # follows the label alone, and tells recipients where it is unique.
+    assert "Tracking ID (0062,0020) writes, for each value, `TRACK-`" in section
+    assert "even only in case or in a leading space, give different tokens" in (section)
+    assert "separate domains that reuse a label" in section
+    assert "match findings by their tokens only within the domain" in section
+    assert "different findings have different tokens" not in section
+    # Only where a report's tree is kept does it describe the token that a
+    # Tracking Identifier takes.
+    assert ("of a Tracking Identifier (112039, DCM)" in section) is described

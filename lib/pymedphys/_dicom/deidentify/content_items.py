@@ -336,7 +336,8 @@ CONNECTED_COMPONENT = ("DCM", "112374")
 # option, and D writes the keyed token that it writes in Tracking ID from
 # the same label, in place of its constant, so that the two name a finding
 # alike (D-064). Tracking Unique Identifier (112040, DCM), which the table
-# lists, takes U's replacement, as Tracking UID (0062,0021) does.
+# lists, takes its keyed replacement, or keeps its value under Retain UIDs,
+# as Tracking UID (0062,0021) does.
 TRACKING_IDENTIFIER = ("DCM", "112039", "TEXT")
 # D-021's constant for Text Value, UT, with the identified item's rank.
 LINK_DUMMY = CONSTANTS["UT"][0] + " {}"

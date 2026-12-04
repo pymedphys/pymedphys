@@ -875,9 +875,13 @@ def _replaced_definitions(section: object) -> list[Block]:
             "instances had replaced, because the pinned edition of the "
             "standard does not register them. Such a UID may be a local "
             "definition under an institution's root, which could identify it, "
-            "or one that only an earlier edition gave, which a reader of the "
-            "released files can no longer recognise; check that neither "
-            "matters for the release. Neither file names the UIDs."
+            "or one that only an earlier edition gave. The released files "
+            "carry a new UID in its place, so software that looks the "
+            "definition up by its UID will not find it, although another "
+            "attribute, such as the Coding Scheme Designator beside a Coding "
+            "Scheme UID, may still name it; check whether the software that "
+            "receives the release relies on the original UIDs. Neither file "
+            "names the UIDs."
         ],
         _table(("Attribute", "UIDs"), rows) if rows else [_NONE],
     ]
