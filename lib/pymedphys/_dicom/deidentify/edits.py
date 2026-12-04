@@ -937,7 +937,7 @@ def edit_instance(
         instance. Defaults to False.
     tracking_labels : frozenset of ElementPath, optional
         The Text Value (0040,A160) of each Tracking Identifier in which D
-        writes the keyed token of its label, as it does in a required
+        writes the keyed token of its finding, as it does in a required
         Tracking ID (0062,0020)
         (:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.tracking_labels`,
         D-064). Defaults to none.
