@@ -64,7 +64,8 @@ Component ID, or of a reference to one, the dummy value of its agent's or
 component's rank
 (:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.dummy_texts`).
 A required Tracking ID (0062,0020), and the Text Value of a Tracking
-Identifier, takes under D a keyed token of each of its labels
+Identifier, takes under D a keyed token of its label, and an instance in
+which one token would merge two findings is sequestered
 (:mod:`~pymedphys._dicom.deidentify.tracking_ids`, D-064). C cleans the value
 (D-009), so its edit is pending, for a later step to give.
 
@@ -126,7 +127,7 @@ from .retained_private import is_private
 from .series_numbers import SERIES_NUMBER, SeriesNumberings, series_number
 from .source import SourceEvidence
 from .standard import dictionary_attribute
-from .tracking_ids import TRACKING_ID, tracking_tokens
+from .tracking_ids import TRACKING_ID, TRACKING_UID, ambiguous_label, tracking_token
 from .uid_roles import UIDRole, load_uid_roles
 from .uids import UIDOutcome, normalise_uid, transform_uid, well_known_uids
 from .walker import (
@@ -540,7 +541,7 @@ def _dummy(
 
     A required Tracking ID (0062,0020), or a Text Value that
     ``tracking_label`` says is a Tracking Identifier's, takes the keyed token
-    of each of its labels where it has them (D-064).
+    of its label where it has one (D-064). Both are UT, which has one value.
     """
     if given is not None:
         return Edit(path, "D", EditKind.REPLACE, (given,))
@@ -554,11 +555,13 @@ def _dummy(
             outcome = icc_profile_outcome(value.values[0])
             values: tuple[str | int | float | bytes, ...] = (outcome.profile,)
             refusal = outcome.refusal
-        elif (path.tag == TRACKING_ID or tracking_label) and (
-            tokens := tracking_tokens([str(each) for each in value.values], key)
+        elif (
+            (path.tag == TRACKING_ID or tracking_label)
+            and len(value.values) == 1
+            and (token := tracking_token(str(value.values[0]), key))
         ):
             # Each tracked finding keeps a label of its own (D-064).
-            values = tokens
+            values = (token,)
         else:
             values = values_for_d(value.vr, vm, value.values, key)
     except NoDummyValueError:
@@ -894,6 +897,7 @@ def edit_instance(
     ranked_values: Mapping[ElementPath, str] | None = None,
     colour_space_required: bool = False,
     tracking_labels: frozenset[ElementPath] = frozenset(),
+    tracking_uids: Mapping[ElementPath, ElementPath] | None = None,
 ) -> InstanceEdits:
     """Return what each element of a planned data set becomes.
 
@@ -933,12 +937,21 @@ def edit_instance(
         Tracking ID (0062,0020)
         (:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.tracking_labels`,
         D-064). Defaults to none.
+    tracking_uids : mapping of ElementPath to ElementPath, optional
+        The UID (0040,A124) of the Tracking Unique Identifier beside each of
+        ``tracking_labels`` that has one
+        (:attr:`~pymedphys._dicom.deidentify.content_items.ContentItemPlan.tracking_uids`).
+        A Tracking ID's is the Tracking UID (0062,0021) in its item.
+        Defaults to none.
 
     Returns
     -------
     InstanceEdits
         With no edits if the plan, or reading a value it needs, sequesters
-        the instance, but with every value to collect that can be read.
+        the instance, but with every value to collect that can be read. Two
+        tracked findings with different tracking UIDs whose labels differ
+        only in case or outer spaces, to which D would give one token,
+        sequester it (:func:`~.tracking_ids.ambiguous_label`).
     """
     sequestrations = list(plan.sequestrations)
     found: list[Edit] = []
@@ -954,6 +967,16 @@ def edit_instance(
         reader.check_character_set()
     except _Sequester as raised:
         _record(sequestrations, raised)
+    if not sequestrations and (
+        ambiguous := _ambiguous_tracking(
+            reader, source, plan, tracking_labels, tracking_uids or {}
+        )
+    ):
+        sequestrations.append(
+            Sequestration(
+                ambiguous, "D", "UT", SequesterReason.AMBIGUOUS_TRACKING_LABEL
+            )
+        )
     for element in plan.elements:
         try:
             if sequestrations:
@@ -997,6 +1020,55 @@ def edit_instance(
         except _Sequester as raised:
             _record(sequestrations, raised)
     return gathered.result(found, reviewed, sequestrations, key)
+
+
+def _ambiguous_tracking(
+    reader: _Reader,
+    source: SourceEvidence,
+    plan: InstancePlan,
+    tracking_labels: frozenset[ElementPath],
+    tracking_uids: Mapping[ElementPath, ElementPath],
+) -> ElementPath | None:
+    """Return a tracked label that would share another finding's token, if any.
+
+    Each label to which D writes a token is read with the tracking UID
+    beside it: a Tracking ID's in its item, and a Tracking Identifier's
+    from ``tracking_uids`` (D-064). A value that cannot be read is left to
+    the edit that reads it.
+    """
+    tracked = []
+    for element in plan.elements:
+        path = element.path
+        if element.action != "D" or not (
+            path.tag == TRACKING_ID or path in tracking_labels
+        ):
+            continue
+        uid = (
+            ElementPath(path.items, TRACKING_UID)
+            if path.tag == TRACKING_ID
+            else tracking_uids.get(path)
+        )
+        tracked.append(
+            (
+                path,
+                _single_text(reader, source, path),
+                _single_text(reader, source, uid),
+            )
+        )
+    return ambiguous_label(tracked)
+
+
+def _single_text(
+    reader: _Reader, source: SourceEvidence, path: ElementPath | None
+) -> str | None:
+    """Return an element's one value as text, or None where it has no one value."""
+    if path is None or path not in source:
+        return None
+    try:
+        value = reader.read(path)
+    except (UndecodableElement, _Sequester):
+        return None
+    return str(value.values[0]) if len(value.values) == 1 else None
 
 
 def read_values(
