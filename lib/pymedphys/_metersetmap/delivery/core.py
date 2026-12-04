@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -55,6 +56,12 @@ class DeliveryMetersetMap(DeliveryBase):
 
         Raises
         ------
+        ValueError
+            If a requested angle has no control point within
+            ``gantry_tolerance`` of it while the other requested angles
+            capture every control point next to a change in monitor
+            units, as for ``(0, 180, 90)`` in a delivery of beams at 0
+            and 180 degrees.
         AssertionError
             If a control point next to a change in monitor units is not
             within ``gantry_tolerance`` of exactly one requested angle,
@@ -65,9 +72,13 @@ class DeliveryMetersetMap(DeliveryBase):
         -----
         A MetersetMap by gantry angle holds the monitor units delivered
         between consecutive control points within the tolerance of its
-        angle. Monitor units delivered while the gantry turns from one
-        requested angle to another, as in an arc, are in none of them;
-        the MetersetMap of the whole delivery includes them. In a delivery
+        angle. Angles are compared as held, from -180 to 180 degrees,
+        without wrapping round at 180, so a control point at -180 is not
+        within the tolerance of 179. It is selected by angles within the
+        tolerance of -180, such as -178, and not by 179. Monitor units
+        delivered while the gantry turns from one requested angle to
+        another, as in an arc, are in none of them; the MetersetMap of the
+        whole delivery includes them. In a delivery
         read by ``from_dicom``, ``from_mosaiq`` or ``from_monaco``, an angle
         of exactly 180 degrees is held as 180 or -180, from the nearest
         control point at another angle, and as 180 next to one at 0, so

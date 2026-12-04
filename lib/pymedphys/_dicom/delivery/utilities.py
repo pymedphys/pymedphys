@@ -45,7 +45,9 @@ def angle_dd2dcm(angle):
 
     movement[diff > 0] = "CW"
     movement[diff < 0] = "CC"
-    movement[diff == 0] = "NONE"
+    # A change of a whole turn, such as from 180 to -180 degrees, the two
+    # signed forms of one angle, is no motion.
+    movement[np.remainder(diff, 360) == 0] = "NONE"
 
     # Copy, so that adding 360 to negative angles leaves the caller's array
     # unchanged.
