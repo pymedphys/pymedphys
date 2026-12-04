@@ -16,6 +16,8 @@
 
 # pylint: disable = redefined-outer-name
 
+from copy import deepcopy
+
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
@@ -581,5 +583,76 @@ def test_to_dicom_does_not_choose_another_fraction_group_for_a_plan_it_read(
 
     delivery = pymedphys.Delivery.from_dicom(plan, 1)
 
-    with pytest.raises(ValueError, match="manually define the fraction group number"):
+    with pytest.raises(ValueError, match="only without their SETUP beams"):
         delivery.to_dicom(plan)
+
+
+def _plan_with_no_meterset_beam(
+    no_meterset_beam, beam_meterset, second_group, setup_angle
+):
+    no_meterset_beam.ControlPointSequence[0].GantryAngle = setup_angle
+    first = (_beam(1, gantry_angle=0.0, weights=(0.0, 1.0), final_weight=1.0), 100.0)
+    plan = _plan_referencing(first, (no_meterset_beam, beam_meterset))
+
+    if second_group:
+        third = (
+            _beam(3, gantry_angle=2.0, weights=(0.0, 1.0), final_weight=1.0),
+            100.0,
+        )
+        other = _plan_referencing(third)
+        plan.BeamSequence.extend(other.BeamSequence)
+        other.FractionGroupSequence[0].FractionGroupNumber = 2
+        plan.FractionGroupSequence.append(other.FractionGroupSequence[0])
+
+    return plan
+
+
+# The beams that Delivery.from_dicom leaves out are written as the
+# template has them, whether the template has one fraction group or two,
+# and whether they lie at their own angle or at the treatment beam's.
+@pytest.mark.parametrize("second_group", [False, True], ids=["one-group", "two-groups"])
+@pytest.mark.parametrize("setup_angle", [4.0, 0.0], ids=["own-angle", "same-angle"])
+@pytest.mark.parametrize(
+    "no_meterset_beam, beam_meterset",
+    [
+        (_setup_beam(2), 10.0),
+        (_setup_beam(2), 0.0),
+        (_beam(2, gantry_angle=0.0, weights=(0.0, 0.0), final_weight=0.0), 0.0),
+    ],
+    ids=["setup-with-meterset", "setup-without-meterset", "zero-meterset"],
+)
+def test_to_dicom_writes_the_beams_that_deliver_and_keeps_the_others(
+    no_meterset_beam, beam_meterset, setup_angle, second_group
+):
+    plan = _plan_with_no_meterset_beam(
+        no_meterset_beam, beam_meterset, second_group, setup_angle
+    )
+    template_beam = deepcopy(plan.BeamSequence[1])
+    delivery = pymedphys.Delivery.from_dicom(plan, 1)
+
+    written = delivery.to_dicom(plan, fraction_group_number=1)
+
+    assert [beam.BeamNumber for beam in written.BeamSequence] == [1, 2]
+    assert len(written.FractionGroupSequence) == 1
+    references = written.FractionGroupSequence[0].ReferencedBeamSequence
+    assert [float(reference.BeamMeterset) for reference in references] == [
+        100.0,
+        beam_meterset,
+    ]
+    # The treatment beam takes the delivery's control points.
+    assert len(written.BeamSequence[0].ControlPointSequence) == 2
+    assert float(
+        written.BeamSequence[0].ControlPointSequence[-1].CumulativeMetersetWeight
+    ) == pytest.approx(1.0)
+    # The beam that is left out is the template's own.
+    assert written.BeamSequence[1] == template_beam
+
+
+def test_to_dicom_writes_a_chosen_group_of_two_without_the_other_group():
+    plan = _plan_with_no_meterset_beam(_setup_beam(2), 10.0, True, 4.0)
+    delivery = pymedphys.Delivery.from_dicom(plan, 1)
+
+    written = delivery.to_dicom(plan, fraction_group_number=1)
+
+    assert [group.FractionGroupNumber for group in written.FractionGroupSequence] == [1]
+    assert [beam.BeamNumber for beam in written.BeamSequence] == [1, 2]

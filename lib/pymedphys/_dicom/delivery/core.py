@@ -241,6 +241,20 @@ def _fraction_group_beams_and_metersets(rtplan_dataset, fraction_group_number):
     return beams, metersets
 
 
+def _template_with_only_beam(dicom_template, beam_index, fraction_index):
+    """A copy of the template holding only one of its beams, with its
+    Referenced Beam, so that ``merge_beam_sequences`` can join it to the
+    beams that are written."""
+    created_dicom = deepcopy(dicom_template)
+    fraction_group = created_dicom.FractionGroupSequence[fraction_index]
+    fraction_group.ReferencedBeamSequence = [
+        fraction_group.ReferencedBeamSequence[beam_index]
+    ]
+    created_dicom.BeamSequence = [created_dicom.BeamSequence[beam_index]]
+
+    return created_dicom
+
+
 class DeliveryDicom(DeliveryBase):
     @classmethod
     def from_dicom(cls, rtplan: dicom_path_or_dataset, fraction_group_number=None):
@@ -369,9 +383,13 @@ class DeliveryDicom(DeliveryBase):
             The delivery's control points are assigned by gantry angle to
             the beams of the fraction group written, each to the beam
             within a tolerance of its own angle: half the smallest spacing
-            between that fraction group's beam angles, less 0.1 degree,
-            and at most 3 degrees, which is the tolerance for a fraction
-            group with one beam. Control points with no change in monitor
+            between the angles of the beams that the delivery has control
+            points for, less 0.1 degree, and at most 3 degrees, which is
+            the tolerance for a fraction group with one such beam. Beams
+            that ``Delivery.from_dicom`` leaves out, which are SETUP beams
+            and beams with a zero Beam Meterset, are written as the
+            template has them, and their angles take no part in that
+            assignment. Control points with no change in monitor
             units on either side are left out. Each beam must define one
             ASYMY jaw pair and one MLCX beam limiting device.
         fraction_group_number : int, optional
@@ -393,8 +411,9 @@ class DeliveryDicom(DeliveryBase):
             MLCX beam limiting device, if its Final Cumulative Meterset
             Weight is not a positive, finite number or is below
             ``sys.float_info.min``, where a float no longer has full
-            precision, or if no single fraction group matches the
-            delivery.
+            precision, if no single fraction group matches the delivery,
+            or if every beam of the fraction group is a SETUP beam or has
+            a zero Beam Meterset.
 
         Notes
         -----
@@ -431,14 +450,40 @@ class DeliveryDicom(DeliveryBase):
             dicom_template, fraction_group_number
         )
 
+        template_beams, template_metersets = (
+            _pmp_rtplan.get_fraction_group_beam_sequence_and_meterset(
+                single_fraction_group_template, fraction_group_number
+            )
+        )
+        # Delivery.from_dicom leaves out the beams that deliver no meterset,
+        # so the delivery has no control points for them: they are written
+        # as the template has them.
+        delivering = [
+            not _delivers_no_meterset(beam, meterset)
+            for beam, meterset in zip(template_beams, template_metersets)
+        ]
+        if not any(delivering):
+            raise ValueError(
+                "Every beam of the fraction group is a SETUP beam or has a "
+                "zero Beam Meterset, so a delivery holds no control points "
+                "for it. Delivery.to_dicom has nothing to write."
+            )
+
         template_gantry_angles = _pmp_rtplan.get_gantry_angles_from_dicom(
             single_fraction_group_template
         )
+        delivering_gantry_angles = tuple(
+            angle
+            for angle, delivers in zip(template_gantry_angles, delivering)
+            if delivers
+        )
 
-        gantry_tol = utilities.gantry_tol_from_gantry_angles(template_gantry_angles)
+        gantry_tol = utilities.gantry_tol_from_gantry_angles(delivering_gantry_angles)
 
-        all_masked_delivery_data = filtered._mask_by_gantry(  # pylint: disable = protected-access
-            template_gantry_angles, gantry_tol
+        all_masked_delivery_data = iter(
+            filtered._mask_by_gantry(  # pylint: disable = protected-access
+                delivering_gantry_angles, gantry_tol
+            )
         )
 
         fraction_index = _pmp_rtplan.get_fraction_group_index(
@@ -446,12 +491,19 @@ class DeliveryDicom(DeliveryBase):
         )
 
         single_beam_dicoms = []
-        for beam_index, masked_delivery_data in enumerate(all_masked_delivery_data):
-            single_beam_dicoms.append(
-                masked_delivery_data._to_dicom_beam(  # pylint: disable = protected-access
-                    single_fraction_group_template, beam_index, fraction_index
+        for beam_index, delivers in enumerate(delivering):
+            if delivers:
+                single_beam_dicoms.append(
+                    next(all_masked_delivery_data)._to_dicom_beam(  # pylint: disable = protected-access
+                        single_fraction_group_template, beam_index, fraction_index
+                    )
                 )
-            )
+            else:
+                single_beam_dicoms.append(
+                    _template_with_only_beam(
+                        single_fraction_group_template, beam_index, fraction_index
+                    )
+                )
 
         return _pmp_rtplan.merge_beam_sequences(single_beam_dicoms)
 
@@ -754,9 +806,9 @@ class DeliveryDicom(DeliveryBase):
                 "Fraction group(s) "
                 f"{fraction_group_matches_without_those_beams} match the "
                 "delivery only without their SETUP beams or beams with a "
-                "zero Beam Meterset, which Delivery.from_dicom leaves out "
-                "and which Delivery.to_dicom cannot write. Please manually "
-                "define the fraction group number."
+                "zero Beam Meterset, which Delivery.from_dicom leaves out, "
+                "so the delivery does not say which group it was read "
+                "from. Please manually define the fraction group number."
             )
 
         if np.sum(fraction_group_matches) < 1:
