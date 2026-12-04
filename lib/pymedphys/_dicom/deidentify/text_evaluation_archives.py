@@ -431,13 +431,19 @@ class RangeReader(io.RawIOBase):
         raise EvaluationRefused("An archive was not served.")
 
 
+MAX_ZENODO_RECORD_INDEX_BYTES = 4 * 1024 * 1024
+
+
 @functools.lru_cache(maxsize=None)
 def _record_files(record: int) -> Mapping[str, tuple[str, int]]:
     """A record's files as Zenodo's API lists them: each file's name and
-    size by its MD5."""
+    size by its MD5. Cap the remote JSON index before parsing it."""
     url = f"https://zenodo.org/api/records/{record}"
     with urllib.request.urlopen(url, timeout=120) as response:  # nosec B310
-        found = json.load(response)
+        raw = response.read(MAX_ZENODO_RECORD_INDEX_BYTES + 1)
+    if len(raw) > MAX_ZENODO_RECORD_INDEX_BYTES:
+        raise EvaluationRefused("Zenodo record index exceeds the size limit.")
+    found = json.loads(raw)
     return MappingProxyType(
         {
             str(each["checksum"]).removeprefix("md5:"): (
