@@ -234,6 +234,11 @@ class PinnacleExport:
     def export_plan(plan, export_path="."):
         """Exports the RTPLAN DICOM modality.
 
+        The Leaf Position Boundaries of each beam's MLC are the edges of
+        the MLC leaf pairs of the beam's machine in 'plan.Pinnacle.Machines'.
+        An MLC of 60 leaf pairs whose machine gives none is taken to be a
+        Varian Millennium 120, with a warning.
+
         Parameters
         ----------
             plan : PinnaclePlan
@@ -241,6 +246,14 @@ class PinnacleExport:
             export_path : str, optional
                 The file system path where the DICOM object should be
                 exported to.
+
+        Raises
+        ------
+            ValueError
+                If the machine of a beam gives no MLC leaf pairs and the
+                beam's MLC does not have 60, or gives a different number
+                from the beam's control points, or leaf pairs that are not
+                adjacent.
         """
 
         # Export rtplan for plan

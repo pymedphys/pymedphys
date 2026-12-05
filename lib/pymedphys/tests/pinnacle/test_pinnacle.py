@@ -259,6 +259,72 @@ def test_plan(pinn):
         # to test more as we add that functionality
 
 
+def _device_positions(control_point, device_type):
+    """Return a control point's positions of one device, or None."""
+    for device in control_point.get("BeamLimitingDevicePositionSequence", []):
+        if device.RTBeamLimitingDeviceType == device_type:
+            return np.array(device.LeafJawPositions, dtype=float)
+
+    return None
+
+
+@pytest.mark.slow
+@pytest.mark.pydicom
+def test_plan_apertures(pinn):
+    """The MLC and jaw positions are those of Pinnacle's own RTPLAN.
+
+    Pinnacle's own RTPLANs of the test data are an arc and two static
+    beams with an asymmetric aperture, so that an aperture turned about
+    the beam axis differs. The MLCX positions are equal. Pinnacle
+    writes each jaw position in whole mm, but the plan file has it to
+    0.01 cm, so the exported jaw positions are within 0.5 mm.
+    """
+    compared = {"MLCX": 0, "ASYMX": 0, "ASYMY": 0}
+
+    for p in pinn:
+        export_path = os.path.join(
+            working_path, "output", p.patient_info["MedicalRecordNumber"], "RTPLAN_ap"
+        )
+        os.makedirs(export_path)
+
+        p.export_plan(p.plans[0], export_path)
+
+        (rtplan_file,) = [f for f in os.listdir(export_path) if f.startswith("RP")]
+        exported_plan = pydicom.dcmread(os.path.join(export_path, rtplan_file))
+        pinn_plan = find_corresponding_dicom(exported_plan)
+
+        assert len(exported_plan.BeamSequence) == len(pinn_plan.BeamSequence)
+        for exported_beam, pinn_beam in zip(
+            exported_plan.BeamSequence, pinn_plan.BeamSequence
+        ):
+            assert len(exported_beam.ControlPointSequence) == len(
+                pinn_beam.ControlPointSequence
+            )
+            for exported_cp, pinn_cp in zip(
+                exported_beam.ControlPointSequence, pinn_beam.ControlPointSequence
+            ):
+                for device_type, tolerance in (
+                    ("MLCX", 1e-9),
+                    ("ASYMX", 0.5 + 1e-9),
+                    ("ASYMY", 0.5 + 1e-9),
+                ):
+                    expected = _device_positions(pinn_cp, device_type)
+                    if expected is None:
+                        continue
+
+                    exported = _device_positions(exported_cp, device_type)
+                    assert exported is not None
+                    np.testing.assert_allclose(
+                        exported, expected, rtol=0, atol=tolerance
+                    )
+                    compared[device_type] += 1
+
+    # Every control point of the arc and the first of each static beam
+    assert compared["MLCX"] >= 180 + 2
+    assert compared["ASYMX"] >= 180 + 2
+    assert compared["ASYMY"] >= 180 + 2
+
+
 @pytest.mark.slow
 def test_missing_image():
     zip_ref = ZipFile(get_online_data("pinnacle_test_data_no_image.zip"), "r")

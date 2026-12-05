@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -37,7 +38,11 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# pylint: disable = too-many-lines
+# One function, convert_plan, builds the whole RT Plan, so the module is long.
 
+
+import math
 import os
 import re
 import time
@@ -56,6 +61,146 @@ from .constants import (
     RTPlanSOPClassUID,
     RTStructSOPClassUID,
 )
+
+# The Leaf Position Boundaries (mm) of a Varian Millennium 120 MLC, which
+# has 40 leaf pairs 5 mm wide between two sets of 10 pairs 10 mm wide
+MILLENNIUM_120_LEAF_POSITION_BOUNDARIES = (
+    list(range(-200, -100, 10)) + list(range(-100, 100, 5)) + list(range(100, 201, 10))
+)
+
+
+def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number, logger):
+    """Return the Leaf Position Boundaries of a beam's MLC in mm.
+
+    An MLC of N leaf pairs has N + 1 boundaries, the edges of its leaf
+    pairs (PS3.3 C.8.8.14). Pinnacle gives each leaf pair of a machine's
+    MLC by its YCenterPosition and Width in cm. Without its machine's
+    leaf pairs, an MLC of 60 leaf pairs is taken, with a warning, to be a
+    Varian Millennium 120, whose boundaries earlier versions wrote for
+    every MLC.
+
+    Parameters
+    ----------
+    leaf_pairs : list of dict or None
+        The MultiLeaf LeafPairList of the beam's machine in
+        plan.Pinnacle.Machines, or None if it has none.
+    number_of_leaf_pairs : int
+        The number of leaf pairs in the beam's MLC positions.
+    beam_number : int
+        The beam's number, for messages.
+    logger : logging.Logger
+        The logger for the warning.
+
+    Returns
+    -------
+    list of float
+        The number_of_leaf_pairs + 1 boundaries, in increasing order.
+
+    Raises
+    ------
+    ValueError
+        If there are no leaf pairs and the MLC does not have 60 leaf
+        pairs, or the leaf pairs differ in number from the MLC's or are
+        not adjacent.
+    """
+    if not leaf_pairs:
+        if number_of_leaf_pairs != 60:
+            raise ValueError(
+                "plan.Pinnacle.Machines gives no MLC leaf pairs for the machine "
+                f"of beam {beam_number}, so the Leaf Position Boundaries of its "
+                "MLC are unknown"
+            )
+        logger.warning(
+            "plan.Pinnacle.Machines gives no MLC leaf pairs for the machine of "
+            "beam %s; using the Leaf Position Boundaries of a Varian "
+            "Millennium 120 MLC",
+            beam_number,
+        )
+        return list(MILLENNIUM_120_LEAF_POSITION_BOUNDARIES)
+
+    if len(leaf_pairs) != number_of_leaf_pairs:
+        raise ValueError(
+            f"The MLC of the machine of beam {beam_number} in "
+            "plan.Pinnacle.Machines has a different number of leaf pairs from "
+            "the beam's control points"
+        )
+
+    # In mm, from the most negative Y, whichever end the file lists first
+    centres_and_widths = sorted(
+        (10 * pair["YCenterPosition"], 10 * pair["Width"]) for pair in leaf_pairs
+    )
+    boundaries = [centre - width / 2 for centre, width in centres_and_widths]
+    last_centre, last_width = centres_and_widths[-1]
+    boundaries.append(last_centre + last_width / 2)
+
+    # Each leaf pair must end where the next begins, within 0.01 mm for
+    # the rounding of the values in the file
+    for (_, width), lower, upper in zip(centres_and_widths, boundaries, boundaries[1:]):
+        if width <= 0 or not math.isclose(upper - lower, width, abs_tol=0.01):
+            raise ValueError(
+                f"The MLC leaf pairs of the machine of beam {beam_number} in "
+                "plan.Pinnacle.Machines are not adjacent, so Leaf Position "
+                "Boundaries cannot describe them"
+            )
+
+    # Rounding removes floating-point error, which could make a value
+    # longer than the 16 characters of a DS (PS3.5 Table 6.2-1)
+    return [round(boundary, 5) for boundary in boundaries]
+
+
+# The jaw names of the machines in the Pinnacle test data, by the key
+# of their machine in plan.Pinnacle.Machines
+_EXPECTED_JAW_NAMES = {
+    "RightJawName": "X1",
+    "LeftJawName": "X2",
+    "TopJawName": "Y1",
+    "BottomJawName": "Y2",
+}
+
+
+def _leaf_pairs_listed_from_positive_y(leaf_pairs):
+    """Return whether a machine's LeafPairList runs towards negative Y."""
+    if not leaf_pairs or len(leaf_pairs) < 2:
+        return False
+    return leaf_pairs[0]["YCenterPosition"] > leaf_pairs[-1]["YCenterPosition"]
+
+
+def _value_changes(cp_values, key):
+    """Return whether a value differs between a beam's control points."""
+    return any(values[key] != cp_values[0][key] for values in cp_values)
+
+
+def _add_control_point_values(control_point, cp_values, index):
+    """Add a Pinnacle control point's values to a later DICOM control point.
+
+    A beam's first control point gives every value, and a value that
+    changes at any control point of the beam is given at every one (PS3.3
+    C.8.8.14.5). The MLC positions are given at every control point.
+
+    Parameters
+    ----------
+    control_point : pydicom.dataset.Dataset
+        The DICOM control point, with an empty Beam Limiting Device
+        Position Sequence.
+    cp_values : list of dict
+        For each Pinnacle control point of the beam, its angles by
+        attribute keyword and its jaw and leaf positions by RT Beam
+        Limiting Device Type.
+    index : int
+        The index of the Pinnacle control point that the DICOM control
+        point encodes.
+    """
+    values = cp_values[index]
+    for keyword in ("GantryAngle", "BeamLimitingDeviceAngle", "PatientSupportAngle"):
+        if _value_changes(cp_values, keyword):
+            setattr(control_point, keyword, values[keyword])
+
+    for device_type in ("ASYMX", "ASYMY", "MLCX"):
+        if device_type == "MLCX" or _value_changes(cp_values, device_type):
+            device = pydicom.dataset.Dataset()
+            device.RTBeamLimitingDeviceType = device_type
+            device.LeafJawPositions = values[device_type]
+            control_point.BeamLimitingDevicePositionSequence.append(device)
 
 
 def convert_plan(plan, export_path):
@@ -156,8 +301,6 @@ def convert_plan(plan, export_path):
     ds.FractionGroupSequence.append(pydicom.dataset.Dataset())
     ds.FractionGroupSequence[0].ReferencedBeamSequence = pydicom.sequence.Sequence()
 
-    metersetweight = ["0"]
-
     num_fractions = 0
     beam_count = 0
     beam_list = trial_info["BeamList"] if trial_info["BeamList"] else []
@@ -218,6 +361,19 @@ def convert_plan(plan, export_path):
             "MachineNameAndVersion"
         ].partition(":")[0]
 
+        isocenter = None
+        for point in plan.points:
+            if point["Name"] == beam.get("IsocenterName"):
+                isocenter = plan.convert_point(point)
+                break
+
+        if not isocenter:
+            plan.logger.warning(
+                "No point matches the isocentre of beam %s; using the plan's isocentre",
+                beam_count,
+            )
+            isocenter = plan.iso_center
+
         doserefpt = None
         for point in plan.points:
             if point["Name"] == beam["PrescriptionPointName"]:
@@ -226,7 +382,7 @@ def convert_plan(plan, export_path):
 
         if not doserefpt:
             plan.logger.debug("No dose reference point, setting to isocenter")
-            doserefpt = plan.iso_center
+            doserefpt = isocenter
 
         plan.logger.debug("Dose reference point: %s", doserefpt)
 
@@ -246,45 +402,47 @@ def convert_plan(plan, export_path):
 
         numctrlpts = cp_manager["NumberOfControlPoints"]
         currentmeterset = 0.0
+        metersetweight = ["0"]
         plan.logger.debug("Number of control points: %s", numctrlpts)
 
-        x1 = ""
-        x2 = ""
-        y1 = ""
-        y2 = ""
-        leafpositions = []
+        cp_values = []
         for cp in cp_manager["ControlPointList"]:
             metersetweight.append(cp["Weight"])
-
-            if x1 == "":
-                x1 = -cp["LeftJawPosition"] * 10
-            if x2 == "":
-                x2 = cp["RightJawPosition"] * 10
-            if y2 == "":
-                y2 = cp["TopJawPosition"] * 10
-            if y1 == "":
-                y1 = -cp["BottomJawPosition"] * 10
 
             points = cp["MLCLeafPositions"]["RawData"]["Points[]"].split(",")
             p_count = 0
             leafpositions1 = []
             leafpositions2 = []
+            # Pinnacle lists the leaf pairs in the order of its machine's
+            # LeafPairList, from the most negative Y, each as the position of
+            # the second bank's leaf (X2, the Left jaw's side) and then of
+            # the first bank's leaf (X1, the Right jaw's side), the first
+            # negated (PS3.3 C.8.8.14.1)
             for p in points:
                 leafpoint = float(p.strip())
                 if p_count % 2 == 0:
-                    leafpositions1.append(-leafpoint * 10)
-                else:
                     leafpositions2.append(leafpoint * 10)
+                else:
+                    leafpositions1.append(-leafpoint * 10)
                 p_count += 1
 
                 if p_count == len(points):
-                    leafpositions1 = list(reversed(leafpositions1))
-                    leafpositions2 = list(reversed(leafpositions2))
                     leafpositions = leafpositions1 + leafpositions2
 
-            gantryangle = cp["Gantry"]
-            colangle = cp["Collimator"]
-            psupportangle = cp["Couch"]
+            cp_values.append(
+                {
+                    "GantryAngle": cp["Gantry"],
+                    "BeamLimitingDeviceAngle": cp["Collimator"],
+                    "PatientSupportAngle": cp["Couch"],
+                    # Pinnacle's X1 and Y1 jaws are the Right and Top jaws and its
+                    # X2 and Y2 jaws are the Left and Bottom jaws, as the jaw names
+                    # of every machine in the test data give (a machine that names
+                    # them otherwise is warned about below)
+                    "ASYMX": [-cp["RightJawPosition"] * 10, cp["LeftJawPosition"] * 10],
+                    "ASYMY": [-cp["TopJawPosition"] * 10, cp["BottomJawPosition"] * 10],
+                    "MLCX": leafpositions,
+                }
+            )
             numwedges = 0
             if (
                 cp["WedgeContext"]["WedgeName"] == "No Wedge"
@@ -353,6 +511,15 @@ def convert_plan(plan, export_path):
                     )
                 plan.logger.debug("Wedge name = %s", wedgename)
 
+        # The first DICOM control point gives the first Pinnacle control
+        # point's values; _add_control_point_values gives the later ones.
+        gantryangle = cp_values[0]["GantryAngle"]
+        colangle = cp_values[0]["BeamLimitingDeviceAngle"]
+        psupportangle = cp_values[0]["PatientSupportAngle"]
+        x1, x2 = cp_values[0]["ASYMX"]
+        y1, y2 = cp_values[0]["ASYMY"]
+        leafpositions = cp_values[0]["MLCX"]
+
         # Get the prescription for this beam
         prescription = [
             p
@@ -368,12 +535,27 @@ def convert_plan(plan, export_path):
 
         beam_energy = re.findall(r"[-+]?\d*\.\d+|\d+", beam["MachineEnergyName"])[0]
 
-        # Find the DosePerMuAtCalibration parameter from the machine data
+        # Find the DosePerMuAtCalibration parameter and the MLC leaf pairs
+        # from the machine data
         dose_per_mu_at_cal = -1
+        leaf_pairs = None
         if (
             machine_info["Name"] == machinename
             and machine_info["VersionTimestamp"] == machineversion
         ):
+            leaf_pairs = (machine_info.get("MultiLeaf") or {}).get("LeafPairList")
+            for key, name in _EXPECTED_JAW_NAMES.items():
+                if key in machine_info and machine_info[key] != name:
+                    plan.logger.warning(
+                        "The machine of beam %s in plan.Pinnacle.Machines names "
+                        "its %s as %s, not %s; the jaw positions are written "
+                        "as if it were %s",
+                        beam_count,
+                        key,
+                        machine_info[key],
+                        name,
+                        name,
+                    )
             for energy in machine_info["PhotonEnergyList"]:
                 if energy["Name"] == machineenergyname:
                     dose_per_mu_at_cal = energy["PhysicsData"]["OutputFactor"][
@@ -382,6 +564,22 @@ def convert_plan(plan, export_path):
                     plan.logger.debug(
                         "Using DosePerMuAtCalibration of: %s", dose_per_mu_at_cal
                     )
+
+        bounds = _leaf_position_boundaries(
+            leaf_pairs, len(leafpositions) // 2, beam_count, plan.logger
+        )
+
+        # The leaf positions of a control point are assumed to follow the
+        # order of the machine's LeafPairList. The boundaries increase, so
+        # a list from the most positive Y has its leaf positions reversed
+        # to match them.
+        if _leaf_pairs_listed_from_positive_y(leaf_pairs):
+            for values in cp_values:
+                half = len(values["MLCX"]) // 2
+                values["MLCX"] = (
+                    values["MLCX"][:half][::-1] + values["MLCX"][half:][::-1]
+                )
+            leafpositions = cp_values[0]["MLCX"]
 
         prescripdose = beam["MonitorUnitInfo"]["PrescriptionDose"]
         normdose = beam["MonitorUnitInfo"]["NormalizedDose"]
@@ -575,26 +773,17 @@ def convert_plan(plan, export_path):
                     ].PatientSupportRotationDirection = "NONE"
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].IsocenterPosition = plan.iso_center
+                    ].IsocenterPosition = isocenter
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].GantryRotationDirection = gantryrotdir
                 else:
-                    ds.BeamSequence[beam_count - 1].ControlPointSequence[
-                        j
-                    ].BeamLimitingDevicePositionSequence.append(
-                        pydicom.dataset.Dataset()
-                    )  # This will be the mlcs for control points other than the first
-                    ds.BeamSequence[beam_count - 1].ControlPointSequence[
-                        j
-                    ].BeamLimitingDevicePositionSequence[
-                        0
-                    ].RTBeamLimitingDeviceType = "MLCX"
-                    ds.BeamSequence[beam_count - 1].ControlPointSequence[
-                        j
-                    ].BeamLimitingDevicePositionSequence[
-                        0
-                    ].LeafJawPositions = leafpositions
+                    # Segment i opens at control point 2i and closes at 2i + 1
+                    _add_control_point_values(
+                        ds.BeamSequence[beam_count - 1].ControlPointSequence[j],
+                        cp_values,
+                        j // 2,
+                    )
                 ds.BeamSequence[
                     beam_count - 1
                 ].NumberOfWedges = (
@@ -635,75 +824,17 @@ def convert_plan(plan, export_path):
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
                 ].NumberOfLeafJawPairs = p_count / 2
-                bounds = [
-                    "-200",
-                    "-190",
-                    "-180",
-                    "-170",
-                    "-160",
-                    "-150",
-                    "-140",
-                    "-130",
-                    "-120",
-                    "-110",
-                    "-100",
-                    "-95",
-                    "-90",
-                    "-85",
-                    "-80",
-                    "-75",
-                    "-70",
-                    "-65",
-                    "-60",
-                    "-55",
-                    "-50",
-                    "-45",
-                    "-40",
-                    "-35",
-                    "-30",
-                    "-25",
-                    "-20",
-                    "-15",
-                    "-10",
-                    "-5",
-                    "0",
-                    "5",
-                    "10",
-                    "15",
-                    "20",
-                    "25",
-                    "30",
-                    "35",
-                    "40",
-                    "45",
-                    "50",
-                    "55",
-                    "60",
-                    "65",
-                    "70",
-                    "75",
-                    "80",
-                    "85",
-                    "90",
-                    "95",
-                    "100",
-                    "110",
-                    "120",
-                    "130",
-                    "140",
-                    "150",
-                    "160",
-                    "170",
-                    "180",
-                    "190",
-                    "200",
-                ]
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
                 ].LeafPositionBoundaries = bounds
         else:
             plan.logger.debug("Not using Step & Shoot")
-            ds.BeamSequence[beam_count - 1].NumberOfControlPoints = numctrlpts + 1
+            # A static beam's only control point opens and closes its field.
+            # Each control point of a dynamic beam, such as an arc, is one
+            # DICOM control point, and its Pinnacle weight is the fraction of
+            # the beam's MU delivered from it to the next.
+            numdicomctrlpts = 2 if numctrlpts == 1 else numctrlpts
+            ds.BeamSequence[beam_count - 1].NumberOfControlPoints = numdicomctrlpts
             ds.BeamSequence[beam_count - 1].SourceToSurfaceDistance = beam["SSD"] * 10
             if numwedges > 0:
                 ds.BeamSequence[
@@ -723,7 +854,7 @@ def convert_plan(plan, export_path):
                     0
                 ].WedgeOrientation = wedgeorientation
                 ds.BeamSequence[beam_count - 1].WedgeSequence[0].WedgeFactor = ""
-            for j in range(0, numctrlpts + 1):
+            for j in range(0, numdicomctrlpts):
                 ds.BeamSequence[beam_count - 1].ControlPointSequence.append(
                     pydicom.dataset.Dataset()
                 )
@@ -741,7 +872,9 @@ def convert_plan(plan, export_path):
                 ].ReferencedDoseReferenceSequence.append(pydicom.dataset.Dataset())
                 ds.BeamSequence[beam_count - 1].ControlPointSequence[
                     j
-                ].CumulativeMetersetWeight = metersetweight[j]
+                ].CumulativeMetersetWeight = sum(
+                    float(weight) for weight in metersetweight[: j + 1]
+                )
                 if j == 0:  # first control point beam meterset always zero
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
@@ -841,7 +974,7 @@ def convert_plan(plan, export_path):
                     ].PatientSupportRotationDirection = "NONE"
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].IsocenterPosition = plan.iso_center
+                    ].IsocenterPosition = isocenter
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].GantryRotationDirection = gantryrotdir
@@ -855,22 +988,11 @@ def convert_plan(plan, export_path):
                     ds.BeamSequence[beam_count - 1].NumberOfBoli = "0"  # Also temporary
                     ds.BeamSequence[beam_count - 1].NumberOfBlocks = "0"  # Temp
                 else:
-                    # This will be the mlcs for control points other than the first
-                    ds.BeamSequence[beam_count - 1].ControlPointSequence[
-                        j
-                    ].BeamLimitingDevicePositionSequence.append(
-                        pydicom.dataset.Dataset()
+                    _add_control_point_values(
+                        ds.BeamSequence[beam_count - 1].ControlPointSequence[j],
+                        cp_values,
+                        min(j, numctrlpts - 1),
                     )
-                    ds.BeamSequence[beam_count - 1].ControlPointSequence[
-                        j
-                    ].BeamLimitingDevicePositionSequence[
-                        0
-                    ].RTBeamLimitingDeviceType = "MLCX"
-                    ds.BeamSequence[beam_count - 1].ControlPointSequence[
-                        j
-                    ].BeamLimitingDevicePositionSequence[
-                        0
-                    ].LeafJawPositions = leafpositions
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].ReferencedDoseReferenceSequence[
@@ -912,69 +1034,6 @@ def convert_plan(plan, export_path):
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
                 ].NumberOfLeafJawPairs = p_count / 2
-                bounds = [
-                    "-200",
-                    "-190",
-                    "-180",
-                    "-170",
-                    "-160",
-                    "-150",
-                    "-140",
-                    "-130",
-                    "-120",
-                    "-110",
-                    "-100",
-                    "-95",
-                    "-90",
-                    "-85",
-                    "-80",
-                    "-75",
-                    "-70",
-                    "-65",
-                    "-60",
-                    "-55",
-                    "-50",
-                    "-45",
-                    "-40",
-                    "-35",
-                    "-30",
-                    "-25",
-                    "-20",
-                    "-15",
-                    "-10",
-                    "-5",
-                    "0",
-                    "5",
-                    "10",
-                    "15",
-                    "20",
-                    "25",
-                    "30",
-                    "35",
-                    "40",
-                    "45",
-                    "50",
-                    "55",
-                    "60",
-                    "65",
-                    "70",
-                    "75",
-                    "80",
-                    "85",
-                    "90",
-                    "95",
-                    "100",
-                    "110",
-                    "120",
-                    "130",
-                    "140",
-                    "150",
-                    "160",
-                    "170",
-                    "180",
-                    "190",
-                    "200",
-                ]
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
                 ].LeafPositionBoundaries = bounds
