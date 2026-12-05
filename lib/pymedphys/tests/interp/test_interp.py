@@ -15,7 +15,9 @@
 
 # pylint: disable=invalid-name, redefined-outer-name
 
-from pymedphys._imports import numpy as np, pytest
+import itertools
+
+from pymedphys._imports import numba as nb, numpy as np, pytest
 
 from pymedphys._interp import interp
 
@@ -297,3 +299,170 @@ def test_points_interp_must_have_one_row_per_point(points):
 
     with pytest.raises(ValueError, match=r"shape \(n, d\)"):
         interp.interp(axes, values, points_interp=np.array(points))
+
+
+def _read_only(array):
+    read_only = np.array(array)
+    read_only.flags.writeable = False
+    return read_only
+
+
+def _multilinear(points):
+    """A polynomial that is linear in each coordinate, at points shaped (n, d).
+
+    Linear interpolation along each dimension reproduces such a polynomial
+    exactly, cross terms included, so it gives the values to expect at any
+    point without the use of an interpolator.
+    """
+    x, y = points[:, 0], points[:, 1]
+    values = 1.0 + 2.0 * x - 3.0 * y + 0.25 * x * y
+    if points.shape[1] == 3:
+        z = points[:, 2]
+        values = values + 0.5 * z - 0.125 * y * z + 0.75 * x * z + 0.0625 * x * y * z
+    return values
+
+
+def _multilinear_case(dimensions):
+    """A grid, its values, query points and the values expected at them.
+
+    The grid is off-centre, and each dimension has its own length, spacing
+    and range, so coordinates taken in the wrong order cannot agree. The
+    last points are each outside the grid along one dimension alone, where
+    the fill value, here infinity, is expected.
+    """
+    axes = (
+        -3.0 + 0.5 * np.arange(9),
+        10.0 + 2.0 * np.arange(7),
+        -20.0 + 1.25 * np.arange(6),
+    )[:dimensions]
+    nodes = np.column_stack(
+        [mesh.ravel() for mesh in np.meshgrid(*axes, indexing="ij")]
+    )
+    values = _multilinear(nodes).reshape([axis.size for axis in axes])
+
+    lower = np.array([axis[0] for axis in axes])
+    upper = np.array([axis[-1] for axis in axes])
+    fractions = np.array(
+        [
+            [0.13, 0.82, 0.47],
+            [0.5, 0.25, 0.9],
+            [0.99, 0.01, 0.33],
+            [0.37, 0.61, 0.08],
+        ]
+    )[:, :dimensions]
+    inside = np.vstack([lower, upper, lower + fractions * (upper - lower)])
+
+    centre = (lower + upper) / 2
+    outside = np.tile(centre, (2 * dimensions, 1))
+    for dimension in range(dimensions):
+        outside[2 * dimension, dimension] = lower[dimension] - 0.25
+        outside[2 * dimension + 1, dimension] = upper[dimension] + 0.25
+
+    points = np.vstack([inside, outside])
+    expected = np.concatenate([_multilinear(inside), np.full(len(outside), np.inf)])
+
+    return axes, values, points, expected
+
+
+READ_ONLY_PATTERNS = [
+    pattern
+    for dimensions in (2, 3)
+    for pattern in itertools.product((False, True), repeat=dimensions)
+]
+
+
+# One pattern for each number of dimensions, for paths in which the other
+# patterns would repeat it.
+MIXED_PATTERNS = [(True, False), (False, True, False)]
+
+
+def _pattern_id(pattern):
+    return "-".join("readonly" if read_only else "writable" for read_only in pattern)
+
+
+def _with_read_only(axes, pattern):
+    return tuple(
+        _read_only(axis) if read_only else axis
+        for axis, read_only in zip(axes, pattern)
+    )
+
+
+@pytest.mark.parametrize("pattern", READ_ONLY_PATTERNS, ids=_pattern_id)
+def test_coordinates_may_mix_read_only_and_writable_arrays(pattern):
+    # Numba gives a read-only array a type of its own, so a tuple that mixes
+    # read-only and writable coordinates is a tuple of mixed types. Without
+    # the checks the arrays reach the compiled kernel as they are, so each
+    # pattern is a different input to the compiler.
+    axes, values, points, expected = _multilinear_case(len(pattern))
+
+    result = interp.interp(
+        _with_read_only(axes, pattern),
+        values,
+        points_interp=points,
+        bounds_error=False,
+        extrap_fill_value=np.inf,
+        skip_checks=True,
+    )
+
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("pattern", MIXED_PATTERNS, ids=_pattern_id)
+def test_checks_copy_mixed_coordinates_before_the_kernel(pattern):
+    # With its checks on, interp copies every axis into a new writable
+    # float64 array, so every pattern reaches the kernel as the same input.
+    axes, values, points, expected = _multilinear_case(len(pattern))
+
+    result = interp.interp(
+        _with_read_only(axes, pattern),
+        values,
+        points_interp=points,
+        bounds_error=False,
+        extrap_fill_value=np.inf,
+    )
+
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("pattern", MIXED_PATTERNS, ids=_pattern_id)
+def test_dimension_specific_functions_take_mixed_coordinates(pattern):
+    axes, values, points, expected = _multilinear_case(len(pattern))
+    axes = _with_read_only(axes, pattern)
+    interp_linear = {2: interp.interp_linear_2d, 3: interp.interp_linear_3d}[len(axes)]
+
+    result = interp_linear(axes, values, points, extrap_fill_value=np.inf)
+
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
+
+
+def test_interp_linear_2d_rejects_a_third_axis():
+    # The 2D function must not interpolate on the first two of three axes.
+    # Today Numba raises when it compiles the unpacking of the tuple; a
+    # check written in Python would raise ValueError.
+    axes, values, points, _ = _multilinear_case(2)
+    third_axis = np.arange(4.0)
+
+    with pytest.raises((nb.errors.TypingError, ValueError)):
+        interp.interp_linear_2d((*axes, third_axis), values, points)
+
+
+@pytest.mark.parametrize("dimensions", [2, 3])
+def test_a_strided_coordinate_view_may_sit_beside_contiguous_ones(dimensions):
+    # Every other value of a longer array is not contiguous in memory, which
+    # also gives it a Numba type of its own.
+    axes, values, points, expected = _multilinear_case(dimensions)
+    padded = np.zeros(2 * axes[0].size)
+    padded[::2] = axes[0]
+    strided = padded[::2]
+    assert not strided.flags.c_contiguous
+
+    result = interp.interp(
+        (strided, *axes[1:]),
+        values,
+        points_interp=points,
+        bounds_error=False,
+        extrap_fill_value=np.inf,
+        skip_checks=True,
+    )
+
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)

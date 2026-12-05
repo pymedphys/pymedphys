@@ -210,3 +210,22 @@ def test_an_unregistered_definition_uid_is_replaced_and_reported():
         uids.replacement_uid(FIXTURE_KEY, value),
         uids.UIDOutcome.REPLACED_UNREGISTERED_DEFINITION,
     )
+
+
+def test_iso_3166_1_is_registered_by_the_uid_that_2026e_gives_it():
+    # PS3.16 Table 8-1 gave ISO3166_1 the Coding Scheme UID 2.16.1 up to
+    # 2026d, and gives it 1.0.3166.1.2.2 from 2026e. Only the pinned edition's
+    # UID is registered, so a Coding Scheme UID of 2.16.1 in an older object is
+    # replaced and reported for review, as any unregistered definition is.
+    old, new = "2.16.1", "1.0.3166.1.2.2"
+    schemes = {row.designator: row.uid for row in codes.load_coding_schemes().rows}
+
+    assert schemes["ISO3166_1"] == new
+    assert uids.transform_uid(FIXTURE_KEY, uid_roles.UIDRole.DEFINITION, new) == (
+        new,
+        uids.UIDOutcome.RETAINED,
+    )
+    assert uids.transform_uid(FIXTURE_KEY, uid_roles.UIDRole.DEFINITION, old) == (
+        uids.replacement_uid(FIXTURE_KEY, old),
+        uids.UIDOutcome.REPLACED_UNREGISTERED_DEFINITION,
+    )

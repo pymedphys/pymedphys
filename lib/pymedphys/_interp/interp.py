@@ -170,11 +170,17 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
 def _get_interp_linear_2d():
     @nb.njit(parallel=True, fastmath=True, cache=True)
     def _interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=np.nan):
+        # Unpack or index the tuple; do not loop over it. A for loop or
+        # enumerate over a tuple needs every item to have one Numba type, and
+        # axes that differ in being read-only or in memory layout have
+        # different types. Unpacking also rejects a tuple that does not hold
+        # exactly two axes.
+        x, y = axes_known
+
         values_interp = np.zeros((points_interp.shape[0]), dtype=np.float64)
         diffs = np.zeros(2)
-        for i, axis in enumerate(axes_known):
-            diffs[i] = axis[1] - axis[0]
-        x, y = axes_known
+        diffs[0] = x[1] - x[0]
+        diffs[1] = y[1] - y[0]
 
         # pylint: disable=not-an-iterable
         for i in nb.prange(points_interp.shape[0]):
@@ -218,6 +224,60 @@ def _get_interp_linear_2d():
 
 
 def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
+    """
+    Interpolate linearly at points on a 2D grid, without validating the inputs.
+
+    This is the compiled function that :func:`interp` calls for 2D data.
+    Prefer :func:`interp`, which validates its inputs, unless they are known
+    to meet the requirements below.
+
+    Parameters
+    ----------
+    axes_known : tuple of np.ndarray
+        The two coordinate axes of the grid as a tuple of 1D float64 arrays,
+        ``(x, y)``: ``x`` for dimension 0 of `values` and ``y`` for
+        dimension 1. Each axis must be finite, strictly ascending and evenly
+        spaced, with at least two values. Pass a tuple, not a list. The
+        arrays of a tuple may differ in being read-only and in memory layout.
+    values : np.ndarray
+        The known values on the grid, with shape ``(x.size, y.size)``.
+    points_interp : np.ndarray
+        The points at which to interpolate, with shape ``(n, 2)``. Each row
+        holds the ``x`` and ``y`` coordinates of one point, which must be
+        finite.
+    extrap_fill_value : float, optional
+        The value given to each point that lies outside the grid along
+        either axis. A point on the edge of the grid is inside it. Default is
+        None, which gives ``np.nan``.
+
+    Returns
+    -------
+    np.ndarray
+        The interpolated values as a 1D float64 array, one for each row of
+        `points_interp`.
+
+    Raises
+    ------
+    numba.core.errors.TypingError
+        If `axes_known` is a tuple that does not hold exactly two arrays, or
+        if Numba cannot compile the function for the types or the numbers of
+        dimensions of the arguments.
+    TypeError
+        If `axes_known` is a list whose arrays do not share one Numba type,
+        such as a read-only array beside a writable one.
+
+    Notes
+    -----
+    No other requirement is checked, and breaking one need not raise an
+    error. A descending axis gives the fill value at every point, and an
+    unevenly spaced axis can give wrong values. An axis of another dtype or
+    byte order is either refused by Numba or can give wrong values. If
+    `values` is smaller than the axes describe, or `points_interp` has fewer
+    than two columns, memory outside the arrays is read. The kernel is
+    compiled with fast-math, which assumes that no operand is NaN or
+    infinite, so the result for a query coordinate that is not finite is not
+    defined.
+    """
     _interp_linear_2d = _get_interp_linear_2d()
     if extrap_fill_value is None:
         extrap_fill_value = np.nan
@@ -234,6 +294,7 @@ def _get_interp_linear_3d():
     @nb.njit(parallel=True, fastmath=True, cache=True)
     # pylint: disable=invalid-name
     def _interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=np.nan):
+        # Do not loop over the tuple (see _interp_linear_2d).
         x, y, z = axes_known[0], axes_known[1], axes_known[2]
 
         values_interp = np.zeros(
@@ -242,8 +303,9 @@ def _get_interp_linear_3d():
         )
 
         diffs = np.zeros(3)
-        for i, axis in enumerate(axes_known):
-            diffs[i] = axis[1] - axis[0]
+        diffs[0] = x[1] - x[0]
+        diffs[1] = y[1] - y[0]
+        diffs[2] = z[1] - z[0]
 
         # pylint: disable=not-an-iterable
         for i in nb.prange(points_interp.shape[0]):
@@ -314,6 +376,62 @@ def _get_interp_linear_3d():
 
 
 def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
+    """
+    Interpolate linearly at points on a 3D grid, without validating the inputs.
+
+    This is the compiled function that :func:`interp` calls for 3D data.
+    Prefer :func:`interp`, which validates its inputs, unless they are known
+    to meet the requirements below.
+
+    Parameters
+    ----------
+    axes_known : tuple of np.ndarray
+        The three coordinate axes of the grid as a tuple of 1D float64
+        arrays, ``(x, y, z)``: ``x`` for dimension 0 of `values`, ``y`` for
+        dimension 1 and ``z`` for dimension 2. Each axis must be finite,
+        strictly ascending and evenly spaced, with at least two values. Pass
+        a tuple, not a list. The arrays of a tuple may differ in being
+        read-only and in memory layout.
+    values : np.ndarray
+        The known values on the grid, with shape
+        ``(x.size, y.size, z.size)``.
+    points_interp : np.ndarray
+        The points at which to interpolate, with shape ``(n, 3)``. Each row
+        holds the ``x``, ``y`` and ``z`` coordinates of one point, which
+        must be finite.
+    extrap_fill_value : float, optional
+        The value given to each point that lies outside the grid along any
+        axis. A point on the edge of the grid is inside it. Default is None,
+        which gives ``np.nan``.
+
+    Returns
+    -------
+    np.ndarray
+        The interpolated values as a 1D float64 array, one for each row of
+        `points_interp`.
+
+    Raises
+    ------
+    numba.core.errors.TypingError
+        If `axes_known` is a tuple of fewer than three arrays, or if Numba
+        cannot compile the function for the types or the numbers of
+        dimensions of the arguments.
+    TypeError
+        If `axes_known` is a list whose arrays do not share one Numba type,
+        such as a read-only array beside a writable one.
+
+    Notes
+    -----
+    No other requirement is checked, and breaking one need not raise an
+    error. A descending axis gives the fill value at every point, and an
+    unevenly spaced axis can give wrong values. An axis of another dtype or
+    byte order is either refused by Numba or can give wrong values. If
+    `values` is smaller than the axes describe, or `points_interp` has fewer
+    than three columns, memory outside the arrays is read. Axes after the
+    third are ignored. The kernel is compiled with fast-math, which assumes
+    that no operand is NaN or infinite, so the result for a query coordinate
+    that is not finite is not defined.
+    """
     _interp_linear_3d = _get_interp_linear_3d()
     if extrap_fill_value is None:
         extrap_fill_value = np.nan
@@ -396,6 +514,8 @@ def interp(
     ----------
     axes_known : Sequence[np.ndarray]
         The coordinate vectors or axis coordinates of the known data points.
+        With `skip_checks` set to True, pass them as a tuple (see
+        `skip_checks`).
     values : np.ndarray
         The known values at the points defined by `axes_known`. Its shape should match
         a tuple of the lengths of the axes in `axes_known` in the same order.
@@ -421,7 +541,12 @@ def interp(
     skip_checks : bool, optional
         If True, skip shape, dtype and bounds checks. Axis length, order,
         finiteness and spacing are still validated because the interpolation
-        kernels require them. Default is False.
+        kernels require them. The skipped checks also copy the axes into new
+        float64 arrays. Without that copy the axes reach the compiled kernels
+        as they are, so pass float64 arrays, and pass them as a tuple: the
+        arrays of a tuple may differ in being read-only and in memory
+        layout, whereas a list of such arrays raises ``TypeError``. Default
+        is False.
 
     Returns
     -------
@@ -440,6 +565,10 @@ def interp(
         If the input axes are not monotonically increasing or evenly spaced.
         With ``skip_checks=False``, if ``points_interp`` is not a two-dimensional
         array of shape ``(n, d)``, with one column per known axis.
+    TypeError
+        If `skip_checks` is True and `axes_known` is a list of two or three
+        arrays that do not share one Numba type, such as a read-only array
+        beside a writable one. Pass a tuple instead.
 
     Notes
     -----

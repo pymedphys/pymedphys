@@ -192,6 +192,7 @@ SLOW_TEST_FILES = frozenset(
 # run, so changing those exclusions cannot leave a module unselected.
 DOCTEST_FILES = frozenset(
     {
+        "lib/pymedphys/_coordinate_systems/transforms.py",
         "lib/pymedphys/_dev/deid_tables/ps3_3.py",
         "lib/pymedphys/_dicom/deidentify/ae_titles.py",
         "lib/pymedphys/_dicom/deidentify/birth_dates.py",
@@ -249,6 +250,7 @@ DOCTEST_FILES = frozenset(
         "lib/pymedphys/_dicom/deidentify/sequences.py",
         "lib/pymedphys/_dicom/deidentify/sop_classes.py",
         "lib/pymedphys/_dicom/deidentify/synthetic_corpus.py",
+        "lib/pymedphys/_dicom/deidentify/tracking_ids.py",
         "lib/pymedphys/_dicom/deidentify/uids.py",
         "lib/pymedphys/_dicom/deidentify/values.py",
         "lib/pymedphys/_dicom/deidentify/walker.py",
