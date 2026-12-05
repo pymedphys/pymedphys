@@ -260,12 +260,11 @@ def interp_linear_1d(axis_known, values, points_interp, extrap_fill_value=None):
     points_interp : np.ndarray
         The points at which to interpolate, with shape ``(n, 1)``. Each row
         holds the coordinate of one point.
-        The kernel takes each coordinate as float64, which can round an
-        integer one beyond 2**53 in magnitude, and the accuracy given in the
-        notes applies at the rounded position. To keep differences of one
-        unit between such coordinates, subtract a common origin from the
-        integer coordinates of the points and the axis in integer
-        arithmetic, before converting them to float64.
+        The kernel takes each coordinate as float64, which can round
+        integers beyond ``2**53`` in magnitude. The accuracy in the notes
+        applies at the rounded position. Follow the recentering guidance
+        in :func:`pymedphys.interpolate.interp` to preserve integer offsets
+        and avoid unsigned wraparound before converting to float64.
     extrap_fill_value : float, optional
         The value given to each point that lies outside the grid. A point on
         the edge of the grid is inside it. Default is None, which gives
@@ -481,12 +480,11 @@ def interp_linear_2d(axes_known, values, points_interp, extrap_fill_value=None):
     points_interp : np.ndarray
         The points at which to interpolate, with shape ``(n, 2)``. Each row
         holds the ``x`` and ``y`` coordinates of one point.
-        The kernel takes each coordinate as float64, which can round an
-        integer one beyond 2**53 in magnitude, and the accuracy given in the
-        notes applies at the rounded position. To keep differences of one
-        unit between such coordinates, subtract a common origin from the
-        integer coordinates of the points and the axes in integer
-        arithmetic, before converting them to float64.
+        The kernel takes each coordinate as float64, which can round
+        integers beyond ``2**53`` in magnitude. The accuracy in the notes
+        applies at the rounded position. Follow the recentering guidance
+        in :func:`pymedphys.interpolate.interp` to preserve integer offsets
+        and avoid unsigned wraparound before converting to float64.
     extrap_fill_value : float, optional
         The value given to each point that lies outside the grid along
         either axis. A point on the edge of the grid is inside it. Default is
@@ -755,12 +753,11 @@ def interp_linear_3d(axes_known, values, points_interp, extrap_fill_value=None):
     points_interp : np.ndarray
         The points at which to interpolate, with shape ``(n, 3)``. Each row
         holds the ``x``, ``y`` and ``z`` coordinates of one point.
-        The kernel takes each coordinate as float64, which can round an
-        integer one beyond 2**53 in magnitude, and the accuracy given in the
-        notes applies at the rounded position. To keep differences of one
-        unit between such coordinates, subtract a common origin from the
-        integer coordinates of the points and the axes in integer
-        arithmetic, before converting them to float64.
+        The kernel takes each coordinate as float64, which can round
+        integers beyond ``2**53`` in magnitude. The accuracy in the notes
+        applies at the rounded position. Follow the recentering guidance
+        in :func:`pymedphys.interpolate.interp` to preserve integer offsets
+        and avoid unsigned wraparound before converting to float64.
     extrap_fill_value : float, optional
         The value given to each point that lies outside the grid along any
         axis. A point on the edge of the grid is inside it. Default is None,
