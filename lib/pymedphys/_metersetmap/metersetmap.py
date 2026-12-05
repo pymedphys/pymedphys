@@ -43,6 +43,9 @@ def calc_metersetmap(
     point. A negative value indicates travel over the isocentre. All positional
     arguments are defined at the isocentre projection with the units of mm.
 
+    Opposing leaves, or opposing jaws, may overlap, as measured positions can.
+    Every point behind either of them is then blocked.
+
     Parameters
     ----------
     mu : numpy.ndarray
@@ -577,7 +580,10 @@ def _calc_device_open(blocked_by_device):
             axis=0,
         )
 
-        device_open[device] = 1 - device_sum
+        # Where opposing leaves or jaws overlap, the blocked fraction of each
+        # includes the overlap, so their sum can exceed one. Every point is
+        # then behind one or the other, so the open fraction is zero.
+        device_open[device] = np.clip(1 - device_sum, 0, 1)
 
     return device_open
 

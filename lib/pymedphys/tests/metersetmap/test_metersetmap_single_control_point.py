@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018 Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -33,6 +34,22 @@ REFERENCE_METERSETMAP = [
     [0.03, 0.17, 0.2, 0.2, 0.2, 0.17, 0.03],
 ]
 
+# Three 5 mm leaf pairs centred at y = -5, 0 and 5 mm. The outer pairs are
+# open from x = -5 to 5 mm. The middle pair is closed with its left tip at
+# x = 1.2 mm and its right tip at x = 0.8 mm, so the tips overlap by 0.4 mm,
+# as the logged positions of a closed pair can.
+OVERLAPPING_TIPS = [[5, 5], [-1.2, 0.8], [5, 5]]
+OVERLAPPING_TIPS_LEAF_PAIR_WIDTHS = [5, 5, 5]
+
+
+def _open_fraction(pixel_centres, lower_edge, upper_edge):
+    """Fraction of each 1 mm pixel that lies between the two edges."""
+    open_length = np.minimum(pixel_centres + 0.5, upper_edge) - np.maximum(
+        pixel_centres - 0.5, lower_edge
+    )
+
+    return np.maximum(open_length, 0)
+
 
 def test_partial_jaws():
     """Partial jaw location should give a fractional result."""
@@ -41,3 +58,44 @@ def test_partial_jaws():
     )
 
     assert np.allclose(np.round(metersetmap, 2), REFERENCE_METERSETMAP)
+
+
+def test_overlapping_leaf_tips_close_the_pair():
+    """Leaf tips that overlap block their whole leaf pair.
+
+    Every point along the pair is behind one leaf or the other, so none of
+    the pair is open. The outer pairs are unaffected.
+    """
+    mlc = [OVERLAPPING_TIPS, OVERLAPPING_TIPS]
+    jaw = [[7.5, 7.5], [7.5, 7.5]]
+
+    grid, metersetmap = calc_single_control_point(
+        mlc, jaw, leaf_pair_widths=OVERLAPPING_TIPS_LEAF_PAIR_WIDTHS
+    )
+
+    expected = (
+        _open_fraction(grid["jaw"], -7.5, 7.5)[:, None]
+        * _open_fraction(grid["mlc"], -5, 5)[None, :]
+    )
+    expected[np.abs(grid["jaw"]) < 2.5, :] = 0  # rows of the middle pair
+
+    assert np.allclose(metersetmap, expected)
+
+
+def test_overlapping_jaws_and_leaf_tips_let_nothing_through():
+    """Jaws that overlap over leaf tips that overlap give zero.
+
+    The open fractions of the jaws and of the leaves are multiplied, so where
+    both overlap they must not both be negative and give a positive value.
+    """
+    mlc = [OVERLAPPING_TIPS, OVERLAPPING_TIPS]
+    # The lower jaw's edge is at y = 1.2 mm and the upper jaw's edge is at
+    # y = 0.8 mm, so the jaws overlap by 0.4 mm over the middle pair.
+    jaw = [[-1.2, 0.8], [-1.2, 0.8]]
+
+    _, metersetmap = calc_single_control_point(
+        mlc, jaw, leaf_pair_widths=OVERLAPPING_TIPS_LEAF_PAIR_WIDTHS
+    )
+
+    assert metersetmap.size > 0
+    assert np.all(metersetmap == 0)
