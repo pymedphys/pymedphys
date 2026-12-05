@@ -690,7 +690,17 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
   being merged, stacked pull requests, no deprecation before a replacement is
   released, dependencies added with their first consumer, and design documents
   and tracking issues for work spanning many pull requests.
-  [PR #2076](https://github.com/pymedphys/pymedphys/pull/2076), [PR #2095](https://github.com/pymedphys/pymedphys/pull/2095)
+  Each author has no more than five pull requests ready for review at once;
+  maintainers may set a different pace for their own work. Authors, including
+  those using AI, link overlapping work and resolve conflicts through review.
+  For changes to scientific behaviour, the pull request template asks for the
+  source of the expected result, and a second person familiar with the
+  workflow checks the evidence before merge. On a maintainer's own pull
+  request, an AI review can perform that check if it confirms the expected
+  result, records which inputs or devices it covers, and meets a dated
+  minimum model and reasoning level.
+  [PR #2076](https://github.com/pymedphys/pymedphys/pull/2076), [PR #2095](https://github.com/pymedphys/pymedphys/pull/2095),
+  [PR #2844](https://github.com/pymedphys/pymedphys/pull/2844)
 - **[Contributor facing only]** CI now selects Python, documentation, tooling, and security checks from the complete tested pull request diff. Unknown inputs select every standard check; symlinks, submodules, or an unverifiable diff select every check; and the required summaries reject unexpected skips. Integration and database tests are cost-gated: besides running on `main` and on pull requests that carry their labels, they run only for inputs that no standard check validates, such as dependency metadata, CI configuration, packaging filters, slow tests, doctests, shared test data, and the release tooling. Policy tests keep the lists of slow-test and doctest modules equal to what a scan of the package finds. The step summary names the reason for each selected check, including the path behind any fallback. Jobs that need only tools, such as pre-commit, no longer install the scientific stack, and only jobs that use the downloaded test data restore its cache. [PR #2077](https://github.com/pymedphys/pymedphys/pull/2077)
 - **[Contributor facing only]** Added the design document for the DICOM
   de-identification engine that will replace `pymedphys.dicom.anonymise` and
