@@ -66,7 +66,7 @@ def create_image_files(image, export_path):
     except KeyError:
         pass  # Incase it is not present in header
 
-    img_file = os.path.join(image.path, f"ImageSet_{image.image['ImageSetID']}.img")
+    img_file = image._image_set_path(".img")
     if os.path.isfile(img_file):
         allframeslist = []
         pixel_array = np.fromfile(img_file, dtype=np.short)
@@ -189,9 +189,7 @@ def convert_image(image, export_path):
         "Converting image patient name, birthdate and id to match pinnacle"
     )
 
-    dicom_directory = os.path.join(
-        image.path, f"ImageSet_{image.image['ImageSetID']}.DICOM"
-    )
+    dicom_directory = image._image_set_path(".DICOM")
 
     if not os.path.exists(dicom_directory):
         # Image set folder not found, need to ignore patient
@@ -202,8 +200,16 @@ def convert_image(image, export_path):
         return
 
     for file in os.listdir(dicom_directory):
-        # try:
-        imageds = pydicom.dcmread(os.path.join(dicom_directory, file), force=True)
+        # Entries inside an otherwise valid DICOM folder can still be symlinks
+        # to unrelated patient data. Do not follow them when importing.
+        source = os.path.join(dicom_directory, file)
+        if (
+            os.path.islink(source)
+            or os.path.dirname(os.path.realpath(source))
+            != os.path.realpath(dicom_directory)
+        ):
+            raise ValueError("Unsafe Pinnacle DICOM image source path")
+        imageds = pydicom.dcmread(source, force=True)
 
         imageds.PatientName = image.pinnacle.patient_info["FullName"]
         imageds.PatientID = image.pinnacle.patient_info["MedicalRecordNumber"]
