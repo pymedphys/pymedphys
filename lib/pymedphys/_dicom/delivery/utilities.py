@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -39,13 +40,52 @@ def mlc_dd2dcm(mlc):
     return dicom_mlc_format
 
 
-def angle_dd2dcm(angle):
-    diff = np.append(np.diff(angle), 0)
+# Control points of a device that turns through 180 degrees are assumed to be
+# less than this many degrees apart there.
+_CROSSING_STEP = 10.0
+
+# The direction written for an increasing angle. The gantry angle increases
+# clockwise viewed from the isocentre towards the gantry, which is how DICOM
+# views the gantry (PS3.3 C.8.8.14). The collimator angle increases clockwise
+# viewed from the isocentre towards the radiation source (IEC 61217), and
+# DICOM views the collimator from the radiation source, so it increases
+# counter-clockwise there.
+_INCREASING = {"gantry": ("CW", "CC"), "collimator": ("CC", "CW")}
+
+
+def angle_dd2dcm(angle, device="gantry"):
+    if device not in _INCREASING:
+        raise ValueError(f"The device must be 'gantry' or 'collimator', not {device}.")
+    increasing, decreasing = _INCREASING[device]
+
+    angle = np.asarray(angle)
+    # Differences are taken in floating point, because those of integer
+    # angles can overflow.
+    values = angle.astype(float)
+    diff = np.diff(values)
+    # The readers return angles in (-180, 180]. A large step is normally a
+    # long turn through 0 and keeps the sign of its difference. A step on
+    # opposite sides of 180 degrees whose angles are less than 10 degrees
+    # apart once wrapped round is a turn across 180 degrees, a jump of more
+    # than 350 degrees in this range, and its direction is that of the short
+    # turn. This assumes that the control points of a device that turns
+    # through 180 degrees are less than 10 degrees apart there. A longer
+    # step cannot be told from a long turn through 0, and keeps the sign of
+    # its difference, as does a turn of exactly 180 degrees.
+    crossing = (
+        (np.abs(diff) > 180)
+        & (360 - np.abs(diff) < _CROSSING_STEP)
+        & (np.sign(values[:-1]) != np.sign(values[1:]))
+    )
+    diff = np.where(crossing, np.where(diff > 0, diff - 360, diff + 360), diff)
+    diff = np.append(diff, 0)
     movement = (np.empty_like(angle)).astype(str)  # pylint: disable = no-member
 
-    movement[diff > 0] = "CW"
-    movement[diff < 0] = "CC"
-    movement[diff == 0] = "NONE"
+    movement[diff > 0] = increasing
+    movement[diff < 0] = decreasing
+    # A change of a whole turn, such as from 180 to -180 degrees, the two
+    # signed forms of one angle, is no motion.
+    movement[np.remainder(diff, 360) == 0] = "NONE"
 
     # Copy, so that adding 360 to negative angles leaves the caller's array
     # unchanged.

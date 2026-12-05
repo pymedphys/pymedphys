@@ -160,6 +160,45 @@ def _check_control_points_that_leave_out_a_device(
             )
 
 
+def _refuse_monitor_units_between_beams(monitor_units, masks):
+    """Refuse monitor units delivered between the control points of two beams.
+
+    Each beam is written from the control points that match its gantry
+    angle, with its monitor units counted from its own first control
+    point, so monitor units delivered between control points that match
+    different beams would be left out of the plan.
+    """
+    beams = np.argmax(np.asarray(masks), axis=0)
+    delivered = np.diff(np.asarray(monitor_units, dtype=float)) > 0
+    if np.any(delivered & (np.diff(beams) != 0)):
+        raise ValueError(
+            "Monitor units are delivered between control points that match "
+            "different beams of the template, such as during an arc from one "
+            "beam's gantry angle to another's. The beams written would leave "
+            "those monitor units out."
+        )
+
+
+def _refuse_collimator_half_turns(monitor_units, collimator):
+    """Refuse a collimator half-turn while monitor units are delivered.
+
+    The direction of rotation of a step across 180 degrees is written
+    from the shorter turn between two angles, which cannot tell a clockwise half-turn from an
+    anticlockwise one, and a delivery records the angles alone.
+    """
+    delivered = np.diff(np.asarray(monitor_units, dtype=float)) > 0
+    # To within rounding: an IEC angle above 180 is held less 360.
+    half_turn = np.isclose(
+        np.abs(np.diff(np.asarray(collimator, dtype=float))), 180, rtol=0, atol=1e-6
+    )
+    if np.any(delivered & half_turn):
+        raise ValueError(
+            "The collimator turns by 180 degrees between two control points "
+            "while monitor units are delivered. Its direction cannot be told "
+            "from the angles, so it cannot be written."
+        )
+
+
 class DeliveryDicom(DeliveryBase):
     @classmethod
     def from_dicom(cls, rtplan: dicom_path_or_dataset, fraction_group_number=None):
@@ -184,6 +223,16 @@ class DeliveryDicom(DeliveryBase):
         -------
         delivery : pymedphys.Delivery or dict of pymedphys.Delivery
 
+        Notes
+        -----
+        Gantry and collimator angles given from 0 to 360 degrees, as
+        IEC 61217 holds them, are returned from -180 to 180 degrees: an
+        angle above 180 has 360 subtracted once. An angle outside 0 to
+        360 degrees, which DICOM permits as an equivalent encoding, is
+        not wrapped into that range, so 541 is returned as 181. An angle
+        of exactly 180 degrees takes the sign of the beam's nearest
+        control point at another angle, and stays 180 where that control
+        point is at 0 or 360 degrees.
         """
 
         if isinstance(rtplan, pydicom.Dataset):
@@ -259,7 +308,13 @@ class DeliveryDicom(DeliveryBase):
             Weight is not a positive, finite number or is below
             ``sys.float_info.min``, where a float no longer has full
             precision, or if no single fraction group matches the
-            delivery.
+            delivery. Also if monitor units are delivered between two
+            control points that match different template beams, such
+            as during an arc from one beam's gantry angle to another's,
+            because the beams written would leave them out, or while
+            the collimator turns by 180 degrees between two control
+            points, because the angles do not tell the direction of
+            that turn.
 
         Notes
         -----
@@ -286,7 +341,23 @@ class DeliveryDicom(DeliveryBase):
         -180 to 180 degrees without wrapping round at 180 degrees, so
         beams at 179 and 181 degrees count as 358 degrees apart, and a
         lone beam at 180 degrees takes control points at 179.5 degrees
-        but not at 180.5 degrees.
+        but not at 180.5 degrees. A step between two control points on
+        opposite sides of 180 degrees whose angles are less than 10
+        degrees apart, such as 179 to -179 degrees, is a turn across 180
+        degrees, and its direction of rotation is written from that
+        short turn. This assumes that retained control points of a
+        device turning through 180 degrees are less than 10 degrees
+        apart there; a longer step across 180 degrees is read as a turn
+        through 0 degrees. Every other step is written from the sign of
+        the change in angle, so -170 to 20 degrees is a turn of 190
+        degrees in the direction of increasing angle. The angles of a
+        turn of exactly 180 degrees do not tell its direction, which is
+        why such a turn is refused above. A change of 360 degrees, as
+        between the two signed forms of 180 degrees, is written as no
+        rotation. An increasing angle is written as clockwise for the
+        gantry, viewed from the isocentre towards the gantry, and as
+        counter-clockwise for the collimator, viewed from the radiation
+        source (PS3.3 C.8.8.14.8, IEC 61217).
         """
         filtered = self._filter_cps()
         if fraction_group_number is None:
@@ -302,8 +373,15 @@ class DeliveryDicom(DeliveryBase):
 
         gantry_tol = utilities.gantry_tol_from_gantry_angles(template_gantry_angles)
 
-        all_masked_delivery_data = filtered._mask_by_gantry(  # pylint: disable = protected-access
+        masks = filtered._gantry_angle_masks(  # pylint: disable = protected-access
             template_gantry_angles, gantry_tol
+        )
+        _refuse_monitor_units_between_beams(filtered.monitor_units, masks)
+        _refuse_collimator_half_turns(filtered.monitor_units, filtered.collimator)
+
+        all_masked_delivery_data = tuple(
+            filtered._apply_mask_to_delivery_data(mask)  # pylint: disable = protected-access
+            for mask in masks
         )
 
         fraction_index = _pmp_rtplan.get_fraction_group_index(
@@ -576,8 +654,10 @@ class DeliveryDicom(DeliveryBase):
         monitor_units = self.monitor_units
         mlc = utilities.mlc_dd2dcm(self.mlc)
         jaw = utilities.jaw_dd2dcm(self.jaw)
-        gantry_angle, gantry_movement = utilities.angle_dd2dcm(self.gantry)
-        collimator_angle, collimator_movement = utilities.angle_dd2dcm(self.collimator)
+        gantry_angle, gantry_movement = utilities.angle_dd2dcm(self.gantry, "gantry")
+        collimator_angle, collimator_movement = utilities.angle_dd2dcm(
+            self.collimator, "collimator"
+        )
 
         return {
             "monitor_units": monitor_units,
