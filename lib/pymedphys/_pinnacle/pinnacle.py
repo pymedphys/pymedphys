@@ -124,7 +124,7 @@ class PinnacleExport:
 
         if not self._patient_info:
             path_patient = os.path.join(self._path, "Patient")
-            self.logger.debug("Reading patient data from: %s", path_patient)
+            self.logger.debug("Reading demographics from the selected Pinnacle patient export")
             self._patient_info = pinn_to_dict(path_patient)
 
             # Set the full patient name

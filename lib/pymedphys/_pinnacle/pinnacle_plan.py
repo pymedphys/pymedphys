@@ -152,7 +152,7 @@ class PinnaclePlan:
 
         if not self._machine_info:
             path_machine = os.path.join(self._path, "plan.Pinnacle.Machines")
-            self.logger.debug("Reading machine data from: %s", path_machine)
+            self.logger.debug("Reading machine data for the selected Pinnacle plan")
             self._machine_info = pinn_to_dict(path_machine)
 
         return self._machine_info
@@ -169,7 +169,7 @@ class PinnaclePlan:
 
         if not self._trials:
             path_trial = os.path.join(self._path, "plan.Trial")
-            self.logger.debug("Reading trial data from: %s", path_trial)
+            self.logger.debug("Reading trial data for the selected Pinnacle plan")
             self._trials = pinn_to_dict(path_trial)
             if isinstance(self._trials, dict):
                 self._trials = [self._trials["Trial"]]
@@ -244,7 +244,7 @@ class PinnaclePlan:
 
         if not self._points:
             path_points = os.path.join(self._path, "plan.Points")
-            self.logger.debug("Reading points data from: %s", path_points)
+            self.logger.debug("Reading point data for the selected Pinnacle plan")
             self._points = pinn_to_dict(path_points)
 
             if isinstance(self._points, dict):
