@@ -150,6 +150,15 @@ def _username_label(app_test):
     return label
 
 
+def _open_in_cp1252(file, mode="r", **kwargs):
+    """Open a text file that names no encoding in cp1252, the ANSI code page of
+    Western European versions of Windows, as Python does there unless its UTF-8
+    mode is on, whatever the platform."""
+    if "b" not in mode:
+        kwargs.setdefault("encoding", "cp1252")
+    return open(file, mode, **kwargs)  # pylint: disable = unspecified-encoding
+
+
 def _saved_sites(config_dir):
     path = config_dir / "config.toml"
     if not path.exists():
@@ -258,6 +267,22 @@ def test_saving_writes_to_the_file_config_is_read_from(config_dir, hops):
     [site] = pmp_config.get_config()["site"]
     assert site["name"] == "clinic"
     assert site["mosaiq"]["hostname"] == HOSTNAME
+
+
+def test_saving_keeps_the_config_utf8(config_dir, monkeypatch):
+    """TOML files are UTF-8, whatever the platform's default encoding."""
+    from pymedphys._streamlit.utilities import mosaiq as st_mosaiq
+
+    for module in (pmp_config, st_mosaiq):
+        monkeypatch.setattr(module, "open", _open_in_cp1252, raising=False)
+
+    (config_dir / "config.toml").write_text(
+        "version = 0\n\n[[site]]\nname = 'Ávila'\n", encoding="utf-8"
+    )
+
+    st_mosaiq.save_mosaiq_config_to_file("Hôpital", HOSTNAME)
+
+    assert [site["name"] for site in _saved_sites(config_dir)] == ["Ávila", "Hôpital"]
 
 
 def test_failed_endpoint_is_not_saved_and_can_be_corrected(
