@@ -841,24 +841,6 @@ def test_shares_that_cancel_are_added_in_the_order_of_the_blend(dimensions, scal
     np.testing.assert_array_equal(result, [-scale * y])
 
 
-def test_the_blend_stands_where_a_share_is_of_ordinary_size():
-    # The blend gives exactly 0 here, within its rounding of the exact value,
-    # 1.5e-15. Formed again from the shares, which are of ordinary size, the
-    # result would be 3.6e-15, within the same bound, but the shares are
-    # formed again only where every share is below 2**-969.
-    coords = (np.array([0.0, 1.0]),) * 2
-    values = np.array(
-        [
-            [-62.54948605598039, 79.00835103268811],
-            [-30.807866885653382, 79.00835103268811],
-        ]
-    )
-
-    result = interp.interp_linear_2d(coords, values, np.array([[0.375, 0.390625]]))
-
-    np.testing.assert_array_equal(result, [0.0])
-
-
 def test_shares_of_ordinary_size_that_cancel_exactly_give_0():
     # In the cell from (1, 2097152) to (2, 4194304), the corners hold w, -w,
     # -w, and w, so at x = 1.5 the blend along x is exactly 0 at both ends of

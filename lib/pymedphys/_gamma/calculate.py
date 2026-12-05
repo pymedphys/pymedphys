@@ -312,8 +312,10 @@ def gamma(
         radius, which can report a failing point as passing. If the gap
         between representable coordinates approaches or exceeds the search
         step, subtract a nearby common origin from both grids before
-        precision is lost. For integer coordinates, subtract it in integer
-        arithmetic before converting to float64.
+        precision is lost. For integer coordinates, use arithmetic that can
+        represent every difference exactly before converting to float64.
+        In each unsigned dimension, choose a representable origin at or
+        below both grids' minimum coordinate to avoid wraparound.
 
         Where a point of the exact minimum lies at least ``c`` search steps
         inside the edges of the evaluation grid, along each of its axes with
@@ -344,13 +346,14 @@ def gamma(
         The implementation that interpolates the evaluation dose. Both
         interpolate linearly on the evaluation coordinates after conversion
         to float64. NumPy's type promotion when combining reference
-        coordinates and shell offsets determines the dtype of the sampled
-        positions. Cast any extended-precision reference arrays to float64
-        before calling with the "pymedphys" interpolator, which uses Numba.
-        Conversion to float64 can round integer coordinates beyond
-        ``2**53`` in magnitude. Follow the common-origin advice under
-        ``search_step_fraction`` before casting if the offsets are small
-        relative to the coordinates.
+        coordinates and shell offsets determines the dtype of the query
+        array passed to the interpolator. SciPy converts that array to
+        float64. For the "pymedphys" interpolator, supply float64 reference
+        arrays if their dtype is unsupported by Numba, such as a wider
+        ``numpy.longdouble``. Float64 conversion can round wider floating-point
+        coordinates and integers beyond ``2**53`` in magnitude. Follow the
+        common-origin advice under ``search_step_fraction`` before casting
+        when the offsets are small relative to the coordinates.
 
         By default the calculation uses "pymedphys", or "scipy" where the
         evaluation coordinates are unevenly spaced, without a warning, and

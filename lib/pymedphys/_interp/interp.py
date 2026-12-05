@@ -973,14 +973,19 @@ def interp(
     about 9e307 in magnitude can break. These requirements are checked even
     with ``skip_checks=True``.
 
-    With float64 axes, which the checks form and ``skip_checks=True``
-    requires, the kernels take each coordinate of a point at which to
-    interpolate, whether given in `points_interp` or formed from
-    `axes_interp`, as float64, which can round an integer one beyond 2**53
-    in magnitude, and the result is the interpolation at the rounded
-    position. To keep differences of one unit between such coordinates,
-    subtract a common origin from the integer coordinates of the points and
-    the axes in integer arithmetic before passing them.
+    With checks enabled, the known axes and values are cast to float64.
+    Numba receives the query array in its existing dtype, whether supplied
+    as ``points_interp`` or built from ``axes_interp``. Convert query coordinates
+    in unsupported dtypes, such as float16 or a wider ``numpy.longdouble``,
+    to float64 before calling ``interp``.
+
+    The kernels use each accepted query coordinate as float64. This can
+    round integers beyond ``2**53`` in magnitude. To preserve neighbouring
+    positions, subtract a common origin from the known and query coordinates
+    before conversion. Use integer arithmetic that can represent every
+    difference exactly. For unsigned subtraction, choose a representable
+    origin at or below the minimum known and query coordinate in each
+    dimension.
     """
     if axes_interp is not None and points_interp is None:
         mgrids = np.meshgrid(*axes_interp, indexing="ij")

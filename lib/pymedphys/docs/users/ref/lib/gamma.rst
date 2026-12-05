@@ -106,13 +106,15 @@ Gamma at a reference point is a minimum over the whole evaluation dose.
 the point, ``search_step_fraction`` of the distance criterion apart, with the
 evaluation dose interpolated linearly at points no farther apart on each
 shell. Both interpolators, ``"pymedphys"`` and ``"scipy"``, interpolate
-linearly on evaluation coordinates converted to float64. The sampled
-positions use the dtype NumPy produces when it combines the reference
-coordinates with the shell offsets. If your reference coordinate arrays
-use extended precision (such as ``numpy.longdouble`` where it is wider than
-float64), cast them to float64 before using the ``"pymedphys"`` interpolator,
-which uses Numba. Conversion to float64 can round an integer coordinate
-beyond ``2**53`` in magnitude.
+linearly on evaluation coordinates converted to float64. NumPy combines
+the reference coordinates with the shell offsets to build the query array.
+SciPy then converts that array to float64, which can round a position even
+on the zero-radius shell. For the ``"pymedphys"`` interpolator, supply float64
+reference coordinates if their dtype is unsupported by Numba, such as
+``numpy.longdouble`` on platforms where it is wider than float64. Conversion
+to float64 can round wider floating-point coordinates and integers beyond
+``2**53`` in magnitude. Recenter both grids before conversion when the
+offsets are small relative to the coordinates.
 
 - In exact arithmetic, the search can only overestimate gamma, because
   every point it samples is a candidate for the minimum, although values
@@ -140,7 +142,10 @@ beyond ``2**53`` in magnitude.
   gamma of 0.7, a pass. If the gap between representable coordinates
   approaches or exceeds the search step, subtract a nearby common origin
   from both grids before precision is lost. For integer coordinates,
-  subtract it in integer arithmetic before converting to float64.
+  use arithmetic that can represent every difference exactly before
+  converting to float64. In each unsigned dimension, choose a
+  representable origin at or below both grids' minimum coordinate to avoid
+  wraparound.
 - Where the minimum lies well inside the evaluation grid, the overestimate
   has a bound, given :ref:`below <gamma-search-bound>`. At the default step,
   where the evaluation dose changes by one dose criterion across one distance
