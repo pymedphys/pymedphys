@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,6 +15,7 @@
 
 """Exercise Pinnacle export edge cases without downloading patient datasets."""
 
+import functools
 import logging
 import struct
 from types import SimpleNamespace
@@ -21,12 +23,14 @@ from types import SimpleNamespace
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
+from pymedphys._pinnacle.pinn_yaml import pinn_to_dict
 from pymedphys._pinnacle.pinnacle_exceptions import (
     MissingBeamDoseError,
     MissingCTImageError,
     MissingTrialBeamsError,
 )
-from pymedphys.pinnacle import PinnacleExport
+from pymedphys._pinnacle.rtstruct import find_iso_center
+from pymedphys.pinnacle import PinnacleExport, PinnaclePlan
 
 pytestmark = pytest.mark.pydicom
 
@@ -183,5 +187,461 @@ def test_exports_reject_missing_trial_beams(tmp_path, exporter, beam_list):
 
     with pytest.raises(MissingTrialBeamsError, match="No Beams"):
         exporter(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+def _control_point(gantry, weight, leaf_cm, jaw_cm=5, leaf_pairs=2):
+    """Supply a Pinnacle control point with an MLC of leaf_pairs leaf pairs.
+
+    Every leaf is leaf_cm and every jaw jaw_cm from the central axis, so
+    in DICOM its MLCX positions are -10 * leaf_cm mm on the first bank
+    and 10 * leaf_cm mm on the second, and each jaw pair is at
+    -10 * jaw_cm and 10 * jaw_cm mm.
+    """
+    points = ", ".join([str(leaf_cm)] * (2 * leaf_pairs))
+    return {
+        "Gantry": gantry,
+        "Collimator": 0,
+        "Couch": 0,
+        "Weight": weight,
+        "LeftJawPosition": jaw_cm,
+        "RightJawPosition": jaw_cm,
+        "TopJawPosition": jaw_cm,
+        "BottomJawPosition": jaw_cm,
+        "WedgeContext": {"WedgeName": "No Wedge"},
+        "MLCLeafPositions": {"RawData": {"Points[]": points}},
+    }
+
+
+def _beam(name, isocenter_name, beam_type, control_points):
+    """Supply a beam prescribed to its isocentre."""
+    return {
+        "Name": name,
+        "FieldID": name,
+        "IsocenterName": isocenter_name,
+        "PrescriptionName": "rx",
+        "PrescriptionPointName": isocenter_name,
+        "MachineNameAndVersion": "Linac: 2026-01-01",
+        "MachineEnergyName": "6X",
+        "Modality": "Photons",
+        "SetBeamType": beam_type,
+        "SSD": 95,
+        "MonitorUnitInfo": {"PrescriptionDose": 100, "NormalizedDose": 1},
+        "CPManager": {
+            "CPManagerObject": {
+                "NumberOfControlPoints": len(control_points),
+                "ControlPointList": control_points,
+            }
+        },
+    }
+
+
+def _multileaf(path, widths_mm):
+    """Read the MultiLeaf of a machine whose leaf pairs have these widths.
+
+    The leaf pairs are adjacent, centred on the central axis and listed
+    from the most negative Y. As in plan.Pinnacle.Machines, each is given
+    by its YCenterPosition and Width in cm.
+    """
+    lower_mm = -sum(widths_mm) / 2
+    leaf_pairs = ""
+    for width_mm in widths_mm:
+        leaf_pairs += (
+            "    MLCLeafPair ={\n"
+            f"      YCenterPosition = {(lower_mm + width_mm / 2) / 10:g};\n"
+            "      NegateLeafCoordinate = 0;\n"
+            f"      Width = {width_mm / 10:g};\n"
+            "    };\n"
+        )
+        lower_mm += width_mm
+
+    machines_path = path / "plan.Pinnacle.Machines"
+    machines_path.write_text(
+        f"MultiLeaf ={{\n  LeafPairList ={{\n{leaf_pairs}  }};\n}};\n"
+    )
+    return pinn_to_dict(str(machines_path))["MultiLeaf"]
+
+
+def _make_rtplan(path, beams):
+    """Supply a head first supine plan with two isocentre points.
+
+    For this orientation the Pinnacle point (x, y, z) cm is the DICOM
+    point (10x, -10y, -10z) mm, so Iso1 at (1, 2, 3) cm is
+    (10, -20, -30) mm and Iso2 at (-4, -5, -6) cm is (-40, 50, 60) mm.
+    As for a plan read from Pinnacle files, the plan's own isocentre is
+    the last point named like an isocentre, Iso2. The machine's MLC has
+    two leaf pairs 10 mm wide, as _control_point gives by default.
+    """
+    plan = _make_plan(path, [])
+    plan.trial_info["BeamList"] = beams
+    plan.machine_info = {
+        "Name": "Linac",
+        "VersionTimestamp": "2026-01-01",
+        "PhotonEnergyList": [
+            {
+                "Name": "6X",
+                "PhysicsData": {"OutputFactor": {"DosePerMuAtCalibration": 0.01}},
+            }
+        ],
+        "MultiLeaf": _multileaf(path, [10, 10]),
+    }
+    plan.primary_image.image_header = {"patient_position": "HFS"}
+    plan.points = [
+        {"Name": "Iso1", "XCoord": 1, "YCoord": 2, "ZCoord": 3},
+        {"Name": "Iso2", "XCoord": -4, "YCoord": -5, "ZCoord": -6},
+    ]
+    plan.convert_point = functools.partial(PinnaclePlan.convert_point, plan)
+    find_iso_center(plan)
+    return plan
+
+
+def _export_rtplan(plan, path):
+    PinnacleExport.export_plan(plan, export_path=path)
+    (rtplan_path,) = path.glob("RP.*.dcm")
+    return pydicom.dcmread(rtplan_path)
+
+
+def _floats(values):
+    return None if values is None else [float(value) for value in values]
+
+
+def _positions(control_point, device_type):
+    """Return a control point's positions of one device, or None."""
+    for device in control_point.BeamLimitingDevicePositionSequence:
+        if device.RTBeamLimitingDeviceType == device_type:
+            return _floats(device.LeafJawPositions)
+    return None
+
+
+def _mlc(beam):
+    """Return a beam's MLCX item of its Beam Limiting Device Sequence."""
+    (mlc,) = [
+        device
+        for device in beam.BeamLimitingDeviceSequence
+        if device.RTBeamLimitingDeviceType == "MLCX"
+    ]
+    return mlc
+
+
+def _cumulative_weights(beam):
+    return [float(cp.CumulativeMetersetWeight) for cp in beam.ControlPointSequence]
+
+
+def test_export_plan_step_and_shoot_segments(tmp_path):
+    """Each segment keeps its own aperture and weight, each beam its isocentre.
+
+    A step and shoot segment is a pair of DICOM control points with its
+    aperture, between which the segment's Pinnacle weight is delivered
+    (PS3.3 C.8.8.14.5). A value that changes during a beam, such as the
+    jaws of the first beam, is given at every control point, and one that
+    does not, such as the gantry angle, at the first only.
+    """
+    plan = _make_rtplan(
+        tmp_path,
+        [
+            _beam(
+                "B1",
+                "Iso1",
+                "Step & Shoot MLC",
+                [
+                    _control_point(0, 0.3, 1, jaw_cm=2),
+                    _control_point(0, 0.7, 2, jaw_cm=3),
+                ],
+            ),
+            _beam(
+                "B2",
+                "Iso2",
+                "Step & Shoot MLC",
+                [_control_point(90, 0.6, 3), _control_point(90, 0.4, 4)],
+            ),
+        ],
+    )
+
+    first, second = _export_rtplan(plan, tmp_path).BeamSequence
+
+    assert first.NumberOfControlPoints == 4
+    assert _cumulative_weights(first) == pytest.approx([0, 0.3, 0.3, 1])
+    assert [_positions(cp, "MLCX") for cp in first.ControlPointSequence] == [
+        [-10, -10, 10, 10],
+        [-10, -10, 10, 10],
+        [-20, -20, 20, 20],
+        [-20, -20, 20, 20],
+    ]
+    for device_type in ("ASYMX", "ASYMY"):
+        assert [_positions(cp, device_type) for cp in first.ControlPointSequence] == [
+            [-20, 20],
+            [-20, 20],
+            [-30, 30],
+            [-30, 30],
+        ]
+    assert [cp.get("GantryAngle") for cp in first.ControlPointSequence] == [
+        0,
+        None,
+        None,
+        None,
+    ]
+    assert _floats(first.ControlPointSequence[0].IsocenterPosition) == [10, -20, -30]
+
+    assert second.NumberOfControlPoints == 4
+    assert _cumulative_weights(second) == pytest.approx([0, 0.6, 0.6, 1])
+    assert [_positions(cp, "MLCX") for cp in second.ControlPointSequence] == [
+        [-30, -30, 30, 30],
+        [-30, -30, 30, 30],
+        [-40, -40, 40, 40],
+        [-40, -40, 40, 40],
+    ]
+    assert [_positions(cp, "ASYMX") for cp in second.ControlPointSequence] == [
+        [-50, 50],
+        None,
+        None,
+        None,
+    ]
+    assert [cp.get("GantryAngle") for cp in second.ControlPointSequence] == [
+        90,
+        None,
+        None,
+        None,
+    ]
+    assert _floats(second.ControlPointSequence[0].IsocenterPosition) == [-40, 50, 60]
+
+
+def test_export_plan_dynamic_arc_control_points(tmp_path):
+    """Each Pinnacle control point of an arc is one DICOM control point.
+
+    The weight of a dynamic beam's Pinnacle control point is the fraction
+    of the beam's MU delivered from it to the next one, so the last weight
+    is 0 and the cumulative meterset weight of a DICOM control point is the
+    sum of the weights before it. The gantry angle changes during the arc,
+    so it is given at every control point (PS3.3 C.8.8.14.5).
+    """
+    plan = _make_rtplan(
+        tmp_path,
+        [
+            _beam(
+                "ARC",
+                "Iso1",
+                "Dynamic Arc",
+                [
+                    _control_point(181, 0.5, 1),
+                    _control_point(270, 0.5, 2),
+                    _control_point(359, 0, 3),
+                ],
+            )
+        ],
+    )
+
+    (arc,) = _export_rtplan(plan, tmp_path).BeamSequence
+
+    assert arc.NumberOfControlPoints == 3
+    assert [cp.get("GantryAngle") for cp in arc.ControlPointSequence] == [
+        181,
+        270,
+        359,
+    ]
+    assert _cumulative_weights(arc) == pytest.approx([0, 0.5, 1])
+    assert [_positions(cp, "MLCX") for cp in arc.ControlPointSequence] == [
+        [-10, -10, 10, 10],
+        [-20, -20, 20, 20],
+        [-30, -30, 30, 30],
+    ]
+    assert [_positions(cp, "ASYMY") for cp in arc.ControlPointSequence] == [
+        [-50, 50],
+        None,
+        None,
+    ]
+    assert _floats(arc.ControlPointSequence[0].IsocenterPosition) == [10, -20, -30]
+
+
+def test_export_plan_static_beam_after_step_and_shoot(tmp_path):
+    """A static beam's single control point opens and closes its field."""
+    plan = _make_rtplan(
+        tmp_path,
+        [
+            _beam(
+                "B1",
+                "Iso1",
+                "Step & Shoot MLC",
+                [_control_point(0, 0.3, 1), _control_point(0, 0.7, 2)],
+            ),
+            _beam("B2", "Iso1", "Static", [_control_point(45, 1, 2)]),
+        ],
+    )
+
+    _, static = _export_rtplan(plan, tmp_path).BeamSequence
+
+    assert static.NumberOfControlPoints == 2
+    assert _cumulative_weights(static) == pytest.approx([0, 1])
+    assert [_positions(cp, "MLCX") for cp in static.ControlPointSequence] == [
+        [-20, -20, 20, 20],
+        [-20, -20, 20, 20],
+    ]
+    assert [cp.get("GantryAngle") for cp in static.ControlPointSequence] == [45, None]
+
+
+def test_export_plan_isocentre_fallbacks(tmp_path):
+    """Use the plan's isocentre only for a beam whose isocentre is not a point.
+
+    No beam's prescription point is a point, so each beam's dose is
+    specified at its isocentre.
+    """
+    beams = [
+        _beam(name, isocenter_name, "Static", [_control_point(0, 1, 1)])
+        for name, isocenter_name in [("B1", "Iso1"), ("B2", "Missing"), ("B3", None)]
+    ]
+    del beams[2]["IsocenterName"]
+    for beam in beams:
+        beam["PrescriptionPointName"] = "Missing"
+    plan = _make_rtplan(tmp_path, beams)
+
+    rtplan = _export_rtplan(plan, tmp_path)
+
+    expected = [[10, -20, -30], [-40, 50, 60], [-40, 50, 60]]
+    assert [
+        _floats(beam.ControlPointSequence[0].IsocenterPosition)
+        for beam in rtplan.BeamSequence
+    ] == expected
+    assert [
+        _floats(reference.BeamDoseSpecificationPoint)
+        for reference in rtplan.FractionGroupSequence[0].ReferencedBeamSequence
+    ] == expected
+
+
+@pytest.mark.parametrize(
+    "widths, boundaries",
+    [
+        pytest.param([10] * 40, list(range(-200, 201, 10)), id="40-pairs-10-mm"),
+        pytest.param(
+            [5] * 14 + [2.5] * 32 + [5] * 14,
+            list(range(-110, -40, 5))
+            + [2.5 * step for step in range(-16, 16)]
+            + list(range(40, 111, 5)),
+            id="60-pairs-2.5-and-5-mm",
+        ),
+        pytest.param(
+            [2.4] * 40,
+            # The floats nearest to -48 + 2.4 * pair mm
+            [(24 * pair - 480) / 10 for pair in range(41)],
+            id="40-pairs-2.4-mm",
+        ),
+    ],
+)
+def test_export_plan_leaf_position_boundaries_from_machine(
+    tmp_path, widths, boundaries
+):
+    """Each beam's MLC has the boundaries of its machine's leaf pairs.
+
+    An MLC of N leaf pairs has N + 1 Leaf Position Boundaries, the edges
+    of its leaf pairs in mm (PS3.3 C.8.8.14). The 60 leaf pairs of 2.5
+    and 5 mm, as in a Varian HD120 MLC, differ from the 60 pairs of 5
+    and 10 mm that earlier versions wrote for every MLC. Floating point
+    can give an edge of the 2.4 mm leaves, such as -45.6 mm, as
+    -45.60000000000001, but each boundary must be exact and fit the 16
+    characters of a DS value (PS3.5 Table 6.2-1).
+    """
+    leaf_pairs = len(widths)
+    plan = _make_rtplan(
+        tmp_path,
+        [
+            _beam(
+                "B1", "Iso1", "Static", [_control_point(0, 1, 1, leaf_pairs=leaf_pairs)]
+            ),
+            _beam(
+                "B2",
+                "Iso1",
+                "Step & Shoot MLC",
+                [
+                    _control_point(0, 0.5, 1, leaf_pairs=leaf_pairs),
+                    _control_point(0, 0.5, 2, leaf_pairs=leaf_pairs),
+                ],
+            ),
+        ],
+    )
+    plan.machine_info["MultiLeaf"] = _multileaf(tmp_path, widths)
+
+    for beam in _export_rtplan(plan, tmp_path).BeamSequence:
+        mlc = _mlc(beam)
+        assert mlc.NumberOfLeafJawPairs == leaf_pairs
+        assert _floats(mlc.LeafPositionBoundaries) == boundaries
+        assert max(len(str(value)) for value in mlc.LeafPositionBoundaries) <= 16
+        for cp in beam.ControlPointSequence:
+            assert len(_positions(cp, "MLCX")) == 2 * leaf_pairs
+
+
+def test_export_plan_leaf_pairs_listed_from_positive_y(tmp_path):
+    """The boundaries increase whichever end of the MLC is listed first."""
+    plan = _make_rtplan(
+        tmp_path, [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)])]
+    )
+    plan.machine_info["MultiLeaf"]["LeafPairList"].reverse()
+
+    (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
+
+    assert _floats(_mlc(beam).LeafPositionBoundaries) == [-10, 0, 10]
+
+
+def test_export_plan_60_leaf_pairs_without_machine_leaf_pairs(tmp_path, caplog):
+    """Without its machine's leaf pairs, a 60-pair MLC is a Millennium 120.
+
+    A Varian Millennium 120 MLC has 40 leaf pairs 5 mm wide between two
+    sets of 10 pairs 10 mm wide, centred on the central axis. Earlier
+    versions wrote its boundaries for every MLC.
+    """
+    plan = _make_rtplan(
+        tmp_path,
+        [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1, leaf_pairs=60)])],
+    )
+    del plan.machine_info["MultiLeaf"]
+
+    (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
+
+    widths = [10] * 10 + [5] * 40 + [10] * 10
+    assert _floats(_mlc(beam).LeafPositionBoundaries) == [
+        -200 + sum(widths[:pair]) for pair in range(61)
+    ]
+    assert "Varian Millennium 120" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "change_machine, message",
+    [
+        pytest.param(
+            lambda machine: machine.pop("MultiLeaf"),
+            "gives no MLC leaf pairs",
+            id="no-leaf-pairs",
+        ),
+        pytest.param(
+            lambda machine: machine.update(Name="Other"),
+            "gives no MLC leaf pairs",
+            id="other-machine",
+        ),
+        pytest.param(
+            lambda machine: machine["MultiLeaf"]["LeafPairList"].pop(),
+            "different number of leaf pairs",
+            id="one-leaf-pair",
+        ),
+        pytest.param(
+            lambda machine: machine["MultiLeaf"]["LeafPairList"][1].update(
+                YCenterPosition=0.6
+            ),
+            "not adjacent",
+            id="gap-between-leaf-pairs",
+        ),
+    ],
+)
+def test_export_plan_rejects_unknown_leaf_boundaries(tmp_path, change_machine, message):
+    """Export stops rather than write boundaries that the MLC lacks.
+
+    The control points give two leaf pairs, which match the machine's two
+    adjacent 10 mm leaf pairs until the machine data is changed. Earlier
+    versions wrote the 61 boundaries of a 60-pair MLC.
+    """
+    plan = _make_rtplan(
+        tmp_path, [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)])]
+    )
+    change_machine(plan.machine_info)
+
+    with pytest.raises(ValueError, match=message):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
 
     assert not list(tmp_path.glob("*.dcm"))
