@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
@@ -57,6 +58,11 @@ from .constants import (
     RTStructSOPClassUID,
     colors,
 )
+
+# ISO 8859-1 reads the bytes 0x80 to 0x9F as control codes, which a Long
+# String (LO) such as ROI Name cannot contain. read_roi exports them as "?",
+# as exports with code page 1252 did for most of them.
+_C1_CONTROL_CODES = re.compile(r"[\x80-\x9f]")
 
 
 # Determine which point to use for the iso center and set this value in
@@ -201,7 +207,6 @@ def read_roi(ds, plan, skip_pattern):
     image_header = plan.primary_image.image_header
 
     path_roi = os.path.join(plan.path, "plan.roi")
-    plan.logger.debug("Will skip ROIs matching pattern[%s]", skip_pattern)
 
     flag_skip_roi = False
 
@@ -209,9 +214,10 @@ def read_roi(ds, plan, skip_pattern):
     flag_points = (
         False  # bool value to tell me if I want to read the line in as point values
     )
-    plan.logger.debug("Reading ROI from: %s", path_roi)
+    plan.logger.debug("Reading ROIs from plan.roi")
     first_points = []
-    with open(path_roi) as f:
+    roi_index = 0  # the position in plan.roi of the current ROI
+    with open(path_roi, encoding="ISO-8859-1") as f:
         for _, line in enumerate(f, 1):
             if flag_skip_roi:
                 # read til we hit end of ROI
@@ -307,17 +313,34 @@ def read_roi(ds, plan, skip_pattern):
 
                 points = points + curr_points
             if "Beginning of ROI" in line:  # Start of ROI
-                ROIName = line[22:].rstrip()
-                plan.logger.debug("Start of ROI [%s]", ROIName)
+                # ROI names are source values, so the log gives the ROI's
+                # position in plan.roi instead.
+                roi_index += 1
+                # Replace before rstrip(), which also removes U+0085.
+                ROIName, control_codes = _C1_CONTROL_CODES.subn("?", line[22:])
+                ROIName = ROIName.rstrip()
+                plan.logger.debug("Start of ROI %d in plan.roi", roi_index)
 
                 if re.match(skip_pattern, ROIName):
-                    plan.logger.info("Skipping ROI [%s]", ROIName)
+                    plan.logger.info(
+                        "Skipping ROI %d in plan.roi: its name matches the skip "
+                        "pattern",
+                        roi_index,
+                    )
                     flag_skip_roi = True
                     continue
 
                 plan.roi_count = (
                     plan.roi_count + 1
                 )  # increment ROI_num because I've found a new ROI
+                if control_codes:
+                    plan.logger.warning(
+                        "The name of ROI %d in plan.roi (ROI Number %d) contains "
+                        "bytes from 0x80 to 0x9F, which ISO 8859-1 reads as "
+                        "control codes; each is exported as '?'",
+                        roi_index,
+                        plan.roi_count,
+                    )
                 roi_contour = pydicom.dataset.Dataset()
                 roi_contour.ReferencedROINumber = str(plan.roi_count)
                 ds.ROIContourSequence.append(roi_contour)
@@ -340,7 +363,11 @@ def read_roi(ds, plan, skip_pattern):
                     plan.roi_count - 1
                 ].ContourSequence = pydicom.sequence.Sequence()
                 roiinterpretedtype = "ORGAN"
-                plan.logger.info("Exporting ROI: %s", ROIName)
+                plan.logger.info(
+                    "Exporting ROI %d in plan.roi as ROI Number %d",
+                    roi_index,
+                    plan.roi_count,
+                )
             if "roiinterpretedtype:" in line:
                 roiinterpretedtype = line.split(" ")[-1].replace("\n", "")
             if "color:" in line:
@@ -351,9 +378,12 @@ def read_roi(ds, plan, skip_pattern):
                         roi_color
                     ]
                 except KeyError:
-                    plan.logger.info("ROI Color not known: %s", roi_color)
                     new_color = random.choice(list(colors))
-                    plan.logger.info("Instead, assigning color: %s", new_color)
+                    plan.logger.info(
+                        "The colour of ROI %d in plan.roi is not known; assigning %s",
+                        roi_index,
+                        new_color,
+                    )
                     ds.ROIContourSequence[plan.roi_count - 1].ROIDisplayColor = colors[
                         new_color
                     ]
@@ -390,8 +420,6 @@ def read_roi(ds, plan, skip_pattern):
                 ].NumberOfContourPoints = npts
             if "points=" in line:
                 flag_points = True
-
-    plan.logger.debug("patient pos: %s", image_header["patient_position"])
 
     return ds
 
