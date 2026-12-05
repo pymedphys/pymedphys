@@ -757,8 +757,8 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 
 ### News around this release
 
-- The team roster lists the maintainers, thanks recent contributors, and
-  records earlier contributions.
+- The README and documentation home page share a team roster that lists the
+  maintainers, thanks recent contributors, and records earlier contributions.
   [PR #2799](https://github.com/pymedphys/pymedphys/pull/2799)
 - PyMedPhys no longer has a Discourse group. Forum-like conversation and
   collaboration have moved to [GitHub Discussions](https://github.com/pymedphys/pymedphys/discussions).
