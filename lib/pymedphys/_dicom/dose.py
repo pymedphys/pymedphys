@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2025-2026 Matthew Jennings
 # Copyright (C) 2016-2021 Matthew Jennings and Simon Biggs
 
@@ -16,6 +17,7 @@
 """A DICOM RT Dose toolbox"""
 
 import copy
+import warnings
 from typing import Sequence
 
 from pymedphys._imports import matplotlib, plt, pydicom, scipy
@@ -25,6 +27,8 @@ from . import orientation
 from .compat import ensure_transfer_syntax
 from .coords import (
     _COORDINATE_ACCEPTANCE_TOLERANCE_MM,
+    _COORDINATE_QUIET_TOLERANCE_MM,
+    _NUMERICAL_TOLERANCE_MM,
     _DoseGridGeometry,
     coords_from_xyz_axes,
     coords_in_datasets_are_equal,
@@ -246,6 +250,13 @@ def get_dose_grid_structure_mask(
     undergo a mask when the contours and dose grids do not align
     inter-slice contour interpolation would be required.
 
+    Each contour is applied to the nearest dose slice, because contour and
+    dose slice positions are rounded independently. A contour plane within
+    0.01 mm of a dose slice is accepted, one up to 0.1 mm away is accepted
+    with a warning, and one further away is rejected. These are the limits
+    used to compare dose grids, each with a separate 1e-9 mm allowance for
+    arithmetic round-off; they do not assess clinical significance.
+
     For now, having two contours for the same structure name on a single
     slice is also not supported. The contours may be listed in any order.
 
@@ -272,6 +283,12 @@ def get_dose_grid_structure_mask(
     ValueError
         If an unsupported contour is provided or the dose grid does not
         align with the structure planes.
+
+    Warns
+    -----
+    UserWarning
+        If a contour plane lies more than 0.01 mm, but no more than 0.1 mm,
+        from the nearest dose slice.
 
     """
     geometry = _DoseGridGeometry.from_dataset(dose_dataset)
@@ -301,28 +318,47 @@ def get_dose_grid_structure_mask(
     if np.unique(structure_z_values).size != structure_z_values.size:
         raise ValueError("Only one contour per slice is currently supported")
 
-    # The contour slices must be consecutive dose slices.
-    sorted_dose_z = np.sort(z_dose)
-    first_dose_index = int(np.searchsorted(sorted_dose_z, structure_z_values[0]))
-    aligned_dose_z = sorted_dose_z[
-        first_dose_index : first_dose_index + structure_z_values.size
-    ]
-    if not np.array_equal(aligned_dose_z, structure_z_values):
+    # Dose slice positions are sums of two decimal values computed in binary,
+    # so they can miss a contour's decimal z by round-off: -150.3 + 22.5 is
+    # -127.80000000000001, not -127.8. Apply each contour to its nearest dose
+    # slice, within the limits used to compare dose grids. The contour slices
+    # must be consecutive dose slices.
+    plane_to_slice = np.abs(np.subtract.outer(contour_z_values, z_dose))
+    dose_indices = np.argmin(plane_to_slice, axis=1)
+    distances = np.min(plane_to_slice, axis=1)
+    accepted = _COORDINATE_ACCEPTANCE_TOLERANCE_MM + _NUMERICAL_TOLERANCE_MM
+    quiet = _COORDINATE_QUIET_TOLERANCE_MM + _NUMERICAL_TOLERANCE_MM
+    contour_slices = np.unique(dose_indices)
+    if not (
+        np.all(distances <= accepted)
+        and np.ptp(contour_slices) == contour_slices.size - 1
+    ):
         raise ValueError(
             "Only contours where both, there are no gaps in the "
             "z-axis of the contours, and the contour axis and dose "
-            "axis, are aligned are supported."
+            "axis, are aligned are supported. Each contour must lie within "
+            f"{_COORDINATE_ACCEPTANCE_TOLERANCE_MM} mm of a dose slice."
+        )
+    # Distinct contour planes can lie within the tolerance of one dose slice.
+    if contour_slices.size != dose_indices.size:
+        raise ValueError("Only one contour per slice is currently supported")
+    if np.any(distances > quiet):
+        warnings.warn(
+            "At least one contour plane lies more than "
+            f"{_COORDINATE_QUIET_TOLERANCE_MM} mm, but no more than "
+            f"{_COORDINATE_ACCEPTANCE_TOLERANCE_MM} mm, from the nearest dose "
+            "slice. Each contour is applied to its nearest dose slice without "
+            "interpolation. This geometric tolerance does not assess clinical "
+            "significance.",
+            UserWarning,
+            stacklevel=2,
         )
 
     mask = np.zeros((len(z_dose), rows, columns), dtype=bool)
 
     # A ContourSequence may list its contours in any order, so apply each
-    # contour to the dose slice at its own z.
-    for x_contour, y_contour, z_contour in zip(
-        x_structure, y_structure, contour_z_values
-    ):
-        dose_index = int(np.flatnonzero(z_dose == z_contour)[0])
-
+    # contour to the dose slice nearest its own z.
+    for x_contour, y_contour, dose_index in zip(x_structure, y_structure, dose_indices):
         structure_polygon = matplotlib.path.Path(
             np.column_stack((x_contour, y_contour))
         )
