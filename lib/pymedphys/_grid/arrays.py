@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from pymedphys._imports import numpy as np
 
-from .temporal import check_temporal_units
+from .temporal import check_temporal_values
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -292,7 +292,7 @@ def read_only_values(values: object) -> NDArray[Any]:
     stacked = kind is list or kind is tuple
     checked = _checked_form(values, "values", _VALUES_ADVICE)
     if stacked:
-        check_temporal_units(checked)
+        check_temporal_values(checked)
     plain = np.asarray(checked)
     fields = plain.dtype.names
     if fields is not None:

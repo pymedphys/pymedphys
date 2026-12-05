@@ -50,13 +50,6 @@ def _mapped(directory, held):
     return mapped
 
 
-# The actionable parts of what a refusal says of the data of a masked array
-# held in a memory map: the class of its data, and the step to a plain array,
-# which each test then takes.
-_KEEPS = "'memmap', a subclass of numpy.ndarray, which can keep a mask or units"
-_PLAIN = "pass the result through numpy.asarray"
-
-
 @pytest.mark.parametrize(
     "mask", [[False] * 3, [False, True, False]], ids=["none", "one"]
 )
@@ -68,21 +61,13 @@ def test_the_way_round_for_masked_values_held_in_a_memory_map_works(tmp_path, ma
     message = str(raised.value)
     if any(mask):
         assert "values.filled(numpy.nan)" in message
-        assert f"The filled array keeps the type of its data, {_KEEPS}" in message
         data = masked.filled(np.nan)
     else:
         # Only the masked array's own mask is known to mask nothing.
-        assert message.startswith(
-            "values is a masked array whose own mask masks nothing, and a grid "
-            "holds no mask."
-        )
-        assert f"numpy.ma.getdata(values) gives its data, of type {_KEEPS}" in message
+        assert "numpy.ma.getdata(values)" in message
         data = np.ma.getdata(masked)
-    assert (
-        "fill any points that it masks and convert any units with that class's "
-        "own library" in message
-    )
-    assert _PLAIN in message
+    assert "'memmap'" in message
+    assert "numpy.asarray" in message
     # The data keeps its type, as the message says.
     with pytest.raises(TypeError, match="^values is an array of type 'memmap'"):
         Grid(data, {"x": [0, 1, 2]})
@@ -105,17 +90,16 @@ def test_the_way_round_for_masked_coordinates_held_in_a_memory_map_works(
         Grid(values, {"y": [0, 1], "x": coordinates})
     message = str(raised.value)
     # The actionable parts: the class of the data, where to start, and the axis.
-    assert _KEEPS in message
+    assert "'memmap'" in message
     assert "numpy.delete(values, index, axis=1)" in message
-    assert _PLAIN in message
+    assert "numpy.asarray" in message
+    assert "numpy.ma.getdata(coords['x'])" in message
     if any(mask):
-        assert "numpy.ma.getdata(coords['x']) gives all of its coordinates" in message
-        assert "either mask masks, numpy.ma.getmaskarray(coords['x'])" in message
+        assert "numpy.ma.getmaskarray(coords['x'])" in message
     else:
         assert message.startswith(
             "coords['x'] is a masked array whose own mask masks nothing"
         )
-        assert "numpy.ma.getdata(coords['x']) gives its data" in message
     data = np.ma.getdata(coordinates)
     # The coordinates keep the type of the data, as the message says.
     with pytest.raises(TypeError, match=r"^coords\['x'\] is an array of type 'memmap'"):

@@ -58,9 +58,9 @@ it from the stacked array, such as ``numpy.asarray(records)["dose"]``, for
 records nested more deeply. Values of dtype object, or that NumPy converts to
 it, are refused too, since a deep copy of the grid would not keep an element's
 reference to the grid, and NumPy's write flag does not stop an element from
-changing: convert them first, such as with ``numpy.asarray(values,
-dtype=float)`` for numbers, or with an integer dtype for integers beyond
-``2**53`` in magnitude (see below), once every masked or
+changing. Choose a dtype that preserves the samples using the
+:ref:`conversion guidance <grid-value-conversion>` below. Before conversion,
+ensure that every masked or
 excluded point of any masked array that they hold is filled, by the rule below,
 since ``numpy.asarray`` can read a masked array without its mask or exclusions.
 For text, first replace each ``StringDType`` array in the values with the list
@@ -72,6 +72,8 @@ refused too, since NumPy cannot give a view of it that stays read-only: once no
 string is missing, convert such text to a fixed width, such as with
 ``numpy.array(values.tolist())`` for an array, or pass
 ``[row.tolist() for row in values]`` for a list or tuple of such rows.
+
+.. _grid-value-conversion:
 
 **What a grid accepts.** Values and coordinates are taken only as NumPy arrays
 of no subclass, or as lists and tuples, since NumPy drops the mask of a masked
@@ -190,12 +192,13 @@ integers with codes that one of them holds first. In practice:
   long double, which NumPy converts through float64: give each such int
   whichever of ``numpy.int64`` and ``numpy.uint64`` holds it first.
 
-**Timestamps and durations.** A list or tuple of ``datetime64`` or
-``timedelta64`` values must use one unit throughout. For example, NumPy can
-choose picoseconds for a timestamp in seconds beside a missing value in
-picoseconds. Converting a recent timestamp from seconds to picoseconds can
-overflow. Choose a common unit that represents every value and create missing
-entries directly in that unit, for example with
+**Timestamps and durations.** A list or tuple must use one temporal kind
+(``datetime64`` or ``timedelta64``) and one unit throughout. For example,
+NumPy can turn a one-day duration beside a timestamp into 2 January 1970.
+A numeric tick beside a duration can become ``NaT`` when its value is
+``-2**63``. Choose an explicit temporal dtype for numeric ticks and check
+that it represents each value. Use a common unit that represents every value
+and create missing entries directly in that unit, for example with
 ``numpy.array([numpy.timedelta64(2, "s"), "NaT"], dtype="timedelta64[s]")``.
 Pass the resulting plain array to the grid.
 

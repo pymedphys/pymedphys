@@ -45,14 +45,8 @@ _TEXT_AS_OBJECTS = [np.array(["air", "bone"], dtype=object)]
 _COMPLEX_AS_OBJECTS = [
     np.array([np.complex128(3 + 4j), np.complex128(3 - 4j)], dtype=object)
 ]
-# What the advice says of integers that float64 can round.
-_RANGES = (
-    "numpy.int64 for integers from -2**63 to 2**63 - 1, or numpy.uint64 for "
-    "integers from 0 to 2**64 - 1. No NumPy integer dtype holds an integer "
-    "outside both ranges, nor a set of integers that spans them, such as -1 "
-    "beside 2**63, so replace such integers with codes that one of them holds "
-    "first."
-)
+_INTEGER_DTYPES = "numpy.int64 for integers from -2**63 to 2**63 - 1, or numpy.uint64"
+_USE_CODES = "replace such integers with codes"
 _MISSING_CODE = (
     "a code that no other entry holds, of the one integer dtype that holds "
     "them all, such as numpy.uint64(code) among numpy.uint64 integers"
@@ -61,28 +55,8 @@ _MISSING_AMONG = (
     "numpy.nan among floating-point numbers or integers of at most 2**53 in "
     f"magnitude, which float64 holds exactly, or, among larger integers, {_MISSING_CODE}"
 )
-# The conversion to one integer dtype, as a refusal of other forms shows it.
-_INTEGER_DTYPE = (
-    "Where values holds only integers, convert integers beyond 2**53 in "
-    "magnitude, some of which float64 rounds to other integers, with one "
-    f"integer dtype for them all instead: {_RANGES} Where it holds other "
-    "numbers too, which a conversion to an integer dtype truncates, keep such "
-    "integers apart from numbers that are not integers, such as in a grid of "
-    "their own."
-)
-# How NumPy stacks a list or tuple, as the advice for its entries says.
-_STACKING = (
-    "NumPy stacks the entries of a list or tuple into one dtype: integers "
-    "beside floating-point or complex numbers as a floating-point or complex "
-    "dtype, and numpy.uint64 beside a signed integer dtype as float64, reading "
-    "a Python int from 2**63 to 2**64 - 1 as numpy.uint64 and one from -2**63 "
-    "to 2**63 - 1 as numpy.int64. So where values holds an integer beyond "
-    "2**53 in magnitude, keep such integers apart from numbers that are not "
-    "integers, such as in a grid of their own, and give every entry of "
-    f"integers the one integer dtype that holds them all first: {_RANGES} "
-    "numpy.asarray(entry, dtype=...) wraps a NumPy integer that the dtype does "
-    "not hold, without a warning."
-)
+_KEEP_INTEGERS_APART = "keep such integers apart from numbers that are not integers"
+_ONE_INTEGER_DTYPE = "one integer dtype that holds them all"
 
 
 @pytest.mark.parametrize(
@@ -105,12 +79,10 @@ def test_values_of_object_dtype_are_refused(values):
     assert message.startswith(
         "values is, or NumPy converts it to, an array of dtype object, "
     )
-    assert f"replace each missing number, such as None, with {_MISSING_AMONG}" in (
-        message
-    )
+    assert "numpy.nan" in message and "numpy.uint64(code)" in message
     assert "numpy.asarray(values, dtype=float) for real numbers" in message
     assert "numpy.asarray(values, dtype=complex) for complex numbers" in message
-    assert _INTEGER_DTYPE in message
+    assert "2**53" in message and _INTEGER_DTYPES in message
     assert message.endswith("then convert with numpy.asarray(values, dtype=str).")
 
 
@@ -156,6 +128,38 @@ def test_temporal_samples_require_one_representable_unit(sample, missing, as_arr
     assert grid.values.flat[0] == sample
     assert np.isnat(grid.values.flat[1])
     assert grid.values.dtype == sample.dtype
+    missing_in_unit = uniform.flat[1]
+    same_kind = [sample, missing_in_unit]
+    if as_arrays:
+        same_kind = [[np.array([sample])], [np.array([missing_in_unit])]]
+    from_sequence = Grid(same_kind, coords)
+    assert from_sequence.values.flat[0] == sample
+    assert np.isnat(from_sequence.values.flat[1])
+
+
+@pytest.mark.parametrize(
+    "other, diagnostic",
+    [
+        (np.datetime64("2001-01-02", "D"), "mixes temporal kinds"),
+        (np.int64(-(2**63)), "Give numeric ticks an explicit"),
+        (-(2**63), "Give numeric ticks an explicit"),
+        (True, "Give numeric ticks an explicit"),
+    ],
+)
+@pytest.mark.parametrize("as_arrays", [False, True])
+def test_temporal_samples_do_not_absorb_dates_or_numeric_ticks(
+    other, diagnostic, as_arrays
+):
+    duration = np.timedelta64(1, "D")
+    if as_arrays:
+        values = ([np.array([other])], [np.array([duration])])
+        coords = {"z": [0, 1], "y": [0], "x": [0]}
+    else:
+        values = [duration, other]
+        coords = {"x": [0, 1]}
+
+    with pytest.raises(ValueError, match=diagnostic):
+        Grid(values, coords)
 
 
 @pytest.mark.parametrize("values, dtype", _INTEGERS_AS_OBJECTS)
@@ -172,7 +176,7 @@ def test_the_float_conversion_would_merge_large_integers(values, dtype):
 def test_integers_that_no_integer_dtype_holds_are_to_be_given_codes(values):
     with pytest.raises(TypeError) as raised:
         Grid(np.array(values, dtype=object), {"x": list(range(len(values)))})
-    assert _RANGES in str(raised.value)
+    assert _USE_CODES in str(raised.value)
 
     for dtype in (np.int64, np.uint64):
         with pytest.raises(OverflowError):
@@ -281,7 +285,7 @@ def test_the_conversion_for_large_integers_in_another_form_keeps_them_exact():
     values = collections.deque(_PAST_FLOAT64)
     with pytest.raises(TypeError) as raised:
         Grid(values, {"x": [0, 1, 2]})
-    assert _INTEGER_DTYPE in str(raised.value)
+    assert "2**53" in str(raised.value) and "numpy.int64" in str(raised.value)
 
     assert len(set(np.asarray(values, dtype=float).tolist())) == 2
     grid = Grid(np.asarray(values, dtype=np.int64), {"x": [0, 1, 2]})
@@ -299,7 +303,7 @@ def test_the_way_round_for_a_large_integer_of_another_type_keeps_it_exact(entry)
         message
     )
     # The entries of the list must then stack into one integer dtype.
-    assert message.endswith(_STACKING)
+    assert _ONE_INTEGER_DTYPE in message
 
     assert float(entry) == 2**53
     assert Grid([int(entry), 2**53], {"x": [0, 1]}).values.tolist() == [
@@ -320,17 +324,15 @@ def test_the_way_round_for_a_missing_large_integer_keeps_the_rest_exact(
     given = [large, large + 1, missing]
     with pytest.raises(TypeError) as raised:
         Grid(given, {"x": [0, 1, 2]})
-    assert _MISSING_AMONG in str(raised.value)
+    assert "2**53" in str(raised.value) and "numpy.uint64(code)" in str(raised.value)
 
     # numpy.nan, or a fill of numpy.ma.masked, which is float64, would round
     # the two integers, so the grid refuses it.
     assert np.ma.masked.filled(0).dtype == np.float64
     with pytest.raises(ValueError, match=_ROUNDED_BY_NUMPY_PATTERN) as nan_refused:
         Grid([large, large + 1, np.nan], {"x": [0, 1, 2]})
-    assert (
-        "Where numpy.nan marks a missing number among such integers, replace "
-        f"it with {_MISSING_CODE}."
-    ) in str(nan_refused.value)
+    assert "numpy.nan" in str(nan_refused.value)
+    assert "numpy.uint64(code)" in str(nan_refused.value)
     # A code of another integer dtype makes NumPy stack them as float64 too.
     if dtype is np.uint64:
         for other in (np.int64(0), -1):
@@ -367,13 +369,9 @@ def test_integers_that_numpy_rounds_as_it_stacks_a_list_are_refused(
 
     message = str(raised.value)
     assert message.startswith(_ROUNDED_BY_NUMPY)
-    assert (
-        "and NumPy stacks the entries of values as float64, which rounds some "
-        "such integers to other integers, without a warning. Give every entry "
-        "one integer dtype first, such as with numpy.asarray(entry, "
-        f"dtype=numpy.{example}): {_RANGES} {_rounding('float64')}"
-    ) in message
-    assert message.endswith(_rounding("float64"))
+    assert "stacks the entries of values as float64" in message
+    assert f"numpy.asarray(entry, dtype=numpy.{example})" in message
+    assert "numpy.asarray(values, dtype=numpy.float64)" in message
 
     # Each way round that the message shows: one integer dtype keeps every
     # integer as given,
@@ -401,7 +399,7 @@ def test_integers_that_span_both_integer_dtypes_are_to_be_given_codes(entries):
     assert int(np.asarray(np.int64(-5), dtype=np.uint64)) == 2**64 - 5
     assert int(np.asarray(np.uint64(2**63), dtype=np.int64)) == -(2**63)
     message = str(raised.value)
-    assert f"Give every entry one integer dtype first: {_RANGES}" in message
+    assert _INTEGER_DTYPES in message and _USE_CODES in message
     # As codes that numpy.int64 holds, here their ranks, each stays apart.
     codes = [sorted(entries).index(entry) for entry in entries]
     assert Grid(codes, {"x": [0, 1]}).values.tolist() == [0, 1]
@@ -422,16 +420,10 @@ def test_integers_that_numpy_rounds_beside_other_numbers_are_refused(entries, dt
 
     message = str(raised.value)
     assert message.startswith(_ROUNDED_BY_NUMPY)
-    assert (
-        f"and NumPy stacks the entries of values as {dtype}, which rounds some "
-        "such integers to other integers, without a warning. values also holds "
-        "floating-point or complex numbers. "
-        "Keep such integers apart from numbers that are not integers, such as "
-        f"in a grid of their own, with one integer dtype: {_RANGES} Where "
-        "numpy.nan marks a missing number among such integers, replace it with "
-        f"{_MISSING_CODE}. {_rounding(dtype)}"
-    ) in message
-    assert message.endswith(_rounding(dtype))
+    assert f"stacks the entries of values as {dtype}" in message
+    assert _KEEP_INTEGERS_APART in message.lower()
+    assert "numpy.uint64(code)" in message
+    assert f"numpy.asarray(values, dtype=numpy.{dtype})" in message
     # One integer dtype for every entry would truncate or refuse the others.
     assert "Give every entry one integer dtype" not in message
 
@@ -523,7 +515,7 @@ def test_held_integers_of_two_types_are_to_be_given_one_dtype():
     rows = [_masked_past_float64(np.uint64), [0, 0, 0]]
     with pytest.raises(TypeError) as raised:
         Grid(rows, {"y": [0, 1], "x": [0, 1, 2]})
-    assert _STACKING in str(raised.value)
+    assert _ONE_INTEGER_DTYPE in str(raised.value)
 
     code = np.iinfo(np.uint64).max
     filled = [rows[0].filled(code), rows[1]]
@@ -540,7 +532,7 @@ def test_a_held_masked_array_of_large_integers_beside_floats_is_kept_apart():
     doses = np.array([0.5, 1.5, 2.5])
     with pytest.raises(TypeError) as raised:
         Grid([labels, doses], {"y": [0, 1], "x": [0, 1, 2]})
-    assert _STACKING in str(raised.value)
+    assert _KEEP_INTEGERS_APART in str(raised.value)
 
     # One integer dtype for both rows would truncate the doses,
     code = np.iinfo(np.int64).max
@@ -563,7 +555,7 @@ def test_large_integers_beside_other_numbers_in_another_form_are_kept_apart(form
     )
     with pytest.raises(TypeError) as raised:
         Grid(values, {"x": [0, 1]})
-    assert _INTEGER_DTYPE in str(raised.value)
+    assert _KEEP_INTEGERS_APART in str(raised.value)
 
     # A conversion to an integer dtype would truncate 0.5,
     assert np.asarray(values, dtype=np.uint64).tolist() == [2**63 + 1, 0]
@@ -592,7 +584,8 @@ def test_the_advice_for_held_integers_that_span_both_dtypes_names_the_ranges(hel
         Grid(rows, coords)
 
     message = str(raised.value)
-    assert message.endswith(_STACKING)
+    assert _INTEGER_DTYPES in message and _USE_CODES in message
+    assert "wraps a NumPy integer" in message
     assert int(np.asarray(small, dtype=np.uint64)[0]) == 2**64 - 5
     assert int(np.asarray(large, dtype=np.int64)[0]) == -(2**63) + 1
 

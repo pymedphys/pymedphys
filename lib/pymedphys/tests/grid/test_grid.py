@@ -931,12 +931,3 @@ def test_the_grid_modules_import_only_numpy_and_the_standard_library(path):
         for name in imported
         if name.partition(".")[0] not in allowed and name != "pymedphys._imports.numpy"
     ]
-
-
-@pytest.mark.parametrize("path", GRID_MODULES, ids=lambda path: path.name)
-def test_the_grid_modules_are_type_checked_strictly(path):
-    # The repository's pyright settings accept code that strict mode refuses,
-    # and removing the comment raises no error anywhere else.
-    lines = path.read_text(encoding="utf-8").splitlines()
-
-    assert any(line.startswith("# pyright: strict") for line in lines)

@@ -82,37 +82,19 @@ class Grid:
     Parameters
     ----------
     values : numpy.ndarray, list, or tuple
-        The values, with one dimension for each entry of ``coords``. An array is
-        not copied: the grid holds a read-only view of it, with its dtype
-        unchanged and each value at the same place in memory. A later write to
-        the caller's array changes the grid's values too, so pass a copy of an
-        array that will change. An ndarray is taken only if it is of no
-        subclass. A list or tuple (not a subclass of either) is read once, and
-        each of its entries, at any depth, is checked before NumPy stacks them:
-        an entry can be a list or tuple, a bool, int, float, or complex number,
-        text (a ``str``, or ``bytes`` itself), a scalar of one of NumPy's own
-        types, or an ndarray of no subclass. An entry of a subclass of ``str``,
-        ``int``, ``float``, or ``complex``, but not of a NumPy scalar type, such
-        as a member of an ``enum.Enum`` that mixes in ``str``, is taken as the
-        plain text or number it holds. Everything else is refused by type,
-        wherever it is met: a masked array; an instance of any other subclass of
-        ndarray, since ``numpy.asarray`` drops any mask or units that such a
-        class keeps beside the array; and any other object, such as a
-        ``pymedphys.Grid``, in place of which pass ``grid.values``. Fill every
-        masked or excluded point, including any that a subclass of
-        ``numpy.ma.MaskedArray``, or the class of a masked array's data,
-        excludes beside NumPy's mask, and convert any units, first, with the
-        library of each class that keeps them, then convert the result with
-        ``numpy.asarray``. A missing number can be ``numpy.nan``, in a
-        floating-point dtype; float64 rounds some integers beyond ``2**53`` in
-        magnitude to other integers, so keep the dtype of such integers, and
-        mark a missing one with a code that no other value holds, or with a
-        separate mask. For timestamps or durations with different units,
-        choose a common unit that represents every value and pass a plain
-        array in that unit. Values of a structured dtype or of dtype object are
-        refused too, as is NumPy's variable-width ``StringDType``. The
-        PyMedPhys reference page for ``pymedphys.Grid`` lists each form that is
-        refused and how to convert it.
+        One dimension per entry of ``coords``. The grid holds a read-only
+        view of a plain NumPy array with its original dtype. Pass a copy if
+        later writes to the original should be invisible to the grid.
+        Lists and tuples may contain nested sequences, plain arrays, and
+        supported numbers and text. The grid checks each entry before NumPy
+        stacks it. Resolve masks, exclusions, and units with the library
+        that owns them before converting to a plain array. The
+        :ref:`conversion guidance <grid-value-conversion>` covers masked
+        values, large integers, and unsupported dtypes.
+
+        A list or tuple of timestamps or durations uses one temporal kind
+        and unit throughout. Give numeric ticks an explicit ``datetime64``
+        or ``timedelta64`` dtype before passing a plain array.
     coords : Mapping[str, numpy.ndarray | list | tuple]
         The coordinates along each dimension, keyed by the dimension's name, in
         the order of the dimensions of ``values``, such as ``{"z": z, "y": y,
@@ -128,20 +110,10 @@ class Grid:
         beyond ``2**53`` in magnitude, or a long double, to the
         nearest float64, and refuses a long double beyond the range of
         float64. Pass ``grid.coords[name]`` in place of a grid. Every
-        point needs a known, finite coordinate, so a missing coordinate cannot
-        be ``numpy.nan``, as a missing number in values can. A masked or
-        excluded coordinate, including one that a subclass of
-        ``numpy.ma.MaskedArray``, or the class of a masked array's data,
-        excludes beside NumPy's mask, is one that cannot be recovered: find
-        every such coordinate before removing any. Where one cannot be
-        recovered, remove it, and its slice from ``values`` along that
-        dimension, such as with ``numpy.delete(values, index, axis=n)``, where
-        ``index`` is the coordinate's position and ``n`` is the dimension's
-        position in ``coords``; the refusal gives ``n``. For coordinates of
-        another form, such as a deque or an array of dtype object, find every
-        masked, excluded, or missing coordinate, and remove each. Establish
-        that the remaining entries are real positions in the intended units
-        before converting with ``numpy.asarray(coordinates, dtype=float)``.
+        point needs a known, finite coordinate. Find every missing or
+        excluded coordinate before removing it and its matching slice of
+        ``values``. The :ref:`conversion guidance <grid-value-conversion>`
+        gives the procedure for masked coordinates and array subclasses.
     coordinate_system : str, optional
         The coordinate system the coordinates are in, such as
         ``"DICOM patient"`` or ``"IEC fixed"``. None, the default, means
@@ -176,9 +148,10 @@ class Grid:
         list or tuple, as when they differ in shape; if a list or tuple of
         ``values`` holds an integer that NumPy can round as it stacks the
         entries, as float64 or complex128 rounds some beyond ``2**53`` in
-        magnitude; if a list or tuple of ``values`` contains timestamps or
-        durations with different units; if a name or ``coordinate_system`` is an
-        empty string, or a name repeats; or if the coordinates along a
+        magnitude; if a list or tuple of ``values`` mixes temporal kinds or
+        units, or contains both temporal and numeric entries; if a name or
+        ``coordinate_system`` is an empty string, or a name repeats; or if
+        the coordinates along a
         dimension are not one-dimensional, do not have one coordinate for
         each point along it, are empty, are not finite, are beyond the range of
         float64, or are not strictly ascending or strictly descending,

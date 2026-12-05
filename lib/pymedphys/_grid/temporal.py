@@ -24,9 +24,11 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 
-def check_temporal_units(entries: object) -> None:
-    """Refuse mixed temporal units before NumPy can overflow on conversion."""
-    unit: tuple[str, int] | None = None
+def check_temporal_values(entries: object) -> None:
+    """Check temporal kinds and units before NumPy stacks validated entries."""
+    temporal: tuple[str, tuple[str, int]] | None = None
+    has_numeric = False
+    numbers = (bool, int, float, complex, np.number, np.bool_)
     pending = [entries]
     while pending:
         entry = pending.pop()
@@ -39,19 +41,28 @@ def check_temporal_units(entries: object) -> None:
             and kind is not np.datetime64
             and kind is not np.timedelta64
         ):
+            has_numeric |= issubclass(kind, numbers)
             continue
         source = cast(
             "NDArray[np.generic] | np.datetime64 | np.timedelta64", entry
         ).dtype
         if source.kind not in "Mm":
+            has_numeric |= source.kind in "biufc"
             continue
         source_unit = np.datetime_data(
             cast("np.dtype[np.datetime64 | np.timedelta64]", source)
         )
-        if unit is not None and unit != source_unit:
+        signature = (source.kind, source_unit)
+        if temporal is not None and temporal != signature:
             raise ValueError(
-                "values holds timestamps or durations in different units. "
-                "Choose a common unit that represents every value and pass a "
-                "plain NumPy array in that unit."
+                "values mixes temporal kinds or units. Choose a common unit "
+                "for one temporal kind and pass a plain NumPy array in that dtype."
             )
-        unit = source_unit
+        temporal = signature
+
+    if temporal is not None and has_numeric:
+        raise ValueError(
+            "values mixes timestamps or durations with numbers. "
+            "Give numeric ticks an explicit datetime64 or timedelta64 dtype "
+            "and pass a plain NumPy array in that dtype."
+        )
