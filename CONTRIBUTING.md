@@ -194,9 +194,10 @@ prospective merged state with the quick Ubuntu/Python 3.14 unit matrix and
 every integration, database and security check. A nightly run on main and
 releases run the full OS/Python matrix; platform failures first discovered on
 main are corrected or reverted there. Admins may explicitly bypass GitHub's
-`main-reviews` ruleset when merging a pull request, whoever wrote it; review is
-encouraged for their PRs too. Required CI, and the evidence check for changes
-covered by **Scientific review**, still apply.
+`main-reviews` ruleset when merging a pull request, whoever wrote it.
+Every pull request to `main` still needs approval from a member of the
+PyMedPhys Maintainers team and must pass required CI. Changes covered by
+**Scientific review** also require the evidence check described above.
 Approvals are not automatically dismissed by later commits, so request another
 review when making substantive changes after approval.
 
