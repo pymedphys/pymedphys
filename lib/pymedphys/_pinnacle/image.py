@@ -45,6 +45,32 @@ from pymedphys._imports import pydicom
 
 from .constants import GImplementationClassUID, GTransferSyntaxUID
 
+def _safe_dicom_export_path(export_path, filename):
+    """Keep a Pinnacle DICOM image export inside its selected output folder.
+
+    Modality and SOP Instance UID values originate in imported patient
+    metadata. Neither embedded separators nor pre-existing output symlinks
+    may redirect image writes to another clinical file.
+    """
+    name = str(filename)
+    invalid_characters = {"/", "\\", ":", "*", "?", '"', "<", ">", "|"}
+    if (
+        not name
+        or name in (".", "..")
+        or any(
+            character in invalid_characters or ord(character) < 32
+            for character in name
+        )
+    ):
+        raise ValueError("Unsafe Pinnacle DICOM export filename")
+
+    root = os.path.realpath(export_path)
+    target = os.path.join(root, name)
+    if os.path.islink(target) or os.path.dirname(os.path.realpath(target)) != root:
+        raise ValueError("Unsafe Pinnacle DICOM output path")
+    return target
+
+
 # This function will create dicom image files for each slice using the
 # condensed pixel data from file ImageSet_%s.img
 
@@ -178,7 +204,7 @@ def create_image_files(image, export_path):
 
         ds.PixelData = allframeslist[curframe].tobytes()
 
-        output_file = os.path.join(export_path, image_file_name)
+        output_file = _safe_dicom_export_path(export_path, image_file_name)
         image.logger.info("Creating image: %s", output_file)
         ds.save_as(output_file)
         curframe = curframe + 1
@@ -217,7 +243,7 @@ def convert_image(image, export_path):
         if not preamble:
             preamble = b"\x00" * 128
 
-        output_file = os.path.join(
+        output_file = _safe_dicom_export_path(
             export_path, f"{image.image['Modality']}.{imageds.SOPInstanceUID}.dcm"
         )
 
