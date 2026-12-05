@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018 Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,6 +16,7 @@
 
 """Test end to end conversion agrees."""
 
+import io
 import pathlib
 import tempfile
 
@@ -96,3 +98,58 @@ def test_conversions():
 
         for filepath in files_without_references:
             convert_and_check_against_baseline(filepath, output_directory)
+
+
+def _version_3_trf(item_parts, rows):
+    """Return a synthetic version 3 TRF with one table row per item of rows.
+
+    The header holds the date, time zone, field and machine, each preceded
+    by its length in one byte, then the MU as a float64, the version and the
+    number of columns as int32, and the pair of int16 item parts that names
+    each column. Each table row is an int64 timestamp then one int16 value
+    per column.
+    """
+
+    def with_length(text):
+        return bytes([len(text)]) + text
+
+    header = (
+        with_length(b"20/09/24 06:29:58 Z")
+        + with_length(b"+02:00")
+        + with_length(b"1-1/AP G0")
+        + with_length(b"2619")
+        + np.array([100.0], dtype=np.float64).tobytes()
+        + np.array([3, len(item_parts)], dtype=np.int32).tobytes()
+        + np.array(item_parts, dtype=np.int16).tobytes()
+    )
+    table = b"".join(
+        np.array([timestamp], dtype=np.int64).tobytes()
+        + np.array(row, dtype=np.int16).tobytes()
+        for timestamp, row in enumerate(rows)
+    )
+
+    return header + table
+
+
+def test_the_isocentric_table_angle_is_read_as_recorded():
+    # The gantry angle is recorded in tenths of a degree, so 1805 is 180.5
+    # degrees. The isocentric table angle is recorded in whole degrees, and
+    # versions before 0.40.0 returned it unchanged.
+    item_parts = [
+        (2543, 111),  # Linac State
+        (2238, 111),  # Step Dose
+        (2162, 101),  # Dose raw value
+        (2541, 111),  # Wedge Position
+        (2224, 129),  # Step Gantry scaled actual
+        (2226, 129),  # Table Isocentric scaled actual
+    ]
+    table_angles = [0, 3, 7, 12, 90, 270, 358, 359, -3]
+    # Radiation on (42), no dose, wedge out (2) and the gantry at 180.5 degrees.
+    rows = [(42, 0, 0, 2, 1805, angle) for angle in table_angles]
+
+    _, table = pymedphys.trf.read(io.BytesIO(_version_3_trf(item_parts, rows)))
+
+    np.testing.assert_array_equal(
+        table["Table Isocentric/Scaled Actual (deg)"], table_angles
+    )
+    np.testing.assert_array_equal(table["Step Gantry/Scaled Actual (deg)"], 180.5)
