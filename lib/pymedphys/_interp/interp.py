@@ -82,15 +82,15 @@ def __check_inputs(
     points_interp: "np.ndarray",
     bounds_error=False,
 ) -> tuple[tuple["np.ndarray", ...], "np.ndarray"]:
-    if not 1 <= len(axes_known) == points_interp.shape[-1] <= 3:
-        raise ValueError(
-            f"axes_known (len {len(axes_known)}) and points_interp (len {points_interp.shape[-1]}) must have the same length; either 1, 2, or 3"
-        )
-
     # One row per point, so a query may hold fewer points than dimensions.
     if points_interp.ndim != 2:
         raise ValueError(
             f"points_interp (shape {points_interp.shape}) must be a 2D array of shape (n, d)"
+        )
+
+    if not 1 <= len(axes_known) == points_interp.shape[-1] <= 3:
+        raise ValueError(
+            f"axes_known (len {len(axes_known)}) and points_interp (len {points_interp.shape[-1]}) must have the same length; either 1, 2, or 3"
         )
 
     for i, axis_known in enumerate(axes_known):
@@ -428,7 +428,9 @@ def interp(
     np.ndarray
         The interpolated values. If `keep_dims` is True and `axes_interp` is provided,
         the output will have the same shape as defined by `axes_interp`.
-        Otherwise, it will be a 1D array.
+        Otherwise, it will be a 1D array. A query with shape ``(0, d)``
+        returns an empty one-dimensional array. An empty query axis gives
+        a zero-length dimension in the result when ``keep_dims=True``.
 
     Raises
     ------
@@ -436,6 +438,8 @@ def interp(
         If neither or both of `axes_interp` and `points_interp` are provided.
         If `keep_dims` is True but `axes_interp` is not provided.
         If the input axes are not monotonically increasing or evenly spaced.
+        With ``skip_checks=False``, if ``points_interp`` is not a two-dimensional
+        array of shape ``(n, d)``, with one column per known axis.
 
     Notes
     -----

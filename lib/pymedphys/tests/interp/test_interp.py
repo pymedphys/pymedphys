@@ -267,8 +267,8 @@ def test_fewer_points_than_dimensions(points):
     assert np.allclose(values_interp, _linear_field(points.shape[1], points))
 
 
-@pytest.mark.parametrize("sizes", [(1, 1, 1), (2, 1, 1), (1, 2)])
-def test_single_value_axes_interp(sizes):
+@pytest.mark.parametrize("sizes", [(1, 1, 1), (2, 1, 1), (1, 2), (1, 0, 2)])
+def test_short_query_axes_interp(sizes):
     axes, values = _linear_field_grid(len(sizes))
     axes_interp = tuple(
         np.linspace(1.0, 2.0, size) + offset
@@ -287,14 +287,13 @@ def test_single_value_axes_interp(sizes):
 
 def test_empty_query_returns_no_values():
     axes, values = _linear_field_grid(3)
-
     values_interp = interp.interp(axes, values, points_interp=np.empty((0, 3)))
-
     assert values_interp.shape == (0,)
 
 
-def test_points_interp_must_have_one_row_per_point():
+@pytest.mark.parametrize("points", [0.5, [0.5], [1.5, 12.0, 0.5]])
+def test_points_interp_must_have_one_row_per_point(points):
     axes, values = _linear_field_grid(3)
 
     with pytest.raises(ValueError, match=r"shape \(n, d\)"):
-        interp.interp(axes, values, points_interp=np.array([1.5, 12.0, 0.5]))
+        interp.interp(axes, values, points_interp=np.array(points))
