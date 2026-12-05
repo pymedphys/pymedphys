@@ -302,17 +302,23 @@ def gamma(
         samples different points, so it can raise some gamma values.
 
         In exact arithmetic, the search can only overestimate gamma, apart
-        from values reported as ``gamma_cap``, so too coarse a step reports
-        passing points as failing, never the reverse. In floating point, the
-        interpolated doses and the values found from them are also rounded,
-        in either direction, by an amount that grows with the magnitude of
-        the doses relative to the dose criterion, so a gamma within that
-        amount of 1 can be reported on either side of 1.
+        from values reported as ``gamma_cap``, so too coarse a step can
+        report passing points as failing. In floating point, rounding in the
+        dose calculation can move gamma across 1 in either direction. The
+        dose rounding error grows with the magnitude of the doses relative
+        to the dose criterion. Adding a shell offset to a reference
+        coordinate can also round the sampled position. The dose is taken
+        at that rounded position and the distance term uses the shell
+        radius, which can report a failing point as passing. If the gap
+        between representable coordinates approaches or exceeds the search
+        step, subtract a nearby common origin from both grids before
+        precision is lost. For integer coordinates, subtract it in integer
+        arithmetic before converting to float64.
 
         Where a point of the exact minimum lies at least ``c`` search steps
         inside the edges of the evaluation grid, along each of its axes with
-        more than one value, gamma is overestimated by at most
-        ``c * search_step_fraction * sqrt(1 + G**2)``, to within rounding.
+        more than one value, the exact-arithmetic overestimate is at most
+        ``c * search_step_fraction * sqrt(1 + G**2)``.
         That holds for every reference point at least
         ``gamma * distance_criterion_mm`` plus ``c`` search steps inside
         those edges, with ``gamma`` the reported value. ``G`` is the
@@ -336,18 +342,24 @@ def gamma(
         percentage passed can be the same at two steps and still be wrong.
     interpolator : {"pymedphys", "scipy"}, optional
         The implementation that interpolates the evaluation dose. Both
-        interpolate linearly between the coordinates given, taken as
-        float64, as are the reference coordinates, which can round an
-        integer coordinate beyond ``2**53`` in magnitude; to keep their
-        differences exact, subtract a common origin from the reference and
-        evaluation coordinates in integer arithmetic first. By default the
-        calculation uses "pymedphys", or "scipy" where the evaluation axes
-        are unevenly spaced, without a warning, and the result records which
-        was used in ``result.settings.interpolator``. Asking for "pymedphys"
-        with unevenly spaced evaluation axes raises ``ValueError``. An axis
-        counts as evenly spaced when each of its spacings matches the
-        spacing between its two lowest coordinates within the default
-        tolerances of ``numpy.allclose``, relative 1e-5 and absolute 1e-8.
+        interpolate linearly on the evaluation coordinates after conversion
+        to float64. NumPy's type promotion when combining reference
+        coordinates and shell offsets determines the dtype of the sampled
+        positions. Cast any extended-precision reference arrays to float64
+        before calling with the "pymedphys" interpolator, which uses Numba.
+        Conversion to float64 can round integer coordinates beyond
+        ``2**53`` in magnitude. Follow the common-origin advice under
+        ``search_step_fraction`` before casting if the offsets are small
+        relative to the coordinates.
+
+        By default the calculation uses "pymedphys", or "scipy" where the
+        evaluation coordinates are unevenly spaced, without a warning, and
+        the result records which was used in ``result.settings.interpolator``.
+        Asking for "pymedphys" with unevenly spaced evaluation coordinates
+        raises ``ValueError``. For each dimension, every spacing must match
+        the spacing between the two lowest coordinates within the default
+        tolerances of ``numpy.allclose``, relative 1e-5 and absolute 1e-8,
+        for the dimension to count as evenly spaced.
     memory_budget_bytes : int, optional
         A budget for the search's working memory, used to split the work
         into chunks. It does not change results and is not a limit on the
