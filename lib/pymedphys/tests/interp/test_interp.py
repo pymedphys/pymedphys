@@ -293,6 +293,36 @@ def test_empty_query_returns_no_values():
     assert values_interp.shape == (0,)
 
 
+@pytest.mark.parametrize("outside", [-1.0, 5.0], ids=["below", "above"])
+def test_a_nan_query_does_not_hide_an_out_of_bounds_point(outside):
+    axes, values = _linear_field_grid(3)
+    points = np.array([[np.nan, 12.0, 0.5], [outside, 12.0, 0.5]])
+
+    with pytest.raises(ValueError, match=r"points_interp\[:, 0\] must be within"):
+        interp.interp(
+            axes, values, points_interp=points, bounds_error=True, extrap_fill_value=-99
+        )
+
+    result = interp.interp(
+        axes, values, points_interp=points, bounds_error=False, extrap_fill_value=-99
+    )
+    np.testing.assert_array_equal(result, [-99.0, -99.0])
+
+
+def test_a_nan_query_returns_fill_with_bounds_checks_enabled():
+    axes, values = _linear_field_grid(3)
+
+    result = interp.interp(
+        axes,
+        values,
+        points_interp=np.array([[np.nan, 12.0, 0.5]]),
+        bounds_error=True,
+        extrap_fill_value=-99,
+    )
+
+    np.testing.assert_array_equal(result, [-99.0])
+
+
 @pytest.mark.parametrize("points", [0.5, [0.5], [1.5, 12.0, 0.5]])
 def test_points_interp_must_have_one_row_per_point(points):
     axes, values = _linear_field_grid(3)

@@ -102,18 +102,16 @@ def __check_inputs(
             raise ValueError(
                 f"axes_known[{i}] (size {axis_known.size}) must match the size of the corresponding dimension of values ({values.shape[i]})"
             )
-        # An empty query has nothing to check, and no minimum or maximum.
-        if (
-            bounds_error
-            and points_interp.size
-            and (
-                points_interp[:, i].min() < axis_known.min()
-                or points_interp[:, i].max() > axis_known.max()
-            )
-        ):
+        if not bounds_error or not points_interp.size:
+            continue
+
+        coordinates = points_interp[:, i]
+        lower, upper = axis_known.min(), axis_known.max()
+        # Check each coordinate so a NaN cannot hide a violation in another row.
+        if np.any(coordinates < lower) or np.any(coordinates > upper):
             raise ValueError(
                 f"""points_interp[:, {i}] must be within the range of axes_known[{i}]\n
-                ({points_interp[:, i].min()}, {points_interp[:, i].max()}) vs. ({axis_known.min()}, {axis_known.max()})"""
+                ({np.nanmin(coordinates)}, {np.nanmax(coordinates)}) vs. ({lower}, {upper})"""
             )
 
     axes_known = tuple(np.array(axis, dtype=np.float64) for axis in axes_known)
@@ -534,7 +532,8 @@ def interp(
         `axes_interp`. Only applicable when `axes_interp` is provided. Default is False.
     bounds_error : bool, optional
         If True, raise an error when interpolation is attempted outside the bounds of
-        the input data. Default is True.
+        the input data, including for a batch that also contains NaN coordinates.
+        Default is True.
     extrap_fill_value : float, optional
         The value to use for points outside the bounds of the input data when
         `bounds_error` is False. Default is None, which results in using np.nan.
