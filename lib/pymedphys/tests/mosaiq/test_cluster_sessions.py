@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Derek Lane
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -233,3 +234,27 @@ def test_session_offsets_split_within_the_same_minute():
         (1, [1.0, 0.0, 0.0]),
         (2, [2.0, 0.0, 0.0]),
     ]
+
+
+@pytest.mark.parametrize(
+    "offsets, expected",
+    [
+        # an offset of zero is still an offset, so it counts towards the mean
+        ([(2.0, 0.0, 0.0), (0.0, 0.0, 0.0)], [1.0, 0.0, 0.0]),
+        ([(0.0, 0.0, 0.0), (0.0, 0.0, 0.0)], [0.0, 0.0, 0.0]),
+        # sessions without an offset (None) are left out
+        ([(3.0, -1.0, 0.5), None, (0.0, 0.0, 0.0)], [1.5, -0.5, 0.25]),
+        ([None, None], None),
+    ],
+    ids=["some-zero", "all-zero", "zero-and-none", "all-none"],
+)
+def test_mean_session_offset_counts_zero_offsets(monkeypatch, offsets, expected):
+    def fake_session_offsets_for_site(connection, sit_set_id, session_interval=None):  # pylint: disable = unused-argument
+        for number, offset in enumerate(offsets, start=1):
+            yield number, None if offset is None else np.array(offset)
+
+    monkeypatch.setattr(
+        sessions, "session_offsets_for_site", fake_session_offsets_for_site
+    )
+    mean = mean_session_offset_for_site(None, 1)
+    assert (None if mean is None else mean.tolist()) == expected

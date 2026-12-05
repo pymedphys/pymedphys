@@ -334,13 +334,14 @@ def mean_session_offset_for_site(
     -------
     Optional[np.ndarray]
         mean of the session offset translation component for the site,
-        or None if there are no session offsets
+        or None if there are no session offsets; sessions without an
+        offset are left out, and an offset of zero counts like any other
     """
     offsets: list[np.ndarray] = []
     for _, offset in session_offsets_for_site(
         connection, sit_set_id, session_interval=session_interval
     ):
-        if offset is not None and np.any(offset):
+        if offset is not None:
             offsets.append(offset)
 
     if offsets:
