@@ -32,6 +32,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from pymedphys._imports import numpy as np
 
+from .temporal import check_temporal_units
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -290,7 +292,7 @@ def read_only_values(values: object) -> NDArray[Any]:
     stacked = kind is list or kind is tuple
     checked = _checked_form(values, "values", _VALUES_ADVICE)
     if stacked:
-        _check_temporal_units(checked)
+        check_temporal_units(checked)
     plain = np.asarray(checked)
     fields = plain.dtype.names
     if fields is not None:
@@ -341,35 +343,6 @@ def read_only_values(values: object) -> NDArray[Any]:
         _refuse_rounded_integers(plain, checked)
 
     return _frozen(plain, stacked)
-
-
-def _check_temporal_units(entries: object) -> None:
-    """Refuse mixed temporal units before NumPy can overflow on conversion."""
-    unit: tuple[str, int] | None = None
-    pending = [entries]
-    while pending:
-        entry = pending.pop()
-        kind = type(entry)
-        if kind is list:
-            pending.extend(cast("list[object]", entry))
-            continue
-        if (
-            kind is not np.ndarray
-            and kind is not np.datetime64
-            and kind is not np.timedelta64
-        ):
-            continue
-        source = cast("NDArray[Any] | np.datetime64 | np.timedelta64", entry).dtype
-        if source.kind not in "Mm":
-            continue
-        source_unit = np.datetime_data(source)
-        if unit is not None and unit != source_unit:
-            raise ValueError(
-                "values holds timestamps or durations in different units. "
-                "Choose a common unit that represents every value and pass a "
-                "plain NumPy array in that unit."
-            )
-        unit = source_unit
 
 
 def _refuse_rounded_integers(stacked: NDArray[Any], entries: object) -> None:
@@ -634,13 +607,20 @@ def checked_coordinates(
         ),
     )
     checked = _checked_form(coordinates, what, advice)
-    if (kind is list or kind is tuple) and any(
-        type(entry) is bool
-        or type(entry) is np.bool_
-        or (type(entry) is np.ndarray and cast("NDArray[Any]", entry).dtype.kind == "b")
-        for entry in cast("list[object]", checked)
-    ):
-        raise TypeError(f"{what} must hold real numbers, but contains a Boolean.")
+    if kind is list or kind is tuple:
+        for entry in cast("list[object]", checked):
+            entry_kind = type(entry)
+            if (
+                entry_kind is bool
+                or entry_kind is np.bool_
+                or (
+                    entry_kind is np.ndarray
+                    and cast("NDArray[Any]", entry).dtype.kind == "b"
+                )
+            ):
+                raise TypeError(
+                    f"{what} must hold real numbers, but contains a Boolean."
+                )
     raw = np.asarray(checked)
     if raw.dtype.kind == "O":
         raise TypeError(

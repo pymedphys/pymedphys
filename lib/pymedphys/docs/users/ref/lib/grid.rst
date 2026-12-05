@@ -194,8 +194,10 @@ integers with codes that one of them holds first. In practice:
 ``timedelta64`` values must use one unit throughout. For example, NumPy can
 choose picoseconds for a timestamp in seconds beside a missing value in
 picoseconds. Converting a recent timestamp from seconds to picoseconds can
-overflow. Choose a common unit that represents every value, including any
-``NaT`` entries, and pass a plain array in that unit.
+overflow. Choose a common unit that represents every value and create missing
+entries directly in that unit, for example with
+``numpy.array([numpy.timedelta64(2, "s"), "NaT"], dtype="timedelta64[s]")``.
+Pass the resulting plain array to the grid.
 
 A grid holds coordinates as float64 (see below), whatever their dtype, and
 refuses two that become one value, naming both as given where it can.

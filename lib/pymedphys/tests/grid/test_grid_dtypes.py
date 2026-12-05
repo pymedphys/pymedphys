@@ -150,7 +150,7 @@ def test_temporal_samples_require_one_representable_unit(sample, missing, as_arr
     with pytest.raises(ValueError, match="Choose a common unit"):
         Grid(mixed, coords)
 
-    uniform = np.array([sample, missing], dtype=sample.dtype)
+    uniform = np.array([sample, "NaT"], dtype=sample.dtype)
     uniform = uniform.reshape(tuple(map(len, coords.values())))
     grid = Grid(uniform, coords)
     assert grid.values.flat[0] == sample
