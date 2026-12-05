@@ -388,9 +388,30 @@ def data_file_hash_check(filename, hash_filepath=None):
     return cached_filehash == calculated_filehash
 
 
+def _safe_zenodo_cache_component(value, description):
+    """Validate a relative Zenodo record/file name before using it in a cache path.
+
+    Zenodo API metadata is external input. Both POSIX traversal and Windows
+    drive/backslash paths must be rejected, regardless of the host platform.
+    """
+    name = str(value)
+    if (
+        not name
+        or name.startswith("/")
+        or "\\" in name
+        or "\x00" in name
+        or pathlib.PureWindowsPath(name).drive
+        or any(part in ("", ".", "..") for part in name.split("/"))
+    ):
+        raise ValueError(f"Unsafe Zenodo {description} path")
+
+    return pathlib.Path(name)
+
+
 def zenodo_data_paths(
     record_name, check_hash=True, redownload_on_hash_mismatch=True, filenames=None
 ):
+    relative_record_path = _safe_zenodo_cache_component(record_name, "record")
     file_urls = zenodo.get_zenodo_file_urls(record_name)
 
     if filenames is not None:
@@ -400,16 +421,19 @@ def zenodo_data_paths(
             if filename in filenames
         }
 
-    logging.debug("File URLS are %s", file_urls)
+    # Validate the complete set before creating directories or downloading
+    # anything; no earlier valid entry should be written if a later one escapes.
+    safe_files = [
+        (_safe_zenodo_cache_component(filename, "file"), url)
+        for filename, url in file_urls.items()
+    ]
+    logging.debug("Zenodo record contains %d file(s)", len(safe_files))
 
-    record_directory = get_data_dir().joinpath(record_name)
-    record_directory.mkdir(exist_ok=True)
-
-    relative_record_path = pathlib.Path(record_name)
+    record_directory = get_data_dir().joinpath(relative_record_path)
+    record_directory.mkdir(exist_ok=True, parents=True)
 
     data_paths = []
-    for filename, url in file_urls.items():
-        filename = pathlib.Path(filename)
+    for filename, url in safe_files:
         save_filename = relative_record_path.joinpath(filename)
 
         if filename.suffix == ".zip":
