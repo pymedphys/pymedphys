@@ -81,9 +81,7 @@ HEAD_NECK_CONSTRAINTS: dict = {
             "2022 (PMID 35272913) Table 5, D0.035 cc, mandatory column. That "
             "table's endpoint column reads 'Radiation myelopathy (1-5% risk for "
             "1-5#)' and cites Sahgal et al. HyTEC (PMID 31606528) for it; HyTEC "
-            "modelled the risk from de novo spinal SBRT point maximum doses. The "
-            "CCTG SC.24/TROG 17.06 trial (PMID 33427654) used the same cord "
-            "constraint and observed no radiation myelopathy"
+            "modelled the risk from de novo spinal SBRT point maximum doses"
         ),
         "note": (
             "The 45 Gy conventional maximum is a departmental selection; the "
@@ -124,7 +122,11 @@ HEAD_NECK_CONSTRAINTS: dict = {
             "restates the 54 Gy recommendation without naming the radiation type, "
             "and Table 1 lists photon and particle constraints separately; the "
             "check compares a supplied "
-            "maximum dose with 54 Gy and passes at equality. The sub-1% figure in "
+            "maximum dose with 54 Gy and passes at equality. Mayo et al. also "
+            "note that smaller volumes of the brainstem (1-10 mL) may be "
+            "irradiated to maximum doses of 59 Gy for dose fractions <=2 Gy; "
+            "this scalar checker takes no volume input for that alternative. "
+            "The sub-1% figure in "
             "section 6 belongs to an illustrative change of LKB model "
             "parameters, not to a recommendation. SBRT 15/23.1/31 Gy: UK SABR "
             "2022 (PMID 35272913) Table 6, D0.035 cc, 'Brainstem (not medulla)', "

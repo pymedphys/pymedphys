@@ -333,6 +333,7 @@ class TestDataProvenance:
         bs = HEAD_NECK_CONSTRAINTS["brainstem"]
         assert "<1% risk" not in bs["source"]
         assert "entire brainstem may be treated to 54 Gy" in bs["source"]
+        assert "1-10 mL" in bs["source"] and "59 Gy" in bs["source"]
         assert "section 8" in bs["source"]
         assert "severe or permanent neurological effects" in bs["source"]
         assert "passes at equality" in bs["source"]
@@ -386,9 +387,10 @@ class TestDataProvenance:
 
     def test_cord_source_separates_the_risk_model_from_the_trial(self):
         """The 0.2% figure is a section-8 estimate at 50 Gy from the
-        Schultheiss human cord model. The UK SABR endpoint column cites
-        HyTEC, which modelled the risk from point maximum doses; the SC.24
-        trial used the same constraint and observed no myelopathy."""
+        Schultheiss human cord model. The UK SABR 1/3/5-fraction endpoint
+        column cites HyTEC, which modelled the risk from point maximum doses;
+        the two-fraction SC.24 trial is omitted from these 1/3/5-fraction
+        rows."""
         cord = HEAD_NECK_CONSTRAINTS["spinal_cord"]
         src = cord["source"]
         assert "section 8" in src
@@ -399,9 +401,8 @@ class TestDataProvenance:
         assert "Radiation myelopathy (1-5% risk for 1-5#)" in flat
         assert "Sahgal et al. HyTEC (PMID 31606528)" in flat
         assert "modelled the risk from de novo spinal SBRT point maximum" in flat
-        assert "PMID 33427654" in flat
-        assert "used the same cord constraint" in flat
-        assert "observed no radiation myelopathy" in flat
+        assert "SC.24" not in flat
+        assert "PMID 33427654" not in flat
         assert "tail of the dose-response function" in cord["note"]
 
     def test_larynx_and_constrictor_sources_cite_rancati_sections(self):

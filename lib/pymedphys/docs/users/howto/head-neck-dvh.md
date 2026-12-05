@@ -91,8 +91,10 @@ then.
   applies to the whole brainstem. This is likewise reported in the
   result's `structure` field.
 * Doses must be non-negative and volume percentages between 0 and 100.
-  A measurement outside those ranges is reported as `incomplete` rather
-  than checked against the limit.
+  Supply plain Python `int` or `float` values (convert NumPy scalars from
+  array exports with `float(value)` before calling). A measurement outside
+  those ranges, or of an unsupported type, is reported as `incomplete`
+  rather than checked against the limit.
 * Fractionation is selected with `Modality`: `CONVENTIONAL` (1.8-2.0
   Gy/fx; schedules such as 30-33 or 35 daily fractions are examples, not
   a built-in restriction — the checker receives no fraction count, so
@@ -290,9 +292,9 @@ Per-OAR result shapes (the same objects appear in `all_results`):
   of absent or invalid metrics; `violations` may still hold known
   exceedances.
 * A **`not_evaluated`** result carries `oar`, `level`, an empty
-  `violations` list, `overall`, `reason`, `source` and `source_role` set
-  to `None` — no `grading_policy`, `structure` or `missing` (the
-  five-fraction lens result is an example).
+  `violations` list, `overall`, `reason`, `source` (the organ's provenance
+  text) and `source_role` (set to `None`) — no `grading_policy`,
+  `structure` or `missing` (the five-fraction lens result is an example).
 * An **error** result (unknown organ) carries only `oar`, `error` and
   `overall`.
 
@@ -405,11 +407,7 @@ main sources behind the table are:
   spinal SBRT point maximum doses: Sahgal A, Chang JH, Ma L, et al. *Spinal
   cord dose tolerance to stereotactic body radiation therapy.* Int J Radiat
   Oncol Biol Phys. 2021;110(1):124-136.
-  [PMID:31606528](https://pubmed.ncbi.nlm.nih.gov/31606528/). The CCTG
-  SC.24/TROG 17.06 trial (Sahgal A, Myrehaug SD, Siva S, et al. Int J Radiat
-  Oncol Biol Phys. 2020;108(5):1397-1398.
-  [PMID:33427654](https://pubmed.ncbi.nlm.nih.gov/33427654/)) used the same
-  cord constraint and observed no radiation myelopathy.
+  [PMID:31606528](https://pubmed.ncbi.nlm.nih.gov/31606528/).
 * **NRG-HN005** (NCT03952585, protocol version 21 August 2023), Table
   5.2.7C: BrachialPlexus_R/L D0.03cc <=66 Gy, with maximum dose defined as
   D0.03cc. The checker's conventional brachial plexus value is a
@@ -430,9 +428,11 @@ main sources behind the table are:
   brainstem ([PMID:20171516](https://pubmed.ncbi.nlm.nih.gov/20171516/) —
   section 8: "the entire brainstem may be treated to 54 Gy using
   conventional fractionation with limited risk of severe or permanent
-  neurological effects"; the check passes at equality, and the "<1%"
-  figure in section 6 is an illustrative model-parameter change, not a
-  risk estimate),
+  neurological effects", while smaller volumes of 1-10 mL may receive
+  maximum doses up to 59 Gy at <=2 Gy per fraction, an alternative for
+  which this scalar checker takes no volume input; the check passes at
+  equality, and the "<1%" figure in section 6 is an illustrative
+  model-parameter change, not a risk estimate),
   salivary glands ([PMID:20171519](https://pubmed.ncbi.nlm.nih.gov/20171519/)),
   hearing loss ([PMID:20171518](https://pubmed.ncbi.nlm.nih.gov/20171518/)),
   optic nerves and chiasm

@@ -521,7 +521,10 @@ def _check_parotid_pair_quantec(metrics: dict[str, dict[str, float]]) -> dict | 
         return None
     if _out_of_domain("dmean", contra) or _out_of_domain("dmean", ipsi):
         return None
-    pair_pass = min(contra, ipsi) < 20.0 or max(contra, ipsi) < 25.0
+    pair_pass = (
+        _exact_excess_pct(min(contra, ipsi), 20.0) < 0
+        or _exact_excess_pct(max(contra, ipsi), 25.0) < 0
+    )
     return {
         "rule": "QUANTEC: at least one parotid gland mean < 20 Gy, or both glands mean < 25 Gy",
         "endpoint": (
@@ -587,8 +590,9 @@ def check_plan(modality: Modality, metrics: dict[str, dict[str, float]]) -> dict
           ``missing`` (the absent or invalid metrics); ``violations`` may
           still hold known exceedances.
         - ``not_evaluated``: ``oar``, ``level``, an empty ``violations``
-          list, ``overall``, ``reason``, ``source`` and ``source_role``
-          set to None; no ``grading_policy``, ``structure`` or ``missing``.
+          list, ``overall``, ``reason``, ``source`` (the organ's provenance
+          text) and ``source_role`` (set to None); no ``grading_policy``,
+          ``structure`` or ``missing``.
         - ``error`` (unknown OAR): ``oar``, ``error`` and ``overall``
           only.
 

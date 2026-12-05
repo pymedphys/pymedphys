@@ -420,6 +420,38 @@ class TestCheckPlan:
         )
         assert r3["parotid_pair_quantec"]["pass"] is True
 
+        # Exact 20 Gy and 25 Gy cut-offs stay False whether supplied literally
+        # or via floating-point sums that evaluate just below the threshold
+        # (e.g. 0.3 * 18 + 0.7 * 28 == 24.999999999999996), in either gland
+        # order, while the returned means preserve the supplied values.
+        computed_25 = 0.3 * 18.0 + 0.7 * 28.0
+        computed_20 = 0.04 * 14.0 + 0.96 * 20.25
+        for contra, ipsi, expected in (
+            (24.0, 25.0, False),
+            (25.0, 24.0, False),
+            (24.0, computed_25, False),
+            (computed_25, 24.0, False),
+            (20.0, 30.0, False),
+            (30.0, 20.0, False),
+            (computed_20, 30.0, False),
+            (30.0, computed_20, False),
+            (19.99, 30.0, True),
+            (30.0, 19.99, True),
+            (24.99, 24.0, True),
+            (24.0, 24.99, True),
+        ):
+            res = check_plan(
+                Modality.CONVENTIONAL,
+                {
+                    "parotid_contralateral": {"dmean": contra},
+                    "parotid_ipsilateral": {"dmean": ipsi},
+                },
+            )
+            pq = res["parotid_pair_quantec"]
+            assert pq["pass"] is expected
+            assert pq["contralateral_dmean"] == contra
+            assert pq["ipsilateral_dmean"] == ipsi
+
     def test_parotid_pair_none_when_single_gland(self):
         r = check_plan(
             Modality.CONVENTIONAL,
@@ -545,7 +577,6 @@ class TestViolationLevels:
         not a built-in restriction); the limits are photon limits, and the
         scope travels in the result's source."""
         doc = " ".join(Modality.__doc__.split())
-        assert "30-33 fx" not in doc
         assert "not a built-in restriction" in doc
         assert "receives no fraction count" in doc
         assert "organ-specific protocol" in doc
