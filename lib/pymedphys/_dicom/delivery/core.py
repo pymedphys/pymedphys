@@ -160,11 +160,121 @@ def _check_control_points_that_leave_out_a_device(
             )
 
 
+def _is_absent_or_empty(value) -> bool:
+    # pydicom reads an empty value from a file as None, and keeps "" when a
+    # value is set to an empty string; callers pass None for an absent one.
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _is_absent_empty_or_zero(value) -> bool:
+    return _is_absent_or_empty(value) or float(value) == 0
+
+
+def _delivers_no_meterset(beam: "pydicom.Dataset", beam_meterset) -> bool:
+    """Whether a beam that a fraction group references delivers no
+    meterset, so that ``pymedphys.Delivery.from_dicom`` leaves it out.
+
+    A SETUP beam applies no treatment beam (Treatment Delivery Type
+    (300A,00CE), DICOM PS3.3 Section C.8.8.14), and any other beam whose
+    Beam Meterset (300A,0086) is zero delivers nothing. An absent or empty
+    Beam Meterset, which is optional in the RT Fraction Scheme Module
+    (PS3.3 Section C.8.8.13), does not say that: for a beam other than a
+    SETUP beam it is unknown, and ``_check_meterset_is_known`` rejects it.
+
+    Parameters
+    ----------
+    beam
+        An item of the ``BeamSequence`` of an RT Plan DICOM dataset.
+    beam_meterset
+        The Beam Meterset that the fraction group gives for this beam, or
+        ``None`` when it is absent.
+
+    """
+    if getattr(beam, "TreatmentDeliveryType", None) == "SETUP":
+        return True
+
+    return not _is_absent_or_empty(beam_meterset) and float(beam_meterset) == 0
+
+
+def _check_meterset_is_known(beam: "pydicom.Dataset", beam_meterset):
+    if _is_absent_or_empty(beam_meterset):
+        raise ValueError(
+            f"Beam {getattr(beam, 'BeamNumber', '?')} is not a SETUP beam and "
+            "its fraction group gives it no Beam Meterset (300A,0086), so "
+            "the meterset that it delivers is unknown. Give the beam a "
+            "Beam Meterset, which is zero when it delivers none."
+        )
+
+
+def _fraction_group_beams_and_metersets(rtplan_dataset, fraction_group_number):
+    """The beams that a fraction group references, with the Beam Meterset
+    that the group gives for each, or ``None`` where it gives none.
+
+    A fraction group that declares zero beams (Number of Beams (300A,0080))
+    and has no Referenced Beam Sequence references none; a group with a
+    positive count and no sequence still raises ``AttributeError``.
+    """
+    fraction_group_index = _pmp_rtplan.get_fraction_group_index(
+        rtplan_dataset, fraction_group_number
+    )
+    fraction_group = rtplan_dataset.FractionGroupSequence[fraction_group_index]
+
+    if (
+        "ReferencedBeamSequence" not in fraction_group
+        and fraction_group.get("NumberOfBeams") == 0
+    ):
+        return [], []
+
+    referenced_beams = fraction_group.ReferencedBeamSequence
+    beams_by_number = {beam.BeamNumber: beam for beam in rtplan_dataset.BeamSequence}
+
+    beams = [
+        beams_by_number[referenced_beam.ReferencedBeamNumber]
+        for referenced_beam in referenced_beams
+    ]
+    # Beam Meterset (300A,0086) is optional (Type 3), so it may be absent.
+    metersets = [
+        getattr(referenced_beam, "BeamMeterset", None)
+        for referenced_beam in referenced_beams
+    ]
+
+    return beams, metersets
+
+
+def _template_with_only_beam(dicom_template, beam_index, fraction_index):
+    """A copy of the template holding only one of its beams, with its
+    Referenced Beam, so that ``merge_beam_sequences`` can join it to the
+    beams that are written."""
+    created_dicom = deepcopy(dicom_template)
+    fraction_group = created_dicom.FractionGroupSequence[fraction_index]
+    fraction_group.ReferencedBeamSequence = [
+        fraction_group.ReferencedBeamSequence[beam_index]
+    ]
+    created_dicom.BeamSequence = [created_dicom.BeamSequence[beam_index]]
+
+    return created_dicom
+
+
 class DeliveryDicom(DeliveryBase):
     @classmethod
     def from_dicom(cls, rtplan: dicom_path_or_dataset, fraction_group_number=None):
         """Create a ``pymedphys.Delivery`` object from an RT Plan DICOM
         dataset.
+
+        Within each beam, the meterset at a control point is the Beam
+        Meterset (300A,0086) multiplied by the control point's Cumulative
+        Meterset Weight (300A,0134) and divided by the beam's Final
+        Cumulative Meterset Weight (300A,010E), as DICOM PS3.3 Section
+        C.8.8.14.1 defines; the delivery accumulates these over the beams
+        in turn. The calculation is in floating point, and the values are
+        read as monitor units whatever the Primary Dosimeter Unit
+        (300A,00B3) is: nothing is rounded to the resolution of a delivery
+        system, and a plan in minutes is not converted. Beams that deliver
+        no meterset are left out: SETUP beams, whose Treatment Delivery
+        Type (300A,00CE) means that no treatment beam is applied, and
+        other beams whose Beam Meterset is zero. A beam other than a SETUP
+        beam whose Beam Meterset is absent or empty has an unknown
+        meterset, and is an error.
 
         Parameters
         ----------
@@ -176,13 +286,33 @@ class DeliveryDicom(DeliveryBase):
             represents the particular perscription to be converted. The
             number required here must match the corresponding
             FractionGroupNumber within the RT plan file. You may also
-            provide 'all' here and all fraction groups will be exported
-            as a dictionary of pymedphys.Delivery indexed by the
-            FractionGroupNumber.
+            provide 'all' here, and the fraction groups in which a beam
+            delivers a meterset will be returned as a dictionary of
+            pymedphys.Delivery indexed by the FractionGroupNumber. A
+            fraction group in which no beam delivers a meterset, such as
+            one that references no beam, is left out of that dictionary,
+            and any other error that a fraction group has is raised.
 
         Returns
         -------
         delivery : pymedphys.Delivery or dict of pymedphys.Delivery
+            With ``fraction_group_number='all'``, a dict keyed by
+            fraction group number that leaves out the fraction groups in
+            which no beam delivers a meterset. Otherwise the delivery of
+            the fraction group, which is the plan's only one by default.
+
+        Raises
+        ------
+        ValueError
+            If the plan has more than one fraction group and
+            ``fraction_group_number`` is not given; if no beam in the
+            fraction group delivers a meterset (with ``'all'``, only if
+            no beam in any fraction group does); if a beam other than a
+            SETUP beam has an absent or empty Beam Meterset, in any
+            fraction group that is read; if a beam that delivers a
+            meterset has empty Cumulative Meterset Weights or an absent,
+            empty or zero Final Cumulative Meterset Weight; or if a
+            beam's beam limiting devices are not supported.
 
         """
 
@@ -210,16 +340,35 @@ class DeliveryDicom(DeliveryBase):
                     f"   Fraction numbers to choose from are: {fraction_group_numbers}"
                 )
 
-        (
-            beam_sequence,
-            metersets,
-        ) = _pmp_rtplan.get_fraction_group_beam_sequence_and_meterset(
+        delivery = cls._from_fraction_group(rtplan_dataset, fraction_group_number)
+
+        if delivery is None:
+            raise ValueError(
+                "No beam in this fraction group delivers a meterset: each "
+                "referenced beam is a SETUP beam or has an absent, empty or "
+                "zero Beam Meterset (300A,0086)."
+            )
+
+        return delivery
+
+    @classmethod
+    def _from_fraction_group(cls, rtplan_dataset, fraction_group_number):
+        """The combined delivery of one fraction group, or ``None`` when no
+        beam in it delivers a meterset."""
+        beam_sequence, metersets = _fraction_group_beams_and_metersets(
             rtplan_dataset, fraction_group_number
         )
 
         delivery_data_by_beam_sequence = []
         for beam, meterset in zip(beam_sequence, metersets):
+            if _delivers_no_meterset(beam, meterset):
+                continue
+
+            _check_meterset_is_known(beam, meterset)
             delivery_data_by_beam_sequence.append(cls._from_dicom_beam(beam, meterset))
+
+        if not delivery_data_by_beam_sequence:
+            return None
 
         return cls.combine(*delivery_data_by_beam_sequence)
 
@@ -234,9 +383,13 @@ class DeliveryDicom(DeliveryBase):
             The delivery's control points are assigned by gantry angle to
             the beams of the fraction group written, each to the beam
             within a tolerance of its own angle: half the smallest spacing
-            between that fraction group's beam angles, less 0.1 degree,
-            and at most 3 degrees, which is the tolerance for a fraction
-            group with one beam. Control points with no change in monitor
+            between the angles of the beams that the delivery has control
+            points for, less 0.1 degree, and at most 3 degrees, which is
+            the tolerance for a fraction group with one such beam. Beams
+            that ``Delivery.from_dicom`` leaves out, which are SETUP beams
+            and beams with a zero Beam Meterset, are written as the
+            template has them, and their angles take no part in that
+            assignment. Control points with no change in monitor
             units on either side are left out. Each beam must define one
             ASYMY jaw pair and one MLCX beam limiting device.
         fraction_group_number : int, optional
@@ -258,8 +411,9 @@ class DeliveryDicom(DeliveryBase):
             MLCX beam limiting device, if its Final Cumulative Meterset
             Weight is not a positive, finite number or is below
             ``sys.float_info.min``, where a float no longer has full
-            precision, or if no single fraction group matches the
-            delivery.
+            precision, if no single fraction group matches the delivery,
+            or if every beam of the fraction group is a SETUP beam or has
+            a zero Beam Meterset.
 
         Notes
         -----
@@ -296,14 +450,40 @@ class DeliveryDicom(DeliveryBase):
             dicom_template, fraction_group_number
         )
 
+        template_beams, template_metersets = (
+            _pmp_rtplan.get_fraction_group_beam_sequence_and_meterset(
+                single_fraction_group_template, fraction_group_number
+            )
+        )
+        # Delivery.from_dicom leaves out the beams that deliver no meterset,
+        # so the delivery has no control points for them: they are written
+        # as the template has them.
+        delivering = [
+            not _delivers_no_meterset(beam, meterset)
+            for beam, meterset in zip(template_beams, template_metersets)
+        ]
+        if not any(delivering):
+            raise ValueError(
+                "Every beam of the fraction group is a SETUP beam or has a "
+                "zero Beam Meterset, so a delivery holds no control points "
+                "for it. Delivery.to_dicom has nothing to write."
+            )
+
         template_gantry_angles = _pmp_rtplan.get_gantry_angles_from_dicom(
             single_fraction_group_template
         )
+        delivering_gantry_angles = tuple(
+            angle
+            for angle, delivers in zip(template_gantry_angles, delivering)
+            if delivers
+        )
 
-        gantry_tol = utilities.gantry_tol_from_gantry_angles(template_gantry_angles)
+        gantry_tol = utilities.gantry_tol_from_gantry_angles(delivering_gantry_angles)
 
-        all_masked_delivery_data = filtered._mask_by_gantry(  # pylint: disable = protected-access
-            template_gantry_angles, gantry_tol
+        all_masked_delivery_data = iter(
+            filtered._mask_by_gantry(  # pylint: disable = protected-access
+                delivering_gantry_angles, gantry_tol
+            )
         )
 
         fraction_index = _pmp_rtplan.get_fraction_group_index(
@@ -311,12 +491,19 @@ class DeliveryDicom(DeliveryBase):
         )
 
         single_beam_dicoms = []
-        for beam_index, masked_delivery_data in enumerate(all_masked_delivery_data):
-            single_beam_dicoms.append(
-                masked_delivery_data._to_dicom_beam(  # pylint: disable = protected-access
-                    single_fraction_group_template, beam_index, fraction_index
+        for beam_index, delivers in enumerate(delivering):
+            if delivers:
+                single_beam_dicoms.append(
+                    next(all_masked_delivery_data)._to_dicom_beam(  # pylint: disable = protected-access
+                        single_fraction_group_template, beam_index, fraction_index
+                    )
                 )
-            )
+            else:
+                single_beam_dicoms.append(
+                    _template_with_only_beam(
+                        single_fraction_group_template, beam_index, fraction_index
+                    )
+                )
 
         return _pmp_rtplan.merge_beam_sequences(single_beam_dicoms)
 
@@ -331,10 +518,18 @@ class DeliveryDicom(DeliveryBase):
             for fraction_group in dicom_dataset.FractionGroupSequence
         )
 
-        all_fraction_groups = {
-            fraction_group_number: cls.from_dicom(dicom_dataset, fraction_group_number)
-            for fraction_group_number in fraction_group_numbers
-        }
+        all_fraction_groups = {}
+        for fraction_group_number in fraction_group_numbers:
+            delivery = cls._from_fraction_group(dicom_dataset, fraction_group_number)
+            if delivery is not None:
+                all_fraction_groups[fraction_group_number] = delivery
+
+        if not all_fraction_groups:
+            raise ValueError(
+                "No beam in any fraction group delivers a meterset: each "
+                "referenced beam is a SETUP beam or has an absent, empty or "
+                "zero Beam Meterset (300A,0086)."
+            )
 
         return all_fraction_groups
 
@@ -409,11 +604,6 @@ class DeliveryDicom(DeliveryBase):
 
         jaw[:, 1] = -jaw[:, 1]
 
-        final_mu_weight = np.array(beam.FinalCumulativeMetersetWeight)
-
-        if final_mu_weight is None:
-            raise ValueError("FinalCumulativeMetersetWeight should not be None")
-
         # https://dicom.innolitics.com/ciods/rt-plan/rt-beams/300a00b0/300a0111/300a0134
         # http://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.8.14.html#sect_C.8.8.14.1
 
@@ -422,12 +612,26 @@ class DeliveryDicom(DeliveryBase):
         ]
 
         for weight in cumulative_meterset_weight:
-            if weight is None:
+            if _is_absent_or_empty(weight):
                 raise ValueError(
                     "Cumulative Meterset weight not set within DICOM RT plan file. "
                     "This may be due to the plan being exported from a planning system "
                     "without the dose being calculated."
                 )
+
+        # The divisor of the meterset calculation. It is absent when the
+        # weights are empty, which the check above reports first.
+        final_mu_weight = getattr(beam, "FinalCumulativeMetersetWeight", None)
+
+        if _is_absent_empty_or_zero(final_mu_weight):
+            raise ValueError(
+                "A beam with a non-zero Beam Meterset (300A,0086) has an "
+                "absent, empty or zero Final Cumulative Meterset Weight "
+                "(300A,010E), so its meterset cannot be divided among its "
+                "control points."
+            )
+
+        final_mu_weight = np.array(final_mu_weight)
 
         # The weight is divided by the final weight first, so that a large
         # weight does not overflow its product with the meterset. The NumPy
@@ -504,16 +708,41 @@ class DeliveryDicom(DeliveryBase):
         return created_dicom
 
     def _matches_fraction_group(
-        self, dicom_dataset, fraction_group_number, gantry_tol=3, meterset_tol=0.5
+        self,
+        dicom_dataset,
+        fraction_group_number,
+        gantry_tol=3,
+        meterset_tol=0.5,
+        delivering_beams_only=False,
     ):
         filtered = self._filter_cps()
-        dicom_metersets = _pmp_rtplan.get_fraction_group_beam_sequence_and_meterset(
-            dicom_dataset, fraction_group_number
-        )[1]
+        beam_sequence, dicom_metersets = (
+            _pmp_rtplan.get_fraction_group_beam_sequence_and_meterset(
+                dicom_dataset, fraction_group_number
+            )
+        )
 
         rtplan_with_single_fraction_group = _pmp_rtplan.convert_to_one_fraction_group(
             dicom_dataset, fraction_group_number
         )
+
+        if delivering_beams_only:
+            # The beams that Delivery.from_dicom leaves out, which the
+            # delivery has no control points for.
+            delivering = [
+                not _delivers_no_meterset(beam, meterset)
+                for beam, meterset in zip(beam_sequence, dicom_metersets)
+            ]
+            dicom_metersets = [
+                meterset
+                for meterset, delivers in zip(dicom_metersets, delivering)
+                if delivers
+            ]
+            rtplan_with_single_fraction_group.BeamSequence = [
+                beam for beam, delivers in zip(beam_sequence, delivering) if delivers
+            ]
+            if not dicom_metersets:
+                return False
 
         gantry_angles = _pmp_rtplan.get_gantry_angles_from_dicom(
             rtplan_with_single_fraction_group
@@ -553,6 +782,34 @@ class DeliveryDicom(DeliveryBase):
                 for fraction_group_number in fraction_group_numbers
             ]
         )
+
+        # Delivery.from_dicom leaves out the beams that deliver no meterset,
+        # which the writer has no control points for, so a fraction group
+        # that holds one cannot be told from the group that a delivery was
+        # read from. Stop rather than choose another group that matches.
+        fraction_group_matches_without_those_beams = [
+            int(fraction_group_number)
+            for fraction_group_number, matches in zip(
+                fraction_group_numbers, fraction_group_matches
+            )
+            if not matches
+            and self._matches_fraction_group(
+                dicom_template,
+                fraction_group_number,
+                gantry_tol=gantry_tol,
+                meterset_tol=meterset_tol,
+                delivering_beams_only=True,
+            )
+        ]
+        if fraction_group_matches_without_those_beams:
+            raise ValueError(
+                "Fraction group(s) "
+                f"{fraction_group_matches_without_those_beams} match the "
+                "delivery only without their SETUP beams or beams with a "
+                "zero Beam Meterset, which Delivery.from_dicom leaves out, "
+                "so the delivery does not say which group it was read "
+                "from. Please manually define the fraction group number."
+            )
 
         if np.sum(fraction_group_matches) < 1:
             raise ValueError(
