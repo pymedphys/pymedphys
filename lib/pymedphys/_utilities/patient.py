@@ -22,13 +22,21 @@ def convert_patient_name_from_split(last_name, first_name):
 def convert_patient_name(original_patient_name):
     original_patient_name = str(original_patient_name)
 
+    # "=" separates the alphabetic, ideographic and phonetic component groups
+    # of a DICOM Person Name (DICOM PS3.5 Section 6.2.1.2). Only the
+    # alphabetic group is split into names.
+    original_patient_name = original_patient_name.split("=")[0]
+
     if "^" in original_patient_name:
         patient_split = original_patient_name.split("^")
     elif ", " in original_patient_name:
         patient_split = original_patient_name.split(", ")
     else:
         raise ValueError(
-            "Expected input to be either LASTNAME^FIRSTNAME or LASTNAME, FIRSTNAME."
+            "Expected input to be either "
+            "LASTNAME^FIRSTNAME or LASTNAME, FIRSTNAME. "
+            "Only the alphabetic component group of a DICOM Person Name, "
+            "before any '=', is used."
         )
 
     # TODO: In the future it would be "nice" to handle multiple names here
