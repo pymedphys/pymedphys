@@ -165,10 +165,32 @@ class PinnacleExport:
 
         # Read patient info to populate patients plans
         if not self._plans:
-            self._plans = []
+            # PlanID originates in an exported patient file. Validate every
+            # directory name before instantiating a plan or reading plan data.
+            # A separator could make Plan_<id> traverse outside this patient.
+            root = os.path.realpath(self._path)
+            safe_plans = []
             for plan in self.patient_info["PlanList"]:
-                path_plan = os.path.join(self._path, f"Plan_{plan['PlanID']}")
-                self._plans.append(PinnaclePlan(self, path_plan, plan))
+                plan_id = str(plan["PlanID"])
+                invalid_characters = {"/", "\\", ":", "*", "?", '"', "<", ">", "|"}
+                if not plan_id or any(
+                    character in invalid_characters or ord(character) < 32
+                    for character in plan_id
+                ):
+                    raise ValueError("Unsafe Pinnacle plan identifier")
+                path_plan = os.path.join(root, f"Plan_{plan_id}")
+                # Reject pre-existing symlink/junction aliases as well as
+                # traversal, even when the alias resolves to a sibling plan.
+                if (
+                    os.path.islink(path_plan)
+                    or os.path.dirname(os.path.realpath(path_plan)) != root
+                ):
+                    raise ValueError("Unsafe Pinnacle plan directory")
+                safe_plans.append((plan, path_plan))
+
+            self._plans = [
+                PinnaclePlan(self, path_plan, plan) for plan, path_plan in safe_plans
+            ]
 
         return self._plans
 
