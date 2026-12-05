@@ -576,6 +576,13 @@ def test_coordinates_that_are_not_real_numbers_are_refused(coordinates):
         Grid(np.zeros(2), {"x": coordinates})
 
 
+@pytest.mark.parametrize("flag", [True, np.bool_(True), np.array(True)])
+@pytest.mark.parametrize("container", [list, tuple])
+def test_boolean_flags_cannot_be_mixed_with_real_coordinates(flag, container):
+    with pytest.raises(TypeError, match="contains a Boolean"):
+        Grid(np.zeros(3), {"x": container([0.0, flag, 20.0])})
+
+
 def test_values_without_dimensions_are_refused():
     with pytest.raises(ValueError, match="at least one dimension"):
         Grid(np.float64(1.0), {})

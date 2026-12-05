@@ -42,6 +42,9 @@ _INTEGERS_AS_OBJECTS = [
     (np.array([2**63 + 1, 2**63], dtype=object), np.uint64),
 ]
 _TEXT_AS_OBJECTS = [np.array(["air", "bone"], dtype=object)]
+_COMPLEX_AS_OBJECTS = [
+    np.array([np.complex128(3 + 4j), np.complex128(3 - 4j)], dtype=object)
+]
 # What the advice says of integers that float64 can round.
 _RANGES = (
     "numpy.int64 for integers from -2**63 to 2**63 - 1, or numpy.uint64 for "
@@ -88,6 +91,7 @@ _STACKING = (
         *_NUMBERS_AS_OBJECTS,
         *(values for values, _ in _INTEGERS_AS_OBJECTS),
         *_TEXT_AS_OBJECTS,
+        *_COMPLEX_AS_OBJECTS,
         np.array([{"plan": "A"}], dtype=object),
     ],
 )
@@ -104,16 +108,20 @@ def test_values_of_object_dtype_are_refused(values):
     assert f"replace each missing number, such as None, with {_MISSING_AMONG}" in (
         message
     )
-    assert "numpy.asarray(values, dtype=float) for numbers" in message
+    assert "numpy.asarray(values, dtype=float) for real numbers" in message
+    assert "numpy.asarray(values, dtype=complex) for complex numbers" in message
     assert _INTEGER_DTYPE in message
     assert message.endswith("then convert with numpy.asarray(values, dtype=str).")
 
 
 @pytest.mark.parametrize(
     "values, dtype",
-    [*((values, float) for values in _NUMBERS_AS_OBJECTS)]
-    + _INTEGERS_AS_OBJECTS
-    + [*((values, str) for values in _TEXT_AS_OBJECTS)],
+    [
+        *((values, float) for values in _NUMBERS_AS_OBJECTS),
+        *_INTEGERS_AS_OBJECTS,
+        *((values, str) for values in _TEXT_AS_OBJECTS),
+        *((values, complex) for values in _COMPLEX_AS_OBJECTS),
+    ],
 )
 def test_the_conversions_that_the_object_dtype_message_shows_work(values, dtype):
     grid = Grid(np.asarray(values, dtype=dtype), {"x": [0, 1]})
@@ -121,6 +129,33 @@ def test_the_conversions_that_the_object_dtype_message_shows_work(values, dtype)
     assert grid.values.dtype.kind == np.dtype(dtype).kind
     # Each value as it was given, compared exactly.
     assert grid.values.tolist() == list(values)
+
+
+@pytest.mark.parametrize(
+    "sample, missing",
+    [
+        (np.datetime64("2026-12-03T12:00:00", "s"), np.datetime64("NaT", "ps")),
+        (np.timedelta64(86_400_000, "s"), np.timedelta64("NaT", "ps")),
+    ],
+)
+@pytest.mark.parametrize("as_arrays", [False, True])
+def test_temporal_samples_require_one_representable_unit(sample, missing, as_arrays):
+    if as_arrays:
+        mixed = ([np.array([sample])], [np.array([missing])])
+        coords = {"z": [0, 1], "y": [0], "x": [0]}
+    else:
+        mixed = [sample, missing]
+        coords = {"x": [0, 1]}
+
+    with pytest.raises(ValueError, match="Choose a common unit"):
+        Grid(mixed, coords)
+
+    uniform = np.array([sample, missing], dtype=sample.dtype)
+    uniform = uniform.reshape(tuple(map(len, coords.values())))
+    grid = Grid(uniform, coords)
+    assert grid.values.flat[0] == sample
+    assert np.isnat(grid.values.flat[1])
+    assert grid.values.dtype == sample.dtype
 
 
 @pytest.mark.parametrize("values, dtype", _INTEGERS_AS_OBJECTS)

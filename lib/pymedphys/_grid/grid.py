@@ -107,7 +107,9 @@ class Grid:
         floating-point dtype; float64 rounds some integers beyond ``2**53`` in
         magnitude to other integers, so keep the dtype of such integers, and
         mark a missing one with a code that no other value holds, or with a
-        separate mask. Values of a structured dtype or of dtype object are
+        separate mask. For timestamps or durations with different units,
+        choose a common unit that represents every value and pass a plain
+        array in that unit. Values of a structured dtype or of dtype object are
         refused too, as is NumPy's variable-width ``StringDType``. The
         PyMedPhys reference page for ``pymedphys.Grid`` lists each form that is
         refused and how to convert it.
@@ -120,9 +122,10 @@ class Grid:
         in the same forms as values. They are then checked as coordinates: they
         must be one-dimensional, real, finite, and strictly ascending or
         strictly descending, with one coordinate for each point along the
-        dimension. Their spacing need not be even, and a dimension can have a
-        single coordinate. The grid holds a float64 copy of them, which rounds
-        an integer beyond ``2**53`` in magnitude, or a long double, to the
+        dimension. Boolean flags are refused as coordinates. Spacing need
+        not be even, and a dimension can have a single coordinate. The grid
+        holds a float64 copy of the coordinates, which rounds an integer
+        beyond ``2**53`` in magnitude, or a long double, to the
         nearest float64, and refuses a long double beyond the range of
         float64. Pass ``grid.coords[name]`` in place of a grid. Every
         point needs a known, finite coordinate, so a missing coordinate cannot
@@ -136,9 +139,9 @@ class Grid:
         ``index`` is the coordinate's position and ``n`` is the dimension's
         position in ``coords``; the refusal gives ``n``. For coordinates of
         another form, such as a deque or an array of dtype object, find every
-        masked, excluded, or missing coordinate, and remove each, before
-        converting the rest, such as with ``numpy.asarray(coordinates,
-        dtype=float)``.
+        masked, excluded, or missing coordinate, and remove each. Establish
+        that the remaining entries are real positions in the intended units
+        before converting with ``numpy.asarray(coordinates, dtype=float)``.
     coordinate_system : str, optional
         The coordinate system the coordinates are in, such as
         ``"DICOM patient"`` or ``"IEC fixed"``. None, the default, means
@@ -152,7 +155,8 @@ class Grid:
         If ``coords`` is not a mapping, and so does not name the dimensions; if
         a name, or ``coordinate_system``, is not a string; if NumPy does not
         convert the coordinates along a dimension to a dtype of real numbers, as
-        for complex numbers, text, or an integer past 64 bits; if ``values``, or
+        for complex numbers, text, or an integer past 64 bits; if the
+        coordinates contain a Boolean flag; if ``values``, or
         the coordinates along a dimension, are a masked array, an ndarray of any
         other subclass, or any other object than an ndarray, a list or tuple
         (not a subclass of either, such as a named tuple), a bool, int, float,
@@ -172,12 +176,13 @@ class Grid:
         list or tuple, as when they differ in shape; if a list or tuple of
         ``values`` holds an integer that NumPy can round as it stacks the
         entries, as float64 or complex128 rounds some beyond ``2**53`` in
-        magnitude; if a name, or ``coordinate_system``, is an empty string, or a
-        name repeats; or if the coordinates along a dimension are not
-        one-dimensional, do not have one coordinate for each point along it, are
-        empty, are not finite, are beyond the range of float64, or are not
-        strictly ascending or strictly descending, including when two
-        coordinates become equal on conversion to float64.
+        magnitude; if a list or tuple of ``values`` contains timestamps or
+        durations with different units; if a name or ``coordinate_system`` is an
+        empty string, or a name repeats; or if the coordinates along a
+        dimension are not one-dimensional, do not have one coordinate for
+        each point along it, are empty, are not finite, are beyond the range of
+        float64, or are not strictly ascending or strictly descending,
+        including when two coordinates become equal on conversion to float64.
 
     Notes
     -----

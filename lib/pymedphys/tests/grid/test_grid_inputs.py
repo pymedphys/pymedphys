@@ -840,10 +840,9 @@ def test_coordinates_in_any_other_form_are_refused(coordinates):
     if "holds an object" in message:
         assert "such as float(entry) for a number of another type" in message
     else:
-        assert message.endswith(
-            "to a NumPy array, such as with numpy.asarray(coords['x'], "
-            "dtype=float), since numpy.asarray drops a mask without a warning."
-        )
+        assert "once each is a real number in the intended units" in message
+        assert "numpy.asarray(coords['x'], dtype=float)" in message
+        assert "numpy.asarray drops a mask without a warning" in message
 
 
 def test_the_conversion_that_the_message_shows_works():

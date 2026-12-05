@@ -128,9 +128,11 @@ deque of masked rows or a memoryview of a masked array, without the mask. Pass
 ``grid.values`` in place of a grid as values, and ``grid.coords[name]`` in place
 of a grid as coordinates. Otherwise fill every masked or excluded value first,
 by the rule above, since ``numpy.asarray`` drops a mask without a warning, then
-convert the object to a NumPy array, such as with ``numpy.asarray(values,
-dtype=float)`` for numbers, or with an integer dtype for values that are all
-integers, some beyond ``2**53`` in magnitude (see below). Replace a number of
+convert the object to a NumPy array with a dtype that holds every value. Use
+``numpy.asarray(values, dtype=float)`` for real numbers that float64 holds,
+``numpy.asarray(values, dtype=complex)`` for complex numbers that complex128
+holds, or an integer dtype for integers beyond ``2**53`` in magnitude (see
+below). Replace a number of
 another type with a float, such as ``float(entry)``, or, for an integer beyond
 ``2**53`` in magnitude, with an int, such as ``int(entry)``. In values, replace
 a missing number, such as None, with ``numpy.nan``, or, among integers beyond
@@ -188,13 +190,22 @@ integers with codes that one of them holds first. In practice:
   long double, which NumPy converts through float64: give each such int
   whichever of ``numpy.int64`` and ``numpy.uint64`` holds it first.
 
+**Timestamps and durations.** A list or tuple of ``datetime64`` or
+``timedelta64`` values must use one unit throughout. For example, NumPy can
+choose picoseconds for a timestamp in seconds beside a missing value in
+picoseconds. Converting a recent timestamp from seconds to picoseconds can
+overflow. Choose a common unit that represents every value, including any
+``NaT`` entries, and pass a plain array in that unit.
+
 A grid holds coordinates as float64 (see below), whatever their dtype, and
 refuses two that become one value, naming both as given where it can.
 
 **Every point needs a known position.** Coordinates are first checked for their
 form, as values are, and then as coordinates: along each dimension, they must be
 one-dimensional, real, finite, and strictly ascending or strictly descending,
-with one coordinate for each point. So a missing coordinate cannot be
+with one coordinate for each point. Boolean flags are refused, including
+flags mixed with real coordinates in a list or tuple. Boolean sample values
+can represent masks. A missing coordinate cannot be
 ``numpy.nan``, as a missing number in values can. The grid holds coordinates as
 float64, which rounds an integer beyond ``2**53`` in magnitude, or a long
 double, to the nearest float64. It refuses coordinates that become equal, and a
@@ -215,9 +226,9 @@ excluded coordinate with the library of each class that keeps it. Replace a
 masked entry of a list or tuple of coordinates that is not excluded with the
 number it holds, such as ``float(entry)``, once any units are converted. For
 coordinates of another form, such as a deque or an array of dtype object, find
-every masked, excluded, or missing coordinate in the same way, and remove each,
-before converting the rest, such as with ``numpy.asarray(coordinates,
-dtype=float)``.
+every masked, excluded, or missing coordinate in the same way, and remove each.
+Establish that the remaining entries are real positions in the intended units
+before converting with ``numpy.asarray(coordinates, dtype=float)``.
 
 **A grid is not an array.** Unpacking, iterating, or indexing a grid,
 NumPy functions, arithmetic, and ``numpy.asarray`` all raise ``TypeError``,

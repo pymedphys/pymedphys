@@ -99,6 +99,12 @@ _INTEGER_DTYPE = (
     f"dtype for them all instead: {_RANGES} Where it holds other numbers too, "
     f"which a conversion to an integer dtype truncates, {_KEEP_APART}."
 )
+_NUMERIC_DTYPE = (
+    "Choose a dtype that holds the measurements, such as "
+    "numpy.asarray(values, dtype=float) for real numbers that float64 holds, "
+    "or numpy.asarray(values, dtype=complex) for complex numbers that "
+    "complex128 holds."
+)
 # NumPy chooses the dtype of a stack from the dtypes of its entries, not from
 # their values, so integers that one integer dtype could hold can still be
 # stacked as float64.
@@ -164,8 +170,8 @@ _VALUES_ADVICE = _Advice(
         "Fill every masked or excluded point in values first, since "
         "numpy.asarray drops a mask without a warning, and convert any units, "
         f"{_EACH_HELD}. Replace each missing number, such as None, with "
-        f"{_MISSING_AMONG}. Then convert values to a NumPy array, such as with "
-        f"numpy.asarray(values, dtype=float) for numbers. {_INTEGER_DTYPE}"
+        f"{_MISSING_AMONG}. Then convert values to a NumPy array. "
+        f"{_NUMERIC_DTYPE} {_INTEGER_DTYPE}"
     ),
     entry=(
         "Replace the entry first with one of those, such as float(entry) for a "
@@ -283,6 +289,8 @@ def read_only_values(values: object) -> NDArray[Any]:
     # Stacked by NumPy from entries, which the advice must reach one by one.
     stacked = kind is list or kind is tuple
     checked = _checked_form(values, "values", _VALUES_ADVICE)
+    if stacked:
+        _check_temporal_units(checked)
     plain = np.asarray(checked)
     fields = plain.dtype.names
     if fields is not None:
@@ -320,9 +328,8 @@ def read_only_values(values: object) -> NDArray[Any]:
             "exclusions, fill every "
             "masked or excluded point in each first, and convert any units, "
             f"{_EACH_HELD}. Then replace each missing number, such as None, "
-            f"with {_MISSING_AMONG}, and convert values, such as with "
-            "numpy.asarray(values, dtype=float) for numbers. "
-            f"{_INTEGER_DTYPE} For text, first "
+            f"with {_MISSING_AMONG}, and convert values to a NumPy array. "
+            f"{_NUMERIC_DTYPE} {_INTEGER_DTYPE} For text, first "
             "replace each NumPy array of variable-width text, "
             "StringDType, in values with the list its .tolist() gives, and each "
             "missing entry, such as None or NaN, with a label of your choosing, "
@@ -334,6 +341,35 @@ def read_only_values(values: object) -> NDArray[Any]:
         _refuse_rounded_integers(plain, checked)
 
     return _frozen(plain, stacked)
+
+
+def _check_temporal_units(entries: object) -> None:
+    """Refuse mixed temporal units before NumPy can overflow on conversion."""
+    unit: tuple[str, int] | None = None
+    pending = [entries]
+    while pending:
+        entry = pending.pop()
+        kind = type(entry)
+        if kind is list:
+            pending.extend(cast("list[object]", entry))
+            continue
+        if (
+            kind is not np.ndarray
+            and kind is not np.datetime64
+            and kind is not np.timedelta64
+        ):
+            continue
+        source = cast("NDArray[Any] | np.datetime64 | np.timedelta64", entry).dtype
+        if source.kind not in "Mm":
+            continue
+        source_unit = np.datetime_data(source)
+        if unit is not None and unit != source_unit:
+            raise ValueError(
+                "values holds timestamps or durations in different units. "
+                "Choose a common unit that represents every value and pass a "
+                "plain NumPy array in that unit."
+            )
+        unit = source_unit
 
 
 def _refuse_rounded_integers(stacked: NDArray[Any], entries: object) -> None:
@@ -497,8 +533,6 @@ def _given_number(entry: object) -> int | float | None:
     number: int | float | None = None
     if kind is int or kind is float:
         number = cast("int | float", entry)
-    elif kind is bool or issubclass(kind, np.bool_):
-        number = int(cast(bool, entry))
     elif issubclass(kind, np.integer) and not issubclass(kind, np.timedelta64):
         number = int(cast("np.integer[Any]", entry))
     elif issubclass(kind, np.floating):
@@ -581,9 +615,9 @@ def checked_coordinates(
         ),
         other=(
             f"{known_position} {find_each} Then convert the coordinates that "
-            "are left, once any units are converted, to a NumPy array, such as "
-            f"with numpy.asarray({what}, dtype=float), since numpy.asarray "
-            "drops a mask without a warning."
+            "are left to a NumPy array once each is a real number in the "
+            f"intended units, such as with numpy.asarray({what}, dtype=float). "
+            "numpy.asarray drops a mask without a warning."
         ),
         entry=(
             f"{known_position} {find_each} Then replace each other such entry "
@@ -600,14 +634,21 @@ def checked_coordinates(
         ),
     )
     checked = _checked_form(coordinates, what, advice)
+    if (kind is list or kind is tuple) and any(
+        type(entry) is bool
+        or type(entry) is np.bool_
+        or (type(entry) is np.ndarray and cast("NDArray[Any]", entry).dtype.kind == "b")
+        for entry in cast("list[object]", checked)
+    ):
+        raise TypeError(f"{what} must hold real numbers, but contains a Boolean.")
     raw = np.asarray(checked)
     if raw.dtype.kind == "O":
         raise TypeError(
             f"{what} must hold real numbers, but has dtype object. "
             f"{known_position} It can hold masked arrays, which numpy.asarray "
             f"can read without their masks or exclusions. {find_each} Then "
-            "convert the coordinates that are left, once any units are "
-            f"converted, such as with numpy.asarray({what}, dtype=float)."
+            "convert the coordinates that are left once each is a real number "
+            f"in the intended units, such as with numpy.asarray({what}, dtype=float)."
         )
     if raw.dtype.kind not in "iuf":
         raise TypeError(f"{what} must hold real numbers, but has dtype {raw.dtype}.")
