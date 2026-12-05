@@ -46,6 +46,19 @@ credential and endpoint fields. Passwords containing reserved URL characters
 URL delimiters, avoiding connection failures or unintended destinations.
 [PR #2634](https://github.com/pymedphys/pymedphys/pull/2634)
 
+### Head & neck DVH constraint library
+
+- Added ``pymedphys._constraints.head_neck_dvh``: a head & neck DVH
+  constraint library with per-number sourced OAR limits for conventional
+  and SBRT fractionations (QUANTEC 2010, AAPM TG-101, UK SABR 2022),
+  BED/EQD2 helpers, plan checking that reports hard, soft, incomplete and
+  not-evaluated outcomes (an unevaluated check never passes), the QUANTEC
+  paired-parotid rule, and a nominal prescription-level re-irradiation
+  EQD2 comparison under stated assumptions. Published source roles
+  (mandatory, optimal, suggested) are reported separately from the local
+  hard/soft grading. [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033)
+
+
 ### Mosaiq treatment sessions follow Mosaiq's rule
 
 The private Mosaiq session helpers in `pymedphys._mosaiq.sessions` now group

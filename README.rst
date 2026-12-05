@@ -269,6 +269,11 @@ Contributor acknowledgements
 * `Milo Vermeulen <https://github.com/mivermeu>`_ (package path handling)
 * `Philip Yarra <https://github.com/PhilipYarra>`_ (Pinnacle export)
 
+* `Guopei Zhu`_
+    * Shanghai Ninth People's Hospital, China
+
+.. _`Guopei Zhu`: https://github.com/antica1
+
 |uth| |ccr|
 
 See the `GitHub contributor history`_ for more contributors.
