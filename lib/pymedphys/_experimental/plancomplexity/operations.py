@@ -32,6 +32,15 @@ from . import data as MLCdata
 
 # from dicompylercore import dicomparser
 
+# The RT Beam Limiting Device Types read for the jaws and the MLC
+DEVICES = {
+    "ASYMX": "X jaw",
+    "X": "X jaw",
+    "ASYMY": "Y jaw",
+    "Y": "Y jaw",
+    "MLCX": "MLCX",
+}
+
 
 def openPlan(plan):
     ds = pydicom.dcmread(plan)
@@ -48,6 +57,34 @@ def getBeamType(ds, b):
 #    print(demographics)
 
 
+def openInField(indices, A, B, y1, y2):
+    """The leaf pairs counted in the aperture, as a boolean array.
+
+    A pair counts when its centre (indices, mm) lies between the lower and
+    upper Y jaws (y2 and y1) and its leaves (A and B) are at least 1 mm apart.
+    """
+    indices = np.asarray(indices, dtype=float)
+    gaps = np.abs(np.asarray(B, dtype=float) - np.asarray(A, dtype=float))
+    inField = (indices <= float(y1)) & (indices >= float(y2))
+    return inField & (gaps >= 1)
+
+
+def _listedDevices(controlPoint, beamIndex, cpIndex):
+    # The jaw and MLC positions that one control point lists, by device
+    listed = {}
+    for item in controlPoint.get("BeamLimitingDevicePositionSequence", []):
+        device = DEVICES.get(item.RTBeamLimitingDeviceType)
+        if device is None:
+            continue
+        if device in listed:
+            raise ValueError(
+                f"Beam {beamIndex + 1} of the Beam Sequence gives the {device} "
+                f"positions more than once at control point index {cpIndex}."
+            )
+        listed[device] = item.LeafJawPositions
+    return listed
+
+
 def getMLCdata(ds):
     leafIndices = MLCdata.TrueBeam  # import leaf index values from MLC data file
     beamSequence = ds.BeamSequence
@@ -59,28 +96,45 @@ def getMLCdata(ds):
     maxJawPos = {}
     maxSep = {}
     maxSepSum = {}
-    for b in beamSequence:  # looping through the beams
+    for beamIndex, b in enumerate(beamSequence):  # looping through the beams
         name = b.BeamName
         beamNames.append(name)
         cps = b.ControlPointSequence
         cp = len(cps)
+        # The cumulative weights run from 0 to the Final Cumulative Meterset
+        # Weight, which may be 1, 100 or the beam meterset (DICOM PS3.3
+        # C.8.8.14.1), so the weights are divided by it.
+        finalWeight = float(b.FinalCumulativeMetersetWeight)
 
         leafPositions = {}  # empty dictionary to place leaf positions into
         jawPositions = {}
         segWeight = {}
-        maxA = np.zeros(60)
-        maxB = np.zeros(60)
+        # Each leaf pair's widest opening in the beam, over the control points
+        # at which it is counted in the aperture
+        maxA = np.full(60, np.inf)
+        maxB = np.full(60, -np.inf)
         maxJaws = np.zeros(4)
         maxPos = []
-        for i in range(0, cp - 1):  # looping through control points
-            if len(cps[i].BeamLimitingDevicePositionSequence) == 3:  # assymm jaws
-                xJaws_ = cps[i].BeamLimitingDevicePositionSequence[0].LeafJawPositions
-                yJaws_ = cps[i].BeamLimitingDevicePositionSequence[1].LeafJawPositions
-                mlcPos = cps[i].BeamLimitingDevicePositionSequence[2].LeafJawPositions
-            elif len(cps[i].BeamLimitingDevicePositionSequence) == 2:  # symmetric jaws
-                xJaws_ = cps[i].BeamLimitingDevicePositionSequence[0].LeafJawPositions
-                yJaws_ = cps[i].BeamLimitingDevicePositionSequence[0].LeafJawPositions
-                mlcPos = cps[i].BeamLimitingDevicePositionSequence[1].LeafJawPositions
+        # After the first control point, only the devices that move are
+        # listed (DICOM PS3.3 C.8.8.14), so the others keep their positions.
+        devices = {}
+        for i in range(0, cp):  # looping through control points
+            devices.update(_listedDevices(cps[i], beamIndex, i))
+            missing = [d for d in ("X jaw", "Y jaw", "MLCX") if d not in devices]
+            if missing:
+                raise ValueError(
+                    f"Beam {beamIndex + 1} of the Beam Sequence does not give "
+                    f"the {missing[0]} positions at its first control point."
+                )
+            xJaws_ = devices["X jaw"]
+            yJaws_ = devices["Y jaw"]
+            mlcPos = devices["MLCX"]
+            if len(mlcPos) != 120:
+                raise ValueError(
+                    f"The MLC of beam {beamIndex + 1} of the Beam Sequence does "
+                    "not have 60 leaf pairs; this module knows the leaf widths "
+                    "of the 120-leaf Millennium MLC only."
+                )
             leafPosA = list(map(float, mlcPos[0:60]))
             leafPosB = list(map(float, mlcPos[60:120]))
             leafPositions[i] = np.column_stack((leafIndices, leafPosA, leafPosB))
@@ -90,23 +144,24 @@ def getMLCdata(ds):
             indices = list(("x1", "x2", "y1", "y2"))
             jawPositions[i] = np.column_stack((indices, positions))
 
-            if i == 0:
-                segWeight[i] = float(cps[i + 1].CumulativeMetersetWeight)
-            else:
-                segWeight[i] = float(
-                    cps[i + 1].CumulativeMetersetWeight
-                    - cps[i].CumulativeMetersetWeight
-                )
+            if i < cp - 1:  # the interval to the next control point
+                segWeight[i] = (
+                    float(cps[i + 1].CumulativeMetersetWeight)
+                    - float(cps[i].CumulativeMetersetWeight)
+                ) / finalWeight
 
-            for l in range(0, 60):
-                if leafPosA[l] < maxA[l]:
-                    maxA[l] = float(leafPosA[l])
-                if leafPosB[l] > maxB[l]:
-                    maxB[l] = float(leafPosB[l])
+            counted = openInField(leafIndices, leafPosA, leafPosB, yJaws[1], yJaws[0])
+            maxA[counted] = np.minimum(maxA, leafPosA)[counted]
+            maxB[counted] = np.maximum(maxB, leafPosB)[counted]
 
             for l in range(0, 4):
                 if abs(positions[l]) > abs(maxJaws[l]):
                     maxJaws[l] = float(positions[l])
+
+        # Leaf pairs that are never counted stay closed at 0
+        never = np.isinf(maxA)
+        maxA[never] = 0
+        maxB[never] = 0
 
         string = str(f"{name}")
         maxPos = np.column_stack((maxA, maxB))

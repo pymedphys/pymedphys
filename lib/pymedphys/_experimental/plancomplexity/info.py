@@ -31,18 +31,24 @@ Definition:
     AAV = Leaf gap for leaf pair in cp/maximum leaf gap for leaf pair in beam
     (summed over all leaf pairs)
 
-    LSV = (PosMax) - (PosN - PosN+1)) / N x PosMax
+    LSV = Sum over n = 1 to N - 1 of (PosMax - |Posn - Posn+1|) / ((N - 1) x PosMax)
     where:
-        N = current leaf pair
+        N = number of open leaf pairs in the cp
         PosMax = maximum distance between positions for a leaf bank
-        i.e. PosMax = max(Pos) - min(Pos)
-        PosN = position of leaf in leaf pair N
-    LSV is summed over all leaf pairs to give LSVsegment for each bank seperately
+        i.e. PosMax = max(Pos) - min(Pos) over those leaf pairs
+        Posn = position of the leaf of open leaf pair n
+    LSV is calculated for each bank separately
     i.e. LSVsegment  = LSVsegment_RightBank x LSVsegment_LeftBank
+
+    Only the open leaf pairs within the Y jaws count: those whose centre lies
+    between the Y jaws and whose leaves are at least 1 mm apart.
 
     These are calculated for each control point and summed over all control points.
 
     MCS = Sum over all segments[LSVsegment x AAVsegment x MU weighting for segment]
+    where the MU weighting is the segment's fraction of the beam's MU. For an
+    arc, each interval between control points uses the means of LSV and AAV at
+    its two control points.
 
 References:
     1. McNiven L et al - A new metric for assessing IMRT modulation complexity
