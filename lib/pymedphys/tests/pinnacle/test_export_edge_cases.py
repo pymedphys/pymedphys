@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -171,6 +172,27 @@ def test_exports_reject_missing_primary_image(tmp_path, exporter):
         exporter(plan, export_path=tmp_path)
 
     assert not list(tmp_path.glob("*.dcm"))
+
+
+def test_export_struct_generates_series_uid_under_uid_prefix(tmp_path):
+    """The RTSTRUCT's Series Instance UID is generated under the plan's prefix."""
+    plan = _make_plan(tmp_path, [])
+    plan.uid_prefix = "1.2.3.9."
+    plan.primary_image.image_info[0].update(
+        {"SeriesUID": "1.2.3.10", "InstanceUID": "1.2.3.11", "TablePosition": 0}
+    )
+    plan.primary_image.image_header = {"patient_position": "HFS"}
+    plan.pinnacle.patient_info["ReferringPhysician"] = ""
+    # PinnaclePlan.convert_point stores each point's DICOM position as refpoint.
+    plan.points[0].update({"Color": "red", "refpoint": [5, -5, -5]})
+    (tmp_path / "plan.roi").write_text("")
+
+    PinnacleExport.export_struct(plan, export_path=tmp_path)
+
+    [path] = tmp_path.glob("RS.*.dcm")
+    series_uid = pydicom.dcmread(path).SeriesInstanceUID
+    assert series_uid.startswith(plan.uid_prefix)
+    assert pydicom.uid.UID(series_uid).is_valid
 
 
 @pytest.mark.parametrize(

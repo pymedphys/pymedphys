@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -324,6 +325,41 @@ class PinnaclePlan:
             return True
 
         return False
+
+    @property
+    def uid_prefix(self):
+        """Get and set the prefix of the UIDs generated for this plan.
+
+        Every UID that the RTPLAN, RTDOSE and RTSTRUCT exports generate
+        starts with this prefix, which is the PyMedPhys root UID,
+        ``1.2.826.0.1.3680043.10.202.``, unless set. UIDs taken from the
+        Pinnacle data, such as the Study Instance UID, are kept. Setting a
+        prefix discards any UIDs already generated for this plan, so that
+        they are generated again with the new prefix.
+
+        Raises
+        ------
+        ValueError
+            If the prefix is not a valid UID prefix: numbers without leading
+            zeros, each followed by a full stop, for example ``1.2.3.4.``.
+            Generating the UIDs also raises ``ValueError`` if the prefix is
+            too long for them.
+        """
+
+        return self._uid_prefix
+
+    @uid_prefix.setter
+    def uid_prefix(self, prefix):
+        if not self.is_prefix_valid(prefix):
+            raise ValueError(
+                "A UID prefix must be numbers without leading zeros, each "
+                "followed by a full stop, for example '1.2.3.4.'"
+            )
+
+        self._uid_prefix = prefix
+        self._plan_inst_uid = None
+        self._dose_inst_uid = None
+        self._struct_inst_uid = None
 
     def generate_uids(self, uid_type="HASH"):
         """Generates UIDs to be used for exporting this plan.

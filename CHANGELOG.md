@@ -46,6 +46,25 @@ credential and endpoint fields. Passwords containing reserved URL characters
 URL delimiters, avoiding connection failures or unintended destinations.
 [PR #2634](https://github.com/pymedphys/pymedphys/pull/2634)
 
+### Pinnacle export UID prefix
+
+`pymedphys pinnacle export -u/--uid-prefix` now takes effect, as does the same
+option of the deprecated `pymedphys experimental pinnacle export`. Earlier
+versions checked the prefix and then ignored it: whatever prefix was given, the
+UIDs they generated for RTPLAN, RTDOSE and RTSTRUCT files were under the
+PyMedPhys root, `1.2.826.0.1.3680043.10.202.`, except the RTSTRUCT's Series
+Instance UID, which was under pydicom's root. Every UID that the export
+generates now starts with the prefix; UIDs taken from the Pinnacle data, such
+as the Study Instance UID, are unchanged. **Re-export plans that you exported
+with `-u`** if their files must carry your prefix. The new files have different
+UIDs from the earlier ones, so a system that already holds the earlier files
+treats them as new objects rather than replacing them. Without `-u`, the SOP
+Instance UIDs are unchanged, and the RTSTRUCT's Series Instance UID, which is
+random, uses the PyMedPhys root instead of pydicom's.
+`pymedphys.pinnacle.PinnaclePlan` has a new `uid_prefix` property: setting it
+from Python now takes effect too, and an invalid prefix raises `ValueError`.
+[PR #2831](https://github.com/pymedphys/pymedphys/pull/2831)
+
 ### Mosaiq treatment sessions follow Mosaiq's rule
 
 The private Mosaiq session helpers in `pymedphys._mosaiq.sessions` now group
@@ -759,6 +778,7 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 ### (Potentially) breaking changes
 
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define one ASYMY and one MLCX device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
+- `pymedphys pinnacle export -u/--uid-prefix`, and setting `uid_prefix` on a `pymedphys.pinnacle.PinnaclePlan`, now change the UIDs that the RTPLAN, RTDOSE and RTSTRUCT exports generate; see "Pinnacle export UID prefix" above. Re-exporting a plan that an earlier version exported with `-u` gives files with different UIDs. A prefix longer than 52 characters leaves too little room for the rest of each UID, so it now stops the export with `ValueError` where earlier versions ignored it. Without `-u`, only the RTSTRUCT's randomly generated Series Instance UID changes, from pydicom's root to the PyMedPhys root. [PR #2831](https://github.com/pymedphys/pymedphys/pull/2831)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 - `pymedphys gui` now serves only the computer that runs it. It listens on `127.0.0.1` instead of every network interface, and accepts the WebSocket connections that run the apps only when they are addressed to `localhost` or `127.0.0.1`, which protects those connections against DNS rebinding. To serve other computers, for example from a department server, pass the address to listen on with the new `--address` option, such as `pymedphys gui --address 0.0.0.0`. The apps have no login and handle patient data, so anyone who can reach that address and port can use them, over unencrypted HTTP. The GUI also turns off Streamlit's usage statistics. It passes these settings to Streamlit on the command line, so they override Streamlit's configuration files and environment variables: a `server.address` set there no longer takes effect; use `--address` instead. See [Graphical apps](https://docs.pymedphys.com/en/latest/users/ref/cli/gui.html). [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166), [PR #2167](https://github.com/pymedphys/pymedphys/pull/2167)
 - `pymedphys[mosaiq]` no longer installs attrs, scikit-learn, SQLAlchemy, or toml. Install `pymedphys[trf,mosaiq]` to identify TRF files against Mosaiq, and `pymedphys[user]` for everything else. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
