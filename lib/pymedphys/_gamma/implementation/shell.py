@@ -148,7 +148,17 @@ def _prepare_evaluation_grid(
         if axis.size == 1:
             # A fixed coordinate: the grid is a plane, line or point there.
             continue
-        diff = np.diff(axis)
+        # Two finite coordinates, one beyond about 9e307 in magnitude, can be
+        # further apart than float64 holds. The spacing is then infinite,
+        # which passes the test for even spacing and gives wrong values in
+        # the cell: a weight of 0, or NaN where a point's offset from the
+        # cell's start overflows too.
+        with np.errstate(over="ignore"):
+            diff = np.diff(axis)
+        if not np.all(np.isfinite(diff)):
+            raise ValueError(
+                f"Evaluation axis {dimension} has a spacing too large for float64"
+            )
         if np.all(diff < 0):
             axes[dimension] = axis[::-1]
             dose = np.flip(dose, axis=dimension)
