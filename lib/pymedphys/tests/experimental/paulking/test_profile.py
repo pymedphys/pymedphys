@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Paul King, Simon Biggs
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,6 +19,7 @@
 
 """Test profile."""
 
+import pytest
 from pymedphys._imports import numpy as np
 
 from pymedphys._data import download
@@ -195,6 +197,30 @@ WEDGED = [
     (16.4, 0.3),
 ]
 
+# 0.1 cm steps, rounded so that each point is the float nearest its decimal
+# value and the central 80% of the fields below ends exactly on a point.
+GRID = np.round(np.arange(-15, 15.001, 0.1), 10)
+
+# 10 cm fields: centred, measured 5 mm off-axis, a half-beam field with one
+# edge on the axis, and a field wholly on one side of the axis.
+FIELD_EDGES = [(-5, 5), (-4.5, 5.5), (0, 10), (-12, -2)]
+FIELD_IDS = ["centred", "off-axis-5mm", "half-beam", "one-side"]
+
+
+def flat_field(x, left, right):
+    """Flat field with logistic edges at left and right, in cm.
+
+    The field is symmetric about (left + right) / 2, and its gradient is
+    steepest at the edges. The edges have a scale of 0.25 cm.
+    """
+    return 1 / (1 + np.exp(-(x - left) / 0.25)) / (1 + np.exp((x - right) / 0.25))
+
+
+def central_80_percent(x, left, right):
+    """Points of x within the central 80% of the distance between the edges."""
+    centre, half_width = (left + right) / 2, (right - left) / 2
+    return x[np.abs(x - centre) <= 0.8 * half_width + 1e-9]
+
 
 def get_data_file(filename):
     return download.get_file_within_data_zip("paulking_test_data.zip", filename)
@@ -351,6 +377,15 @@ def test_slice_umbra():
     assert len(umbra) < profiler_length
 
 
+@pytest.mark.parametrize("left, right", FIELD_EDGES, ids=FIELD_IDS)
+def test_slice_umbra_off_axis(left, right):
+    profile = Profile(x=GRID, y=flat_field(GRID, left, right))
+    assert np.allclose(profile.get_edges(), (left, right))
+    np.testing.assert_allclose(
+        profile.slice_umbra().x, central_80_percent(GRID, left, right)
+    )
+
+
 def test_slice_penumbra():
     profiler = Profile().from_tuples(PROFILER).resample_x(0.1)
     lt_penum, rt_penum = profiler.slice_penumbra()
@@ -358,6 +393,22 @@ def test_slice_penumbra():
     assert np.all(rt_penum.x > 0)
     assert np.all(lt_penum.y < profiler.get_y(0))
     assert np.all(rt_penum.y < profiler.get_y(0))
+
+
+def test_slice_penumbra_off_axis():
+    # Half-beam field with edges at 0 and 10 cm. The umbra ends 1 cm inside
+    # each edge, at dose d, and each penumbra runs from 20% to 80% of d. A
+    # logistic edge reaches the fraction f of d at edge + 0.25 * logit(f * d),
+    # so 0.35 cm outside the edge for 20% and 0.32 cm inside it for 80%.
+    profile = Profile(x=GRID, y=flat_field(GRID, 0, 10))
+    d = flat_field(1.0, 0, 10)
+    outside, inside = 0.25 * np.log([0.2 * d / (1 - 0.2 * d), 0.8 * d / (1 - 0.8 * d)])
+
+    lt_penum, rt_penum = profile.slice_penumbra()
+    np.testing.assert_allclose(lt_penum.x, GRID[(GRID >= outside) & (GRID <= inside)])
+    np.testing.assert_allclose(
+        rt_penum.x, GRID[(GRID >= 10 - inside) & (GRID <= 10 - outside)]
+    )
 
 
 def test_slice_shoulders():
@@ -377,14 +428,57 @@ def test_slice_tails():
 def test_get_flatness():
     profiler = Profile().from_tuples(PROFILER)
     profiler = profiler.resample_x(0.1)
-    assert np.isclose(profiler.get_flatness(), 0.03042644213284108)
+    # The edges are at -5.1 and 4.9 cm, so the central 80% runs from -4.1 to
+    # 3.9 cm, about the field centre at -0.1 cm.
+    assert np.allclose(profiler.get_edges(), (-5.1, 4.9))
+    x, y = np.array(PROFILER).T
+    dose = np.interp(np.linspace(-4.1, 3.9, 81), x, y)
+    flatness = (dose.max() - dose.min()) / dose.mean()
+    assert np.isclose(profiler.get_flatness(), flatness)
 
 
 def test_get_symmetry():
     profiler = Profile().from_tuples(PROFILER)
     profiler = profiler.resample_x(0.1)
-    symmetry = profiler.get_symmetry()
-    assert np.isclose(symmetry, 0.024152376510553037)
+    # Compare points at equal distances either side of the field centre at
+    # -0.1 cm, across the central 80% from -4.1 to 3.9 cm.
+    x, y = np.array(PROFILER).T
+    dose = np.interp(np.linspace(-4.1, 3.9, 81), x, y)
+    symmetry = np.max(np.abs(dose - dose[::-1])) / dose.mean()
+    assert np.isclose(profiler.get_symmetry(), symmetry)
+
+
+@pytest.mark.parametrize("left, right", FIELD_EDGES, ids=FIELD_IDS)
+def test_flatness_and_symmetry_off_axis(left, right):
+    profile = Profile(x=GRID, y=flat_field(GRID, left, right))
+    dose = flat_field(central_80_percent(GRID, left, right), left, right)
+    flatness = (dose.max() - dose.min()) / dose.mean()  # 1.8% for these fields
+    assert np.isclose(profile.get_flatness(), flatness)
+    assert np.isclose(profile.get_symmetry(), 0, atol=1e-9)
+
+
+@pytest.mark.parametrize("shift", [0, 5, -6])
+def test_flatness_and_symmetry_of_moved_wedged_profile(shift):
+    wedged = Profile().from_tuples(WEDGED) + shift
+    # Before the shift, the edges are at -5.2 and 4.8 cm, so the central 80%
+    # runs from -4.2 to 3.8 cm. Its points, -4.0 to 3.6 cm, are symmetric
+    # about the field centre at -0.2 cm.
+    x, y = np.array(WEDGED).T
+    dose = y[(x >= -4.2) & (x <= 3.8)]
+    flatness = (dose.max() - dose.min()) / dose.mean()
+    symmetry = np.max(np.abs(dose - dose[::-1])) / dose.mean()
+    assert np.isclose(wedged.get_flatness(), flatness)
+    assert np.isclose(wedged.get_symmetry(), symmetry)
+
+
+def test_symmetry_pairs_points_about_field_centre():
+    # A symmetric 10 cm field, 5 mm off-axis, on an unrounded np.arange grid.
+    # Rounding error leaves a point at one end of the central 80% inside it
+    # and the matching point at the other end outside, so the points of the
+    # umbra are not symmetric, yet the field's symmetry must still be zero.
+    x = np.arange(-15, 15.001, 0.1)
+    profile = Profile(x=x, y=flat_field(x, -5.5, 4.5))
+    assert np.isclose(profile.get_symmetry(), 0, atol=1e-9)
 
 
 def test_make_symmetric():
