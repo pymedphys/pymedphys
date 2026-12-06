@@ -28,7 +28,6 @@ import fractions
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
-from pymedphys._imports import scipy
 
 import pymedphys
 
@@ -353,96 +352,88 @@ def test_the_same_result_at_two_steps_can_be_wrong():
     )
 
 
-def test_nearly_even_axes_can_pass_a_failing_point_with_the_default_interpolator():
-    # The second spacing is 9e-6 wider than the first, within the tolerance
-    # that counts the axis as evenly spaced. The default interpolator finds
-    # the cell from the coordinates but weights within it by the lowest
-    # spacing, so it gives 100.000009 at the third grid point, where linear
-    # interpolation between the coordinates gives 100.
-    axis = np.array([0.0, 1.0, 2.000009, 3.000009])
-    dose = np.array([98.0, 99.0, 100.0, 100.0])
+# Evaluation grids on which the default interpolator once gave the wrong gamma,
+# because each dimension's spacings match its first spacing only within the
+# tolerances that count its coords as evenly spaced, relative 1e-5 and absolute
+# 1e-8. The second cell along each dimension is wider than the first by 9e-6,
+# 9e-3, 0.9, and 0.9 of the first spacing. In each, the reference point lies on
+# a grid point with an evaluation dose of 100, the highest anywhere on the
+# grid, and its dose is above that, so the exact gamma is the dose difference
+# there, in dose criteria. Weighted by the first spacing, the evaluation dose
+# at the reference point came out as 100.000009, 100.9, 103.42, and 109, and
+# gamma as 0.999996, a pass, 0.35, 0.58, and hypot(0.1, 1), a fail. In the
+# last, the dose there overshot the reference dose, so the reported value came
+# from a sample 0.1 distance criteria away, where the dose was right, and
+# exceeded the exact 0.5 by more than the bound on the search's overestimate.
+NEARLY_EVEN_GRIDS = {
+    "9e-6 at a spacing of 1 mm": (
+        (np.array([0.0, 1.0, 2.000009, 3.000009]),),
+        np.array([98.0, 99.0, 100.0, 100.0]),
+        (2,),
+        101.000005,
+        1.0,
+    ),
+    "9e-3 at a spacing of 1e-6 mm": (
+        (np.array([0.0, 1e-6, 2.009e-6, 3.009e-6]),),
+        np.array([0.0, 0.0, 100.0, 100.0]),
+        (2,),
+        101.25,
+        1e-6,
+    ),
+    "0.9 at a spacing of 1e-8 mm, along two axes": (
+        (np.array([0.0, 1e-8, 2.9e-8, 3.9e-8]),) * 2,
+        np.where(np.add.outer(np.arange(4), np.arange(4)) == 3, 99.0, 100.0),
+        (2, 2),
+        104.0,
+        1e-8,
+    ),
+    "0.9 at a spacing of 1e-8 mm, where gamma was overestimated": (
+        (np.array([0.0, 1.0, 2.9, 3.9, 4.9]) * 1e-8,),
+        np.array([90.0, 90.0, 100.0, 90.0, 90.0]),
+        (2,),
+        100.5,
+        5e-9,
+    ),
+}
 
-    def gamma_at_the_third_grid_point(**options):
-        return pymedphys.gamma(
-            axis[2:3],
-            np.array([101.000005]),
-            axis,
-            dose,
-            1,
-            1,
-            normalisation_dose=100,
-            **options,
-        )
 
-    default = gamma_at_the_third_grid_point()
-    with_scipy = gamma_at_the_third_grid_point(interpolator="scipy")
+@pytest.mark.parametrize("grid", NEARLY_EVEN_GRIDS.values(), ids=NEARLY_EVEN_GRIDS)
+def test_the_default_interpolator_is_exact_on_nearly_even_coords(grid):
+    coords, dose, node, reference_dose, distance_criterion_mm = grid
+    for coord in coords:
+        assert np.allclose(np.diff(coord), coord[1] - coord[0])
+    reference_coords = tuple(coord[i : i + 1] for coord, i in zip(coords, node))
+    # The dose criterion is 1% of the normalisation dose of 100, a dose of 1.
+    exact = reference_dose - dose[node]
+
+    default = pymedphys.gamma(
+        reference_coords,
+        np.full((1,) * len(coords), reference_dose),
+        coords,
+        dose,
+        1,
+        distance_criterion_mm,
+        normalisation_dose=100,
+        lower_dose_cutoff_percent=0,
+    )
 
     assert default.settings.interpolator == "pymedphys"
-    np.testing.assert_allclose(default.gamma, [0.999996], atol=5e-10)
-    np.testing.assert_allclose(with_scipy.gamma, [1.000005], atol=5e-10)
-    # The reference point is the sample that gives the default's value, so
-    # the error there is the departure, 9e-6, over the dose criterion of 1.
-    np.testing.assert_allclose(with_scipy.gamma - default.gamma, [9e-6], atol=1e-12)
-
-
-def test_e_is_largest_where_the_local_reference_dose_is_smallest_in_magnitude():
-    # The second spacing is 9e-6 wider than the first, so the default
-    # interpolator departs from linear interpolation by up to 9e-6 times the
-    # cell's dose range of 0.1. A negative cutoff analyses the reference dose
-    # of -1 as well. Under local normalisation at 1%, the dose criterion is
-    # then 0.01 there and 0.0025 at 0.25 in magnitude, so E is four times as
-    # large at 0.25: it is largest where the reference dose is smallest in
-    # magnitude, not where it is lowest.
-    axis = np.array([0.0, 1.0, 2.000009, 3.000009])
-    dose = np.array([0.14749955, 0.14749955, 0.24749955, 0.24749955])
-    reference_axis = np.array([0.0, 2.000009])
-    reference_dose = np.array([-1.0, 0.25])
-
-    def gamma_at_both_reference_points(**options):
-        return pymedphys.gamma(
-            reference_axis,
-            reference_dose,
-            axis,
-            dose,
-            1,
-            1,
-            normalisation="local",
-            normalisation_dose=1,
-            lower_dose_cutoff_percent=-100,
-            **options,
-        )
-
-    default = gamma_at_both_reference_points()
-    with_scipy = gamma_at_both_reference_points(interpolator="scipy")
-
-    largest_departure = 9e-6 * 0.1
-    departure_in_criteria = largest_departure / (0.01 * np.abs(reference_dose))
-    np.testing.assert_allclose(departure_in_criteria, [9e-5, 3.6e-4])
-
-    assert default.settings.interpolator == "pymedphys"
-    np.testing.assert_allclose(with_scipy.gamma[1], 1.00018, atol=5e-10)
-    np.testing.assert_allclose(default.gamma[1], 0.99982, atol=5e-10)
-    # A fail is reported as a pass, by the whole of E at 0.25, which is more
-    # than E at -1.
-    shift = with_scipy.gamma - default.gamma
-    np.testing.assert_allclose(shift[1], departure_in_criteria[1], rtol=1e-9)
-    assert shift[1] > departure_in_criteria[0]
-    assert np.all(np.abs(shift) <= departure_in_criteria * (1 + 1e-9))
+    np.testing.assert_allclose(default.gamma.ravel(), [exact], atol=5e-10)
 
 
 def test_rounding_can_report_a_gamma_just_above_1_as_passing():
     # The example in the gamma reference. In exact arithmetic the search can
-    # only overestimate gamma, but the SciPy interpolator rounds a constant
-    # 4.3 up to 4.300000000000001 at 0.41 mm, so gamma there is reported as
-    # 1.0, though its exact value for these float64 inputs is 1 + 2**-50.
+    # only overestimate gamma, but the dose interpolated from a constant 4.3
+    # rounds up to 4.300000000000001 at 0.41 mm, so gamma there is reported
+    # as 1.0, though its exact value for these float64 inputs is 1 + 2**-50.
     axis = np.array([0.0, 1.0, 2.0, 3.0])
     dose = np.full(4, 4.3)
     reference_dose = 5.300000000000001
     exact = float(fractions.Fraction(reference_dose) - fractions.Fraction(4.3))
     assert exact == 1 + 2.0**-50
 
-    interpolated = scipy.interpolate.RegularGridInterpolator((axis,), dose)(
-        np.array([[0.41]])
+    interpolated = pymedphys.interpolate.interp(
+        (axis,), dose, points_interp=np.array([[0.41]])
     )
     result = pymedphys.gamma(
         np.array([0.41]),
@@ -453,164 +444,185 @@ def test_rounding_can_report_a_gamma_just_above_1_as_passing():
         1,
         normalisation_dose=100,
         lower_dose_cutoff_percent=0,
-        interpolator="scipy",
     )
 
     np.testing.assert_array_equal(interpolated, [4.300000000000001])
     np.testing.assert_array_equal(result.gamma, [1.0])
 
 
-def test_the_absolute_tolerance_dominates_on_a_fine_axis():
-    # The spacings are 1e-6 and 1.009e-6 mm, which differ by 9e-9 mm, within
-    # the absolute tolerance of 1e-8 that counts the axis as evenly spaced,
-    # though they differ by 0.9 per cent. Weighted by the lowest spacing,
-    # the dose at the third grid point is 100.9, not 100.
-    axis = np.array([0.0, 1e-6, 2.009e-6, 3.009e-6])
-    dose = np.array([0.0, 0.0, 100.0, 100.0])
+def test_a_large_dose_keeps_its_share_near_the_other_end_of_its_cell():
+    # On [-1e150, 1] mm with doses [1e150, 20], the dose is 21 - x to float64
+    # precision near 0 mm, so within 0.1 mm of a reference dose of 20 there
+    # it is at least 0.9 above it, 9 dose criteria at 1% of 10. Gamma is
+    # therefore above the cap of 2. Had the lower end's weight been formed as
+    # 1 - w, it would have been 0 near 0 mm, the dose there 20, and gamma 0.
+    result = pymedphys.gamma(
+        np.array([0.0]),
+        np.array([20.0]),
+        np.array([-1e150, 1.0]),
+        np.array([1e150, 20.0]),
+        1,
+        0.1,
+        normalisation_dose=10,
+        gamma_cap=2,
+    )
 
-    def gamma_at_the_third_grid_point(**options):
-        return pymedphys.gamma(
-            axis[2:3],
-            np.array([101.25]),
-            axis,
-            dose,
+    assert result.settings.interpolator == "pymedphys"
+    np.testing.assert_array_equal(result.gamma, [2.0])
+
+
+def test_a_dose_whose_weight_would_underflow_keeps_its_share():
+    # On [0, 2**500] mm with doses [0, 2**1023], the dose is 2**523 * x, so
+    # 2**-53 at x = 2**-576 mm, though the upper end's weight there, 2**-1076,
+    # is below the smallest positive float64, 2**-1074. The dose criterion is
+    # 2**-56, 1% of 100 * 2**-56, and within two distance criteria, x / 64,
+    # of x the dose is at least 63 / 64 * 2**-53, 7.875 dose criteria, above
+    # a reference dose of 0. Farther points are more than two distance
+    # criteria away, so gamma is above the cap of 2. Had the weight been
+    # rounded to 0, the dose would have been 0 near x, and gamma 0.
+    x = 2.0**-576
+    result = pymedphys.gamma(
+        np.array([x]),
+        np.array([0.0]),
+        np.array([0.0, 2.0**500]),
+        np.array([0.0, 2.0**1023]),
+        1,
+        x / 128,
+        normalisation_dose=100 * 2.0**-56,
+        lower_dose_cutoff_percent=0,
+        gamma_cap=2,
+    )
+
+    assert result.settings.interpolator == "pymedphys"
+    np.testing.assert_array_equal(result.gamma, [2.0])
+
+
+def test_a_tiny_dose_that_fails_is_not_reported_as_passing():
+    # In units of the smallest positive float64, 2**-1074, the evaluation
+    # dose on [0, 1] mm is 1 + 4 * x, and the dose criterion is 1, 0.78125%
+    # of 128. Within the distance criterion of 0.1 mm of 0.5 mm, the dose is
+    # 2.6 to 3.4, at least 1.6 dose criteria above the reference dose of 1,
+    # and float64 rounds it to 3. Farther points fail on distance alone, so
+    # gamma is above 1. Rounding the shares 0.5 and 2.5 each on its own gave
+    # 2 at 0.5 mm, and gamma 1, a pass.
+    unit = 2.0**-1074
+    result = pymedphys.gamma(
+        np.array([0.5]),
+        np.array([unit]),
+        np.array([0.0, 1.0]),
+        unit * np.array([1.0, 5.0]),
+        0.78125,
+        0.1,
+        normalisation_dose=128 * unit,
+        lower_dose_cutoff_percent=0,
+        gamma_cap=2,
+    )
+
+    assert result.settings.interpolator == "pymedphys"
+    assert result.analysed == 1
+    assert result.gamma[0] > 1
+
+
+@pytest.mark.parametrize(
+    "dose_scale, width",
+    [(2.0**-500, 2.0**500), (2.0**-978, 2.0**62)],
+    ids=["ordinary shares", "tiny shares"],
+)
+def test_a_tiny_dose_from_shares_that_cancel_is_not_reported_as_passing(
+    dose_scale, width
+):
+    # The evaluation doses are s, -3 * s, -s, and s, with s the dose scale,
+    # on a cell `width` mm wide in each direction, and g = s / width. At the
+    # reference point, (0, 1) mm, the blend along x of s and -s is 0, and of
+    # -3 * s and s is -s, at the ends of the cell in y, so the dose is -g.
+    # Nearby it is about -(2 * x + y) * g, and the dose criterion is g, so the
+    # dose at the reference point is 1.5 dose criteria below the reference
+    # dose of g / 2 and rises by sqrt(5) dose criteria per mm, which gives an
+    # exact gamma of 1.46, a fail. Adding the four shares in the order of the
+    # corners lost the share of -3 * s and gave a dose of g / 2 there, and
+    # gamma 0, a pass. The shares are of ordinary size in the first case and
+    # below 2**-969 in the second.
+    g = dose_scale / width
+    result = pymedphys.gamma(
+        (np.array([0.0]), np.array([1.0])),
+        np.array([[g / 2]]),
+        (np.array([-width / 2, width / 2]), np.array([0.0, width])),
+        dose_scale * np.array([[1.0, -3.0], [-1.0, 1.0]]),
+        50,
+        0.1,
+        normalisation_dose=2 * g,
+        lower_dose_cutoff_percent=0,
+        gamma_cap=5,
+    )
+
+    assert result.settings.interpolator == "pymedphys"
+    assert result.analysed == 1
+    assert result.gamma[0, 0] > 1
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf], ids=str)
+def test_a_masked_non_finite_dose_does_not_reach_a_grid_point_beside_it(bad):
+    # The evaluation dose is 10 at 0 to 4 mm apart from a masked NaN or
+    # infinite value at 2 mm, whose weight at 1 and 3 mm is 0. The evaluation
+    # dose there is 10, equal to the reference dose, so gamma is 0. v0.41.0
+    # multiplied the masked value by its weight of 0, which gave NaN at 3 mm.
+    coord = np.arange(5.0)
+    evaluation = np.ma.masked_array(
+        [10.0, 10.0, bad, 10.0, 10.0], mask=[False, False, True, False, False]
+    )
+
+    for position in (1.0, 3.0):
+        result = pymedphys.gamma(
+            np.array([position]),
+            np.array([10.0]),
+            coord,
+            evaluation,
             1,
-            1e-6,
-            normalisation_dose=100,
+            0.5,
             lower_dose_cutoff_percent=0,
-            **options,
         )
 
-    default = gamma_at_the_third_grid_point()
-    with_scipy = gamma_at_the_third_grid_point(interpolator="scipy")
-
-    assert default.settings.interpolator == "pymedphys"
-    np.testing.assert_allclose(default.gamma, [0.35], atol=5e-10)
-    np.testing.assert_allclose(with_scipy.gamma, [1.25], atol=5e-10)
+        assert result.settings.interpolator == "pymedphys"
+        np.testing.assert_array_equal(result.gamma, [0.0])
 
 
-def test_nearly_even_axes_compound_in_two_dimensions():
-    # Both axes have spacings of 1e-8, 1.9e-8, and 1e-8 mm. The middle cell
-    # is 9e-9 mm wider than the first, within the absolute tolerance, so
-    # r = 0.9 along both axes, and the doses at its corners form a
-    # chequerboard of 100 and 99. At its far corner, a grid point whose dose
-    # is 100, both weights are 1.9 instead of 1, and the default interpolator
-    # gives 103.42: a departure of 3.42, the stated limit, and more than the
-    # 0.9 + 0.9 that each axis gives alone.
-    axis = np.array([0.0, 1e-8, 2.9e-8, 3.9e-8])
-    dose = np.full((4, 4), 100.0)
-    dose[1, 2] = dose[2, 1] = 99.0
+def test_a_masked_nan_that_the_search_meets_still_stops_gamma():
+    # At 1.5 mm, the masked NaN at 2 mm has a weight of 0.5, so the dose
+    # there is NaN, and gamma cannot be found.
+    coord = np.arange(5.0)
+    evaluation = np.ma.masked_array(
+        [10.0, 10.0, np.nan, 10.0, 10.0], mask=[False, False, True, False, False]
+    )
 
-    def gamma_at_the_far_corner(**options):
-        return pymedphys.gamma(
-            (axis[2:3], axis[2:3]),
-            np.array([[104.0]]),
-            (axis, axis),
-            dose,
+    with pytest.raises(RuntimeError, match="Gamma was not found"):
+        pymedphys.gamma(
+            np.array([1.5]),
+            np.array([10.0]),
+            coord,
+            evaluation,
             1,
-            1e-8,
-            normalisation_dose=100,
+            0.5,
             lower_dose_cutoff_percent=0,
-            **options,
         )
 
-    default = gamma_at_the_far_corner()
-    with_scipy = gamma_at_the_far_corner(interpolator="scipy")
 
-    assert default.settings.interpolator == "pymedphys"
-    np.testing.assert_allclose(default.gamma, [[0.58]], atol=5e-10)
-    np.testing.assert_allclose(with_scipy.gamma, [[4.0]], atol=5e-10)
-
-
-@pytest.mark.parametrize("dimensions", [1, 2, 3])
-def test_the_stated_limit_on_the_default_interpolators_departure(dimensions):
-    # The reference page limits the departure from linear interpolation to
-    # half the range of dose at a cell's corners times
-    # ((1 + 2 r_1)(1 + 2 r_2)... - 1), where r_k is the size of the
-    # difference between the cell's width along axis k and the spacing
-    # between that axis's two lowest coordinates, as a fraction of that
-    # spacing. Fine axes test it hardest: at a spacing of 1e-8 the absolute
-    # tolerance admits r up to about 1, and these axes draw r up to 0.9,
-    # with cells both wider and narrower than the first.
-    rng = np.random.default_rng(2849 + dimensions)
-    first_spacing = 1e-8
-    axes = tuple(
-        np.concatenate(
-            [
-                [0.0, first_spacing],
-                first_spacing + np.cumsum(first_spacing + rng.uniform(-9e-9, 9e-9, 5)),
-            ]
-        )
-        for _ in range(dimensions)
-    )
-    for axis in axes:
-        assert np.allclose(np.diff(axis), axis[1] - axis[0])
-    shape = tuple(axis.size for axis in axes)
-
-    def departure_and_limit(dose, points):
-        default = pymedphys.interpolate.interp(axes, dose, points_interp=points)
-        linear = scipy.interpolate.RegularGridInterpolator(axes, dose)(points)
-        # The kernel's cell: a point on a boundary takes the cell below it.
-        cells = [
-            np.clip(np.searchsorted(axis, points[:, k]) - 1, 0, axis.size - 2)
-            for k, axis in enumerate(axes)
-        ]
-        relative = [
-            np.abs(np.diff(axis)[cell] / (axis[1] - axis[0]) - 1)
-            for axis, cell in zip(axes, cells)
-        ]
-        corners = np.stack(
-            [
-                dose[tuple(cell + offset for cell, offset in zip(cells, corner))]
-                for corner in np.ndindex(*(2,) * dimensions)
-            ]
-        )
-        dose_range = corners.max(axis=0) - corners.min(axis=0)
-        limit = dose_range / 2 * (np.prod([1 + 2 * r for r in relative], axis=0) - 1)
-        return np.abs(default - linear), limit
-
-    # Random doses at random points stay within the limit.
-    departure, limit = departure_and_limit(
-        rng.uniform(90.0, 110.0, size=shape),
-        np.column_stack([rng.uniform(axis[0], axis[-1], 20000) for axis in axes]),
-    )
-    assert np.all(departure <= limit + 1e-9)
-
-    # A chequerboard of doses reaches it at the far corner of every cell
-    # that is wider than the first spacing along every axis, where all the
-    # cross terms of the product add.
-    chequerboard = 100.0 + np.where(np.indices(shape).sum(axis=0) % 2 == 0, 1, -1)
-    nodes = np.stack(
-        np.meshgrid(*(axis[1:] for axis in axes), indexing="ij"), axis=-1
-    ).reshape(-1, dimensions)
-    departure, limit = departure_and_limit(chequerboard, nodes)
-    assert np.all(departure <= limit + 1e-9)
-    wider = np.all(
-        [
-            np.diff(axis)[np.searchsorted(axis, nodes[:, k]) - 1] > axis[1] - axis[0]
-            for k, axis in enumerate(axes)
-        ],
-        axis=0,
-    )
-    assert np.count_nonzero(wider) >= 3
-    np.testing.assert_allclose(departure[wider], limit[wider], rtol=1e-9)
-
-
-def test_nearly_even_axes_can_fail_a_passing_point_beyond_the_bound():
+def test_the_default_interpolator_keeps_the_bound_on_nearly_even_coords():
     # The cell from 1e-8 to 2.9e-8 mm is 0.9 of the first spacing wider than
-    # it. Weighted by the first spacing, the default interpolator's dose
-    # reaches 105 only at 1.5e-8 mm, 1.4 distance criteria from the
-    # reference point, and gives 119 at the reference point itself. With
-    # linear interpolation the slope is 10 / 1.9 dose criteria per distance
-    # criterion, and the exact gamma, a pass, is 5 / sqrt(1 + (10 / 1.9)**2).
-    axis = np.array([0.0, 1e-8, 2.9e-8, 3.9e-8, 4.9e-8])
+    # it. With linear interpolation the slope there is 10 / 1.9 dose criteria
+    # per distance criterion, and the exact gamma, a pass, is
+    # 5 / sqrt(1 + (10 / 1.9)**2). Weighted by the first spacing, the dose
+    # reached 105 only 1.4 distance criteria from the reference point, and
+    # gamma came out as 1.4, a fail, beyond the bound on the search's
+    # overestimate.
+    coord = np.array([0.0, 1e-8, 2.9e-8, 3.9e-8, 4.9e-8])
     dose = np.array([100.0, 100.0, 110.0, 110.0, 110.0])
+    assert np.allclose(np.diff(coord), coord[1] - coord[0])
 
     def gamma_at_the_third_grid_point(**options):
         return pymedphys.gamma(
-            axis[2:3],
+            coord[2:3],
             np.array([105.0]),
-            axis,
+            coord,
             dose,
             1,
             1e-8,
@@ -627,64 +639,5 @@ def test_nearly_even_axes_can_fail_a_passing_point_beyond_the_bound():
     bound = _bound(1, 0.1, slope)
     np.testing.assert_allclose([exact, bound], [0.933303, 0.267866], atol=5e-7)
     assert default.settings.interpolator == "pymedphys"
-    np.testing.assert_allclose(with_scipy.gamma, [0.937684], atol=5e-7)
-    assert exact <= with_scipy.gamma[0] <= exact + bound
-    np.testing.assert_allclose(default.gamma, [1.4], atol=5e-10)
-    assert default.gamma[0] - exact > bound
-
-
-def test_the_departure_at_the_reported_sample_does_not_limit_the_overestimate():
-    # The cell from 1e-8 to 2.9e-8 mm is 0.9 of the first spacing wider than
-    # it, so the default interpolator gives 109 at the grid point of dose
-    # 100, where the reference point is. The best sample is then 0.1
-    # distance criteria away, in the next cell, where both interpolators give
-    # 99.5. The reported value overshoots the exact gamma, 0.5, by more than
-    # the search's bound, though the departure at that sample is 0.
-    axis = np.array([0.0, 1.0, 2.9, 3.9, 4.9]) * 1e-8
-    dose = np.array([90.0, 90.0, 100.0, 90.0, 90.0])
-    distance_criterion = 5e-9
-    best_sample = axis[2] + 0.1 * distance_criterion
-
-    points = np.array([[axis[2]], [best_sample], [axis[3]]])
-    np.testing.assert_allclose(
-        pymedphys.interpolate.interp((axis,), dose, points_interp=points),
-        [109.0, 99.5, 90.0],
-        atol=1e-9,
-    )
-    np.testing.assert_allclose(
-        scipy.interpolate.RegularGridInterpolator((axis,), dose)(points),
-        [100.0, 99.5, 90.0],
-        atol=1e-9,
-    )
-
-    def gamma_at_the_third_grid_point(**options):
-        return pymedphys.gamma(
-            axis[2:3],
-            np.array([100.5]),
-            axis,
-            dose,
-            1,
-            distance_criterion,
-            normalisation_dose=100,
-            lower_dose_cutoff_percent=0,
-            **options,
-        )
-
-    default = gamma_at_the_third_grid_point()
-    with_scipy = gamma_at_the_third_grid_point(interpolator="scipy")
-
-    # The slope next to the minimum is 5 dose criteria per distance criterion.
-    bound = _bound(1, 0.1, 5.0)
-    np.testing.assert_allclose(bound, 0.254951, atol=5e-7)
-    assert default.settings.interpolator == "pymedphys"
-    np.testing.assert_allclose(with_scipy.gamma, [0.5], atol=5e-10)
-    np.testing.assert_allclose(default.gamma, [np.hypot(0.1, 1.0)], atol=5e-10)
-    assert default.gamma[0] - 0.5 > bound
-
-    # The documented limits still hold. E is the largest departure, r R,
-    # over the dose criterion as a dose: 0.9 times the cell's dose range of
-    # 10, over 1.
-    departure_in_criteria = 0.9 * 10 / 1
-    assert abs(default.gamma[0] - with_scipy.gamma[0]) <= departure_in_criteria
-    assert 0.5 - departure_in_criteria <= default.gamma[0]
-    assert default.gamma[0] <= 0.5 + bound + departure_in_criteria
+    np.testing.assert_allclose(default.gamma, with_scipy.gamma, atol=1e-12)
+    assert exact <= default.gamma[0] <= exact + bound

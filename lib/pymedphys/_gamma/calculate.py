@@ -301,22 +301,26 @@ def gamma(
         lowers the bound given below and usually takes longer, but it
         samples different points, so it can raise some gamma values.
 
-        In exact arithmetic, where the evaluation dose is interpolated
-        linearly between the coordinates given, the search can only
-        overestimate gamma, apart from values reported as ``gamma_cap``, so
-        too coarse a step reports passing points as failing, never the
-        reverse. ``interpolator`` describes when the default interpolator
-        departs from this. In floating point, the interpolated doses and the
-        values found from them are also rounded, in either direction, by an
-        amount that grows with the magnitude of the doses relative to the
-        dose criterion, so a gamma within that amount of 1 can be reported
-        on either side of 1.
+        In exact arithmetic, the search can only overestimate gamma, apart
+        from values reported as ``gamma_cap``, so too coarse a step can
+        report passing points as failing. In floating point, rounding in the
+        dose calculation can move gamma across 1 in either direction. The
+        dose rounding error grows with the magnitude of the doses relative
+        to the dose criterion. Adding a shell offset to a reference
+        coordinate can also round the sampled position. The dose is taken
+        at that rounded position and the distance term uses the shell
+        radius, which can report a failing point as passing. If the gap
+        between representable coordinates approaches or exceeds the search
+        step, subtract a nearby common origin from both grids before
+        precision is lost. For integer coordinates, use arithmetic that can
+        represent every difference exactly before converting to float64.
+        In each unsigned dimension, choose a representable origin at or
+        below both grids' minimum coordinate to avoid wraparound.
 
-        For a dose interpolated linearly between the coordinates given,
-        where a point of the exact minimum lies at least ``c`` search steps
+        Where a point of the exact minimum lies at least ``c`` search steps
         inside the edges of the evaluation grid, along each of its axes with
-        more than one value, gamma is overestimated by at most
-        ``c * search_step_fraction * sqrt(1 + G**2)``, to within rounding.
+        more than one value, the exact-arithmetic overestimate is at most
+        ``c * search_step_fraction * sqrt(1 + G**2)``.
         That holds for every reference point at least
         ``gamma * distance_criterion_mm`` plus ``c`` search steps inside
         those edges, with ``gamma`` the reported value. ``G`` is the
@@ -340,30 +344,25 @@ def gamma(
         percentage passed can be the same at two steps and still be wrong.
     interpolator : {"pymedphys", "scipy"}, optional
         The implementation that interpolates the evaluation dose. Both
-        interpolate linearly, except as described below for "pymedphys". By
-        default the calculation uses "pymedphys", or "scipy" where the
-        evaluation axes are unevenly spaced, without a warning, and the
-        result records which was used in ``result.settings.interpolator``.
-        Asking for "pymedphys" with unevenly spaced evaluation axes raises
-        ``ValueError``.
+        interpolate linearly on the evaluation coordinates after conversion
+        to float64. NumPy's type promotion when combining reference
+        coordinates and shell offsets determines the dtype of the query
+        array passed to the interpolator. SciPy converts that array to
+        float64. For the "pymedphys" interpolator, supply float64 reference
+        arrays if their dtype is unsupported by Numba, such as a wider
+        ``numpy.longdouble``. Float64 conversion can round wider floating-point
+        coordinates and integers beyond ``2**53`` in magnitude. Follow the
+        common-origin advice under ``search_step_fraction`` before casting
+        when the offsets are small relative to the coordinates.
 
-        An axis counts as evenly spaced when each of its spacings matches
-        the spacing between its two lowest coordinates within the default
-        tolerances of ``numpy.allclose``, relative 1e-5 and absolute 1e-8.
-        "pymedphys" finds each point's cell from the coordinates given, but
-        weights the dose within the cell by that spacing, not by the cell's
-        own width. Where the widths differ, its dose departs from linear
-        interpolation between the coordinates given, by an amount that can
-        be larger on finer axes, where the tolerance admits a larger
-        difference in width relative to the spacing, and that compounds
-        where a cell differs in width along several axes.
-        Gamma can then come out below the exact minimum, so that a failing
-        point is reported as passing, or above it by more than the bound
-        given under ``search_step_fraction``, so that a passing point is
-        reported as failing.
-        :ref:`Nearly evenly spaced evaluation axes <gamma-search-nearly-even-axes>`
-        gives the limits and an example. "scipy" interpolates with the actual
-        spacings.
+        By default the calculation uses "pymedphys", or "scipy" where the
+        evaluation coordinates are unevenly spaced, without a warning, and
+        the result records which was used in ``result.settings.interpolator``.
+        Asking for "pymedphys" with unevenly spaced evaluation coordinates
+        raises ``ValueError``. For each dimension, every spacing must match
+        the spacing between the two lowest coordinates within the default
+        tolerances of ``numpy.allclose``, relative 1e-5 and absolute 1e-8,
+        for the dimension to count as evenly spaced.
     memory_budget_bytes : int, optional
         A budget for the search's working memory, used to split the work
         into chunks. It does not change results and is not a limit on the
@@ -406,14 +405,15 @@ def gamma(
     ValueError
         If a criterion is not finite and greater than zero, a list of
         criteria is empty or repeats a value, the axes do not match the
-        doses, either dose grid holds an unmasked value that is infinite or
-        becomes infinite in float64, ``dose_reference`` holds positive
-        infinity, or a value that becomes it, under its mask,
-        ``dose_evaluation`` holds an unmasked NaN or is wholly masked,
-        ``dose_reference`` holds an unmasked NaN (unless
-        ``exclude_nan_reference=True``) or every value outside its mask is
-        NaN, local normalisation meets an analysed reference point of zero
-        dose, or another option is outside its documented range.
+        doses, an evaluation axis has a spacing too large for float64, which
+        needs a coordinate beyond about 9e307 in magnitude, either dose grid
+        holds an unmasked value that is infinite or becomes infinite in
+        float64, ``dose_reference`` holds positive infinity, or a value that
+        becomes it, under its mask, ``dose_evaluation`` holds an unmasked
+        NaN or is wholly masked, ``dose_reference`` holds an unmasked NaN
+        (unless ``exclude_nan_reference=True``) or every value outside its
+        mask is NaN, local normalisation meets an analysed reference point
+        of zero dose, or another option is outside its documented range.
     RuntimeError
         If gamma cannot be found for an analysed reference point because the
         search reached NaN or infinity under the mask of ``dose_evaluation``.
