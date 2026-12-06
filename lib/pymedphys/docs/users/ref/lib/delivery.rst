@@ -106,6 +106,12 @@ collimator, which DICOM views from the radiation source (PS3.3 C.8.8.14).
 Equivalent orientations such as +180 and -180 degrees are written as
 ``NONE`` for angle-only data.
 
+An RT Plan can specify a long collimator rotation even when its signed
+angles are close together. For example, 177 to 179 degrees with a ``CW`` tag
+encodes 358 degrees. ``from_dicom`` raises ``ValueError`` when the source
+explicitly selects the long path and the stored signed angles would describe
+the short path.
+
 ***
 API
 ***

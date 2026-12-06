@@ -203,8 +203,11 @@ def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
     angles = _pmp_rtplan.get_cp_attribute_leaning_on_prior(
         control_points, angle_keyword
     )
+    bipolar_angles = convert_IEC_angle_to_bipolar(angles)
     direction = None
-    for point, start, end in zip(control_points[:-1], angles[:-1], angles[1:]):
+    for index, (point, start, end) in enumerate(
+        zip(control_points[:-1], angles[:-1], angles[1:])
+    ):
         direction = point.get(direction_keyword, direction)
         if direction not in ("CW", "CC"):
             continue
@@ -224,7 +227,19 @@ def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
                 "equivalent angles. Delivery cannot represent that motion."
             )
 
-    return convert_IEC_angle_to_bipolar(angles)
+        if direction_keyword == "BeamLimitingDeviceRotationDirection":
+            signed_step = bipolar_angles[index + 1] - bipolar_angles[index]
+            # Increasing collimator angles are CC viewed from the source.
+            # A contrary source tag selects the long route, which a writer
+            # receiving only these signed endpoints would replace by the short one.
+            if 0 < abs(signed_step) < 180 and (signed_step > 0) != (direction == "CC"):
+                raise ValueError(
+                    "BeamLimitingDeviceRotationDirection specifies a long "
+                    "collimator rotation that Delivery would read as a short "
+                    "step. Delivery cannot represent the directed path."
+                )
+
+    return bipolar_angles
 
 
 class DeliveryDicom(DeliveryBase):
@@ -256,7 +271,9 @@ class DeliveryDicom(DeliveryBase):
         ValueError
             If a gantry or collimator segment explicitly specifies a full
             revolution between equivalent angles. Delivery stores angles
-            alone and cannot represent that motion.
+            alone and cannot represent that motion. Also if the collimator
+            direction specifies a long rotation between endpoints whose
+            signed angles describe a short step.
 
         Notes
         -----

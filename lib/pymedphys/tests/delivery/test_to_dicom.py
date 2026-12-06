@@ -686,6 +686,35 @@ def test_to_dicom_refuses_to_infer_a_collimator_path_from_signed_endpoints(
         delivery.to_dicom(source)
 
 
+@pytest.mark.parametrize(
+    ("collimator", "short_direction", "long_direction"),
+    [
+        ((177.0, 179.0), "CC", "CW"),
+        ((179.0, 177.0), "CW", "CC"),
+    ],
+)
+def test_from_dicom_preserves_a_short_collimator_path_and_refuses_the_long_one(
+    collimator, short_direction, long_direction
+):
+    source = _two_control_point_plan((0.0, 0.0), collimator)
+    points = source.BeamSequence[0].ControlPointSequence
+    points[0].BeamLimitingDeviceRotationDirection = short_direction
+
+    written = pymedphys.Delivery.from_dicom(source).to_dicom(source)
+    written_points = written.BeamSequence[0].ControlPointSequence
+    assert [float(point.BeamLimitingDeviceAngle) for point in written_points] == list(
+        collimator
+    )
+    assert [point.BeamLimitingDeviceRotationDirection for point in written_points] == [
+        short_direction,
+        "NONE",
+    ]
+
+    points[0].BeamLimitingDeviceRotationDirection = long_direction
+    with pytest.raises(ValueError, match="specifies a long collimator rotation"):
+        pymedphys.Delivery.from_dicom(source)
+
+
 def _plan_with_angles(gantry, collimator, weights, beam_angle):
     """Return a one-beam RT Plan of 50 MU with the angles of each control point."""
     plan = _plan({**DELIVERED, "metersets": [50.0]}, beam_angles=[(1, beam_angle)])
