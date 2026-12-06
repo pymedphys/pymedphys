@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Cancer Care Associates and Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -28,6 +29,46 @@ class DeliveryMonaco(
 ):
     @classmethod
     def from_monaco(cls, tel_path):
+        """Create a Delivery from a Monaco TEL file.
+
+        Parameters
+        ----------
+        tel_path : path-like
+            The Monaco TEL file of the plan.
+
+        Returns
+        -------
+        Delivery
+            The cumulative monitor units, the gantry and collimator
+            angles, and the MLC and jaw positions at each control point.
+            A static segment gives a control point at its start and one
+            at its end.
+
+        Raises
+        ------
+        ValueError
+            If, within one dynamic run, an angle of exactly 180 degrees
+            has two equally near control points at other angles whose
+            signs differ, as for 170, 180 and 190 degrees.
+
+        Notes
+        -----
+        Gantry and collimator angles are returned from -180 to 180
+        degrees. Each static segment (a record marked ``2,2``) is
+        converted on its own: its angle of exactly 180 degrees is
+        returned as 180 whatever beams are beside it, as for the four
+        fields of a box at 0, 90, 180 and 270 degrees, which read 0, 90,
+        180 and -90. The records of a dynamic beam (marked ``1,1``) that
+        follow one another with increasing monitor units are converted
+        together, so an arc stays continuous. Within such a run an angle
+        of exactly 180 degrees takes the sign of the nearest control
+        point at another angle, and stays 180 where that control point
+        is at 0 or 360 degrees. An arc that ends at 180 degrees after
+        190 degrees therefore ends at -180, and a static segment at 180
+        degrees after it is 180. A selection by gantry angle in
+        ``Delivery.metersetmap`` compares the angles as held, so it
+        needs the angle that the delivery holds.
+        """
         read_tel_contents = utility.create_read_monaco_file()
         tel_contents = read_tel_contents(tel_path)
 
@@ -45,8 +86,16 @@ def delivery_from_tel_plan_contents(tel_contents):
     )
     iec_coll_angle = np.array([float(result[3]) for result in all_controlpoint_results])
 
+    # Angles are converted over runs of control points. A run ends where the
+    # cumulative MU does not increase. A static segment ("2,2") is a run of its
+    # own, so that the static beams of a plan do not influence one another: a
+    # lone beam at 180 degrees is 180, not the sign of the beams beside it.
+    # Dynamic records ("1,1") keep their runs, so that an arc stays continuous.
+    is_static = np.array(
+        [result[1] == "2,2" for result in all_controlpoint_results], dtype=bool
+    )
     diff_mu = np.diff(mu)
-    new_beam_cps = np.where(diff_mu == 0)[0] + 1
+    new_beam_cps = np.where((diff_mu == 0) | is_static[1:] | is_static[:-1])[0] + 1
     new_beam_cps = np.concatenate([[0], new_beam_cps, [None]])
 
     bipolar_gantry_angles = []

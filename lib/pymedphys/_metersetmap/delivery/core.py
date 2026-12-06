@@ -79,10 +79,14 @@ class DeliveryMetersetMap(DeliveryBase):
         delivered while the gantry turns from one requested angle to
         another, as in an arc, are in none of them; the MetersetMap of the
         whole delivery includes them. In a delivery
-        read by ``from_dicom``, ``from_mosaiq`` or ``from_monaco``, an angle
-        of exactly 180 degrees is held as 180 or -180, from the nearest
-        control point at another angle, and as 180 next to one at 0, so
+        read by ``from_dicom`` or ``from_mosaiq``, an angle of exactly 180
+        degrees is held as 180 or -180, from the nearest control point at
+        another angle, and as 180 next to one at 0, so
         ``gantry_angles=(0, 180)`` gives the two beams of an AP/PA pair.
+        In a delivery read by ``from_monaco``, each static segment holds
+        its own angle, so a static beam at 180 degrees is held as 180;
+        the nearest-point rule applies only within a dynamic run, where
+        an arc that ends at 180 degrees after 190 is held as -180.
         ``from_trf`` and ``from_icom`` keep the angles as recorded.
         """
         if gantry_angles is None:
