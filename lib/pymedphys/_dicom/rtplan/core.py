@@ -179,9 +179,13 @@ def get_cp_attribute_leaning_on_prior(control_point_sequence, attribute):
 
 
 def get_gantry_angles_from_dicom(dicom_dataset):
+    return get_gantry_angles_from_beams(dicom_dataset.BeamSequence)
+
+
+def get_gantry_angles_from_beams(beams):
     beam_gantry_angles = []
 
-    for beam_sequence in dicom_dataset.BeamSequence:
+    for beam_sequence in beams:
         cp_gantry_angles_IEC = get_cp_attribute_leaning_on_prior(
             beam_sequence.ControlPointSequence, "GantryAngle"
         )

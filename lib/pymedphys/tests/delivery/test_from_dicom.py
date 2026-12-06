@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2020 Simon Biggs
 
@@ -547,8 +548,7 @@ def test_missing_beam_references_with_a_positive_beam_count_stay_an_error(
 
 
 def test_the_rtplan_helper_for_export_still_needs_every_beam_meterset():
-    # Delivery.to_dicom reads the template's Beam Metersets through this helper,
-    # and an absent one is not a meterset that an export may pass over.
+    # The shared lookup requires a meterset for every beam it returns.
     plan = _plan_referencing((_treatment_beams()[0][0], ABSENT))
 
     with pytest.raises(AttributeError, match="BeamMeterset"):
@@ -656,3 +656,46 @@ def test_to_dicom_writes_a_chosen_group_of_two_without_the_other_group():
 
     assert [group.FractionGroupNumber for group in written.FractionGroupSequence] == [1]
     assert [beam.BeamNumber for beam in written.BeamSequence] == [1, 2]
+
+
+@pytest.mark.parametrize(
+    ("delivery_type", "meterset"),
+    [("SETUP", ABSENT), ("TREATMENT", 0.0)],
+)
+def test_to_dicom_preserves_a_non_delivering_beam_with_a_moving_gantry(
+    delivery_type, meterset
+):
+    omitted = _beam(2, 4.0, (0.0, 0.0), 0.0, delivery_type, collimator_positions=False)
+    omitted.ControlPointSequence[0].GantryRotationDirection = "CW"
+    omitted.ControlPointSequence[1].GantryAngle = 6.0
+    omitted.ControlPointSequence[1].GantryRotationDirection = "NONE"
+    plan = _plan_with_no_meterset_beam(omitted, meterset, True, 4.0)
+    delivery = pymedphys.Delivery.from_dicom(plan, 1)
+
+    with pytest.raises(ValueError, match="only without their SETUP beams"):
+        delivery.to_dicom(plan)
+
+    written = delivery.to_dicom(plan, fraction_group_number=1)
+    assert written.BeamSequence[1] == omitted
+    assert (
+        written.FractionGroupSequence[0].ReferencedBeamSequence[1]
+        == plan.FractionGroupSequence[0].ReferencedBeamSequence[1]
+    )
+    np.testing.assert_array_equal(pymedphys.Delivery.from_dicom(written).mu, [0, 100])
+
+
+@pytest.mark.parametrize(
+    "unknown_meterset", [ABSENT, None, ""], ids=["absent", "none", "blank"]
+)
+def test_to_dicom_refuses_a_treatment_template_with_unknown_meterset(unknown_meterset):
+    plan = _plan_with_no_meterset_beam(_setup_beam(2), 0.0, True, 4.0)
+    delivery = pymedphys.Delivery.from_dicom(plan, 1)
+    reference = plan.FractionGroupSequence[0].ReferencedBeamSequence[0]
+    if unknown_meterset is ABSENT:
+        del reference.BeamMeterset
+    else:
+        reference.BeamMeterset = unknown_meterset
+
+    for fraction_group_number in (None, 1):
+        with pytest.raises(ValueError, match="Beam Meterset"):
+            delivery.to_dicom(plan, fraction_group_number=fraction_group_number)
