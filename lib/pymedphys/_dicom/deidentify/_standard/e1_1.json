@@ -1,14 +1,14 @@
 {
  "schema": "pymedphys-deid-table/1",
  "table": "PS3.15 Table E.1-1",
- "edition": "2026d",
- "acknowledgement": "DICOM PS3.15 2026d, © NEMA",
+ "edition": "2026e",
+ "acknowledgement": "DICOM PS3.15 2026e, © NEMA",
  "link": "https://www.dicomstandard.org/",
  "notice": "DICOM® is the registered trademark of the National Electrical Manufacturers Association (NEMA) for its standards publications relating to digital communications of medical information. NEMA does not endorse, sponsor, or certify PyMedPhys.",
  "sources": [
   {
    "path": "chtml/part15/chapter_E.html",
-   "sha256": "cb214710fce798ed3688b4cb1d6b2d62ebd254e6946aa3efb3fc14038a41d58d"
+   "sha256": "81d76c4a5954168f862945dd025e242fdac6394fd0a5c52f8a3f93a2a35e1813"
   }
  ],
  "content_sha256": "e257bc5e1cfecb3156ad3b871c43e6d73581cba6e80df460f4a4a87694e89442",

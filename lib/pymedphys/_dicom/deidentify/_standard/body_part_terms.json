@@ -1,14 +1,14 @@
 {
  "schema": "pymedphys-deid-table/1",
  "table": "PS3.16 Annex L Body Part Examined Defined Terms",
- "edition": "2026d",
- "acknowledgement": "DICOM PS3.16 2026d, © NEMA",
+ "edition": "2026e",
+ "acknowledgement": "DICOM PS3.16 2026e, © NEMA",
  "link": "https://www.dicomstandard.org/",
  "notice": "DICOM® is the registered trademark of the National Electrical Manufacturers Association (NEMA) for its standards publications relating to digital communications of medical information. NEMA does not endorse, sponsor, or certify PyMedPhys.",
  "sources": [
   {
    "path": "chtml/part16/chapter_L.html",
-   "sha256": "961864cd5810868701227bfb751eb4085b40c8fe2d6a9057f92e193f6d6c85a4"
+   "sha256": "51d37d009ccde8af9f605b4ee3f9fcf19ca6a59b7887f6c7ecfa35bc3118865b"
   }
  ],
  "content_sha256": "1a3724631a834467387cc0239c79402f046f7aa9b9760fe5828cfd90e2e99df0",

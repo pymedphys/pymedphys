@@ -1,17 +1,17 @@
 {
  "schema": "pymedphys-deid-table/1",
  "table": "PS3.6 Table 6-1",
- "edition": "2026d",
- "acknowledgement": "DICOM PS3.6 2026d, © NEMA",
+ "edition": "2026e",
+ "acknowledgement": "DICOM PS3.6 2026e, © NEMA",
  "link": "https://www.dicomstandard.org/",
  "notice": "DICOM® is the registered trademark of the National Electrical Manufacturers Association (NEMA) for its standards publications relating to digital communications of medical information. NEMA does not endorse, sponsor, or certify PyMedPhys.",
  "sources": [
   {
    "path": "chtml/part06/chapter_6.html",
-   "sha256": "7f3518a7edfccf99f5ff90e3efc40ac96e19f34efb7a803ce14962f460a0d2b1"
+   "sha256": "2f516938a5c65e5185890ee05fb1949af24c2799c871fc554614bcd99ede1b9b"
   }
  ],
- "content_sha256": "6978d4d0310730446b184cb435f8cbd7afa5f4950b98dd0ac150de9604f181d6",
+ "content_sha256": "ab27f9257f0a16a7251c74ec81353e25f87360b7127597ad127ffe4838eafadb",
  "rows": [
   {
    "tag": "(0008,0001)",
@@ -2402,7 +2402,7 @@
    "name": "Sex Parameters for Clinical Use Category Reference",
    "keyword": "SexParametersForClinicalUseCategoryReference",
    "vr": "UR",
-   "vm": "1-n",
+   "vm": "1",
    "status": ""
   },
   {
@@ -4562,7 +4562,7 @@
    "name": "Wave Dimension Values Sequence",
    "keyword": "WaveDimensionValuesSequence",
    "vr": "SQ",
-   "vm": "1-n",
+   "vm": "1",
    "status": "DICONDE"
   },
   {
@@ -5178,7 +5178,7 @@
    "name": "Data Streaming Protocol",
    "keyword": "DataStreamingProtocol",
    "vr": "ST",
-   "vm": "1-n",
+   "vm": "1",
    "status": "DICONDE"
   },
   {
@@ -14338,6 +14338,14 @@
    "name": "Functional Group Pointer",
    "keyword": "FunctionalGroupPointer",
    "vr": "AT",
+   "vm": "1",
+   "status": ""
+  },
+  {
+   "tag": "(0020,9168)",
+   "name": "Total Number of Frames in Concatenation",
+   "keyword": "TotalNumberOfFramesInConcatenation",
+   "vr": "UL",
    "vm": "1",
    "status": ""
   },

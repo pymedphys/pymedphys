@@ -444,6 +444,8 @@ def _keepable(name, removed):
             # UID is X/D.
             "Frame of Reference UID": "U",
             "Series Instance UID": "U",
+            # D under every option, writing its label's keyed token.
+            "Tracking Identifier": "D",
             "Tracking Unique Identifier": "U",
             # The duplicated finding's original observer.
             "Person Observer Name": "D",
@@ -459,6 +461,7 @@ def _keepable(name, removed):
             "Study Time": "C",
             "Frame of Reference UID": "U",
             "Series Instance UID": "U",
+            "Tracking Identifier": "D",
             "Tracking Unique Identifier": "U",
             "Person Observer Name": "D",
         },
@@ -538,7 +541,7 @@ def test_a_kept_tree_gives_each_listed_value_its_action(
     assert not plan.sequestrations
     assert _values_by_concept(dataset, actions) == values
     # The other values, among them the algorithms' names, versions, and
-    # parameters, the tracking identifier, the log's notes, its lesion
+    # parameters, the log's notes, its lesion
     # identifier, and the person named in its staff action, the waveform
     # group's label, short label, and annotation note, and the temporal
     # coordinates' Referenced DateTime, are not listed, so they take their

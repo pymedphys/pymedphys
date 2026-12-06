@@ -39,10 +39,13 @@ Interpolation - High Level Interface (Recommended)
 
 Interpolation - Low Level Interfaces
 ------------------------------------
-It generally shouldn't be necessary to use these in lieu of
-`pymedphys.interpolate.interp()`, since running `interp()` with
-`skip_checks=True` will produce similar speed performance. See
-`Performance Comparison Between Implementations`_
+These functions validate none of their inputs, so prefer
+:func:`pymedphys.interpolate.interp`, which with ``skip_checks=True`` is about
+as fast; see `Performance Comparison Between Implementations`_. Unlike
+:func:`~pymedphys.interpolate.interp`, which rejects unevenly spaced axes with
+either setting of ``skip_checks``, these functions also interpolate linearly
+on unevenly spaced axes, given inputs that meet the requirements in their
+documentation.
 
 .. autofunction:: pymedphys.interpolate.interp_linear_1d
 
