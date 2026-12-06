@@ -119,6 +119,8 @@ control points recorded at the same cumulative MU. ``from_dicom`` refuses
 a declared beam-off collimator path that the retained angles would change.
 For example, a 0 to 180 degree move with ``CC`` can round-trip while the
 same endpoints with ``CW`` raise ``ValueError`` on import.
+The check also applies when the writer would emit ``NONE`` because the
+retained endpoints denote one orientation, as with +180 and -180 degrees.
 
 ***
 API

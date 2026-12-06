@@ -834,6 +834,47 @@ def test_dicom_beam_off_path_checks_points_removed_during_export(
     assert [float(mu) for mu in _metersets(written)[0]] == [0, 25, 25, 50]
 
 
+@pytest.mark.parametrize(
+    "with_excursion", [False, True], ids=["stationary", "excursion"]
+)
+def test_dicom_beam_off_path_compares_equivalent_retained_endpoints(with_excursion):
+    source = _plan_with_angles([0] * 4, [170, 180, 180, 190], [0, 0.5, 0.5, 1], 0)
+    source.FractionGroupSequence[0].ReferencedBeamSequence[0].BeamMeterset = 100
+    beam = source.BeamSequence[0]
+    points = beam.ControlPointSequence
+    if with_excursion:
+        for angle in (210, 150):
+            intermediate = deepcopy(points[1])
+            intermediate.BeamLimitingDeviceAngle = angle
+            points.insert(2, intermediate)
+        directions = ["CC", "CW", "CC", "CW", "CC", "NONE"]
+    else:
+        directions = ["CC", "NONE", "CC", "NONE"]
+
+    beam.NumberOfControlPoints = len(points)
+    for index, (point, direction) in enumerate(zip(points, directions, strict=True)):
+        point.ControlPointIndex = index
+        point.BeamLimitingDeviceRotationDirection = direction
+
+    if with_excursion:
+        with pytest.raises(ValueError, match="declared beam-off collimator path"):
+            pymedphys.Delivery.from_dicom(source).to_dicom(source)
+        return
+
+    delivery = pymedphys.Delivery.from_dicom(source)
+    np.testing.assert_array_equal(delivery.collimator, [170, 180, -180, -170])
+    written = delivery.to_dicom(source)
+    points = written.BeamSequence[0].ControlPointSequence
+    assert [float(point.BeamLimitingDeviceAngle) for point in points] == [
+        170,
+        180,
+        180,
+        190,
+    ]
+    assert [point.BeamLimitingDeviceRotationDirection for point in points] == directions
+    assert [float(mu) for mu in _metersets(written)[0]] == [0, 50, 50, 100]
+
+
 def _two_control_point_plan(gantry, collimator):
     values = {**DELIVERED, "metersets": [50.0]}
     values["control_points"] = [DELIVERED["control_points"][i] for i in (0, -1)]

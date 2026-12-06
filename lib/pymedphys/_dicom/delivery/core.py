@@ -221,9 +221,18 @@ def _refuse_changed_beam_off_collimator_paths(angles, directions, monitor_units)
     # The writer drops intermediate points surrounded by zero MU. Compare
     # the original directed travel with the step between surviving points.
     retained = np.flatnonzero(find_relevant_control_points(monitor_units))
+    retained_angles = angles[retained]
+    # Use the IEC encodings the writer compares after adding a turn to
+    # negative angles.
+    encoded = np.where(retained_angles < 0, retained_angles + 360, retained_angles)
+    equivalent = utilities.equivalent_orientations(encoded[:-1], encoded[1:])
     signed_steps = np.diff(angles)
-    for start, end in zip(retained[:-1], retained[1:], strict=True):
-        change = angles[end] - angles[start]
+    for start, end, same_orientation in zip(
+        retained[:-1], retained[1:], equivalent, strict=True
+    ):
+        # Equivalent endpoints are written with NONE, even when their
+        # signed representations differ by a full turn.
+        change = 0.0 if same_orientation else angles[end] - angles[start]
         if monitor_units[start] != monitor_units[end] or abs(change) > 180:
             # Irradiating intervals and ambiguous signed jumps have their
             # own export checks.
