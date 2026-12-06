@@ -795,6 +795,8 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 
 ### News around this release
 
+- The project overview now links to the gamma stability policy and migration examples for 0.41.0 scripts. Its licence summary identifies the terms covering the bundled code and data. [PR #2855](https://github.com/pymedphys/pymedphys/pull/2855)
+
 - The README and documentation home page share a team roster that lists the
   maintainers, thanks recent contributors, and records earlier contributions.
   [PR #2799](https://github.com/pymedphys/pymedphys/pull/2799), [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033),
