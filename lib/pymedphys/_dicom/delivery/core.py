@@ -206,9 +206,19 @@ def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
     direction = None
     for point, start, end in zip(control_points[:-1], angles[:-1], angles[1:]):
         direction = point.get(direction_keyword, direction)
+        if direction not in ("CW", "CC"):
+            continue
+
         # PS3.3 C.8.8.14.8 defines equal orientations with CW or CC as a
         # full revolution. Delivery stores angles and cannot represent it.
-        if direction in ("CW", "CC") and (float(end) - float(start)) % 360 == 0:
+        start_angle, end_angle = float(start), float(end)
+        change = end_angle - start_angle
+        # Allow only floating-point round-off for equivalent encodings
+        # separated by one or more turns, such as 177.3 and 537.3.
+        roundoff = math.ulp(start_angle) + math.ulp(end_angle) + math.ulp(change)
+        if change == 0 or (
+            abs(change) >= 180 and abs(math.remainder(change, 360)) <= roundoff
+        ):
             raise ValueError(
                 f"{direction_keyword} specifies a full revolution between "
                 "equivalent angles. Delivery cannot represent that motion."
