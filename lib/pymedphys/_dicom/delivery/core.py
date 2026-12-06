@@ -19,6 +19,7 @@ import os
 import sys
 import textwrap
 from copy import deepcopy
+from decimal import Decimal, localcontext
 from typing import Union, cast
 
 from pymedphys._imports import numpy as np
@@ -198,6 +199,18 @@ def _refuse_collimator_half_turns(monitor_units, collimator):
         )
 
 
+def _wrap_dicom_collimator_angle(angle):
+    # Retain the precision of the DICOM Decimal String. For example, binary
+    # remainder on 872.2 introduces digits that cannot fit the 16-character VR.
+    value = Decimal(str(angle))
+    if not value.is_finite():
+        raise ValueError("BeamLimitingDeviceAngle must be finite.")
+    with localcontext() as context:
+        context.prec = max(context.prec, value.adjusted() + 1)
+        wrapped = value % 360
+        return float(wrapped + 360 if wrapped < 0 else wrapped)
+
+
 def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
     angles = _pmp_rtplan.get_cp_attribute_leaning_on_prior(
         control_points, angle_keyword
@@ -205,10 +218,12 @@ def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
     equivalent = utilities.equivalent_orientations(angles[:-1], angles[1:])
     is_collimator = angle_keyword == "BeamLimitingDeviceAngle"
     if is_collimator:
+        source_angles = angles
         angles = np.array(angles, dtype=float)
         extended = (angles <= -180) | (angles > 360)
         if np.any(extended):
-            angles[extended] = np.remainder(angles[extended], 360)
+            for index in np.flatnonzero(extended):
+                angles[index] = _wrap_dicom_collimator_angle(source_angles[index])
             # Equivalent source endpoints can differ by round-off after wrapping.
             for index in np.flatnonzero(equivalent):
                 angles[index + 1] = angles[index]
