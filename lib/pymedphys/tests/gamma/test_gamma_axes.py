@@ -100,6 +100,92 @@ def test_descending_evaluation_axes_give_the_same_gamma():
     np.testing.assert_allclose(result, expected, equal_nan=True)
 
 
+def _read_only(array):
+    read_only = np.array(array)
+    read_only.flags.writeable = False
+    return read_only
+
+
+def _asymmetric_case(dimensions):
+    """Axes, a reference dose and an evaluation dose without any symmetry.
+
+    Each dimension has its own length, spacing and range, and the doses peak
+    away from the centre of the grid with a width of their own along each
+    dimension, so no flip or transpose of a grid leaves gamma unchanged.
+    """
+    axes = (
+        np.linspace(-7.0, 9.0, 17),
+        np.linspace(2.0, 14.0, 9),
+        np.linspace(-11.0, -3.0, 5),
+    )[:dimensions]
+    peak = (2.5, 6.0, -8.0)
+    widths = (3.0, 2.0, 2.5)
+    mesh = np.meshgrid(*axes, indexing="ij")
+
+    def dose(maximum, shift):
+        exponent = sum(
+            (coordinates - centre - shift) ** 2 / (2 * width**2)
+            for coordinates, centre, width in zip(mesh, peak, widths)
+        )
+        return maximum * np.exp(-exponent)
+
+    return axes, dose(100.0, 0.0), dose(105.0, 0.8)
+
+
+def _gamma_with_passes_and_failures(axes, reference, evaluation):
+    gamma = pymedphys.gamma(axes, reference, axes, evaluation, 2, 1).gamma
+    # A comparison in which every point passes, or none is analysed, would
+    # not show that the evaluation dose was interpolated correctly.
+    assert np.nanmin(gamma) < 1 < np.nanmax(gamma)
+    return gamma
+
+
+def _read_only_id(read_only):
+    return "-".join("readonly" if flag else "writable" for flag in read_only)
+
+
+@pytest.mark.parametrize(
+    "read_only",
+    [(True, False), (False, True), (True, False, True), (False, True, False)],
+    ids=_read_only_id,
+)
+def test_evaluation_axes_may_mix_read_only_and_writable_arrays(read_only):
+    axes, reference, evaluation = _asymmetric_case(len(read_only))
+    expected = _gamma_with_passes_and_failures(axes, reference, evaluation)
+
+    evaluation_axes = tuple(
+        _read_only(axis) if flag else axis.copy() for axis, flag in zip(axes, read_only)
+    )
+    result = pymedphys.gamma(axes, reference, evaluation_axes, evaluation, 2, 1).gamma
+
+    # Whether an array can be written to says nothing about the doses or
+    # where they are, so gamma must not change. Numba compiles the kernel
+    # separately for each mixture of array types. Without fast-math those
+    # versions should agree exactly, but a tolerance keeps this test about
+    # the axes, not code generation. It is far below the change that a wrong
+    # axis makes.
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("dimensions, descending", [(2, 0), (2, 1), (3, 1)])
+def test_read_only_evaluation_grid_with_a_descending_axis(dimensions, descending):
+    # Putting the descending axis in ascending order makes a new, writable
+    # array of it, which then sits beside the read-only arrays of the others.
+    axes, reference, evaluation = _asymmetric_case(dimensions)
+    expected = _gamma_with_passes_and_failures(axes, reference, evaluation)
+
+    evaluation_axes = tuple(
+        _read_only(axis[::-1] if dimension == descending else axis)
+        for dimension, axis in enumerate(axes)
+    )
+    stored_evaluation = _read_only(np.flip(evaluation, axis=descending))
+    result = pymedphys.gamma(
+        axes, reference, evaluation_axes, stored_evaluation, 2, 1
+    ).gamma
+
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
+
+
 @pytest.mark.filterwarnings("error::UserWarning")
 def test_uneven_evaluation_axis_is_interpolated_with_scipy():
     axes, dose = _grid()
@@ -302,6 +388,29 @@ def test_far_disjoint_grids_skip_empty_search_shells():
 def test_nonfinite_evaluation_axis_is_rejected(axis):
     with pytest.raises(ValueError, match="finite"):
         pymedphys.gamma(np.array([0.0, 1.0]), np.ones(2), axis, np.ones(2), 3, 3)
+
+
+@pytest.mark.parametrize("interpolator", ["pymedphys", "scipy"])
+@pytest.mark.parametrize(
+    "coord", [np.array([-1e308, 1e308]), np.array([1e308, -1e308])]
+)
+def test_evaluation_coords_whose_spacing_overflows_are_rejected(coord, interpolator):
+    # The spacing of these finite coordinates overflows float64 to infinity,
+    # which passes the test for even spacing and gives a weight of 0, or NaN
+    # near the top of the cell: gamma at 0 mm came out as 0 against a
+    # reference dose of 20, where the evaluation dose is 60.
+    with pytest.raises(ValueError, match="too large for float64"):
+        pymedphys.gamma(
+            np.array([0.0]),
+            np.array([20.0]),
+            coord,
+            np.array([20.0, 100.0]),
+            1,
+            1,
+            normalisation_dose=100,
+            gamma_cap=2,
+            interpolator=interpolator,
+        )
 
 
 def test_nonfinite_reference_axis_is_rejected():

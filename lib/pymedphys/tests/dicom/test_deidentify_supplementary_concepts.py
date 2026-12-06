@@ -586,8 +586,8 @@ def test_each_subject_row_is_kept_only_where_its_attribute_is(
 def _document(**changes):
     document = {
         "schema": supplementary_concepts.SCHEMA,
-        "edition": "2026d",
-        **attribution.fields("PS3.16", "2026d"),
+        "edition": "2026e",
+        **attribution.fields("PS3.16", "2026e"),
         "concept": [
             {
                 "scheme_designator": "99PMP",

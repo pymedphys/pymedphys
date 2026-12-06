@@ -56,3 +56,7 @@
     contrib/setups/index
     contrib/tips/index
     contrib/dive/index
+
+.. include:: README.rst
+   :start-after: START_OF_TEAM
+   :end-before: END_OF_TEAM
