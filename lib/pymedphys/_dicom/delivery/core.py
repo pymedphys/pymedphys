@@ -187,10 +187,9 @@ def _refuse_collimator_half_turns(monitor_units, collimator):
     of a half-turn.
     """
     delivered = np.diff(np.asarray(monitor_units, dtype=float)) > 0
-    # To within rounding: an IEC angle above 180 is held less 360.
-    half_turn = np.isclose(
-        np.abs(np.diff(np.asarray(collimator, dtype=float))), 180, rtol=0, atol=1e-6
-    )
+    # DICOM permits equivalent encodings separated by whole turns.
+    changes = np.diff(np.asarray(collimator, dtype=float))
+    half_turn = np.isclose(np.remainder(changes, 360), 180, rtol=0, atol=1e-6)
     if np.any(delivered & half_turn):
         raise ValueError(
             "The collimator turns by 180 degrees between two control points "
@@ -203,10 +202,21 @@ def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
     angles = _pmp_rtplan.get_cp_attribute_leaning_on_prior(
         control_points, angle_keyword
     )
+    equivalent = utilities.equivalent_orientations(angles[:-1], angles[1:])
+    is_collimator = angle_keyword == "BeamLimitingDeviceAngle"
+    if is_collimator:
+        angles = np.array(angles, dtype=float)
+        extended = (angles <= -180) | (angles > 360)
+        if np.any(extended):
+            angles[extended] = np.remainder(angles[extended], 360)
+            # Equivalent source endpoints can differ by round-off after wrapping.
+            for index in np.flatnonzero(equivalent):
+                angles[index + 1] = angles[index]
+
     bipolar_angles = convert_IEC_angle_to_bipolar(angles)
     direction = None
-    for index, (point, start, end) in enumerate(
-        zip(control_points[:-1], angles[:-1], angles[1:])
+    for index, (point, same_orientation) in enumerate(
+        zip(control_points[:-1], equivalent, strict=True)
     ):
         direction = point.get(direction_keyword, direction)
         if direction not in ("CW", "CC"):
@@ -214,20 +224,13 @@ def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
 
         # PS3.3 C.8.8.14.8 defines equal orientations with CW or CC as a
         # full revolution. Delivery stores angles and cannot represent it.
-        start_angle, end_angle = float(start), float(end)
-        change = end_angle - start_angle
-        # Allow only floating-point round-off for equivalent encodings
-        # separated by one or more turns, such as 177.3 and 537.3.
-        roundoff = math.ulp(start_angle) + math.ulp(end_angle) + math.ulp(change)
-        if change == 0 or (
-            abs(change) >= 180 and abs(math.remainder(change, 360)) <= roundoff
-        ):
+        if same_orientation:
             raise ValueError(
                 f"{direction_keyword} specifies a full revolution between "
                 "equivalent angles. Delivery cannot represent that motion."
             )
 
-        if direction_keyword == "BeamLimitingDeviceRotationDirection":
+        if is_collimator:
             signed_step = bipolar_angles[index + 1] - bipolar_angles[index]
             # Increasing collimator angles are CC viewed from the source.
             # A contrary source tag selects the long route, which a writer
@@ -279,10 +282,12 @@ class DeliveryDicom(DeliveryBase):
         -----
         Gantry and collimator angles given from 0 to 360 degrees, as
         IEC 61217 holds them, are returned from -180 to 180 degrees: an
-        angle above 180 has 360 subtracted once. An angle outside 0 to
-        360 degrees, which DICOM permits as an equivalent encoding, is
-        not wrapped into that range, so 541 is returned as 181. An angle
-        of exactly 180 degrees takes the sign of the beam's nearest
+        angle above 180 has 360 subtracted once. Before that conversion,
+        collimator values at or below -180 degrees or above 360 degrees
+        are reduced modulo 360, so -181 and 539 both represent 179.
+        Extended gantry encodings can remain outside the signed range
+        after conversion, so a gantry angle of 541 is returned as 181.
+        An angle of exactly 180 degrees takes the sign of the beam's nearest
         control point at another angle, and stays 180 where that control
         point is at 0 or 360 degrees.
         """

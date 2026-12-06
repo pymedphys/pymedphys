@@ -41,6 +41,21 @@ def mlc_dd2dcm(mlc):
     return dicom_mlc_format
 
 
+def equivalent_orientations(start, end):
+    """Compare orientations with allowance for floating-point round-off."""
+    start = np.asarray(start, dtype=float)
+    end = np.asarray(end, dtype=float)
+    distance = np.abs(end - start)
+    remainder = np.remainder(distance, 360)
+    distance_to_turn = np.minimum(remainder, 360 - remainder)
+    roundoff = (
+        np.spacing(np.abs(start)) + np.spacing(np.abs(end)) + np.spacing(distance)
+    )
+    # Apply the round-off allowance around full turns, so a small movement
+    # between distinct nearby angles stays a movement.
+    return (distance == 0) | ((distance >= 180) & (distance_to_turn <= roundoff))
+
+
 # The direction written for an increasing angle. The gantry angle increases
 # clockwise viewed from the isocentre towards the gantry, which is how DICOM
 # views the gantry (PS3.3 C.8.8.14). The collimator angle increases clockwise
@@ -60,8 +75,18 @@ def angle_dd2dcm(angle, device="gantry"):
     # angles can overflow.
     values = angle.astype(float)
     diff = np.diff(values)
+    # Copy, so that adding 360 to negative angles leaves the caller's array
+    # unchanged.
+    if angle.dtype.kind in "iu" and angle.dtype.itemsize < 2:
+        converted_angle = angle.astype(np.int16)
+    else:
+        converted_angle = angle.copy()
+    converted_angle[converted_angle < 0] = converted_angle[converted_angle < 0] + 360
+
+    encoded_angles = converted_angle.astype(str)
+
     bipolar = np.abs(values) <= 180
-    equivalent = np.remainder(diff, 360) == 0
+    equivalent = equivalent_orientations(encoded_angles[:-1], encoded_angles[1:])
     # Signed endpoints alone cannot distinguish the short crossing from the
     # long way through zero. Equal orientations are aliases in angle-only
     # data. The RT Plan reader separately rejects explicit revolutions.
@@ -79,17 +104,7 @@ def angle_dd2dcm(angle, device="gantry"):
         default="NONE",
     )
 
-    # Copy, so that adding 360 to negative angles leaves the caller's array
-    # unchanged.
-    if angle.dtype.kind in "iu" and angle.dtype.itemsize < 2:
-        converted_angle = angle.astype(np.int16)
-    else:
-        converted_angle = angle.copy()
-    converted_angle[converted_angle < 0] = converted_angle[converted_angle < 0] + 360
-
-    converted_angle = converted_angle.astype(str).tolist()
-
-    return converted_angle, movement.tolist()
+    return encoded_angles.tolist(), movement.tolist()
 
 
 def gantry_tol_from_gantry_angles(gantry_angles):

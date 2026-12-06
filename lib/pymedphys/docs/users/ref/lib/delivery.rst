@@ -31,10 +31,12 @@ Gantry and collimator angles
 ----------------------------
 
 :meth:`pymedphys.Delivery.from_dicom`, ``from_mosaiq`` and ``from_monaco``
-hold angles from -180 to 180 degrees: an IEC angle from 0 to 360 degrees that
-is above 180 becomes that angle less 360, once, so 270 becomes -90. An angle
-outside 0 to 360 degrees, which DICOM permits as an equivalent encoding, is not
-wrapped into that range. An angle of exactly 180
+convert IEC angles to the signed range from -180 to 180 degrees by subtracting
+360 once from angles above 180. For example, 270 becomes -90. Before that
+conversion, the DICOM reader reduces collimator angles at or below -180 degrees
+or above 360 degrees modulo 360. The encodings -181, 179, and 539 degrees then
+have the same collimator orientation. Extended DICOM gantry encodings can
+remain outside the signed range after conversion. An angle of exactly 180
 degrees takes the sign of the nearest control point at another angle, so it
 becomes -180 next to a control point at 190 degrees and stays 180 next to one
 at 170. Where that control point is at 0 or 360 degrees, which gives no sign,
