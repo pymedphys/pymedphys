@@ -76,18 +76,37 @@ def same_orientation(first, last):
     return abs(math.remainder(last - first, 360)) <= utilities.GANTRY_ANGLE_ROUND_OFF
 
 
+def aliases_across_signed_boundary(separations):
+    """Identify equivalent angles a full turn apart in signed coordinates."""
+    return np.abs(separations - 360) <= utilities.GANTRY_ANGLE_ROUND_OFF
+
+
 def static_gantry_angle(steps):
+    """Return the signed angle of a stationary beam that can be matched."""
     if not steps:
         return None
 
-    angle = steps[0][0]
-    if all(
+    initial_angle = steps[0][0]
+    if not all(
         direction in (None, "NONE")
-        and same_orientation(first, angle)
-        and same_orientation(last, angle)
+        and same_orientation(first, initial_angle)
+        and same_orientation(last, initial_angle)
         for first, last, direction in steps
     ):
-        return convert_IEC_angle_to_bipolar([angle])[0]
+        return None
+
+    # Import chooses the sign at 180 degrees using the entire sequence.
+    angles = [initial_angle, *(last for _, last, _ in steps)]
+    try:
+        signed_angles = convert_IEC_angle_to_bipolar(angles)
+    except ValueError:
+        return None
+
+    if (
+        np.all(np.abs(signed_angles) <= 180)
+        and np.ptp(signed_angles) <= utilities.GANTRY_ANGLE_ROUND_OFF
+    ):
+        return signed_angles[0]
 
     return None
 

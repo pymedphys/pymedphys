@@ -180,14 +180,25 @@ def test_to_dicom_distinguishes_stationary_aliases_from_a_full_turn(
             delivery.to_dicom(template, fraction_group_number=1)
 
 
-def test_to_dicom_refuses_same_orientation_with_opposite_signed_angles(tmp_path):
-    narrow = _field(1, -180, 6, 20)
-    wide = _field(2, 180, 15, 40)
+@pytest.mark.parametrize(
+    ("neighbour_angle", "error"),
+    [
+        (-180, "more than one template beam"),
+        (181, "positive monitor units to every template beam"),
+    ],
+    ids=["same-orientation", "neighbouring-orientation"],
+)
+@pytest.mark.parametrize("stationary_angles", [(180, -180), (-180, 180)])
+def test_to_dicom_refuses_wrong_field_near_signed_angle_boundary(
+    tmp_path, neighbour_angle, error, stationary_angles
+):
+    narrow = _field(1, neighbour_angle, 6, 20)
+    wide = _field(2, stationary_angles[0], 15, 40)
     for beam in (narrow, wide):
         beam.BeamType = "STATIC"
         for point in beam.ControlPointSequence:
             point.GantryRotationDirection = "NONE"
-    wide.ControlPointSequence[-1].GantryAngle = -180
+    wide.ControlPointSequence[-1].GantryAngle = stationary_angles[1]
     source = _plan_referencing((narrow, 0.0), (wide, 60.0))
     template = _plan_referencing((deepcopy(narrow), 40.0), (deepcopy(wide), 0.0))
     source_path = tmp_path / "source.dcm"
@@ -199,7 +210,7 @@ def test_to_dicom_refuses_same_orientation_with_opposite_signed_angles(tmp_path)
     np.testing.assert_array_equal(delivery.mu, [0, 60])
     np.testing.assert_array_equal(delivery.gantry, [-180, -180])
 
-    with pytest.raises(ValueError, match="more than one template beam"):
+    with pytest.raises(ValueError, match=error):
         delivery.to_dicom(pydicom.dcmread(template_path), fraction_group_number=1)
 
 
@@ -218,12 +229,65 @@ def test_to_dicom_does_not_skip_a_group_with_equivalent_beams(measured_angle):
         delivery.to_dicom(template)
 
 
-def test_to_dicom_preserves_the_signed_window_for_a_lone_beam():
+@pytest.mark.parametrize("other_signed_angle", [180.5, -180])
+def test_to_dicom_preserves_the_signed_window_for_a_lone_beam(other_signed_angle):
     template = _plan_referencing((_field(1, 180, 6, 20), 60.0))
     near = _plan_referencing((_field(1, 179.5, 6, 20), 60.0))
-    across_boundary = _plan_referencing((_field(1, 180.5, 6, 20), 60.0))
+    across_boundary = _plan_referencing((_field(1, other_signed_angle, 6, 20), 60.0))
 
     written = pymedphys.Delivery.from_dicom(near).to_dicom(template)
     np.testing.assert_array_equal(pymedphys.Delivery.from_dicom(written).mu, [0, 60])
     with pytest.raises(ValueError, match="assign every retained control point"):
         pymedphys.Delivery.from_dicom(across_boundary).to_dicom(template)
+
+
+def test_to_dicom_matches_a_lone_stationary_zero_mu_beam_using_all_points():
+    beam = _field(1, 180, 15, 40)
+    first, last = beam.ControlPointSequence
+    middle = deepcopy(last)
+    middle.ControlPointIndex = 1
+    middle.GantryAngle = -180
+    middle.CumulativeMetersetWeight = 0.5
+    last.ControlPointIndex = 2
+    last.GantryAngle = 180
+    for point in (first, middle, last):
+        point.GantryRotationDirection = "NONE"
+    beam.ControlPointSequence = [first, middle, last]
+    delivery = pymedphys.Delivery.from_dicom(_plan_referencing((beam, 60.0)), 1)
+    np.testing.assert_array_equal(delivery.gantry, [-180, -180, -180])
+
+    written = delivery.to_dicom(_plan_referencing((beam, 0.0)), fraction_group_number=1)
+    assert written.FractionGroupSequence[0].ReferencedBeamSequence[0].BeamMeterset == 60
+    assert written.BeamSequence[0].ControlPointSequence[0].NominalBeamEnergy == 15
+
+
+@pytest.mark.parametrize("neighbour_angle", [179, 181])
+def test_to_dicom_refuses_assignment_to_a_neighbour_when_signed_encodings_differ(
+    neighbour_angle,
+):
+    narrow = _field(1, neighbour_angle, 6, 20)
+    wide = _field(2, 180, 15, 40)
+    for point in wide.ControlPointSequence:
+        point.GantryRotationDirection = "NONE"
+    wide.ControlPointSequence[-1].GantryAngle = -180 if neighbour_angle == 179 else 180
+    measured = deepcopy(wide)
+    measured.ControlPointSequence[-1].GantryAngle = (
+        180 if neighbour_angle == 179 else -180
+    )
+    delivery = pymedphys.Delivery.from_dicom(_plan_referencing((measured, 60.0)))
+    template = _plan_referencing((narrow, 40.0), (wide, 0.0))
+
+    with pytest.raises(ValueError, match="more than one template beam"):
+        delivery.to_dicom(template, fraction_group_number=1)
+
+
+def test_to_dicom_keeps_a_fraction_group_plausible_at_an_exact_signed_alias():
+    measured = _field(4, 180, 15, 40)
+    delivery = pymedphys.Delivery.from_dicom(_plan_referencing((measured, 60.0)))
+    template = _plan_with_competing_fraction_groups(
+        [(_field(1, -180, 15, 40), 60.0), (_field(2, 179, 6, 20), 0.0)],
+        [(_field(3, 180, 10, 30), 60.0)],
+    )
+
+    with pytest.raises(ValueError, match=r"beam assignments in fraction group.*\[1\]"):
+        delivery.to_dicom(template)

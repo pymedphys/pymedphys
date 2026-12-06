@@ -401,6 +401,8 @@ class DeliveryDicom(DeliveryBase):
             group with one candidate beam. The 3-degree boundary is inclusive
             within floating-point round-off. A stationary treatment beam can
             receive measured MU even when the template records zero.
+            Its signed gantry angle is derived from the complete sequence
+            of control points, as on import.
             Export raises ``ValueError`` when multiple beams share a measured
             orientation, including +180 and -180 degrees, or a moving
             zero-meterset beam could irradiate there. Increases in Cumulative
@@ -791,6 +793,21 @@ class DeliveryDicom(DeliveryBase):
                 "point to exactly one template beam by gantry angle.",
             )
 
+        # Each point has a signed match. An exact physical match across the
+        # signed boundary identifies another possible template beam.
+        if any(
+            np.any(
+                gantry.aliases_across_signed_boundary(np.abs(angle - measured_angles))
+            )
+            for angle in gantry_angles
+        ):
+            raise self._template_assignment_error(
+                gantry_angles,
+                planned_angles,
+                "Delivery.to_dicom found more than one template beam for a "
+                "measured gantry orientation across the signed angle boundary.",
+            )
+
         beam_by_control_point = np.argmax(masks, axis=0)
         delivered = np.diff(np.asarray(self.mu, dtype=float)) > 0
         if np.any(delivered & (np.diff(beam_by_control_point) != 0)):
@@ -837,10 +854,11 @@ class DeliveryDicom(DeliveryBase):
         # Only rule out the group on geometry if even the widest supported
         # acceptance windows cannot cover the measured points and planned beams.
         measured_angles = np.asarray(self.gantry, dtype=float)
+        separations = np.abs(np.asarray(gantry_angles)[:, None] - measured_angles)
         possible = (
-            np.abs(np.asarray(gantry_angles)[:, None] - measured_angles)
+            separations
             <= utilities.MAX_GANTRY_TOLERANCE + utilities.GANTRY_ANGLE_ROUND_OFF
-        )
+        ) | gantry.aliases_across_signed_boundary(separations)
         # One signed window can cover several template beams at the same
         # orientation. This is still a plausible but ambiguous group.
         covered_angles = np.asarray(gantry_angles)[np.any(possible, axis=1)]
