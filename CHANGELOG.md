@@ -12,6 +12,14 @@ This project adheres to
 
 ## Unreleased
 
+### Experimental iCOM app cache isolation
+
+The experimental iCOM Streamlit helpers now cache decoded records and derived
+results within each browser session. One session no longer receives another
+session's cached result for the same path, while repeated reads within a session
+retain caching. This does not add user authentication or filesystem access control.
+[PR #2702](https://github.com/pymedphys/pymedphys/pull/2702)
+
 ### Executed-test coverage evidence
 
 Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.
