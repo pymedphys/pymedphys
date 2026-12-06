@@ -547,6 +547,14 @@ def test_missing_beam_references_with_a_positive_beam_count_stay_an_error(
         pymedphys.Delivery.from_dicom(plan, fraction_group_number)
 
 
+@pytest.mark.parametrize("fraction_group_number", [2, "all"])
+def test_empty_beam_references_with_a_positive_beam_count_raise(fraction_group_number):
+    plan = _plan_with_a_group_that_references_no_beam(1, with_sequence=True)
+
+    with pytest.raises(ValueError, match=r"Fraction group 2.*Sequence is empty"):
+        pymedphys.Delivery.from_dicom(plan, fraction_group_number)
+
+
 def test_the_rtplan_helper_for_export_still_needs_every_beam_meterset():
     # The shared lookup requires a meterset for every beam it returns.
     plan = _plan_referencing((_treatment_beams()[0][0], ABSENT))
@@ -699,3 +707,66 @@ def test_to_dicom_refuses_a_treatment_template_with_unknown_meterset(unknown_met
     for fraction_group_number in (None, 1):
         with pytest.raises(ValueError, match="Beam Meterset"):
             delivery.to_dicom(plan, fraction_group_number=fraction_group_number)
+
+
+@pytest.mark.parametrize("with_setup", [False, True])
+def test_adjacent_fields_keep_their_original_fraction_group(with_setup):
+    first = (_beam(1, 0.0, (0.0, 1.0), 1.0), 40.0)
+    second = (_beam(2, 2.0, (0.0, 1.0), 1.0), 60.0)
+    referenced_beams = [first, second]
+    if with_setup:
+        setup = _setup_beam(3)
+        setup.ControlPointSequence[0].GantryAngle = 90.0
+        referenced_beams.append((setup, 10.0))
+
+    plan = _plan_referencing(*referenced_beams)
+    plan.FractionGroupSequence[0].NumberOfFractionsPlanned = 1
+    other = _plan_referencing((_beam(4, 1.0, (0.0, 1.0), 1.0), 100.0))
+    other_group = other.FractionGroupSequence[0]
+    other_group.FractionGroupNumber = 2
+    other_group.NumberOfFractionsPlanned = 5
+    plan.BeamSequence.extend(other.BeamSequence)
+    plan.FractionGroupSequence.append(other_group)
+
+    delivery = pymedphys.Delivery.from_dicom(plan, 1)
+    with pytest.raises(ValueError, match="manually define the fraction group"):
+        delivery.to_dicom(plan)
+
+    written = delivery.to_dicom(plan, fraction_group_number=1)
+    written_group = written.FractionGroupSequence[0]
+    assert written_group.FractionGroupNumber == 1
+    assert written_group.NumberOfFractionsPlanned == 1
+    assert [ref.BeamMeterset for ref in written_group.ReferencedBeamSequence] == [
+        meterset for _, meterset in referenced_beams
+    ]
+
+
+def test_to_dicom_assigns_mu_to_an_adjacent_zero_meterset_template_beam():
+    first = (_beam(1, 0.0, (0.0, 1.0), 1.0), 40.0)
+    second = _beam(2, 2.0, (0.0, 1.0), 1.0)
+    delivery = pymedphys.Delivery.from_dicom(_plan_referencing(first, (second, 60.0)))
+    template = _plan_referencing(first, (second, 0.0))
+
+    written = delivery.to_dicom(template, fraction_group_number=1)
+
+    references = written.FractionGroupSequence[0].ReferencedBeamSequence
+    assert [ref.BeamMeterset for ref in references] == [40, 60]
+    assert [
+        [control_point.GantryAngle for control_point in beam.ControlPointSequence]
+        for beam in written.BeamSequence
+    ] == [[0, 0], [2, 2]]
+
+
+def test_to_dicom_refuses_to_split_positive_mu_between_template_beams():
+    moving = _beam(1, 0.0, (0.0, 1.0), 1.0)
+    moving.ControlPointSequence[0].GantryRotationDirection = "CW"
+    moving.ControlPointSequence[1].GantryAngle = 2.0
+    moving.ControlPointSequence[1].GantryRotationDirection = "NONE"
+    delivery = pymedphys.Delivery.from_dicom(_plan_referencing((moving, 100.0)))
+    template = _plan_referencing(
+        (_beam(1, 0.0, (0.0, 1.0), 1.0), 40.0),
+        (_beam(2, 2.0, (0.0, 1.0), 1.0), 0.0),
+    )
+
+    with pytest.raises(ValueError, match="monitor units delivered between"):
+        delivery.to_dicom(template, fraction_group_number=1)
