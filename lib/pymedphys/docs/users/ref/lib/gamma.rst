@@ -8,9 +8,8 @@ Summary
 
 :func:`pymedphys.gamma` compares two dose grids with the gamma index. It
 returns a :class:`pymedphys.GammaResult`, which holds the gamma values
-together with the numbers of analysed and passing points and every setting
-that was used, so that a percentage is never separated from its counts or
-from the criteria behind it.
+together with the numbers of analysed and passing points, the criteria,
+normalisation, and search settings used for the comparison.
 
 .. code-block:: python
 
@@ -21,7 +20,12 @@ from the criteria behind it.
     result.gamma  # gamma on the reference grid; NaN where a point was not analysed
     result.passed, result.analysed  # the counts behind the percentage
     result.percent_passed  # the percentage of analysed points with gamma <= 1
-    result.settings  # every setting the calculation used
+    result.settings  # criteria, normalisation, search, and subset selection
+
+If you select a random subset, the settings record an integer seed you supply.
+With a generator or NumPy's global random state, they record the source only.
+To repeat a sample with the same eligible points and NumPy version, supply the
+same integer seed.
 
 A list for either criterion gives a tuple with one result for each
 combination. Each is exactly what a call with that pair alone returns.

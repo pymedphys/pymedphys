@@ -378,8 +378,9 @@ def gamma(
         criteria and never changes a result.
 
         A result holds the gamma values on the reference grid, the reference
-        axes, the numbers of eligible, analysed and passing points, and every
-        setting used. ``result.gamma`` has the shape and index order of
+        axes, the numbers of eligible, analysed, and passing points, and the
+        settings described by :class:`pymedphys.GammaSettings`.
+        ``result.gamma`` has the shape and index order of
         ``dose_reference``, and ``result.axes`` are its coordinates; use them
         when plotting. If the reference came from
         :func:`pymedphys.dicom.zyx_and_dose_from_dataset`, that order can

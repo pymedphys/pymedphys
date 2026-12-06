@@ -218,6 +218,17 @@ def test_result_is_not_subscriptable():
         _ = _result()[0, 0]  # type: ignore[index]
 
 
+@pytest.mark.parametrize("convert", [np.asarray, np.array])
+def test_numpy_conversion_keeps_a_single_result_as_an_object(convert):
+    result = _result()
+
+    converted = convert(result)
+
+    assert converted.shape == ()
+    assert converted.dtype == np.dtype(object)
+    assert converted.item() is result
+
+
 def test_results_can_be_collected():
     results = (_result(), _result())
 
