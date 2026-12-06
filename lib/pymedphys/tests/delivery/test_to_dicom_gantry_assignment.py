@@ -22,7 +22,12 @@ from pymedphys._imports import pydicom, pytest
 
 import pymedphys
 
-from .test_from_dicom import _beam, _field, _plan_referencing
+from .test_from_dicom import (
+    _beam,
+    _field,
+    _plan_referencing,
+    _plan_with_competing_fraction_groups,
+)
 
 
 def _prepositioned_field(preposition, first_irradiating_angle, last_irradiating_angle):
@@ -173,3 +178,52 @@ def test_to_dicom_distinguishes_stationary_aliases_from_a_full_turn(
     else:
         with pytest.raises(ValueError, match="zero-meterset template beam received"):
             delivery.to_dicom(template, fraction_group_number=1)
+
+
+def test_to_dicom_refuses_same_orientation_with_opposite_signed_angles(tmp_path):
+    narrow = _field(1, -180, 6, 20)
+    wide = _field(2, 180, 15, 40)
+    for beam in (narrow, wide):
+        beam.BeamType = "STATIC"
+        for point in beam.ControlPointSequence:
+            point.GantryRotationDirection = "NONE"
+    wide.ControlPointSequence[-1].GantryAngle = -180
+    source = _plan_referencing((narrow, 0.0), (wide, 60.0))
+    template = _plan_referencing((deepcopy(narrow), 40.0), (deepcopy(wide), 0.0))
+    source_path = tmp_path / "source.dcm"
+    template_path = tmp_path / "template.dcm"
+    _write_synthetic_rt_plan(source, source_path)
+    _write_synthetic_rt_plan(template, template_path)
+
+    delivery = pymedphys.Delivery.from_dicom(source_path, 1)
+    np.testing.assert_array_equal(delivery.mu, [0, 60])
+    np.testing.assert_array_equal(delivery.gantry, [-180, -180])
+
+    with pytest.raises(ValueError, match="more than one template beam"):
+        delivery.to_dicom(pydicom.dcmread(template_path), fraction_group_number=1)
+
+
+@pytest.mark.parametrize("measured_angle", [-180, 180])
+def test_to_dicom_does_not_skip_a_group_with_equivalent_beams(measured_angle):
+    narrow = _field(1, -180, 6, 20)
+    wide = _field(2, 180, 15, 40)
+    other = _field(3, measured_angle, 10, 30)
+    source = _plan_referencing((_field(4, measured_angle, 15, 40), 60.0))
+    template = _plan_with_competing_fraction_groups(
+        [(narrow, 20.0), (wide, 40.0)], [(other, 60.0)]
+    )
+    delivery = pymedphys.Delivery.from_dicom(source, 1)
+
+    with pytest.raises(ValueError, match=r"beam assignments in fraction group.*\[1\]"):
+        delivery.to_dicom(template)
+
+
+def test_to_dicom_preserves_the_signed_window_for_a_lone_beam():
+    template = _plan_referencing((_field(1, 180, 6, 20), 60.0))
+    near = _plan_referencing((_field(1, 179.5, 6, 20), 60.0))
+    across_boundary = _plan_referencing((_field(1, 180.5, 6, 20), 60.0))
+
+    written = pymedphys.Delivery.from_dicom(near).to_dicom(template)
+    np.testing.assert_array_equal(pymedphys.Delivery.from_dicom(written).mu, [0, 60])
+    with pytest.raises(ValueError, match="assign every retained control point"):
+        pymedphys.Delivery.from_dicom(across_boundary).to_dicom(template)

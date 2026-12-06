@@ -71,7 +71,8 @@ def possible_irradiation_steps(points, steps):
     return steps
 
 
-def _same_orientation(first, last):
+def same_orientation(first, last):
+    """Check whether two angles encode the same physical gantry orientation."""
     return abs(math.remainder(last - first, 360)) <= utilities.GANTRY_ANGLE_ROUND_OFF
 
 
@@ -82,8 +83,8 @@ def static_gantry_angle(steps):
     angle = steps[0][0]
     if all(
         direction in (None, "NONE")
-        and _same_orientation(first, angle)
-        and _same_orientation(last, angle)
+        and same_orientation(first, angle)
+        and same_orientation(last, angle)
         for first, last, direction in steps
     ):
         return convert_IEC_angle_to_bipolar([angle])[0]
@@ -103,8 +104,8 @@ def possible_gantry_overlap(steps, measured_angles):
     for first, last, direction in steps:
         if direction in ("CW", "CC"):
             start, end = (first, last) if direction == "CW" else (last, first)
-            width = 360 if _same_orientation(start, end) else (end - start) % 360
-        elif direction in (None, "NONE") and _same_orientation(first, last):
+            width = 360 if same_orientation(start, end) else (end - start) % 360
+        elif direction in (None, "NONE") and same_orientation(first, last):
             start, width = first, 0
         else:
             # Distinct endpoints with no usable direction leave both paths possible.

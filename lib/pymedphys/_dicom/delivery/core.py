@@ -402,9 +402,10 @@ class DeliveryDicom(DeliveryBase):
             within floating-point round-off. A stationary treatment beam can
             receive measured MU even when the template records zero.
             Export raises ``ValueError`` when multiple beams share a measured
-            angle or a moving zero-meterset beam could irradiate at that
-            angle. Increases in Cumulative Meterset Weight identify where
-            that beam could irradiate, excluding beam-off positioning moves.
+            orientation, including +180 and -180 degrees, or a moving
+            zero-meterset beam could irradiate there. Increases in Cumulative
+            Meterset Weight identify where that beam could irradiate,
+            excluding beam-off positioning moves.
             Equivalent orientations such as 0 and 360 degrees are stationary
             with direction ``NONE``. With ``CW`` or ``CC``, they describe a
             full turn.
@@ -801,15 +802,20 @@ class DeliveryDicom(DeliveryBase):
             )
 
         assignments = {}
-        for indices, mask in zip(beam_indices_by_angle.values(), masks):
+        for (angle, indices), mask in zip(beam_indices_by_angle.items(), masks):
             if not np.any(mask):
                 continue
-            if len(indices) != 1:
+            beams_at_orientation = sum(
+                len(other_indices)
+                for other_angle, other_indices in beam_indices_by_angle.items()
+                if gantry.same_orientation(angle, other_angle)
+            )
+            if beams_at_orientation != 1:
                 raise self._template_assignment_error(
                     gantry_angles,
                     planned_angles,
                     "Delivery.to_dicom found more than one template beam at "
-                    "the same measured gantry angle.",
+                    "the same measured gantry orientation.",
                 )
             beam_delivery = self._apply_mask_to_delivery_data(mask)
             if beam_delivery.mu[-1] > 0:
@@ -835,11 +841,20 @@ class DeliveryDicom(DeliveryBase):
             np.abs(np.asarray(gantry_angles)[:, None] - measured_angles)
             <= utilities.MAX_GANTRY_TOLERANCE + utilities.GANTRY_ANGLE_ROUND_OFF
         )
-        possible_planned = possible[np.isin(gantry_angles, planned_angles)]
+        # One signed window can cover several template beams at the same
+        # orientation. This is still a plausible but ambiguous group.
+        covered_angles = np.asarray(gantry_angles)[np.any(possible, axis=1)]
+        covers_planned = all(
+            any(
+                gantry.same_orientation(angle, covered_angle)
+                for covered_angle in covered_angles
+            )
+            for angle in planned_angles
+        )
         covered = np.any(possible, axis=0)
         if additional_coverage is not None:
             covered |= additional_coverage
-        if np.all(covered) and np.all(np.any(possible_planned, axis=1)):
+        if np.all(covered) and covers_planned:
             return _AmbiguousBeamAssignmentError(message)
 
         return _BeamAssignmentError(message)
