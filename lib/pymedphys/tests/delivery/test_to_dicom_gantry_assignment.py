@@ -281,13 +281,76 @@ def test_to_dicom_refuses_assignment_to_a_neighbour_when_signed_encodings_differ
         delivery.to_dicom(template, fraction_group_number=1)
 
 
-def test_to_dicom_keeps_a_fraction_group_plausible_at_an_exact_signed_alias():
-    measured = _field(4, 180, 15, 40)
+@pytest.mark.parametrize("measured_angle", [180, 179.9])
+def test_to_dicom_keeps_a_fraction_group_plausible_across_the_signed_boundary(
+    measured_angle,
+):
+    measured = _field(4, measured_angle, 15, 40)
     delivery = pymedphys.Delivery.from_dicom(_plan_referencing((measured, 60.0)))
     template = _plan_with_competing_fraction_groups(
         [(_field(1, -180, 15, 40), 60.0), (_field(2, 179, 6, 20), 0.0)],
-        [(_field(3, 180, 10, 30), 60.0)],
+        [(_field(3, measured_angle, 10, 30), 60.0)],
     )
 
     with pytest.raises(ValueError, match=r"beam assignments in fraction group.*\[1\]"):
         delivery.to_dicom(template)
+
+
+@pytest.mark.parametrize(
+    ("wide_template_angle", "wide_measured_angle", "can_export"),
+    [
+        (180, 180.1, False),
+        (179.9, 180.1, False),
+        (179.9, 180.45, False),
+        (-180, 180.1, True),
+        (180, 180, True),
+        (179.9, 179.9, True),
+    ],
+    ids=[
+        "closer",
+        "closer-off-180",
+        "tie",
+        "negative-encoding",
+        "own-centres",
+        "off-180-centres",
+    ],
+)
+def test_to_dicom_compares_competing_fields_across_the_signed_boundary(
+    tmp_path, wide_template_angle, wide_measured_angle, can_export
+):
+    narrow = _field(1, 181, 6, 20)
+    source = _plan_referencing(
+        (narrow, 40.0), (_field(2, wide_measured_angle, 15, 40), 60.0)
+    )
+    template = _plan_referencing(
+        (deepcopy(narrow), 40.0), (_field(2, wide_template_angle, 15, 40), 0.0)
+    )
+    for beam in (*source.BeamSequence, *template.BeamSequence):
+        beam.BeamType = "STATIC"
+        for point in beam.ControlPointSequence:
+            point.GantryRotationDirection = "NONE"
+
+    source_path = tmp_path / "source.dcm"
+    template_path = tmp_path / "template.dcm"
+    _write_synthetic_rt_plan(source, source_path)
+    _write_synthetic_rt_plan(template, template_path)
+    delivery = pymedphys.Delivery.from_dicom(source_path, 1)
+    template = pydicom.dcmread(template_path)
+
+    if not can_export:
+        with pytest.raises(ValueError, match="across the signed angle boundary"):
+            delivery.to_dicom(template, fraction_group_number=1)
+        return
+
+    written = delivery.to_dicom(template, fraction_group_number=1)
+    references = written.FractionGroupSequence[0].ReferencedBeamSequence
+    assert [reference.BeamMeterset for reference in references] == [40, 60]
+    for beam, (energy, jaw) in zip(
+        written.BeamSequence, [(6, 20), (15, 40)], strict=True
+    ):
+        for point in beam.ControlPointSequence:
+            assert point.NominalBeamEnergy == energy
+            assert point.BeamLimitingDevicePositionSequence[0].LeafJawPositions == [
+                -jaw,
+                jaw,
+            ]

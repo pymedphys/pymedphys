@@ -76,9 +76,9 @@ def same_orientation(first, last):
     return abs(math.remainder(last - first, 360)) <= utilities.GANTRY_ANGLE_ROUND_OFF
 
 
-def aliases_across_signed_boundary(separations):
-    """Identify equivalent angles a full turn apart in signed coordinates."""
-    return np.abs(separations - 360) <= utilities.GANTRY_ANGLE_ROUND_OFF
+def separation_across_signed_boundary(separations):
+    """Measure the other way round from an unsigned linear separation."""
+    return np.abs(separations - 360)
 
 
 def static_gantry_angle(steps):

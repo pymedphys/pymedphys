@@ -404,7 +404,8 @@ class DeliveryDicom(DeliveryBase):
             Its signed gantry angle is derived from the complete sequence
             of control points, as on import.
             Export raises ``ValueError`` when multiple beams share a measured
-            orientation, including +180 and -180 degrees, or a moving
+            orientation, a competing field across the signed 180-degree
+            boundary is at least as close as the signed match, or a moving
             zero-meterset beam could irradiate there. Increases in Cumulative
             Meterset Weight identify where that beam could irradiate,
             excluding beam-off positioning moves.
@@ -793,22 +794,26 @@ class DeliveryDicom(DeliveryBase):
                 "point to exactly one template beam by gantry angle.",
             )
 
-        # Each point has a signed match. An exact physical match across the
-        # signed boundary identifies another possible template beam.
-        if any(
-            np.any(
-                gantry.aliases_across_signed_boundary(np.abs(angle - measured_angles))
-            )
-            for angle in gantry_angles
-        ):
+        beam_by_control_point = np.argmax(masks, axis=0)
+        # Each point already has a match within the signed tolerance. A
+        # closer or tied candidate across the boundary makes it ambiguous.
+        angles = np.asarray(gantry_angles)
+        signed_distances = np.abs(angles[beam_by_control_point] - measured_angles)
+        wrapped_distances = gantry.separation_across_signed_boundary(
+            np.abs(angles[:, None] - measured_angles)
+        )
+        competing_matches = (
+            wrapped_distances <= signed_distances + utilities.GANTRY_ANGLE_ROUND_OFF
+        )
+        if np.any(competing_matches):
             raise self._template_assignment_error(
                 gantry_angles,
                 planned_angles,
                 "Delivery.to_dicom found more than one template beam for a "
                 "measured gantry orientation across the signed angle boundary.",
+                competing_matches=competing_matches,
             )
 
-        beam_by_control_point = np.argmax(masks, axis=0)
         delivered = np.diff(np.asarray(self.mu, dtype=float)) > 0
         if np.any(delivered & (np.diff(beam_by_control_point) != 0)):
             raise self._template_assignment_error(
@@ -849,7 +854,13 @@ class DeliveryDicom(DeliveryBase):
         return assignments
 
     def _template_assignment_error(
-        self, gantry_angles, planned_angles, message, additional_coverage=None
+        self,
+        gantry_angles,
+        planned_angles,
+        message,
+        *,
+        additional_coverage=None,
+        competing_matches=None,
     ):
         # Only rule out the group on geometry if even the widest supported
         # acceptance windows cannot cover the measured points and planned beams.
@@ -858,7 +869,12 @@ class DeliveryDicom(DeliveryBase):
         possible = (
             separations
             <= utilities.MAX_GANTRY_TOLERANCE + utilities.GANTRY_ANGLE_ROUND_OFF
-        ) | gantry.aliases_across_signed_boundary(separations)
+        ) | (
+            gantry.separation_across_signed_boundary(separations)
+            <= utilities.GANTRY_ANGLE_ROUND_OFF
+        )
+        if competing_matches is not None:
+            possible |= competing_matches
         # One signed window can cover several template beams at the same
         # orientation. This is still a plausible but ambiguous group.
         covered_angles = np.asarray(gantry_angles)[np.any(possible, axis=1)]
