@@ -470,6 +470,8 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 
 ### Contributor facing changes
 
+- The MetersetMap GUI tests now check the gamma settings read from the demo archive. Maintainers can rebuild the demo from Zenodo record 4579973 with `examples/prepare_metersetmap_demo.py` and test the candidate in a fresh working directory. [PR #2857](https://github.com/pymedphys/pymedphys/pull/2857)
+
 - **[Contributor facing only]** PyMedPhys has one written convention for the
   order of coordinates and of array dimensions, and for the words that name
   them, which new code follows. The design note *Coordinates, dimensions, and
