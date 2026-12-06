@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2024, 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -259,6 +260,109 @@ def test_skipping_checks_tests_the_spacing_in_the_coords_dtype():
         ),
         [60.0],
     )
+
+
+# Linear interpolation reproduces a linear field exactly, so these expected
+# values do not depend on the implementation.
+_LINEAR_FIELD_AXES = (
+    np.linspace(0.0, 4.0, 5),
+    np.linspace(10.0, 16.0, 4),
+    np.linspace(-3.0, 3.0, 7),
+)
+_LINEAR_FIELD_COEFFICIENTS = (2.0, 3.0, -1.0)
+
+
+def _linear_field(dimensions, points):
+    coefficients = np.array(_LINEAR_FIELD_COEFFICIENTS[:dimensions])
+    return np.asarray(points, dtype=float) @ coefficients
+
+
+def _linear_field_grid(dimensions):
+    axes = _LINEAR_FIELD_AXES[:dimensions]
+    grids = np.meshgrid(*axes, indexing="ij")
+    points = np.column_stack([grid.ravel() for grid in grids])
+    return axes, _linear_field(dimensions, points).reshape(grids[0].shape)
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        [[1.5, 12.0]],
+        [[1.5, 12.0, 0.5]],
+        [[1.5, 12.0, 0.5], [4.0, 10.0, -3.0]],
+    ],
+)
+def test_fewer_points_than_dimensions(points):
+    # interp read point i as if it were coordinate i, so it raised IndexError
+    # whenever a query had fewer points than dimensions, such as one point.
+    points = np.array(points)
+    axes, values = _linear_field_grid(points.shape[1])
+
+    values_interp = interp.interp(axes, values, points_interp=points)
+
+    assert np.allclose(values_interp, _linear_field(points.shape[1], points))
+
+
+@pytest.mark.parametrize("sizes", [(1, 1, 1), (2, 1, 1), (1, 2), (1, 0, 2)])
+def test_short_query_axes_interp(sizes):
+    axes, values = _linear_field_grid(len(sizes))
+    axes_interp = tuple(
+        np.linspace(1.0, 2.0, size) + offset
+        for size, offset in zip(sizes, (0.0, 11.0, -1.0))
+    )
+
+    values_interp = interp.interp(axes, values, axes_interp=axes_interp, keep_dims=True)
+
+    grids = np.meshgrid(*axes_interp, indexing="ij")
+    expected = _linear_field(
+        len(sizes), np.column_stack([grid.ravel() for grid in grids])
+    ).reshape(sizes)
+    assert values_interp.shape == sizes
+    assert np.allclose(values_interp, expected)
+
+
+def test_empty_query_returns_no_values():
+    axes, values = _linear_field_grid(3)
+    values_interp = interp.interp(axes, values, points_interp=np.empty((0, 3)))
+    assert values_interp.shape == (0,)
+
+
+@pytest.mark.parametrize("outside", [-1.0, 5.0], ids=["below", "above"])
+def test_a_nan_query_does_not_hide_an_out_of_bounds_point(outside):
+    axes, values = _linear_field_grid(3)
+    points = np.array([[np.nan, 12.0, 0.5], [outside, 12.0, 0.5]])
+
+    with pytest.raises(ValueError, match=r"points_interp\[:, 0\] must be within"):
+        interp.interp(
+            axes, values, points_interp=points, bounds_error=True, extrap_fill_value=-99
+        )
+
+    result = interp.interp(
+        axes, values, points_interp=points, bounds_error=False, extrap_fill_value=-99
+    )
+    np.testing.assert_array_equal(result, [-99.0, -99.0])
+
+
+def test_a_nan_query_returns_fill_with_bounds_checks_enabled():
+    axes, values = _linear_field_grid(3)
+
+    result = interp.interp(
+        axes,
+        values,
+        points_interp=np.array([[np.nan, 12.0, 0.5]]),
+        bounds_error=True,
+        extrap_fill_value=-99,
+    )
+
+    np.testing.assert_array_equal(result, [-99.0])
+
+
+@pytest.mark.parametrize("points", [0.5, [0.5], [1.5, 12.0, 0.5]])
+def test_points_interp_must_have_one_row_per_point(points):
+    axes, values = _linear_field_grid(3)
+
+    with pytest.raises(ValueError, match=r"shape \(n, d\)"):
+        interp.interp(axes, values, points_interp=np.array(points))
 
 
 def _read_only(array):

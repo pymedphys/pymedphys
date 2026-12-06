@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2024-2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -102,27 +103,36 @@ def __check_inputs(
     points_interp: "np.ndarray",
     bounds_error=False,
 ) -> tuple[tuple["np.ndarray", ...], "np.ndarray"]:
+    # One row per point, so a query may hold fewer points than dimensions.
+    if points_interp.ndim != 2:
+        raise ValueError(
+            f"points_interp (shape {points_interp.shape}) must be a 2D array of shape (n, d)"
+        )
+
     if not 1 <= len(axes_known) == points_interp.shape[-1] <= 3:
         raise ValueError(
             f"axes_known (len {len(axes_known)}) and points_interp (len {points_interp.shape[-1]}) must have the same length; either 1, 2, or 3"
         )
 
     for i, axis_known in enumerate(axes_known):
-        if not axis_known.ndim == points_interp[i].ndim == 1:
+        if axis_known.ndim != 1:
             raise ValueError(
-                f"axes_known[{i}] (shape {[{axis_known.shape}]}) and interp_structure[{i}] (shape {[{points_interp[i].shape}]}) must be 1D arrays"
+                f"axes_known[{i}] (shape {axis_known.shape}) must be a 1D array"
             )
         if not axis_known.size == values.shape[i]:
             raise ValueError(
                 f"axes_known[{i}] (size {axis_known.size}) must match the size of the corresponding dimension of values ({values.shape[i]})"
             )
-        if bounds_error and (
-            points_interp[:, i].min() < axis_known.min()
-            or points_interp[:, i].max() > axis_known.max()
-        ):
+        if not bounds_error or not points_interp.size:
+            continue
+
+        coordinates = points_interp[:, i]
+        lower, upper = axis_known.min(), axis_known.max()
+        # Check each coordinate so a NaN cannot hide a violation in another row.
+        if np.any(coordinates < lower) or np.any(coordinates > upper):
             raise ValueError(
                 f"""points_interp[:, {i}] must be within the range of axes_known[{i}]\n
-                ({points_interp[:, i].min()}, {points_interp[:, i].max()}) vs. ({axis_known.min()}, {axis_known.max()})"""
+                ({np.nanmin(coordinates)}, {np.nanmax(coordinates)}) vs. ({lower}, {upper})"""
             )
 
     axes_known = tuple(np.array(axis, dtype=np.float64) for axis in axes_known)
@@ -925,7 +935,8 @@ def interp(
         `axes_interp`. Only applicable when `axes_interp` is provided. Default is False.
     bounds_error : bool, optional
         If True, raise an error when interpolation is attempted outside the bounds of
-        the input data. Default is True.
+        the input data, including for a batch that also contains NaN coordinates.
+        Default is True.
     extrap_fill_value : float, optional
         The value to use for points outside the bounds of the input data when
         `bounds_error` is False. Default is None, which results in using np.nan.
@@ -943,7 +954,9 @@ def interp(
     np.ndarray
         The interpolated values. If `keep_dims` is True and `axes_interp` is provided,
         the output will have the same shape as defined by `axes_interp`.
-        Otherwise, it will be a 1D array.
+        Otherwise, it will be a 1D array. A query with shape ``(0, d)``
+        returns an empty one-dimensional array. An empty query axis gives
+        a zero-length dimension in the result when ``keep_dims=True``.
 
     Raises
     ------
@@ -953,6 +966,8 @@ def interp(
         If the input axes are not monotonically increasing or evenly spaced,
         or have a spacing too large for float64, or for their own dtype with
         ``skip_checks=True``.
+        With ``skip_checks=False``, if ``points_interp`` is not a two-dimensional
+        array of shape ``(n, d)``, with one column per known axis.
     TypeError
         If `skip_checks` is True and `axes_known` is a list of two or three
         arrays that do not share one Numba type, such as a read-only array
