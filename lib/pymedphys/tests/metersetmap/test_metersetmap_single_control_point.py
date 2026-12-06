@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018 Simon Biggs
 
@@ -19,7 +20,9 @@
 
 """Regression testing of the single control point function."""
 
+from pymedphys import metersetmap as pmp_metersetmap
 from pymedphys._imports import numpy as np
+from pymedphys._imports import pytest
 
 from pymedphys._metersetmap.metersetmap import calc_single_control_point
 
@@ -99,3 +102,38 @@ def test_overlapping_jaws_and_leaf_tips_let_nothing_through():
 
     assert metersetmap.size > 0
     assert np.all(metersetmap == 0)
+
+
+@pytest.mark.parametrize(
+    ("closed_leaf", "closed_jaw"),
+    [
+        pytest.param([1.5, 1.5], [-1.1, 0.9], id="empty-jaw-grid"),
+        pytest.param([-0.6, 0.4], [2, 2], id="empty-mlc-grid"),
+        pytest.param([1.5, 1.5], [-0.7, 0.3], id="jaws-cross-within-one-pixel"),
+    ],
+)
+def test_closed_interval_preserves_the_full_map_and_open_interval_mu(
+    closed_leaf, closed_jaw
+):
+    geometry = {"leaf_pair_widths": (4,), "max_leaf_gap": 8}
+    open_leaf = [1.5, 1.5]
+    open_jaw = [2, 2]
+
+    closed_map = pmp_metersetmap.calculate(
+        [0, 7],
+        [[closed_leaf], [closed_leaf]],
+        [closed_jaw, closed_jaw],
+        **geometry,
+    )
+    mixed_map = pmp_metersetmap.calculate(
+        [0, 3, 3, 10],
+        [[open_leaf], [open_leaf], [closed_leaf], [closed_leaf]],
+        [open_jaw, open_jaw, closed_jaw, closed_jaw],
+        **geometry,
+    )
+
+    # The open aperture spans four 1 mm jaw rows and three 1 mm leaf columns.
+    expected = np.zeros((6, 9))
+    np.testing.assert_array_equal(closed_map, expected)
+    expected[1:5, 3:6] = 3
+    np.testing.assert_array_equal(mixed_map, expected)
