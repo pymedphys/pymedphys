@@ -3056,7 +3056,7 @@ wheels = [
 
 [[package]]
 name = "pymedphys"
-version = "0.42.0.dev1"
+version = "0.42.0"
 source = { editable = "." }
 dependencies = [
     { name = "tomlkit" },
