@@ -19,7 +19,7 @@ from pymedphys._imports import numpy as np
 
 
 MAX_GANTRY_TOLERANCE = 3
-_GANTRY_ANGLE_ROUND_OFF = 1e-12
+GANTRY_ANGLE_ROUND_OFF = 1e-12
 
 
 def jaw_dd2dcm(jaw):
@@ -70,8 +70,8 @@ def gantry_tol_from_gantry_angles(gantry_angles):
     min_diff = np.min(np.diff(sorted(gantry_angles)), initial=np.inf)
     # Subtracting decimal angles can leave their spacing slightly below
     # the inclusive 0.2 degree boundary. Allow only numerical round-off.
-    if math.isclose(min_diff, 0.2, rel_tol=0, abs_tol=_GANTRY_ANGLE_ROUND_OFF):
-        return _GANTRY_ANGLE_ROUND_OFF
+    if math.isclose(min_diff, 0.2, rel_tol=0, abs_tol=GANTRY_ANGLE_ROUND_OFF):
+        return GANTRY_ANGLE_ROUND_OFF
     if min_diff < 0.2:
         raise ValueError(
             "Template beam gantry angles must be at least 0.2 degrees apart."

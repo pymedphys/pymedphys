@@ -26,7 +26,7 @@ from pymedphys._imports import pydicom
 
 from pymedphys._base.delivery import DeliveryBase
 from pymedphys._dicom import rtplan as _pmp_rtplan
-from pymedphys._dicom.delivery import utilities
+from pymedphys._dicom.delivery import gantry, utilities
 from pymedphys._utilities.transforms import convert_IEC_angle_to_bipolar
 
 dicom_path_or_dataset = Union[os.PathLike, "pydicom.Dataset", str]
@@ -243,95 +243,6 @@ def _fraction_group_beams_and_metersets(rtplan_dataset, fraction_group_number):
     return beams, metersets
 
 
-def _zero_meterset_gantry_steps(beam):
-    """Read the gantry angles and direction of each control-point interval."""
-    try:
-        points = beam.ControlPointSequence
-        angles = np.asarray(
-            _pmp_rtplan.get_cp_attribute_leaning_on_prior(points, "GantryAngle"),
-            dtype=float,
-        )
-    except (AttributeError, TypeError, ValueError):
-        return ()
-
-    if len(angles) < 2 or not np.all(np.isfinite(angles)):
-        return ()
-
-    directions = []
-    direction = None
-    for point in points[:-1]:
-        direction = point.get("GantryRotationDirection", direction)
-        directions.append(direction)
-
-    return tuple(zip(angles[:-1], angles[1:], directions, strict=True))
-
-
-def _possible_irradiation_steps(points, steps):
-    """Use increases in cumulative meterset weight to locate irradiation."""
-    if not steps:
-        return steps
-
-    try:
-        weights = np.asarray(
-            [point.get("CumulativeMetersetWeight") for point in points], dtype=float
-        )
-    except (TypeError, ValueError):
-        return steps
-
-    changes = np.diff(weights)
-    if (
-        np.all(np.isfinite(weights))
-        and weights[0] == 0
-        and np.all(changes >= 0)
-        and np.any(changes > 0)
-    ):
-        return tuple(
-            step for step, change in zip(steps, changes, strict=True) if change > 0
-        )
-
-    # Empty, invalid, or constant weights cannot locate an irradiating step.
-    return steps
-
-
-def _static_gantry_angle(steps):
-    if not steps:
-        return None
-
-    angle = steps[0][0]
-    if all(
-        first == last == angle and direction in (None, "NONE")
-        for first, last, direction in steps
-    ):
-        return convert_IEC_angle_to_bipolar([angle])[0]
-
-    return None
-
-
-def _possible_gantry_overlap(steps, measured_angles):
-    """Find measured points near any directed path that the beam can use."""
-    overlap = np.zeros_like(measured_angles, dtype=bool)
-    tolerance = utilities.MAX_GANTRY_TOLERANCE
-
-    # Missing geometry does not establish that the beam is somewhere else.
-    if not steps:
-        return ~overlap
-
-    for first, last, direction in steps:
-        if direction in ("CW", "CC"):
-            start, end = (first, last) if direction == "CW" else (last, first)
-            width = (end - start) % 360 or 360
-        elif first == last and direction in (None, "NONE"):
-            start, width = first, 0
-        else:
-            # Distinct endpoints with no usable direction leave both paths possible.
-            return np.ones_like(overlap)
-
-        distance = (measured_angles - start + tolerance) % 360
-        overlap |= distance <= width + 2 * tolerance
-
-    return overlap
-
-
 def _template_with_only_beam(dicom_template, beam_index, fraction_index):
     """A copy of the template holding only one of its beams, with its
     Referenced Beam, so that ``merge_beam_sequences`` can join it to the
@@ -487,12 +398,16 @@ class DeliveryDicom(DeliveryBase):
             within a tolerance of its own angle: half the smallest spacing
             between the candidate static beam angles, less 0.1 degree,
             and at most 3 degrees, which is the tolerance for a fraction
-            group with one candidate beam. A stationary treatment beam can
+            group with one candidate beam. The 3-degree boundary is inclusive
+            within floating-point round-off. A stationary treatment beam can
             receive measured MU even when the template records zero.
             Export raises ``ValueError`` when multiple beams share a measured
             angle or a moving zero-meterset beam could irradiate at that
             angle. Increases in Cumulative Meterset Weight identify where
             that beam could irradiate, excluding beam-off positioning moves.
+            Equivalent orientations such as 0 and 360 degrees are stationary
+            with direction ``NONE``. With ``CW`` or ``CC``, they describe a
+            full turn.
             SETUP beams and unassigned zero-meterset beams are copied from
             the template. Control points with no change in monitor
             units on either side are left out. Each beam that receives
@@ -561,7 +476,7 @@ class DeliveryDicom(DeliveryBase):
         template_beams, template_metersets = _fraction_group_beams_and_metersets(
             dicom_template, fraction_group_number
         )
-        assignments = filtered._assign_to_template_beams(
+        assignments = filtered._assign_to_template_beams(  # pylint: disable = protected-access
             template_beams, template_metersets
         )
         single_fraction_group_template = _pmp_rtplan.convert_to_one_fraction_group(
@@ -818,13 +733,13 @@ class DeliveryDicom(DeliveryBase):
             if index in planned_beams or beam.get("TreatmentDeliveryType") == "SETUP":
                 continue
 
-            steps = _zero_meterset_gantry_steps(beam)
-            angle = _static_gantry_angle(steps)
+            steps = gantry.zero_meterset_gantry_steps(beam)
+            angle = gantry.static_gantry_angle(steps)
             if angle is None:
-                irradiation = _possible_irradiation_steps(
+                irradiation = gantry.possible_irradiation_steps(
                     beam.get("ControlPointSequence"), steps
                 )
-                uncertain_coverage |= _possible_gantry_overlap(
+                uncertain_coverage |= gantry.possible_gantry_overlap(
                     irradiation, measured_angles
                 )
             else:
@@ -854,6 +769,8 @@ class DeliveryDicom(DeliveryBase):
             ) from error
 
         try:
+            if gantry_tol == utilities.MAX_GANTRY_TOLERANCE:
+                gantry_tol += utilities.GANTRY_ANGLE_ROUND_OFF
             masks = self._gantry_angle_masks(
                 gantry_angles, gantry_tol, allow_missing_angles=True
             )
@@ -916,7 +833,7 @@ class DeliveryDicom(DeliveryBase):
         measured_angles = np.asarray(self.gantry, dtype=float)
         possible = (
             np.abs(np.asarray(gantry_angles)[:, None] - measured_angles)
-            <= utilities.MAX_GANTRY_TOLERANCE
+            <= utilities.MAX_GANTRY_TOLERANCE + utilities.GANTRY_ANGLE_ROUND_OFF
         )
         possible_planned = possible[np.isin(gantry_angles, planned_angles)]
         covered = np.any(possible, axis=0)
@@ -945,7 +862,9 @@ class DeliveryDicom(DeliveryBase):
                 dicom_template, number
             )
             try:
-                assignments = filtered._assign_to_template_beams(beams, metersets)
+                assignments = filtered._assign_to_template_beams(  # pylint: disable = protected-access
+                    beams, metersets
+                )
             except _AmbiguousBeamAssignmentError:
                 # A candidate still has to fit the total MU, even when its
                 # field assignments cannot be determined. Allow each beam's

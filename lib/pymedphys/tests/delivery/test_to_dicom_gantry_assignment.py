@@ -1,0 +1,175 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Marchant Van der Walt
+# Copyright (C) 2020 Simon Biggs
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+from copy import deepcopy
+
+from pymedphys._imports import numpy as np
+from pymedphys._imports import pydicom, pytest
+
+import pymedphys
+
+from .test_from_dicom import _beam, _field, _plan_referencing
+
+
+def _prepositioned_field(preposition, first_irradiating_angle, last_irradiating_angle):
+    beam = _beam(2, preposition, (0.0, 0.0, 1.0), 1.0)
+    first, start, end = beam.ControlPointSequence
+    first.GantryRotationDirection = "CW"
+    start.GantryAngle = first_irradiating_angle
+    end.GantryAngle = last_irradiating_angle
+    start.GantryRotationDirection = (
+        "NONE" if first_irradiating_angle == last_irradiating_angle else "CW"
+    )
+    end.GantryRotationDirection = "NONE"
+    beam.BeamType = (
+        "STATIC" if first_irradiating_angle == last_irradiating_angle else "DYNAMIC"
+    )
+    for point in beam.ControlPointSequence:
+        point.NominalBeamEnergy = 15
+        point.BeamLimitingDevicePositionSequence[0].LeafJawPositions = [-40, 40]
+
+    return beam
+
+
+def _write_synthetic_rt_plan(plan, filepath):
+    plan.SOPClassUID = pydicom.uid.RTPlanStorage
+    plan.SOPInstanceUID = pydicom.uid.generate_uid()
+    plan.file_meta = pydicom.dataset.FileMetaDataset()
+    plan.file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+    plan.save_as(filepath, enforce_file_format=True)
+
+
+def test_to_dicom_refuses_a_prepositioned_beam_with_the_same_irradiation_angle(
+    tmp_path,
+):
+    narrow = _field(1, 1, 6, 20)
+    narrow.BeamType = "STATIC"
+    wide = _prepositioned_field(0, 1, 1)
+    original = _plan_referencing((narrow, 0.0), (wide, 60.0))
+    template = _plan_referencing((deepcopy(narrow), 40.0), (deepcopy(wide), 0.0))
+    original_path = tmp_path / "original.dcm"
+    template_path = tmp_path / "template.dcm"
+    _write_synthetic_rt_plan(original, original_path)
+    _write_synthetic_rt_plan(template, template_path)
+
+    delivery = pymedphys.Delivery.from_dicom(original_path, 1)
+    template = pydicom.dcmread(template_path)
+    np.testing.assert_array_equal(delivery.mu, [0, 0, 60])
+    np.testing.assert_array_equal(delivery.gantry, [0, 1, 1])
+
+    with pytest.raises(ValueError, match="zero-meterset template beam received"):
+        delivery.to_dicom(template, fraction_group_number=1)
+
+
+@pytest.mark.parametrize(
+    "last_irradiating_angle",
+    [20, 21],
+    ids=["static-irradiation", "moving-irradiation"],
+)
+def test_to_dicom_preserves_prepositioned_beam_that_irradiates_elsewhere(
+    last_irradiating_angle,
+):
+    narrow = _field(1, 1, 6, 20)
+    wide = _prepositioned_field(1, 20, last_irradiating_angle)
+    template = _plan_referencing((narrow, 40.0), (wide, 0.0))
+    delivery = pymedphys.Delivery.from_dicom(template, 1)
+
+    written = delivery.to_dicom(template, fraction_group_number=1)
+    refs = written.FractionGroupSequence[0].ReferencedBeamSequence
+    assert [ref.BeamMeterset for ref in refs] == [40, 0]
+    assert written.BeamSequence[0].ControlPointSequence[0].NominalBeamEnergy == 6
+    assert written.BeamSequence[1] == wide
+
+
+@pytest.mark.parametrize("blank_weights", [None, ""], ids=["missing", "blank"])
+def test_to_dicom_refuses_overlapping_geometry_without_irradiation_weights(
+    blank_weights,
+):
+    narrow = _field(1, 1, 6, 20)
+    wide = _prepositioned_field(0, 20, 20)
+    wide.ControlPointSequence[1].CumulativeMetersetWeight = blank_weights
+    template = _plan_referencing((narrow, 40.0), (wide, 0.0))
+    delivery = pymedphys.Delivery.from_dicom(template, 1)
+
+    with pytest.raises(ValueError, match="zero-meterset template beam received"):
+        delivery.to_dicom(template, fraction_group_number=1)
+
+
+@pytest.mark.parametrize(
+    ("measured_angle", "start", "end"),
+    [
+        (1.4, 4.4, 4.4),
+        (1.5, 4.5, 4.5),
+        (4.4, 1.4, 1.4),
+        (1.4, 358.4, 358.4),
+        (359.7, 2.7, 4.0),
+    ],
+)
+def test_to_dicom_counts_the_inclusive_boundary_of_a_possible_field(
+    measured_angle, start, end
+):
+    narrow = _field(1, measured_angle, 6, 20)
+    wide = _prepositioned_field(180, start, end)
+    template = _plan_referencing((narrow, 40.0), (wide, 0.0))
+    source = _plan_referencing((_field(2, measured_angle, 15, 40), 60.0))
+    delivery = pymedphys.Delivery.from_dicom(source, 1)
+
+    with pytest.raises(ValueError, match="zero-meterset template beam received"):
+        delivery.to_dicom(template, fraction_group_number=1)
+
+
+@pytest.mark.parametrize("irradiation_angle", [4.400001, 358.399999])
+def test_to_dicom_preserves_a_possible_field_just_outside_the_window(irradiation_angle):
+    narrow = _field(1, 1.4, 6, 20)
+    wide = _prepositioned_field(180, irradiation_angle, irradiation_angle)
+    template = _plan_referencing((narrow, 40.0), (wide, 0.0))
+    delivery = pymedphys.Delivery.from_dicom(template, 1)
+
+    written = delivery.to_dicom(template, fraction_group_number=1)
+    assert written.BeamSequence[1] == wide
+    assert [
+        reference.BeamMeterset
+        for reference in written.FractionGroupSequence[0].ReferencedBeamSequence
+    ] == [40, 0]
+
+
+@pytest.mark.parametrize("direction", ["NONE", "CW", "CC"])
+@pytest.mark.parametrize("prepositions", [False, True])
+def test_to_dicom_distinguishes_stationary_aliases_from_a_full_turn(
+    direction, prepositions
+):
+    narrow = _field(1, 90, 6, 20)
+    if prepositions:
+        alternate = _prepositioned_field(90, 0, 0)
+    else:
+        alternate = _field(2, 0, 15, 40)
+    start, last = alternate.ControlPointSequence[-2:]
+    start.GantryRotationDirection = direction
+    last.GantryAngle = 360
+    last.GantryRotationDirection = "NONE"
+    template = _plan_referencing((narrow, 40.0), (alternate, 0.0))
+    delivery = pymedphys.Delivery.from_dicom(template, 1)
+
+    if direction == "NONE":
+        written = delivery.to_dicom(template, fraction_group_number=1)
+        assert written.BeamSequence[1] == alternate
+        np.testing.assert_array_equal(
+            pymedphys.Delivery.from_dicom(written).mu, [0, 40]
+        )
+    else:
+        with pytest.raises(ValueError, match="zero-meterset template beam received"):
+            delivery.to_dicom(template, fraction_group_number=1)
