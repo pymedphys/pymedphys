@@ -12,7 +12,7 @@ This project adheres to
 
 ## Unreleased
 
-**Warning:** `pymedphys.Delivery.from_dicom` counted the Beam Meterset of every SETUP beam in an RT Plan, so its monitor units, and the MetersetMaps and `Delivery` objects made from them, were too high by the sum of the Beam Metersets of the plan's SETUP beams (a 10 MU SETUP beam added 10 MU) when the plan could be read. This affects the MetersetMap app's DICOM plans and any code that reads an RT Plan with `Delivery.from_dicom`. Recalculate MetersetMaps and monitor units from plans with a SETUP beam whose Beam Meterset is not zero. A zero-meterset beam with a zero Final Cumulative Meterset Weight could also introduce NaN into otherwise usable plans. Those beams now contribute zero MU. See "DICOM RT Plans with setup beams" below.
+**Warning:** `pymedphys.Delivery.from_dicom` counted the Beam Meterset of SETUP beams in readable RT Plans. A 10 MU SETUP beam inflated the delivery total by 10 MU and added its field to the MetersetMap. This affects the MetersetMap app's DICOM plans and any code that reads an RT Plan with `Delivery.from_dicom`. Recalculate MetersetMaps and monitor units from plans with a SETUP beam whose Beam Meterset is not zero. A zero-meterset beam with a zero Final Cumulative Meterset Weight could also introduce NaN into otherwise usable plans. Those beams now contribute zero MU. See "DICOM RT Plans with setup beams" below.
 
 ### Executed-test coverage evidence
 
