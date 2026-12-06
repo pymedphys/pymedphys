@@ -31,10 +31,12 @@ Gantry and collimator angles
 ----------------------------
 
 :meth:`pymedphys.Delivery.from_dicom`, ``from_mosaiq`` and ``from_monaco``
-hold angles from -180 to 180 degrees: an IEC angle from 0 to 360 degrees that
-is above 180 becomes that angle less 360, once, so 270 becomes -90. An angle
-outside 0 to 360 degrees, which DICOM permits as an equivalent encoding, is not
-wrapped into that range. An angle of exactly 180
+convert IEC angles to the signed range from -180 to 180 degrees by subtracting
+360 once from angles above 180. For example, 270 becomes -90. Before that
+conversion, the DICOM reader reduces collimator angles at or below -180 degrees
+or above 360 degrees modulo 360. The encodings -181, 179, and 539 degrees then
+have the same collimator orientation. Extended DICOM gantry encodings can
+remain outside the signed range after conversion. An angle of exactly 180
 degrees takes the sign of the nearest control point at another angle, so it
 becomes -180 next to a control point at 190 degrees and stays 180 next to one
 at 170. Where that control point is at 0 or 360 degrees, which gives no sign,
@@ -94,11 +96,31 @@ write as delivered: one with monitor units delivered between control points
 that match different beams of the template, as in an arc from one beam's gantry
 angle to another's, and one whose collimator turns by 180 degrees while monitor
 units are delivered, because the angles do not tell the direction of that turn.
-The half-turn check compares orientations modulo 360 degrees. The exporter
-derives the rotation tag from the signed angle change. A collimator stored at
-179 and -179 degrees is written at 179 and 181 degrees with direction ``CC``,
-a 2-degree turn viewed from the radiation source. Equivalent orientations
-are written with direction ``NONE``.
+The writer also refuses a step of more than 180 degrees between unequal
+orientations in the signed range from -180 to 180 degrees. For example, 179
+and -179 degrees alone could describe either a 2 degree crossing or a 358
+degree turn through zero. When the source establishes the path, continuous
+collimator angles such as 179 and 181 degrees let the writer encode the short
+crossing. The gantry still has to fit its template beam's signed matching
+window. An increasing angle is written ``CW`` for the
+gantry, viewed from the isocentre towards the gantry, and ``CC`` for the
+collimator, which DICOM views from the radiation source (PS3.3 C.8.8.14).
+Equivalent orientations such as +180 and -180 degrees are written as
+``NONE`` for angle-only data.
+
+An RT Plan can specify a long collimator rotation even when its signed
+angles are close together. For example, 177 to 179 degrees with a ``CW`` tag
+encodes 358 degrees. ``from_dicom`` raises ``ValueError`` when the source
+explicitly selects the long path and the stored signed angles would describe
+the short path.
+
+Between irradiating intervals, the writer can remove intermediate
+control points recorded at the same cumulative MU. ``from_dicom`` refuses
+a declared beam-off collimator path that the retained angles would change.
+For example, a 0 to 180 degree move with ``CC`` can round-trip while the
+same endpoints with ``CW`` raise ``ValueError`` on import.
+The check also applies when the writer would emit ``NONE`` because the
+retained endpoints denote one orientation, as with +180 and -180 degrees.
 
 ***
 API

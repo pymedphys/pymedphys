@@ -19,6 +19,7 @@ import os
 import sys
 import textwrap
 from copy import deepcopy
+from decimal import Decimal, localcontext
 from typing import Union, cast
 
 from pymedphys._imports import numpy as np
@@ -27,6 +28,7 @@ from pymedphys._imports import pydicom
 from pymedphys._base.delivery import DeliveryBase
 from pymedphys._dicom import rtplan as _pmp_rtplan
 from pymedphys._dicom.delivery import utilities
+from pymedphys._utilities.controlpoints import find_relevant_control_points
 from pymedphys._utilities.transforms import convert_IEC_angle_to_bipolar
 
 dicom_path_or_dataset = Union[os.PathLike, "pydicom.Dataset", str]
@@ -183,9 +185,8 @@ def _refuse_monitor_units_between_beams(monitor_units, masks):
 def _refuse_collimator_half_turns(monitor_units, collimator):
     """Refuse a collimator half-turn while monitor units are delivered.
 
-    The direction of rotation is written from the sign of the change in
-    angle, which cannot tell a clockwise half-turn from an anticlockwise
-    one, and a delivery records the angles alone.
+    Delivery records angles alone, which cannot establish the direction
+    of a half-turn.
     """
     delivered = np.diff(np.asarray(monitor_units, dtype=float)) > 0
     # DICOM permits equivalent encodings separated by whole turns.
@@ -199,23 +200,110 @@ def _refuse_collimator_half_turns(monitor_units, collimator):
         )
 
 
-def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
+def _wrap_dicom_collimator_angle(angle):
+    # Retain the precision of the DICOM Decimal String. For example, binary
+    # remainder on 872.2 introduces digits that cannot fit the 16-character VR.
+    value = Decimal(str(angle))
+    if not value.is_finite():
+        raise ValueError("BeamLimitingDeviceAngle must be finite.")
+    with localcontext() as context:
+        context.prec = max(context.prec, value.adjusted() + 1)
+        wrapped = value % 360
+        return float(wrapped + 360 if wrapped < 0 else wrapped)
+
+
+def _refuse_changed_beam_off_collimator_paths(angles, directions, monitor_units):
+    directions = np.asarray(directions, dtype=object)
+    direction_signs = np.select([directions == "CC", directions == "CW"], [1, -1])
+    if not np.any(direction_signs):
+        return
+
+    # The writer drops intermediate points surrounded by zero MU. Compare
+    # the original directed travel with the step between surviving points.
+    retained = np.flatnonzero(find_relevant_control_points(monitor_units))
+    retained_angles = angles[retained]
+    # Use the IEC encodings the writer compares after adding a turn to
+    # negative angles.
+    encoded = np.where(retained_angles < 0, retained_angles + 360, retained_angles)
+    equivalent = utilities.equivalent_orientations(encoded[:-1], encoded[1:])
+    signed_steps = np.diff(angles)
+    for start, end, same_orientation in zip(
+        retained[:-1], retained[1:], equivalent, strict=True
+    ):
+        # Equivalent endpoints are written with NONE, even when their
+        # signed representations differ by a full turn.
+        change = 0.0 if same_orientation else angles[end] - angles[start]
+        if monitor_units[start] != monitor_units[end] or abs(change) > 180:
+            # Irradiating intervals and ambiguous signed jumps have their
+            # own export checks.
+            continue
+
+        source_signs = direction_signs[start:end]
+        directed_steps = np.remainder(source_signs * signed_steps[start:end], 360)
+        contrary_direction = (source_signs != 0) & (source_signs != np.sign(change))
+        if np.any(contrary_direction) or np.sum(directed_steps) > abs(change) + 1e-6:
+            raise ValueError(
+                "Delivery cannot retain the declared beam-off collimator path "
+                "between the control points it would export."
+            )
+
+
+def _read_bipolar_angles(
+    control_points, angle_keyword, direction_keyword, monitor_units
+):
     angles = _pmp_rtplan.get_cp_attribute_leaning_on_prior(
         control_points, angle_keyword
     )
     equivalent = utilities.equivalent_orientations(angles[:-1], angles[1:])
+    is_collimator = angle_keyword == "BeamLimitingDeviceAngle"
+    if is_collimator:
+        source_angles = angles
+        angles = np.array(angles, dtype=float)
+        extended = (angles <= -180) | (angles > 360)
+        if np.any(extended):
+            for index in np.flatnonzero(extended):
+                angles[index] = _wrap_dicom_collimator_angle(source_angles[index])
+            # Equivalent source endpoints can differ by round-off after wrapping.
+            for index in np.flatnonzero(equivalent):
+                angles[index + 1] = angles[index]
+
+    bipolar_angles = convert_IEC_angle_to_bipolar(angles)
     direction = None
-    for point, same_orientation in zip(control_points[:-1], equivalent, strict=True):
+    directions = []
+    for index, (point, same_orientation) in enumerate(
+        zip(control_points[:-1], equivalent, strict=True)
+    ):
         direction = point.get(direction_keyword, direction)
+        directions.append(direction)
+        if direction not in ("CW", "CC"):
+            continue
+
         # PS3.3 C.8.8.14.8 defines equal orientations with CW or CC as a
         # full revolution. Delivery stores angles and cannot represent it.
-        if same_orientation and direction in ("CW", "CC"):
+        if same_orientation:
             raise ValueError(
                 f"{direction_keyword} specifies a full revolution between "
                 "equivalent angles. Delivery cannot represent that motion."
             )
 
-    return convert_IEC_angle_to_bipolar(angles)
+        if is_collimator:
+            signed_step = bipolar_angles[index + 1] - bipolar_angles[index]
+            # Increasing collimator angles are CC viewed from the source.
+            # A contrary source tag selects the long route, which a writer
+            # receiving only these signed endpoints would replace by the short one.
+            if 0 < abs(signed_step) < 180 and (signed_step > 0) != (direction == "CC"):
+                raise ValueError(
+                    "BeamLimitingDeviceRotationDirection specifies a long "
+                    "collimator rotation that Delivery would read as a short "
+                    "step. Delivery cannot represent the directed path."
+                )
+
+    if is_collimator:
+        _refuse_changed_beam_off_collimator_paths(
+            bipolar_angles, directions, monitor_units
+        )
+
+    return bipolar_angles
 
 
 class DeliveryDicom(DeliveryBase):
@@ -247,16 +335,21 @@ class DeliveryDicom(DeliveryBase):
         ValueError
             If a gantry or collimator segment explicitly specifies a full
             revolution between equivalent angles. Delivery stores angles
-            alone and cannot represent that motion.
+            alone and cannot represent that motion. Also if the collimator
+            direction specifies a long rotation between endpoints whose
+            signed angles describe a short step, or specifies a beam-off
+            path that would change when exporting the retained points.
 
         Notes
         -----
         Gantry and collimator angles given from 0 to 360 degrees, as
         IEC 61217 holds them, are returned from -180 to 180 degrees: an
-        angle above 180 has 360 subtracted once. An angle outside 0 to
-        360 degrees, which DICOM permits as an equivalent encoding, is
-        not wrapped into that range, so 541 is returned as 181. An angle
-        of exactly 180 degrees takes the sign of the beam's nearest
+        angle above 180 has 360 subtracted once. Before that conversion,
+        collimator values at or below -180 degrees or above 360 degrees
+        are reduced modulo 360, so -181 and 539 both represent 179.
+        Extended gantry encodings can remain outside the signed range
+        after conversion, so a gantry angle of 541 is returned as 181.
+        An angle of exactly 180 degrees takes the sign of the beam's nearest
         control point at another angle, and stays 180 where that control
         point is at 0 or 360 degrees.
         """
@@ -340,7 +433,8 @@ class DeliveryDicom(DeliveryBase):
             because the beams written would leave them out, or while
             the collimator turns by 180 degrees between two control
             points, because the angles do not tell the direction of
-            that turn.
+            that turn. Also if a step between inequivalent signed angles
+            in the range -180 to 180 degrees exceeds 180 degrees.
 
         Notes
         -----
@@ -367,12 +461,18 @@ class DeliveryDicom(DeliveryBase):
         -180 to 180 degrees without wrapping round at 180 degrees, so
         beams at 179 and 181 degrees count as 358 degrees apart, and a
         lone beam at 180 degrees takes control points at 179.5 degrees
-        but not at 180.5 degrees. The exporter derives rotation tags from
-        the signed angle change. For a collimator stored at 179 and -179
-        degrees it writes 179 and 181 degrees with ``CC``, a 2-degree turn
-        viewed from the radiation source. Equivalent orientations are
-        written with direction ``NONE``. The half-turn check compares
-        orientations modulo 360 degrees.
+        but not at 180.5 degrees. For rotation, signed endpoints such as
+        179 and -179 degrees could describe a 2 degree move through
+        180 degrees or a 358 degree move through zero. Export refuses
+        such wrapped steps. Supply continuous collimator angles such as
+        179 and 181 degrees if the source establishes that path.
+        Direction then follows the sign of the change in angle.
+        Equivalent orientations such as +180 and -180 degrees denote a
+        stationary segment in angle-only data and are written as no
+        rotation. An increasing angle is written as clockwise for the
+        gantry, viewed from the isocentre towards the gantry, and as
+        counter-clockwise for the collimator, viewed from the radiation
+        source (PS3.3 C.8.8.14.8, IEC 61217).
         """
         filtered = self._filter_cps()
         if fraction_group_number is None:
@@ -531,13 +631,14 @@ class DeliveryDicom(DeliveryBase):
         ]
 
         gantry_angles = _read_bipolar_angles(
-            control_points, "GantryAngle", "GantryRotationDirection"
+            control_points, "GantryAngle", "GantryRotationDirection", mu
         )
 
         collimator_angles = _read_bipolar_angles(
             control_points,
             "BeamLimitingDeviceAngle",
             "BeamLimitingDeviceRotationDirection",
+            mu,
         )
 
         return cls(mu, gantry_angles, collimator_angles, mlcs, jaw)
@@ -669,8 +770,10 @@ class DeliveryDicom(DeliveryBase):
         monitor_units = self.monitor_units
         mlc = utilities.mlc_dd2dcm(self.mlc)
         jaw = utilities.jaw_dd2dcm(self.jaw)
-        gantry_angle, gantry_movement = utilities.angle_dd2dcm(self.gantry)
-        collimator_angle, collimator_movement = utilities.angle_dd2dcm(self.collimator)
+        gantry_angle, gantry_movement = utilities.angle_dd2dcm(self.gantry, "gantry")
+        collimator_angle, collimator_movement = utilities.angle_dd2dcm(
+            self.collimator, "collimator"
+        )
 
         return {
             "monitor_units": monitor_units,

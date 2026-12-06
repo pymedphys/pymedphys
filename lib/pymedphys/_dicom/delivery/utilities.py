@@ -1,4 +1,5 @@
 # Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -55,21 +56,52 @@ def equivalent_orientations(start, end):
     return (distance == 0) | ((distance >= 180) & (distance_to_turn <= roundoff))
 
 
-def angle_dd2dcm(angle):
-    values = np.asarray(angle, dtype=float)
-    diff = np.diff(values)
+# The direction written for an increasing angle. The gantry angle increases
+# clockwise viewed from the isocentre towards the gantry, which is how DICOM
+# views the gantry (PS3.3 C.8.8.14). The collimator angle increases clockwise
+# viewed from the isocentre towards the radiation source (IEC 61217), and
+# DICOM views the collimator from the radiation source, so it increases
+# counter-clockwise there.
+_INCREASING = {"gantry": ("CW", "CC"), "collimator": ("CC", "CW")}
 
+
+def angle_dd2dcm(angle, device="gantry"):
+    if device not in _INCREASING:
+        raise ValueError(f"The device must be 'gantry' or 'collimator', not {device}.")
+    increasing, decreasing = _INCREASING[device]
+
+    angle = np.asarray(angle)
+    # Differences are taken in floating point, because those of integer
+    # angles can overflow.
+    values = angle.astype(float)
+    diff = np.diff(values)
     # Copy, so that adding 360 to negative angles leaves the caller's array
     # unchanged.
-    converted_angle = np.array(angle)
+    if angle.dtype.kind in "iu" and angle.dtype.itemsize < 2:
+        converted_angle = angle.astype(np.int16)
+    else:
+        converted_angle = angle.copy()
     converted_angle[converted_angle < 0] = converted_angle[converted_angle < 0] + 360
+
     encoded_angles = converted_angle.astype(str)
 
-    # The direction tag describes the endpoints actually written to DICOM.
-    moving = ~equivalent_orientations(encoded_angles[:-1], encoded_angles[1:])
-    movement = np.full(values.shape, "NONE", dtype="<U4")
+    bipolar = np.abs(values) <= 180
+    equivalent = equivalent_orientations(encoded_angles[:-1], encoded_angles[1:])
+    # Signed endpoints alone cannot distinguish the short crossing from the
+    # long way through zero. Equal orientations are aliases in angle-only
+    # data. The RT Plan reader separately rejects explicit revolutions.
+    if np.any(bipolar[:-1] & bipolar[1:] & (np.abs(diff) > 180) & ~equivalent):
+        raise ValueError(
+            f"Cannot determine the {device} rotation direction for a step of "
+            "more than 180 degrees between signed angles. Use a continuous "
+            "angle trajectory from a source that establishes the direction."
+        )
+
+    movement = np.full(angle.shape, "NONE", dtype="<U4")
     movement[:-1] = np.select(
-        [(diff > 0) & moving, (diff < 0) & moving], ["CW", "CC"], default="NONE"
+        [(diff > 0) & ~equivalent, (diff < 0) & ~equivalent],
+        [increasing, decreasing],
+        default="NONE",
     )
 
     return encoded_angles.tolist(), movement.tolist()
