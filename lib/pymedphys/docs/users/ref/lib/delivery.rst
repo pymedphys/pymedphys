@@ -114,6 +114,12 @@ encodes 358 degrees. ``from_dicom`` raises ``ValueError`` when the source
 explicitly selects the long path and the stored signed angles would describe
 the short path.
 
+Between irradiating intervals, the writer can remove intermediate
+control points recorded at the same cumulative MU. ``from_dicom`` refuses
+a declared beam-off collimator path that the retained angles would change.
+For example, a 0 to 180 degree move with ``CC`` can round-trip while the
+same endpoints with ``CW`` raise ``ValueError`` on import.
+
 ***
 API
 ***

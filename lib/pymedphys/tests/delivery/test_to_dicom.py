@@ -24,6 +24,7 @@ reached at the middle control points and in every jaw and leaf position,
 so that what is written can only have come from the delivery.
 """
 
+from copy import deepcopy
 from decimal import Decimal
 
 from pymedphys._imports import numpy as np
@@ -753,6 +754,84 @@ def _plan_with_angles(gantry, collimator, weights, beam_angle):
         point.BeamLimitingDeviceRotationDirection = "NONE"
 
     return plan
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "retained_direction"), [(0, 180, "CC"), (180, 0, "CW")]
+)
+@pytest.mark.parametrize("source_direction", ["CW", "CC"])
+def test_dicom_beam_off_half_turn_keeps_its_declared_path_or_raises(
+    start, end, retained_direction, source_direction
+):
+    source = _plan_with_angles([0] * 4, [start, start, end, end], [0, 0.5, 0.5, 1], 0)
+    source.FractionGroupSequence[0].ReferencedBeamSequence[0].BeamMeterset = 100
+    source_points = source.BeamSequence[0].ControlPointSequence
+    source_points[1].BeamLimitingDeviceRotationDirection = source_direction
+
+    if source_direction != retained_direction:
+        with pytest.raises(ValueError, match="declared beam-off collimator path"):
+            pymedphys.Delivery.from_dicom(source)
+        return
+
+    delivery = pymedphys.Delivery.from_dicom(source)
+    np.testing.assert_array_equal(delivery.mu, [0, 50, 50, 100])
+    written = delivery.to_dicom(source)
+    points = written.BeamSequence[0].ControlPointSequence
+    assert [float(point.BeamLimitingDeviceAngle) for point in points] == [
+        start,
+        start,
+        end,
+        end,
+    ]
+    assert [point.BeamLimitingDeviceRotationDirection for point in points] == [
+        "NONE",
+        source_direction,
+        "NONE",
+        "NONE",
+    ]
+    assert [float(mu) for mu in _metersets(written)[0]] == [0, 50, 50, 100]
+
+
+@pytest.mark.parametrize(
+    ("intermediate_angles", "source_direction"),
+    [((160, 230), "CC"), ((30, 330), "CW")],
+)
+def test_dicom_beam_off_path_checks_points_removed_during_export(
+    intermediate_angles, source_direction
+):
+    source = _plan_with_angles([0] * 4, [90, 90, 270, 270], [0, 0.5, 0.5, 1], 0)
+    beam = source.BeamSequence[0]
+    points = beam.ControlPointSequence
+    for angle in reversed(intermediate_angles):
+        point = deepcopy(points[1])
+        point.BeamLimitingDeviceAngle = angle
+        points.insert(2, point)
+    beam.NumberOfControlPoints = len(points)
+    for index, point in enumerate(points):
+        point.ControlPointIndex = index
+    for point in points[1:4]:
+        point.BeamLimitingDeviceRotationDirection = source_direction
+
+    if source_direction == "CC":
+        with pytest.raises(ValueError, match="declared beam-off collimator path"):
+            pymedphys.Delivery.from_dicom(source)
+        return
+
+    written = pymedphys.Delivery.from_dicom(source).to_dicom(source)
+    written_points = written.BeamSequence[0].ControlPointSequence
+    assert [float(point.BeamLimitingDeviceAngle) for point in written_points] == [
+        90,
+        90,
+        270,
+        270,
+    ]
+    assert [point.BeamLimitingDeviceRotationDirection for point in written_points] == [
+        "NONE",
+        "CW",
+        "NONE",
+        "NONE",
+    ]
+    assert [float(mu) for mu in _metersets(written)[0]] == [0, 25, 25, 50]
 
 
 def _two_control_point_plan(gantry, collimator):

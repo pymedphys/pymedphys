@@ -28,6 +28,7 @@ from pymedphys._imports import pydicom
 from pymedphys._base.delivery import DeliveryBase
 from pymedphys._dicom import rtplan as _pmp_rtplan
 from pymedphys._dicom.delivery import utilities
+from pymedphys._utilities.controlpoints import find_relevant_control_points
 from pymedphys._utilities.transforms import convert_IEC_angle_to_bipolar
 
 dicom_path_or_dataset = Union[os.PathLike, "pydicom.Dataset", str]
@@ -211,7 +212,36 @@ def _wrap_dicom_collimator_angle(angle):
         return float(wrapped + 360 if wrapped < 0 else wrapped)
 
 
-def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
+def _refuse_changed_beam_off_collimator_paths(angles, directions, monitor_units):
+    directions = np.asarray(directions, dtype=object)
+    direction_signs = np.select([directions == "CC", directions == "CW"], [1, -1])
+    if not np.any(direction_signs):
+        return
+
+    # The writer drops intermediate points surrounded by zero MU. Compare
+    # the original directed travel with the step between surviving points.
+    retained = np.flatnonzero(find_relevant_control_points(monitor_units))
+    signed_steps = np.diff(angles)
+    for start, end in zip(retained[:-1], retained[1:], strict=True):
+        change = angles[end] - angles[start]
+        if monitor_units[start] != monitor_units[end] or abs(change) > 180:
+            # Irradiating intervals and ambiguous signed jumps have their
+            # own export checks.
+            continue
+
+        source_signs = direction_signs[start:end]
+        directed_steps = np.remainder(source_signs * signed_steps[start:end], 360)
+        contrary_direction = (source_signs != 0) & (source_signs != np.sign(change))
+        if np.any(contrary_direction) or np.sum(directed_steps) > abs(change) + 1e-6:
+            raise ValueError(
+                "Delivery cannot retain the declared beam-off collimator path "
+                "between the control points it would export."
+            )
+
+
+def _read_bipolar_angles(
+    control_points, angle_keyword, direction_keyword, monitor_units
+):
     angles = _pmp_rtplan.get_cp_attribute_leaning_on_prior(
         control_points, angle_keyword
     )
@@ -230,10 +260,12 @@ def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
 
     bipolar_angles = convert_IEC_angle_to_bipolar(angles)
     direction = None
+    directions = []
     for index, (point, same_orientation) in enumerate(
         zip(control_points[:-1], equivalent, strict=True)
     ):
         direction = point.get(direction_keyword, direction)
+        directions.append(direction)
         if direction not in ("CW", "CC"):
             continue
 
@@ -256,6 +288,11 @@ def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
                     "collimator rotation that Delivery would read as a short "
                     "step. Delivery cannot represent the directed path."
                 )
+
+    if is_collimator:
+        _refuse_changed_beam_off_collimator_paths(
+            bipolar_angles, directions, monitor_units
+        )
 
     return bipolar_angles
 
@@ -291,7 +328,8 @@ class DeliveryDicom(DeliveryBase):
             revolution between equivalent angles. Delivery stores angles
             alone and cannot represent that motion. Also if the collimator
             direction specifies a long rotation between endpoints whose
-            signed angles describe a short step.
+            signed angles describe a short step, or specifies a beam-off
+            path that would change when exporting the retained points.
 
         Notes
         -----
@@ -584,13 +622,14 @@ class DeliveryDicom(DeliveryBase):
         ]
 
         gantry_angles = _read_bipolar_angles(
-            control_points, "GantryAngle", "GantryRotationDirection"
+            control_points, "GantryAngle", "GantryRotationDirection", mu
         )
 
         collimator_angles = _read_bipolar_angles(
             control_points,
             "BeamLimitingDeviceAngle",
             "BeamLimitingDeviceRotationDirection",
+            mu,
         )
 
         return cls(mu, gantry_angles, collimator_angles, mlcs, jaw)
