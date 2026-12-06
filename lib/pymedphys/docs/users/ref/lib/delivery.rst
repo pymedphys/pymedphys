@@ -46,6 +46,10 @@ rotation, so a half arc from 0 to 180 degrees ends at 180, whichever way the
 gantry turned. ``from_trf`` and ``from_icom`` keep the angles as the logfile or
 the iCOM stream records them.
 
+An RT Plan that specifies a gantry or collimator rotation direction between
+two equivalent orientations encodes a full revolution. ``from_dicom`` raises
+``ValueError`` for that segment because ``Delivery`` stores angles alone.
+
 MetersetMaps by gantry angle
 ----------------------------
 
