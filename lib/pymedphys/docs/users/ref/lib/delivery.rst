@@ -46,10 +46,14 @@ rotation, so a half arc from 0 to 180 degrees ends at 180, whichever way the
 gantry turned. ``from_trf`` and ``from_icom`` keep the angles as the logfile or
 the iCOM stream records them.
 
+An RT Plan that specifies a gantry or collimator rotation direction between
+two equivalent orientations encodes a full revolution. ``from_dicom`` raises
+``ValueError`` for that segment because ``Delivery`` stores angles alone.
+
 :meth:`pymedphys.Delivery.from_monaco` applies the rule above to the control
 points of one dynamic run, the records of a TEL file marked ``1,1`` that follow
-one another with increasing monitor units, so an arc stays continuous through
-0 and 180 degrees. Each static segment, a record marked ``2,2``, is converted
+one another with increasing monitor units. Only points in that run supply
+neighbouring angles. Each static segment, a record marked ``2,2``, is converted
 on its own, so a static segment at 180 degrees is 180 whatever beams are beside
 it: three static segments at 90, 180 and 0 degrees read 90, 180 and 0, and the
 four fields of a box at 0, 90, 180 and 270 read 0, 90, 180 and -90. The sign of

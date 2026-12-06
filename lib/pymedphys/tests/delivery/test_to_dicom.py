@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -589,6 +590,68 @@ def _plan_with_angles(gantry, collimator, weights, beam_angle):
     return plan
 
 
+def _two_control_point_plan(gantry, collimator):
+    values = {**DELIVERED, "metersets": [50.0]}
+    values["control_points"] = [DELIVERED["control_points"][i] for i in (0, -1)]
+    plan = _plan(values, beam_angles=[(1, gantry[0])])
+    first, last = plan.BeamSequence[0].ControlPointSequence
+    first.GantryRotationDirection = "NONE" if gantry[0] == gantry[1] else "CW"
+    first.BeamLimitingDeviceAngle, last.BeamLimitingDeviceAngle = collimator
+    first.BeamLimitingDeviceRotationDirection = (
+        "NONE" if collimator[0] == collimator[1] else "CC"
+    )
+    last.GantryAngle = gantry[1]
+    last.GantryRotationDirection = last.BeamLimitingDeviceRotationDirection = "NONE"
+    return plan
+
+
+def test_half_arc_from_dicom_keeps_its_stop_angle():
+    delivery = pymedphys.Delivery.from_dicom(
+        _two_control_point_plan((0.0, 180.0), (0.0, 0.0))
+    )
+
+    np.testing.assert_array_equal(delivery.gantry, [0.0, 180.0])
+
+
+def test_collimator_from_dicom_keeps_180():
+    delivery = pymedphys.Delivery.from_dicom(
+        _two_control_point_plan((90.0, 90.0), (0.0, 180.0))
+    )
+
+    np.testing.assert_array_equal(delivery.collimator, [0.0, 180.0])
+
+
+def test_to_dicom_refuses_a_half_arc_template():
+    delivery = pymedphys.Delivery.from_dicom(
+        _two_control_point_plan((0.0, 0.0), (0.0, 0.0))
+    )
+
+    with pytest.raises(ValueError, match="Only a single gantry angle per beam"):
+        delivery.to_dicom(_two_control_point_plan((0.0, 180.0), (0.0, 0.0)))
+
+
+@pytest.mark.parametrize(
+    ("angle_keyword", "direction_keyword"),
+    [
+        ("GantryAngle", "GantryRotationDirection"),
+        ("BeamLimitingDeviceAngle", "BeamLimitingDeviceRotationDirection"),
+    ],
+)
+@pytest.mark.parametrize(("end_angle", "direction"), [(180.0, "CW"), (-180.0, "CC")])
+def test_from_dicom_refuses_an_explicit_full_revolution(
+    angle_keyword, direction_keyword, end_angle, direction
+):
+    plan = _two_control_point_plan((180.0, 180.0), (180.0, 180.0))
+    first, last = plan.BeamSequence[0].ControlPointSequence
+    setattr(first, direction_keyword, direction)
+    setattr(last, angle_keyword, end_angle)
+
+    with pytest.raises(
+        ValueError, match=f"{direction_keyword} specifies a full revolution"
+    ):
+        pymedphys.Delivery.from_dicom(plan)
+
+
 def test_a_stationary_collimator_at_180_is_not_written_as_a_full_turn():
     # PS3.3 C.8.8.14.5: 50 MU are delivered at a collimator angle of 180
     # degrees, with no rotation. The delivery holds that angle as +180 and
@@ -597,6 +660,9 @@ def test_a_stationary_collimator_at_180_is_not_written_as_a_full_turn():
     source = _plan_with_angles(
         [180.0] * 4, [0.0, 180.0, 180.0, 270.0], [0.0, 0.0, 1.0, 1.0], 180.0
     )
+    points = source.BeamSequence[0].ControlPointSequence
+    points[0].BeamLimitingDeviceRotationDirection = "CC"
+    points[2].BeamLimitingDeviceRotationDirection = "CC"
     delivery = pymedphys.Delivery.from_dicom(source)
     np.testing.assert_array_equal(delivery.collimator, [0.0, 180.0, -180.0, -90.0])
 

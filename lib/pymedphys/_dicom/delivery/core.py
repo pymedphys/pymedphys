@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Cancer Care Associates and Simon Biggs
 
@@ -199,6 +200,24 @@ def _refuse_collimator_half_turns(monitor_units, collimator):
         )
 
 
+def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
+    angles = _pmp_rtplan.get_cp_attribute_leaning_on_prior(
+        control_points, angle_keyword
+    )
+    direction = None
+    for point, start, end in zip(control_points[:-1], angles[:-1], angles[1:]):
+        direction = point.get(direction_keyword, direction)
+        # PS3.3 C.8.8.14.8 defines equal orientations with CW or CC as a
+        # full revolution. Delivery stores angles and cannot represent it.
+        if direction in ("CW", "CC") and (float(end) - float(start)) % 360 == 0:
+            raise ValueError(
+                f"{direction_keyword} specifies a full revolution between "
+                "equivalent angles. Delivery cannot represent that motion."
+            )
+
+    return convert_IEC_angle_to_bipolar(angles)
+
+
 class DeliveryDicom(DeliveryBase):
     @classmethod
     def from_dicom(cls, rtplan: dicom_path_or_dataset, fraction_group_number=None):
@@ -222,6 +241,13 @@ class DeliveryDicom(DeliveryBase):
         Returns
         -------
         delivery : pymedphys.Delivery or dict of pymedphys.Delivery
+
+        Raises
+        ------
+        ValueError
+            If a gantry or collimator segment explicitly specifies a full
+            revolution between equivalent angles. Delivery stores angles
+            alone and cannot represent that motion.
 
         Notes
         -----
@@ -503,14 +529,14 @@ class DeliveryDicom(DeliveryBase):
             for control_point, weight in zip(control_points, cumulative_meterset_weight)
         ]
 
-        gantry_angles = convert_IEC_angle_to_bipolar(
-            _pmp_rtplan.get_cp_attribute_leaning_on_prior(control_points, "GantryAngle")
+        gantry_angles = _read_bipolar_angles(
+            control_points, "GantryAngle", "GantryRotationDirection"
         )
 
-        collimator_angles = convert_IEC_angle_to_bipolar(
-            _pmp_rtplan.get_cp_attribute_leaning_on_prior(
-                control_points, "BeamLimitingDeviceAngle"
-            )
+        collimator_angles = _read_bipolar_angles(
+            control_points,
+            "BeamLimitingDeviceAngle",
+            "BeamLimitingDeviceRotationDirection",
         )
 
         return cls(mu, gantry_angles, collimator_angles, mlcs, jaw)

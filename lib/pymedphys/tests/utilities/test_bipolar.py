@@ -21,10 +21,8 @@ a nearest neighbour at 0 gives no sign, and the angle stays 180.
 """
 
 from pymedphys._imports import numpy as np
-from pymedphys._imports import pydicom
 from pymedphys._imports import pytest
 
-import pymedphys
 from pymedphys._utilities.transforms import convert_IEC_angle_to_bipolar
 
 
@@ -62,79 +60,3 @@ def test_convert_iec_angle_to_bipolar(iec, bipolar):
 def test_ambiguous_angles_raise(iec):
     with pytest.raises(ValueError, match="180 or"):
         convert_IEC_angle_to_bipolar(np.array(iec))
-
-
-def _two_control_point_arc(start, stop):
-
-    mlc_device = pydicom.Dataset()
-    mlc_device.RTBeamLimitingDeviceType = "MLCX"
-    mlc_device.NumberOfLeafJawPairs = 2
-    mlc_device.LeafPositionBoundaries = [-10.0, 0.0, 10.0]
-    jaw_device = pydicom.Dataset()
-    jaw_device.RTBeamLimitingDeviceType = "ASYMY"
-
-    mlc = pydicom.Dataset()
-    mlc.RTBeamLimitingDeviceType = "MLCX"
-    mlc.LeafJawPositions = [-5.0, -5.0, 5.0, 5.0]
-    jaw = pydicom.Dataset()
-    jaw.RTBeamLimitingDeviceType = "ASYMY"
-    jaw.LeafJawPositions = [-10.0, 10.0]
-
-    first = pydicom.Dataset()
-    first.GantryAngle = start
-    # Equal end angles with CW would describe a full turn (PS3.3 C.8.8.14.8).
-    first.GantryRotationDirection = "NONE" if start == stop else "CW"
-    first.BeamLimitingDeviceAngle = 0.0
-    first.CumulativeMetersetWeight = 0.0
-    first.BeamLimitingDevicePositionSequence = [mlc, jaw]
-    last = pydicom.Dataset()
-    last.GantryAngle = stop
-    last.CumulativeMetersetWeight = 1.0
-
-    beam = pydicom.Dataset()
-    beam.BeamNumber = 1
-    beam.FinalCumulativeMetersetWeight = 1.0
-    beam.BeamLimitingDeviceSequence = [mlc_device, jaw_device]
-    beam.ControlPointSequence = [first, last]
-
-    referenced_beam = pydicom.Dataset()
-    referenced_beam.ReferencedBeamNumber = 1
-    referenced_beam.BeamMeterset = 100.0
-    fraction_group = pydicom.Dataset()
-    fraction_group.FractionGroupNumber = 1
-    fraction_group.ReferencedBeamSequence = [referenced_beam]
-
-    plan = pydicom.Dataset()
-    plan.BeamSequence = [beam]
-    plan.FractionGroupSequence = [fraction_group]
-
-    return plan
-
-
-@pytest.mark.pydicom
-def test_half_arc_from_dicom_keeps_its_stop_angle():
-    # A half arc from 0 to 180 was read as a static beam at gantry 0.
-    delivery = pymedphys.Delivery.from_dicom(_two_control_point_arc(0.0, 180.0))
-
-    assert np.array_equal(delivery.gantry, [0.0, 180.0])
-
-
-@pytest.mark.pydicom
-def test_collimator_from_dicom_keeps_180():
-    plan = _two_control_point_arc(90.0, 90.0)
-    plan.BeamSequence[0].ControlPointSequence[1].BeamLimitingDeviceAngle = 180.0
-
-    delivery = pymedphys.Delivery.from_dicom(plan)
-
-    assert np.array_equal(delivery.collimator, [0.0, 180.0])
-
-
-@pytest.mark.pydicom
-def test_to_dicom_refuses_a_half_arc_template():
-    # Taken for a static beam at gantry 0, a half arc in a template passed the
-    # check for one gantry angle per beam, which Delivery.to_dicom shares with
-    # pymedphys.dicom.depth_dose and pymedphys.dicom.profile.
-    delivery = pymedphys.Delivery.from_dicom(_two_control_point_arc(0.0, 0.0))
-
-    with pytest.raises(ValueError, match="Only a single gantry angle per beam"):
-        delivery.to_dicom(_two_control_point_arc(0.0, 180.0))
