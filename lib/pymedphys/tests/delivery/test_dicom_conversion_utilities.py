@@ -64,77 +64,39 @@ def test_gantry_tolerance_from_template_beam_angles(gantry_angles, expected):
 
 
 @pytest.mark.parametrize(
-    "angles, converted, directions",
+    "angles, converted, gantry_direction, collimator_direction",
     [
-        # A turn across 180 degrees is a jump of nearly 360 degrees between
-        # bipolar angles. The shorter turn is the one made.
-        ([179.0, -179.0, -177.0], ["179.0", "181.0", "183.0"], ["CW", "CW", "NONE"]),
-        ([-179.0, 179.0, 177.0], ["181.0", "179.0", "177.0"], ["CC", "CC", "NONE"]),
-        ([178.0, -180.0], ["178.0", "180.0"], ["CW", "NONE"]),
-        ([-178.0, 180.0], ["182.0", "180.0"], ["CC", "NONE"]),
-        # Opposite sides of 180 degrees, less than 10 degrees apart, cross 180
-        # degrees whichever way the step is read, so -179 to 179 is the
-        # 2 degree turn back, the mirror of 179 to -179.
-        ([-179.0, 179.0], ["181.0", "179.0"], ["CC", "NONE"]),
-        ([-176.0, 175.0], ["184.0", "175.0"], ["CC", "NONE"]),
-        # A 7 degree crossing, with ends 6 and 1 degrees from 180.
-        ([174.0, -179.0], ["174.0", "181.0"], ["CW", "NONE"]),
-        ([-179.0, 174.0], ["181.0", "174.0"], ["CC", "NONE"]),
-        ([180.0, -178.0], ["180.0", "182.0"], ["CW", "NONE"]),
-        ([180.0, 178.0], ["180.0", "178.0"], ["CC", "NONE"]),
-        # Controls: turns that do not cross 180 degrees, long ones included,
-        # and the turns of exactly 180 degrees, whose direction the angles
-        # do not tell, keep the sign of the change.
-        ([-100.0, 70.0, 0.0], ["260.0", "70.0", "0.0"], ["CW", "CC", "NONE"]),
-        # A step above 180 degrees that does not cross 180 degrees is a long
-        # turn through 0: 190 degrees clockwise, 349 degrees clockwise.
-        ([-170.0, 20.0, 0.0], ["190.0", "20.0", "0.0"], ["CW", "CC", "NONE"]),
-        ([-179.0, 170.0, 0.0], ["181.0", "170.0", "0.0"], ["CW", "CC", "NONE"]),
-        ([-120.0, 120.0, 0.0], ["240.0", "120.0", "0.0"], ["CW", "CC", "NONE"]),
-        ([120.0, -120.0, 0.0], ["120.0", "240.0", "0.0"], ["CC", "CW", "NONE"]),
-        ([-90.0, 90.0, -90.0], ["270.0", "90.0", "270.0"], ["CW", "CC", "NONE"]),
-        ([0.0, 180.0, 0.0], ["0.0", "180.0", "0.0"], ["CW", "CC", "NONE"]),
-        (
-            [-90.0, 0.0, 90.0, 90.0],
-            ["270.0", "0.0", "90.0", "90.0"],
-            ["CW", "CW", "NONE", "NONE"],
-        ),
-        ([5.0], ["5.0"], ["NONE"]),
+        ([179.0, 181.0], ["179.0", "181.0"], "CW", "CC"),
+        ([181.0, 179.0], ["181.0", "179.0"], "CC", "CW"),
+        ([174.0, 181.0], ["174.0", "181.0"], "CW", "CC"),
+        ([177.0, 179.0], ["177.0", "179.0"], "CW", "CC"),
+        ([179.0, 177.0], ["179.0", "177.0"], "CC", "CW"),
+        ([190.0, 380.0], ["190.0", "380.0"], "CW", "CC"),
+        ([180.0, -180.0], ["180.0", "180.0"], "NONE", "NONE"),
     ],
 )
-def test_the_gantry_direction_is_that_of_the_shorter_turn(
-    angles, converted, directions
+def test_angles_with_a_continuous_path_use_the_device_viewpoint(
+    angles, converted, gantry_direction, collimator_direction
 ):
-    for as_type in (list, np.array):
-        angles_out, movement = utilities.angle_dd2dcm(as_type(angles))
+    for device, direction in (
+        ("gantry", gantry_direction),
+        ("collimator", collimator_direction),
+    ):
+        angles_out, movement = utilities.angle_dd2dcm(angles, device)
 
         assert angles_out == converted
-        assert movement == directions
+        assert movement == [direction, "NONE"]
 
 
-def _opposite(directions):
-    return [
-        {"CW": "CC", "CC": "CW"}.get(direction, direction) for direction in directions
-    ]
-
-
-def test_the_collimator_direction_is_the_gantrys_the_other_way_round():
-    # DICOM views the collimator from the radiation source, so an increasing
-    # collimator angle is counter-clockwise there (IEC 61217 and PS3.3
-    # C.8.8.14), whereas an increasing gantry angle is clockwise.
-    for angles, expected in [
-        ([177.0, 179.0, 179.0], ["CC", "NONE", "NONE"]),
-        ([179.0, 177.0, 177.0], ["CW", "NONE", "NONE"]),
-        ([179.0, -179.0, -179.0], ["CC", "NONE", "NONE"]),
-        ([-179.0, 179.0, 179.0], ["CW", "NONE", "NONE"]),
-        ([174.0, -179.0, -179.0], ["CC", "NONE", "NONE"]),
-        ([-170.0, 20.0, 20.0], ["CC", "NONE", "NONE"]),
-    ]:
-        _, collimator = utilities.angle_dd2dcm(angles, "collimator")
-        _, gantry = utilities.angle_dd2dcm(angles, "gantry")
-
-        assert collimator == expected
-        assert gantry == _opposite(expected)
+@pytest.mark.parametrize("device", ["gantry", "collimator"])
+@pytest.mark.parametrize(
+    "angles", [[179, -179], [-179, 179], [174, -179], [-179, 174], [-170, 20]]
+)
+def test_signed_endpoints_cannot_establish_the_direction(angles, device):
+    with pytest.raises(
+        ValueError, match=f"Cannot determine the {device} rotation direction"
+    ):
+        utilities.angle_dd2dcm(angles, device)
 
 
 @pytest.mark.parametrize("dtype", [np.int16, np.int32, np.float32])
@@ -155,20 +117,8 @@ def test_an_unknown_device_is_refused():
         utilities.angle_dd2dcm([0.0, 1.0], "table")
 
 
-@pytest.mark.parametrize(
-    "angles, expected",
-    [
-        # A step from or to 0 is never a turn across 180 degrees.
-        ([0, 179], ["CW", "NONE"]),
-        ([-179, 0], ["CW", "NONE"]),
-        ([179, 0], ["CC", "NONE"]),
-        ([0, -179], ["CC", "NONE"]),
-        # Across 180 degrees, the short turn.
-        ([179, -179], ["CW", "NONE"]),
-        ([-179, 179], ["CC", "NONE"]),
-    ],
-)
-def test_the_gantry_direction_at_zero_and_across_180(angles, expected):
-    _, gantry = utilities.angle_dd2dcm(angles, "gantry")
+def test_converting_negative_int8_angles_keeps_the_endpoints():
+    angles, movement = utilities.angle_dd2dcm(np.array([-90, -89], dtype=np.int8))
 
-    assert gantry == expected
+    assert angles == ["270", "271"]
+    assert movement == ["CW", "NONE"]

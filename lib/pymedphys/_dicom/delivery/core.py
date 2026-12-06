@@ -183,9 +183,8 @@ def _refuse_monitor_units_between_beams(monitor_units, masks):
 def _refuse_collimator_half_turns(monitor_units, collimator):
     """Refuse a collimator half-turn while monitor units are delivered.
 
-    The direction of rotation of a step across 180 degrees is written
-    from the shorter turn between two angles, which cannot tell a clockwise half-turn from an
-    anticlockwise one, and a delivery records the angles alone.
+    Delivery records angles alone, which cannot establish the direction
+    of a half-turn.
     """
     delivered = np.diff(np.asarray(monitor_units, dtype=float)) > 0
     # To within rounding: an IEC angle above 180 is held less 360.
@@ -340,7 +339,8 @@ class DeliveryDicom(DeliveryBase):
             because the beams written would leave them out, or while
             the collimator turns by 180 degrees between two control
             points, because the angles do not tell the direction of
-            that turn.
+            that turn. Also if a step between inequivalent signed angles
+            in the range -180 to 180 degrees exceeds 180 degrees.
 
         Notes
         -----
@@ -367,19 +367,14 @@ class DeliveryDicom(DeliveryBase):
         -180 to 180 degrees without wrapping round at 180 degrees, so
         beams at 179 and 181 degrees count as 358 degrees apart, and a
         lone beam at 180 degrees takes control points at 179.5 degrees
-        but not at 180.5 degrees. A step between two control points on
-        opposite sides of 180 degrees whose angles are less than 10
-        degrees apart, such as 179 to -179 degrees, is a turn across 180
-        degrees, and its direction of rotation is written from that
-        short turn. This assumes that retained control points of a
-        device turning through 180 degrees are less than 10 degrees
-        apart there; a longer step across 180 degrees is read as a turn
-        through 0 degrees. Every other step is written from the sign of
-        the change in angle, so -170 to 20 degrees is a turn of 190
-        degrees in the direction of increasing angle. The angles of a
-        turn of exactly 180 degrees do not tell its direction, which is
-        why such a turn is refused above. A change of 360 degrees, as
-        between the two signed forms of 180 degrees, is written as no
+        but not at 180.5 degrees. For rotation, signed endpoints such as
+        179 and -179 degrees could describe a 2 degree move through
+        180 degrees or a 358 degree move through zero. Export refuses
+        such wrapped steps. Supply continuous collimator angles such as
+        179 and 181 degrees if the source establishes that path.
+        Direction then follows the sign of the change in angle.
+        Equivalent orientations such as +180 and -180 degrees denote a
+        stationary segment in angle-only data and are written as no
         rotation. An increasing angle is written as clockwise for the
         gantry, viewed from the isocentre towards the gantry, and as
         counter-clockwise for the collimator, viewed from the radiation

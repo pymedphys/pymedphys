@@ -577,50 +577,21 @@ def test_a_static_collimator_at_180_is_written():
 @pytest.mark.parametrize(
     "collimator, written_angles, directions",
     [
-        # IEC angles of 176, 178, 180 and 182 degrees, increasing through 180
-        # degrees. DICOM views the collimator from the radiation source, so an
-        # increasing collimator angle is counter-clockwise there.
+        # The source establishes a continuous path in each direction.
         (
-            [176.0, 178.0, -180.0, -178.0],
-            [176.0, 178.0, 180.0, 182.0],
-            ["CC", "CC", "CC", "NONE"],
-        ),
-        (
-            [180.0, -178.0, -176.0, -174.0],
-            [180.0, 182.0, 184.0, 186.0],
+            [176.0, 179.0, 181.0, 183.0],
+            [176.0, 179.0, 181.0, 183.0],
             ["CC"] * 3 + ["NONE"],
         ),
         (
-            [178.0, 179.0, -179.0, -177.0],
-            [178.0, 179.0, 181.0, 183.0],
-            ["CC"] * 3 + ["NONE"],
-        ),
-        # Decreasing through 180 degrees.
-        (
-            [-174.0, -176.0, -178.0, 180.0],
-            [186.0, 184.0, 182.0, 180.0],
-            ["CW", "CW", "CW", "NONE"],
-        ),
-        (
-            [-176.0, -178.0, 180.0, 178.0],
-            [184.0, 182.0, 180.0, 178.0],
+            [184.0, 181.0, 179.0, 178.0],
+            [184.0, 181.0, 179.0, 178.0],
             ["CW"] * 3 + ["NONE"],
         ),
         (
-            [-177.0, -179.0, 179.0, 178.0],
-            [183.0, 181.0, 179.0, 178.0],
-            ["CW"] * 3 + ["NONE"],
-        ),
-        # A 7 degree crossing, outside a window around 180 degrees.
-        (
-            [174.0, -179.0, -177.0, -177.0],
+            [174.0, 181.0, 183.0, 183.0],
             [174.0, 181.0, 183.0, 183.0],
             ["CC", "CC", "NONE", "NONE"],
-        ),
-        (
-            [-177.0, -179.0, 174.0, 174.0],
-            [183.0, 181.0, 174.0, 174.0],
-            ["CW", "CW", "NONE", "NONE"],
         ),
         # An ordinary move.
         (
@@ -644,15 +615,15 @@ def test_a_static_collimator_at_180_is_written():
             [190.0, 200.0, 210.0, 210.0],
             ["CC", "CC", "NONE", "NONE"],
         ),
-        # A 190 degree turn clockwise through 0 does not cross 180 degrees.
+        # An intermediate angle establishes the 190 degree path through zero.
         (
-            [-170.0, 20.0, 20.0, 20.0],
-            [190.0, 20.0, 20.0, 20.0],
-            ["CC", "NONE", "NONE", "NONE"],
+            [-170.0, -75.0, 20.0, 20.0],
+            [190.0, 285.0, 20.0, 20.0],
+            ["CC", "CC", "NONE", "NONE"],
         ),
     ],
 )
-def test_the_collimator_direction_is_that_of_the_shorter_turn(
+def test_the_collimator_direction_follows_the_continuous_angles(
     collimator, written_angles, directions
 ):
     # PS3.3 C.8.8.14: the direction of rotation of a control point is that
@@ -696,15 +667,23 @@ def test_the_gantry_direction_follows_its_angle(gantry, written_angles, directio
     ] * 3 + ["NONE"]
 
 
-def test_a_collimator_turn_across_180_reads_back_as_the_same_angles():
-    collimator = [177.0, 179.0, -179.0, -177.0]
-    delivery = _one_beam_delivery([0.0, 19.744, 40.0, 80.0], [0.0] * 4, collimator)
+@pytest.mark.parametrize("rotation_direction", ["CW", "CC"])
+def test_to_dicom_refuses_to_infer_a_collimator_path_from_signed_endpoints(
+    rotation_direction,
+):
+    # The original tag distinguishes the 353 and 7 degree paths, but both
+    # produce the same stored angles. Using the template as a geometry
+    # source does not prove it describes the delivery's trajectory.
+    source = _two_control_point_plan((0.0, 0.0), (174.0, 181.0))
+    points = source.BeamSequence[0].ControlPointSequence
+    points[0].BeamLimitingDeviceRotationDirection = rotation_direction
+    delivery = pymedphys.Delivery.from_dicom(source)
 
-    written = delivery.to_dicom(_plan(ONE_BEAM_TEMPLATE, beam_angles=[(1, 0.0)]))
-
-    np.testing.assert_allclose(
-        pymedphys.Delivery.from_dicom(written).collimator, collimator
-    )
+    np.testing.assert_array_equal(delivery.collimator, [174.0, -179.0])
+    with pytest.raises(
+        ValueError, match="Cannot determine the collimator rotation direction"
+    ):
+        delivery.to_dicom(source)
 
 
 def _plan_with_angles(gantry, collimator, weights, beam_angle):

@@ -94,16 +94,17 @@ write as delivered: one with monitor units delivered between control points
 that match different beams of the template, as in an arc from one beam's gantry
 angle to another's, and one whose collimator turns by 180 degrees while monitor
 units are delivered, because the angles do not tell the direction of that turn.
-It writes each direction of rotation from the sign of the change in angle,
-except across 180 degrees: a step between two control points on opposite sides
-of 180 degrees that are less than 10 degrees apart, such as a collimator from
-179 to -179 degrees, is the short turn across 180 degrees, here 2 degrees. This
-assumes that the control points of a device that turns through 180 degrees are
-less than 10 degrees apart there. An increasing angle is written ``CW`` for the
+The writer also refuses a step of more than 180 degrees between unequal
+orientations in the signed range from -180 to 180 degrees. For example, 179
+and -179 degrees alone could describe either a 2 degree crossing or a 358
+degree turn through zero. When the source establishes the path, continuous
+collimator angles such as 179 and 181 degrees let the writer encode the short
+crossing. The gantry still has to fit its template beam's signed matching
+window. An increasing angle is written ``CW`` for the
 gantry, viewed from the isocentre towards the gantry, and ``CC`` for the
-collimator, which DICOM views from the radiation source (PS3.3 C.8.8.14). A
-change of 360 degrees, as between the two signed forms of 180 degrees, is no
-rotation and is written as ``NONE``.
+collimator, which DICOM views from the radiation source (PS3.3 C.8.8.14).
+Equivalent orientations such as +180 and -180 degrees are written as
+``NONE`` for angle-only data.
 
 ***
 API

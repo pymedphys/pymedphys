@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Cancer Care Associates
 
@@ -40,10 +41,6 @@ def mlc_dd2dcm(mlc):
     return dicom_mlc_format
 
 
-# Control points of a device that turns through 180 degrees are assumed to be
-# less than this many degrees apart there.
-_CROSSING_STEP = 10.0
-
 # The direction written for an increasing angle. The gantry angle increases
 # clockwise viewed from the isocentre towards the gantry, which is how DICOM
 # views the gantry (PS3.3 C.8.8.14). The collimator angle increases clockwise
@@ -63,33 +60,31 @@ def angle_dd2dcm(angle, device="gantry"):
     # angles can overflow.
     values = angle.astype(float)
     diff = np.diff(values)
-    # The readers return angles in (-180, 180]. A large step is normally a
-    # long turn through 0 and keeps the sign of its difference. A step on
-    # opposite sides of 180 degrees whose angles are less than 10 degrees
-    # apart once wrapped round is a turn across 180 degrees, a jump of more
-    # than 350 degrees in this range, and its direction is that of the short
-    # turn. This assumes that the control points of a device that turns
-    # through 180 degrees are less than 10 degrees apart there. A longer
-    # step cannot be told from a long turn through 0, and keeps the sign of
-    # its difference, as does a turn of exactly 180 degrees.
-    crossing = (
-        (np.abs(diff) > 180)
-        & (360 - np.abs(diff) < _CROSSING_STEP)
-        & (np.sign(values[:-1]) != np.sign(values[1:]))
-    )
-    diff = np.where(crossing, np.where(diff > 0, diff - 360, diff + 360), diff)
-    diff = np.append(diff, 0)
-    movement = (np.empty_like(angle)).astype(str)  # pylint: disable = no-member
+    bipolar = np.abs(values) <= 180
+    equivalent = np.remainder(diff, 360) == 0
+    # Signed endpoints alone cannot distinguish the short crossing from the
+    # long way through zero. Equal orientations are aliases in angle-only
+    # data. The RT Plan reader separately rejects explicit revolutions.
+    if np.any(bipolar[:-1] & bipolar[1:] & (np.abs(diff) > 180) & ~equivalent):
+        raise ValueError(
+            f"Cannot determine the {device} rotation direction for a step of "
+            "more than 180 degrees between signed angles. Use a continuous "
+            "angle trajectory from a source that establishes the direction."
+        )
 
-    movement[diff > 0] = increasing
-    movement[diff < 0] = decreasing
-    # A change of a whole turn, such as from 180 to -180 degrees, the two
-    # signed forms of one angle, is no motion.
-    movement[np.remainder(diff, 360) == 0] = "NONE"
+    movement = np.full(angle.shape, "NONE", dtype="<U4")
+    movement[:-1] = np.select(
+        [(diff > 0) & ~equivalent, (diff < 0) & ~equivalent],
+        [increasing, decreasing],
+        default="NONE",
+    )
 
     # Copy, so that adding 360 to negative angles leaves the caller's array
     # unchanged.
-    converted_angle = np.array(angle)
+    if angle.dtype.kind in "iu" and angle.dtype.itemsize < 2:
+        converted_angle = angle.astype(np.int16)
+    else:
+        converted_angle = angle.copy()
     converted_angle[converted_angle < 0] = converted_angle[converted_angle < 0] + 360
 
     converted_angle = converted_angle.astype(str).tolist()
