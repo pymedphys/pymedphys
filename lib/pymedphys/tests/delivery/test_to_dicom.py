@@ -637,13 +637,17 @@ def test_to_dicom_refuses_a_half_arc_template():
         ("BeamLimitingDeviceAngle", "BeamLimitingDeviceRotationDirection"),
     ],
 )
-@pytest.mark.parametrize(("end_angle", "direction"), [(180.0, "CW"), (-180.0, "CC")])
+@pytest.mark.parametrize(
+    ("start_angle", "end_angle", "direction"),
+    [(180.0, 180.0, "CW"), (180.0, -180.0, "CC"), (177.3, 537.3, "CW")],
+)
 def test_from_dicom_refuses_an_explicit_full_revolution(
-    angle_keyword, direction_keyword, end_angle, direction
+    angle_keyword, direction_keyword, start_angle, end_angle, direction
 ):
     plan = _two_control_point_plan((180.0, 180.0), (180.0, 180.0))
     first, last = plan.BeamSequence[0].ControlPointSequence
     setattr(first, direction_keyword, direction)
+    setattr(first, angle_keyword, start_angle)
     setattr(last, angle_keyword, end_angle)
 
     with pytest.raises(

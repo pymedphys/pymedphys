@@ -75,12 +75,12 @@ compared as they are held, from -180 to 180 degrees, without wrapping round at
 180 degrees: a control point held at -180 degrees is 359 degrees from 179 and
 is not selected by ``gantry_angles=(0, 179)``, whereas one held at 180 is. To
 select a beam at 180 degrees, give the angle that the delivery holds, which
-the gantry angles of the delivery show. Each angle given needs control points
-within the tolerance: if one has none, as for ``gantry_angles=(0, 180, 90)`` in
-a delivery of beams at 0 and 180 degrees, ``ValueError`` is raised. Every
-control point next to a change in monitor units must be within the tolerance of
-exactly one of the angles given, or ``AssertionError`` is raised. The monitor
-units delivered while the gantry turns from one of those angles to another, as
+the gantry angles of the delivery show. Every control point next to a change
+in monitor units must match exactly one requested angle within the tolerance,
+or ``AssertionError`` is raised. If that check passes, a requested angle with
+no matching control points raises ``ValueError``, as for
+``gantry_angles=(0, 180, 90)`` in a delivery of beams at 0 and 180 degrees.
+The monitor units delivered while the gantry turns from one of those angles to another, as
 in an arc, are in none of these MetersetMaps; the MetersetMap of the whole
 delivery includes them.
 
