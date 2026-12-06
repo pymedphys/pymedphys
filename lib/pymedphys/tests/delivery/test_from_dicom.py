@@ -615,19 +615,27 @@ def _plan_with_no_meterset_beam(
     return plan
 
 
-# The beams that Delivery.from_dicom leaves out are written as the
-# template has them, whether the template has one fraction group or two,
-# and whether they lie at their own angle or at the treatment beam's.
 @pytest.mark.parametrize("second_group", [False, True], ids=["one-group", "two-groups"])
-@pytest.mark.parametrize("setup_angle", [4.0, 0.0], ids=["own-angle", "same-angle"])
 @pytest.mark.parametrize(
-    "no_meterset_beam, beam_meterset",
+    ("no_meterset_beam", "beam_meterset", "setup_angle"),
     [
-        (_setup_beam(2), 10.0),
-        (_setup_beam(2), 0.0),
-        (_beam(2, gantry_angle=0.0, weights=(0.0, 0.0), final_weight=0.0), 0.0),
+        (_setup_beam(2), 10.0, 4.0),
+        (_setup_beam(2), 10.0, 0.0),
+        (_setup_beam(2), 0.0, 4.0),
+        (_setup_beam(2), 0.0, 0.0),
+        (
+            _beam(2, gantry_angle=0.0, weights=(0.0, 0.0), final_weight=0.0),
+            0.0,
+            4.0,
+        ),
     ],
-    ids=["setup-with-meterset", "setup-without-meterset", "zero-meterset"],
+    ids=[
+        "setup-with-meterset-own-angle",
+        "setup-with-meterset-same-angle",
+        "setup-without-meterset-own-angle",
+        "setup-without-meterset-same-angle",
+        "zero-meterset-own-angle",
+    ],
 )
 def test_to_dicom_writes_the_beams_that_deliver_and_keeps_the_others(
     no_meterset_beam, beam_meterset, setup_angle, second_group
@@ -709,6 +717,31 @@ def test_to_dicom_refuses_a_treatment_template_with_unknown_meterset(unknown_met
             delivery.to_dicom(plan, fraction_group_number=fraction_group_number)
 
 
+def _plan_with_competing_fraction_groups(first_group, second_group):
+    plan = _plan_referencing(*first_group)
+    plan.FractionGroupSequence[0].NumberOfFractionsPlanned = 1
+    other = _plan_referencing(*second_group)
+    other_group = other.FractionGroupSequence[0]
+    other_group.FractionGroupNumber = 2
+    other_group.NumberOfFractionsPlanned = 5
+    plan.BeamSequence.extend(other.BeamSequence)
+    plan.FractionGroupSequence.append(other_group)
+
+    return plan
+
+
+def _field(number, gantry, energy, half_jaw_width):
+    beam = _beam(number, gantry, (0.0, 1.0), 1.0)
+    for control_point in beam.ControlPointSequence:
+        control_point.NominalBeamEnergy = energy
+        control_point.BeamLimitingDevicePositionSequence[0].LeafJawPositions = [
+            -half_jaw_width,
+            half_jaw_width,
+        ]
+
+    return beam
+
+
 @pytest.mark.parametrize("with_setup", [False, True])
 def test_adjacent_fields_keep_their_original_fraction_group(with_setup):
     first = (_beam(1, 0.0, (0.0, 1.0), 1.0), 40.0)
@@ -719,14 +752,9 @@ def test_adjacent_fields_keep_their_original_fraction_group(with_setup):
         setup.ControlPointSequence[0].GantryAngle = 90.0
         referenced_beams.append((setup, 10.0))
 
-    plan = _plan_referencing(*referenced_beams)
-    plan.FractionGroupSequence[0].NumberOfFractionsPlanned = 1
-    other = _plan_referencing((_beam(4, 1.0, (0.0, 1.0), 1.0), 100.0))
-    other_group = other.FractionGroupSequence[0]
-    other_group.FractionGroupNumber = 2
-    other_group.NumberOfFractionsPlanned = 5
-    plan.BeamSequence.extend(other.BeamSequence)
-    plan.FractionGroupSequence.append(other_group)
+    plan = _plan_with_competing_fraction_groups(
+        referenced_beams, [(_beam(4, 1.0, (0.0, 1.0), 1.0), 100.0)]
+    )
 
     delivery = pymedphys.Delivery.from_dicom(plan, 1)
     with pytest.raises(ValueError, match="manually define the fraction group"):
@@ -770,3 +798,105 @@ def test_to_dicom_refuses_to_split_positive_mu_between_template_beams():
 
     with pytest.raises(ValueError, match="monitor units delivered between"):
         delivery.to_dicom(template, fraction_group_number=1)
+
+
+def test_to_dicom_preserves_the_group_at_the_inclusive_beam_spacing():
+    first = _field(1, 30.5, 6, 20)
+    zero = _field(2, 30.7, 6, 40)
+    setup = _setup_beam(3)
+    setup.ControlPointSequence[0].GantryAngle = 90
+    other = _field(4, 31.5, 10, 20)
+    plan = _plan_with_competing_fraction_groups(
+        [(first, 100.0), (zero, 0.0), (setup, 10.0)], [(other, 100.0)]
+    )
+    delivery = pymedphys.Delivery.from_dicom(plan, 1)
+
+    with pytest.raises(ValueError, match="manually define the fraction group"):
+        delivery.to_dicom(plan)
+
+    written = delivery.to_dicom(plan, fraction_group_number=1)
+    written_group = written.FractionGroupSequence[0]
+    assert written_group.FractionGroupNumber == 1
+    assert written_group.NumberOfFractionsPlanned == 1
+    assert [beam.BeamNumber for beam in written.BeamSequence] == [1, 2, 3]
+    assert written.BeamSequence[0].ControlPointSequence[0].NominalBeamEnergy == 6
+    assert written.BeamSequence[1:] == [zero, setup]
+
+
+@pytest.mark.parametrize(
+    ("duplicate_gantry", "planned_mu", "ambiguous"),
+    [(0, 60, True), (90, 60, False), (0, 200, False)],
+    ids=["possible", "geometry-mismatch", "meterset-mismatch"],
+)
+def test_to_dicom_checks_whether_an_ambiguous_group_could_match(
+    duplicate_gantry, planned_mu, ambiguous
+):
+    first = _field(1, duplicate_gantry, 6, 20)
+    second = _field(2, duplicate_gantry, 15, 40)
+    other = _field(3, 1, 10, 20)
+    plan = _plan_with_competing_fraction_groups(
+        [(first, 40.0), (second, planned_mu)], [(other, 100.0)]
+    )
+    delivery = pymedphys.Delivery.from_dicom(
+        _plan_referencing((_field(4, 0, 6, 20), 40.0), (_field(5, 0, 15, 40), 60.0))
+    )
+
+    if ambiguous:
+        with pytest.raises(
+            ValueError, match=r"beam assignments in fraction group.*\[1\]"
+        ):
+            delivery.to_dicom(plan)
+        with pytest.raises(ValueError, match="more than one template beam"):
+            delivery.to_dicom(plan, fraction_group_number=1)
+        written = delivery.to_dicom(plan, fraction_group_number=2)
+    else:
+        written = delivery.to_dicom(plan)
+
+    written_group = written.FractionGroupSequence[0]
+    assert written_group.FractionGroupNumber == 2
+    assert written_group.NumberOfFractionsPlanned == 5
+    assert [beam.BeamNumber for beam in written.BeamSequence] == [3]
+    assert written.BeamSequence[0].ControlPointSequence[0].NominalBeamEnergy == 10
+
+
+@pytest.mark.parametrize("with_narrow_field", [False, True], ids=["wide-only", "both"])
+def test_to_dicom_refuses_same_angle_treatment_beams_for_a_separate_delivery(
+    with_narrow_field,
+):
+    narrow = _field(1, 0, 6, 20)
+    wide = _field(2, 0, 15, 40)
+    template = _plan_referencing((narrow, 40.0), (wide, 0.0))
+    source_beams = [(deepcopy(wide), 60.0)]
+    if with_narrow_field:
+        source_beams.insert(0, (deepcopy(narrow), 40.0))
+
+    delivery = pymedphys.Delivery.from_dicom(_plan_referencing(*source_beams))
+
+    with pytest.raises(ValueError, match="more than one template beam"):
+        delivery.to_dicom(template, fraction_group_number=1)
+
+
+def test_to_dicom_refuses_same_angle_treatment_beams_after_omitting_zero_mu():
+    narrow = _field(1, 0, 6, 20)
+    zero = _field(2, 0, 15, 40)
+    template = _plan_referencing((narrow, 40.0), (zero, 0.0))
+    delivery = pymedphys.Delivery.from_dicom(template)
+    np.testing.assert_array_equal(delivery.mu, [0, 40])
+
+    with pytest.raises(ValueError, match="more than one template beam"):
+        delivery.to_dicom(template, fraction_group_number=1)
+
+
+@pytest.mark.parametrize("invalid_meterset", [float("nan"), float("inf")])
+def test_to_dicom_refuses_to_match_a_non_finite_template_meterset(invalid_meterset):
+    delivery = pymedphys.Delivery.from_dicom(
+        _plan_referencing((_field(1, 0, 15, 40), 60.0))
+    )
+    template = _plan_with_competing_fraction_groups(
+        [(_field(1, 0, 6, 20), invalid_meterset)], [(_field(2, 90, 6, 20), 40.0)]
+    )
+
+    with pytest.raises(
+        ValueError, match="Fraction group 1 has a non-finite Beam Meterset"
+    ):
+        delivery.to_dicom(template)

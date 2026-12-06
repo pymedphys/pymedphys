@@ -55,9 +55,15 @@ def test_mlc_positions_from_nested_lists_are_converted():
         # up to that maximum.
         ((0.0, 90.0), 3.0),
         ((0.0, 4.0, 90.0), 1.9),
+        ((30.5, 30.7), 1e-12),
     ],
 )
 def test_gantry_tolerance_from_template_beam_angles(gantry_angles, expected):
     tolerance = utilities.gantry_tol_from_gantry_angles(gantry_angles)
 
     assert tolerance == pytest.approx(expected)
+
+
+def test_gantry_tolerance_refuses_spacing_below_the_inclusive_boundary():
+    with pytest.raises(ValueError, match="at least 0.2 degrees"):
+        utilities.gantry_tol_from_gantry_angles((30.5, 30.699999))

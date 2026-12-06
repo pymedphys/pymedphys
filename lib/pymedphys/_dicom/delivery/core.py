@@ -228,6 +228,17 @@ def _fraction_group_beams_and_metersets(rtplan_dataset, fraction_group_number):
         getattr(referenced_beam, "BeamMeterset", None)
         for referenced_beam in referenced_beams
     ]
+    for beam, meterset in zip(beams, metersets, strict=True):
+        if (
+            beam.get("TreatmentDeliveryType") != "SETUP"
+            and meterset is not None
+            and not _is_absent_or_empty(meterset)
+            and not math.isfinite(float(meterset))
+        ):
+            raise ValueError(
+                f"Fraction group {fraction_group_number} has a non-finite "
+                "Beam Meterset (300A,0086)."
+            )
 
     return beams, metersets
 
@@ -248,6 +259,10 @@ def _template_with_only_beam(dicom_template, beam_index, fraction_index):
 
 class _BeamAssignmentError(ValueError):
     """The measured delivery cannot be mapped to a fraction group."""
+
+
+class _AmbiguousBeamAssignmentError(_BeamAssignmentError):
+    """The geometry might fit, but the beam assignment is uncertain."""
 
 
 class DeliveryDicom(DeliveryBase):
@@ -303,7 +318,7 @@ class DeliveryDicom(DeliveryBase):
             ``fraction_group_number`` is not given; if no beam in the
             fraction group delivers a meterset (with ``'all'``, only if
             no beam in any fraction group does); if a beam other than a
-            SETUP beam has an absent or empty Beam Meterset, in any
+            SETUP beam has an absent, empty, or non-finite Beam Meterset, in any
             fraction group that is read; if a beam that delivers a
             meterset has empty Cumulative Meterset Weights or an absent,
             empty or zero Final Cumulative Meterset Weight; if a group
@@ -383,9 +398,11 @@ class DeliveryDicom(DeliveryBase):
             within a tolerance of its own angle: half the smallest spacing
             between the candidate static beam angles, less 0.1 degree,
             and at most 3 degrees, which is the tolerance for a fraction
-            group with one candidate beam. Beams
-            at a distinct static gantry angle can receive measured MU even
-            when the template records zero. SETUP beams and zero-meterset
+            group with one candidate beam. A static treatment beam can
+            receive measured MU even when the template records zero.
+            A measured angle shared by multiple treatment beams cannot
+            establish beam identity, so export raises ``ValueError``.
+            SETUP beams and zero-meterset
             beams that receive no assigned MU are copied from the template.
             This includes SETUP beams with an omitted Beam Meterset and
             moving zero-meterset beams. Control points with no change in monitor
@@ -397,8 +414,9 @@ class DeliveryDicom(DeliveryBase):
             fraction group, or the one whose Beam Metersets and gantry
             angles match the delivery's. Matching uses the same gantry
             windows and control-point coverage as export. Specify the
-            group when multiple groups match or a group matches after
-            omitting template beams.
+            group when multiple groups match, when a group matches after
+            omitting template beams, or when a plausible group has
+            ambiguous beam assignments.
 
         Returns
         -------
@@ -417,7 +435,7 @@ class DeliveryDicom(DeliveryBase):
             precision, if no single fraction group matches the delivery,
             if the measured control points cannot be assigned
             unambiguously or deliver MU between template beams, or if
-            a beam other than a SETUP beam has an absent or empty
+            a beam other than a SETUP beam has an absent, empty, or non-finite
             Beam Meterset.
 
         Notes
@@ -705,38 +723,51 @@ class DeliveryDicom(DeliveryBase):
                 (angle,) = _pmp_rtplan.get_gantry_angles_from_beams((beam,))
             except (AttributeError, ValueError):
                 continue
-            if angle not in planned_angles:
-                beam_indices_by_angle.setdefault(angle, []).append(index)
+            beam_indices_by_angle.setdefault(angle, []).append(index)
 
         if not beam_indices_by_angle or not self.mu:
             raise _BeamAssignmentError(
                 "Delivery.to_dicom found no measured MU to assign to a template beam."
             )
+        if not np.all(np.isfinite(self.mu)):
+            raise _BeamAssignmentError("Measured monitor units must be finite.")
 
         gantry_angles = tuple(beam_indices_by_angle)
-        gantry_tol = utilities.gantry_tol_from_gantry_angles(gantry_angles)
+        try:
+            gantry_tol = utilities.gantry_tol_from_gantry_angles(gantry_angles)
+        except ValueError as error:
+            raise self._template_assignment_error(
+                gantry_angles, planned_angles, str(error)
+            ) from error
+
         try:
             masks = self._gantry_angle_masks(
                 gantry_angles, gantry_tol, allow_missing_angles=True
             )
         except (AssertionError, ValueError) as error:
-            raise _BeamAssignmentError(
+            raise self._template_assignment_error(
+                gantry_angles,
+                planned_angles,
                 "Delivery.to_dicom could not assign contiguous control points "
-                "to the template beams by gantry angle."
+                "to the template beams by gantry angle.",
             ) from error
 
         if not np.all(np.sum(masks, axis=0) == 1):
-            raise _BeamAssignmentError(
+            raise self._template_assignment_error(
+                gantry_angles,
+                planned_angles,
                 "Delivery.to_dicom could not assign every retained control "
-                "point to exactly one template beam by gantry angle."
+                "point to exactly one template beam by gantry angle.",
             )
 
         beam_by_control_point = np.argmax(masks, axis=0)
         delivered = np.diff(np.asarray(self.mu, dtype=float)) > 0
         if np.any(delivered & (np.diff(beam_by_control_point) != 0)):
-            raise _BeamAssignmentError(
+            raise self._template_assignment_error(
+                gantry_angles,
+                planned_angles,
                 "Delivery.to_dicom cannot write monitor units delivered between "
-                "control points assigned to different template beams."
+                "control points assigned to different template beams.",
             )
 
         assignments = {}
@@ -744,21 +775,41 @@ class DeliveryDicom(DeliveryBase):
             if not np.any(mask):
                 continue
             if len(indices) != 1:
-                raise _BeamAssignmentError(
+                raise self._template_assignment_error(
+                    gantry_angles,
+                    planned_angles,
                     "Delivery.to_dicom found more than one template beam at "
-                    "the same measured gantry angle."
+                    "the same measured gantry angle.",
                 )
             beam_delivery = self._apply_mask_to_delivery_data(mask)
             if beam_delivery.mu[-1] > 0:
                 assignments[indices[0]] = beam_delivery
 
         if not assignments or set(planned_beams) - assignments.keys():
-            raise _BeamAssignmentError(
+            raise self._template_assignment_error(
+                gantry_angles,
+                planned_angles,
                 "Delivery.to_dicom could not assign positive monitor units "
-                "to every template beam with a non-zero Beam Meterset."
+                "to every template beam with a non-zero Beam Meterset.",
             )
 
         return assignments
+
+    def _template_assignment_error(self, gantry_angles, planned_angles, message):
+        # Only rule out the group on geometry if even the widest supported
+        # acceptance windows cannot cover the measured points and planned beams.
+        measured_angles = np.asarray(self.gantry, dtype=float)
+        possible = (
+            np.abs(np.asarray(gantry_angles)[:, None] - measured_angles)
+            <= utilities.MAX_GANTRY_TOLERANCE
+        )
+        possible_planned = possible[np.isin(gantry_angles, planned_angles)]
+        if np.all(np.any(possible, axis=0)) and np.all(
+            np.any(possible_planned, axis=1)
+        ):
+            return _AmbiguousBeamAssignmentError(message)
+
+        return _BeamAssignmentError(message)
 
     def _fraction_group_number(self, dicom_template, meterset_tol=0.5):
         fraction_groups = dicom_template.FractionGroupSequence
@@ -767,8 +818,11 @@ class DeliveryDicom(DeliveryBase):
             return fraction_groups[0].FractionGroupNumber
 
         filtered = self._filter_cps()
+        increments = np.diff(np.asarray(filtered.mu, dtype=float))
+        delivered_total = float(np.sum(increments[increments > 0]))
         matches = []
         matches_with_omitted_beams = []
+        groups_with_ambiguous_beams = []
         for group in fraction_groups:
             number = group.FractionGroupNumber
             beams, metersets = _fraction_group_beams_and_metersets(
@@ -776,18 +830,41 @@ class DeliveryDicom(DeliveryBase):
             )
             try:
                 assignments = filtered._assign_to_template_beams(beams, metersets)
+            except _AmbiguousBeamAssignmentError:
+                # A candidate still has to fit the total MU, even when its
+                # field assignments cannot be determined. Allow each beam's
+                # matching tolerance and the rounding used to rebase MU.
+                planned = [
+                    float(meterset)
+                    for beam, meterset in zip(beams, metersets, strict=True)
+                    if beam.get("TreatmentDeliveryType") != "SETUP"
+                ]
+                total_tolerance = (meterset_tol + 1e-7) * len(planned)
+                if abs(sum(planned) - delivered_total) <= total_tolerance:
+                    groups_with_ambiguous_beams.append(int(number))
+                continue
             except _BeamAssignmentError:
                 continue
 
-            if any(
-                abs(float(metersets[index]) - beam_delivery.mu[-1]) > meterset_tol
+            differences = (
+                abs(float(metersets[index]) - beam_delivery.mu[-1])
                 for index, beam_delivery in assignments.items()
+            )
+            if not all(
+                math.isfinite(diff) and diff <= meterset_tol for diff in differences
             ):
                 continue
             if len(assignments) < len(beams):
                 matches_with_omitted_beams.append(int(number))
             else:
                 matches.append(number)
+
+        if groups_with_ambiguous_beams:
+            raise ValueError(
+                "Cannot determine beam assignments in fraction group(s) "
+                f"{groups_with_ambiguous_beams}. "
+                "Please manually define the fraction group number."
+            )
 
         # A match after dropping beams cannot identify the source group.
         if matches_with_omitted_beams:
