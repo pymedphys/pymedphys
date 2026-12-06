@@ -656,6 +656,38 @@ def test_from_dicom_refuses_an_explicit_full_revolution(
         pymedphys.Delivery.from_dicom(plan)
 
 
+@pytest.mark.parametrize("end_angle", [180.0, 900.0])
+def test_to_dicom_refuses_an_imported_half_turn_during_irradiation(end_angle):
+    source = _two_control_point_plan((0.0, 0.0), (0.0, end_angle))
+    delivery = pymedphys.Delivery.from_dicom(source)
+
+    np.testing.assert_array_equal(delivery.mu, [0, 50])
+    with pytest.raises(ValueError, match="collimator turns by 180 degrees"):
+        delivery.to_dicom(source)
+
+
+@pytest.mark.parametrize("angles", [(152.2, 872.2), (872.2, 152.2)])
+def test_to_dicom_keeps_equivalent_decimal_collimator_angles_stationary(angles):
+    source = _two_control_point_plan((0.0, 0.0), angles)
+    source_points = source.BeamSequence[0].ControlPointSequence
+    source_points[0].BeamLimitingDeviceRotationDirection = "NONE"
+
+    written = pymedphys.Delivery.from_dicom(source).to_dicom(source)
+
+    written_points = written.BeamSequence[0].ControlPointSequence
+    np.testing.assert_allclose(
+        [float(point.BeamLimitingDeviceAngle) % 360 for point in written_points],
+        [152.2, 152.2],
+        rtol=0,
+        atol=1e-12,
+    )
+    assert [point.BeamLimitingDeviceRotationDirection for point in written_points] == [
+        "NONE",
+        "NONE",
+    ]
+    assert [float(m) for m in _metersets(written)[0]] == [0.0, 50.0]
+
+
 def test_a_stationary_collimator_at_180_is_not_written_as_a_full_turn():
     # PS3.3 C.8.8.14.5: 50 MU are delivered at a collimator angle of 180
     # degrees, with no rotation. The delivery holds that angle as +180 and

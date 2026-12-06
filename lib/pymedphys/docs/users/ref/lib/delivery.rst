@@ -94,10 +94,11 @@ write as delivered: one with monitor units delivered between control points
 that match different beams of the template, as in an arc from one beam's gantry
 angle to another's, and one whose collimator turns by 180 degrees while monitor
 units are delivered, because the angles do not tell the direction of that turn.
-It writes each direction of rotation from the sign of the change in angle, so a
-collimator that turns across 180 degrees, such as from 179 to -179 degrees, is
-written turning the long way round. A change of 360 degrees, as between the two
-signed forms of 180 degrees, is no rotation and is written as ``NONE``.
+The half-turn check compares orientations modulo 360 degrees. The exporter
+derives the rotation tag from the signed angle change. A collimator stored at
+179 and -179 degrees is written at 179 and 181 degrees with direction ``CC``,
+a 2-degree turn viewed from the radiation source. Equivalent orientations
+are written with direction ``NONE``.
 
 ***
 API

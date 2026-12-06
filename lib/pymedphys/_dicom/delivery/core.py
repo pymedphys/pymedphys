@@ -188,10 +188,9 @@ def _refuse_collimator_half_turns(monitor_units, collimator):
     one, and a delivery records the angles alone.
     """
     delivered = np.diff(np.asarray(monitor_units, dtype=float)) > 0
-    # To within rounding: an IEC angle above 180 is held less 360.
-    half_turn = np.isclose(
-        np.abs(np.diff(np.asarray(collimator, dtype=float))), 180, rtol=0, atol=1e-6
-    )
+    # DICOM permits equivalent encodings separated by whole turns.
+    changes = np.diff(np.asarray(collimator, dtype=float))
+    half_turn = np.isclose(np.remainder(changes, 360), 180, rtol=0, atol=1e-6)
     if np.any(delivered & half_turn):
         raise ValueError(
             "The collimator turns by 180 degrees between two control points "
@@ -204,22 +203,13 @@ def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
     angles = _pmp_rtplan.get_cp_attribute_leaning_on_prior(
         control_points, angle_keyword
     )
+    equivalent = utilities.equivalent_orientations(angles[:-1], angles[1:])
     direction = None
-    for point, start, end in zip(control_points[:-1], angles[:-1], angles[1:]):
+    for point, same_orientation in zip(control_points[:-1], equivalent, strict=True):
         direction = point.get(direction_keyword, direction)
-        if direction not in ("CW", "CC"):
-            continue
-
         # PS3.3 C.8.8.14.8 defines equal orientations with CW or CC as a
         # full revolution. Delivery stores angles and cannot represent it.
-        start_angle, end_angle = float(start), float(end)
-        change = end_angle - start_angle
-        # Allow only floating-point round-off for equivalent encodings
-        # separated by one or more turns, such as 177.3 and 537.3.
-        roundoff = math.ulp(start_angle) + math.ulp(end_angle) + math.ulp(change)
-        if change == 0 or (
-            abs(change) >= 180 and abs(math.remainder(change, 360)) <= roundoff
-        ):
+        if same_orientation and direction in ("CW", "CC"):
             raise ValueError(
                 f"{direction_keyword} specifies a full revolution between "
                 "equivalent angles. Delivery cannot represent that motion."
@@ -377,11 +367,12 @@ class DeliveryDicom(DeliveryBase):
         -180 to 180 degrees without wrapping round at 180 degrees, so
         beams at 179 and 181 degrees count as 358 degrees apart, and a
         lone beam at 180 degrees takes control points at 179.5 degrees
-        but not at 180.5 degrees. Each direction of rotation is written
-        from the sign of the change in angle, so a collimator that turns
-        across 180 degrees, such as from 179 to -179 degrees, is written
-        turning the long way round. A change of 360 degrees, as between
-        the two signed forms of 180 degrees, is written as no rotation.
+        but not at 180.5 degrees. The exporter derives rotation tags from
+        the signed angle change. For a collimator stored at 179 and -179
+        degrees it writes 179 and 181 degrees with ``CC``, a 2-degree turn
+        viewed from the radiation source. Equivalent orientations are
+        written with direction ``NONE``. The half-turn check compares
+        orientations modulo 360 degrees.
         """
         filtered = self._filter_cps()
         if fraction_group_number is None:
