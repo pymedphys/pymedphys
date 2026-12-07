@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2025-2026 Matthew Ward
 # Copyright (C) 2019 South Western Sydney Local Health District,
@@ -50,6 +51,7 @@ from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 from pymedphys._data import download
+from pymedphys._dicom.rtplan.core import get_leaf_jaw_positions_for_type
 from pymedphys._pinnacle.rtdose import construct_dose_from_binary, read_binary_data
 from pymedphys.pinnacle import PinnacleExport
 
@@ -228,9 +230,54 @@ def test_dose(pinn):
         assert_same_dose(pinn_dose, exported_dose)
 
 
+def _assert_same_aperture_geometry(exported_beam, pinn_beam):
+    """Compare a beam's MLC and jaws with those of Pinnacle's own RTPLAN.
+
+    Pinnacle's RTPLANs of the test data are an arc and two static beams
+    with an asymmetric aperture, so an aperture turned about the beam axis
+    or a leaf order that is not Pinnacle's differs. The number of leaf
+    pairs, the Leaf Position Boundaries, and the effective MLCX, ASYMX and
+    ASYMY positions of every control point are compared, with a missing
+    device taking its last positions. The leaf positions are equal.
+    Pinnacle writes each jaw position in whole mm, but the plan file has
+    it to 0.01 cm, so the exported jaw positions are within 0.5 mm.
+    """
+    exported_mlc = _mlc_device(exported_beam)
+    pinn_mlc = _mlc_device(pinn_beam)
+    pairs = int(pinn_mlc.NumberOfLeafJawPairs)
+    assert pairs == 80
+    assert int(exported_mlc.NumberOfLeafJawPairs) == pairs
+    assert len(exported_mlc.LeafPositionBoundaries) == pairs + 1
+    assert [float(v) for v in exported_mlc.LeafPositionBoundaries] == pytest.approx(
+        [float(v) for v in pinn_mlc.LeafPositionBoundaries]
+    )
+
+    assert len(exported_beam.ControlPointSequence) == len(
+        pinn_beam.ControlPointSequence
+    )
+    for device_type, tolerance in (
+        ("MLCX", 1e-9),
+        ("ASYMX", 0.5 + 1e-9),
+        ("ASYMY", 0.5 + 1e-9),
+    ):
+        exported_positions = _effective_positions(exported_beam, device_type)
+        pinn_positions = _effective_positions(pinn_beam, device_type)
+        assert len(exported_positions) == len(pinn_positions)
+        for exported, expected in zip(exported_positions, pinn_positions):
+            assert len(exported) == len(expected)
+            np.testing.assert_allclose(exported, expected, rtol=0, atol=tolerance)
+
+    # Each control point of the MLC has two leaf positions for each pair
+    assert all(
+        len(positions) == 2 * pairs
+        for positions in _effective_positions(exported_beam, "MLCX")
+    )
+
+
 @pytest.mark.slow
 @pytest.mark.pydicom
 def test_plan(pinn):
+    beams_compared = 0
     for p in pinn:
         export_path = os.path.join(
             working_path, "output", p.patient_info["MedicalRecordNumber"], "RTPLAN"
@@ -255,74 +302,18 @@ def test_plan(pinn):
         assert pinn_plan.RTPlanName == exported_plan.RTPlanName
         assert pinn_plan.RTPlanLabel == exported_plan.RTPlanLabel
 
-        # TODO The RTPLAN export isn't fully functional yet, so we need
-        # to test more as we add that functionality
-
-
-def _device_positions(control_point, device_type):
-    """Return a control point's positions of one device, or None."""
-    for device in control_point.get("BeamLimitingDevicePositionSequence", []):
-        if device.RTBeamLimitingDeviceType == device_type:
-            return np.array(device.LeafJawPositions, dtype=float)
-
-    return None
-
-
-@pytest.mark.slow
-@pytest.mark.pydicom
-def test_plan_apertures(pinn):
-    """The MLC and jaw positions are those of Pinnacle's own RTPLAN.
-
-    Pinnacle's own RTPLANs of the test data are an arc and two static
-    beams with an asymmetric aperture, so that an aperture turned about
-    the beam axis differs. The MLCX positions are equal. Pinnacle
-    writes each jaw position in whole mm, but the plan file has it to
-    0.01 cm, so the exported jaw positions are within 0.5 mm.
-    """
-    compared = {"MLCX": 0, "ASYMX": 0, "ASYMY": 0}
-
-    for p in pinn:
-        export_path = os.path.join(
-            working_path, "output", p.patient_info["MedicalRecordNumber"], "RTPLAN_ap"
-        )
-        os.makedirs(export_path)
-
-        p.export_plan(p.plans[0], export_path)
-
-        (rtplan_file,) = [f for f in os.listdir(export_path) if f.startswith("RP")]
-        exported_plan = pydicom.dcmread(os.path.join(export_path, rtplan_file))
-        pinn_plan = find_corresponding_dicom(exported_plan)
-
         assert len(exported_plan.BeamSequence) == len(pinn_plan.BeamSequence)
         for exported_beam, pinn_beam in zip(
             exported_plan.BeamSequence, pinn_plan.BeamSequence
         ):
-            assert len(exported_beam.ControlPointSequence) == len(
-                pinn_beam.ControlPointSequence
-            )
-            for exported_cp, pinn_cp in zip(
-                exported_beam.ControlPointSequence, pinn_beam.ControlPointSequence
-            ):
-                for device_type, tolerance in (
-                    ("MLCX", 1e-9),
-                    ("ASYMX", 0.5 + 1e-9),
-                    ("ASYMY", 0.5 + 1e-9),
-                ):
-                    expected = _device_positions(pinn_cp, device_type)
-                    if expected is None:
-                        continue
+            _assert_same_aperture_geometry(exported_beam, pinn_beam)
+            beams_compared += 1
 
-                    exported = _device_positions(exported_cp, device_type)
-                    assert exported is not None
-                    np.testing.assert_allclose(
-                        exported, expected, rtol=0, atol=tolerance
-                    )
-                    compared[device_type] += 1
+        # TODO The RTPLAN export isn't fully functional yet, so we need
+        # to test more as we add that functionality
 
-    # Every control point of the arc and the first of each static beam
-    assert compared["MLCX"] >= 180 + 2
-    assert compared["ASYMX"] >= 180 + 2
-    assert compared["ASYMY"] >= 180 + 2
+    # The arc and the two static beams of the test data
+    assert beams_compared == 3
 
 
 @pytest.mark.slow
@@ -390,73 +381,24 @@ def _mlc_device(beam):
     return mlc
 
 
-def _mlc_positions(control_point):
-    """Return the MLCX leaf positions of a control point, or None."""
-    for device in getattr(control_point, "BeamLimitingDevicePositionSequence", []):
-        if device.RTBeamLimitingDeviceType == "MLCX":
-            return np.array([float(value) for value in device.LeafJawPositions])
-    return None
+def _effective_positions(beam, device_type):
+    """Return each control point's positions of one device.
 
-
-@pytest.mark.slow
-@pytest.mark.pydicom
-def test_plan_mlc_matches_native_leaf_pairs(pinn):
-    """Compare each exported MLC with the one in Pinnacle's own RT Plan.
-
-    The test data's machine has 80 leaf pairs 5 mm wide, so the exported
-    number of leaf pairs and its 81 Leaf Position Boundaries, from -200 to
-    200 mm, equal Pinnacle's, and every control point has 2 * 80 leaf
-    positions. The exported apertures are Pinnacle's turned 180 degrees
-    about the beam axis: the first bank's positions are the second bank's
-    of Pinnacle, negated, and the leaf pairs are in the opposite order. The
-    arc's leaves are not symmetric, so this identifies which Pinnacle row
-    each exported leaf pair has, and that the k-th Pinnacle row is the k-th
-    leaf pair of Pinnacle's own RT Plan from the most negative Y.
+    After the first control point a plan lists only the devices that move,
+    and a device left out keeps its last positions (PS3.3 C.8.8.14.5).
+    PyMedPhys' own reader applies that rule, and raises if the first
+    control point gives no such device.
     """
-    beams_compared = 0
-    positions_compared = 0
-    for p in pinn:
-        export_path = os.path.join(
-            working_path, "output", p.patient_info["MedicalRecordNumber"], "RTPLAN_MLC"
+    return [
+        np.array([float(value) for value in positions])
+        for positions in get_leaf_jaw_positions_for_type(
+            [
+                getattr(control_point, "BeamLimitingDevicePositionSequence", [])
+                for control_point in beam.ControlPointSequence
+            ],
+            device_type,
         )
-        os.makedirs(export_path)
-        p.export_plan(p.plans[0], export_path)
-
-        (exported_file,) = [f for f in os.listdir(export_path) if f.startswith("RP")]
-        exported_plan = pydicom.dcmread(os.path.join(export_path, exported_file))
-        native_plan = find_corresponding_dicom(exported_plan)
-
-        for exported, native in zip(
-            exported_plan.BeamSequence, native_plan.BeamSequence
-        ):
-            beams_compared += 1
-            exported_mlc = _mlc_device(exported)
-            native_mlc = _mlc_device(native)
-            pairs = int(native_mlc.NumberOfLeafJawPairs)
-            assert pairs == 80
-            assert int(exported_mlc.NumberOfLeafJawPairs) == pairs
-            assert len(exported_mlc.LeafPositionBoundaries) == pairs + 1
-            assert [float(v) for v in exported_mlc.LeafPositionBoundaries] == (
-                pytest.approx([float(v) for v in native_mlc.LeafPositionBoundaries])
-            )
-
-            for exported_cp, native_cp in zip(
-                exported.ControlPointSequence, native.ControlPointSequence
-            ):
-                exported_positions = _mlc_positions(exported_cp)
-                native_positions = _mlc_positions(native_cp)
-                assert len(exported_positions) == 2 * pairs
-                if native_positions is None:
-                    continue
-                positions_compared += 1
-                assert exported_positions == pytest.approx(
-                    -np.concatenate(
-                        [native_positions[pairs:][::-1], native_positions[:pairs][::-1]]
-                    )
-                )
-
-    assert beams_compared >= 3
-    assert positions_compared >= 180
+    ]
 
 
 @pytest.mark.slow

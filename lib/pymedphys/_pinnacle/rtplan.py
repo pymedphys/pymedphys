@@ -604,7 +604,7 @@ def convert_plan(plan, export_path):
             # LeafPairList, from the most negative Y, each as the position of
             # the second bank's leaf (X2, the Left jaw's side) and then of
             # the first bank's leaf (X1, the Right jaw's side), the first
-            # negated (PS3.3 C.8.8.14.1)
+            # negated (PS3.3 Table C.8-50)
             for p in points:
                 leafpoint = float(p.strip())
                 if p_count % 2 == 0:
@@ -624,7 +624,7 @@ def convert_plan(plan, export_path):
                     # Pinnacle's X1 and Y1 jaws are the Right and Top jaws and its
                     # X2 and Y2 jaws are the Left and Bottom jaws, as the jaw names
                     # of every machine in the test data give (a machine that names
-                    # them otherwise is warned about below)
+                    # them otherwise is refused below)
                     "ASYMX": [-cp["RightJawPosition"] * 10, cp["LeftJawPosition"] * 10],
                     "ASYMY": [-cp["TopJawPosition"] * 10, cp["BottomJawPosition"] * 10],
                     "MLCX": leafpositions,
@@ -733,15 +733,12 @@ def convert_plan(plan, export_path):
             leaf_pairs = (machine_info.get("MultiLeaf") or {}).get("LeafPairList")
             for key, name in _EXPECTED_JAW_NAMES.items():
                 if key in machine_info and machine_info[key] != name:
-                    plan.logger.warning(
-                        "The machine of beam %s in plan.Pinnacle.Machines names "
-                        "its %s as %s, not %s; the jaw positions are written "
-                        "as if it were %s",
-                        beam_count,
-                        key,
-                        machine_info[key],
-                        name,
-                        name,
+                    raise ValueError(
+                        f"The machine of beam {beam_count} in "
+                        f"plan.Pinnacle.Machines names its {key} "
+                        f"{machine_info[key]!r}, not {name!r}. Which IEC jaw "
+                        "that jaw is has not been verified, so RT Plan "
+                        "export does not support this machine."
                     )
             for energy in machine_info["PhotonEnergyList"]:
                 if energy["Name"] == machineenergyname:

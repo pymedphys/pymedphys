@@ -245,10 +245,24 @@ class PinnacleExport:
 
         Each beam is exported with its own control points, weights and
         isocentre. Step-and-shoot, static and Dynamic Arc beams are
-        supported. The exported apertures are rotated 180 degrees about
-        the beam axis relative to a Pinnacle RT Plan, and RT Plan export
-        is not validated; compare the result with an RT Plan exported by
-        the same Pinnacle version.
+        supported.
+
+        The jaws and MLC are written in the IEC beam limiting device
+        coordinates (PS3.3 Table C.8-50), as in a Pinnacle RT Plan. The
+        machine in 'plan.Pinnacle.Machines' must name its Right, Left,
+        Top and Bottom jaws X1, X2, Y1 and Y2, which gives ASYMX from the
+        negated Right position and the Left position, and ASYMY from the
+        negated Top position and the Bottom position. Pinnacle gives each
+        leaf pair as the X2 bank's position and then the X1 bank's. MLCX
+        lists the X1 bank first, as the negated second value of each leaf
+        pair, and then the X2 bank, as the first value, the leaf pairs in
+        the order of the machine's leaf pair list, which is that of the
+        Leaf Position Boundaries. For the Pinnacle 16.0 test data these equal Pinnacle's
+        own RT Plan, the jaws to its whole millimetres. No other jaw
+        naming or leaf pair order has been compared with Pinnacle's own RT
+        Plan, so none is exported. RT Plan export is not validated;
+        compare the result with an RT Plan exported by the same Pinnacle
+        version.
 
         Parameters
         ----------
@@ -264,7 +278,9 @@ class PinnacleExport:
                 If the machine of a beam gives no MLC leaf pairs, or a
                 different number from the beam's control points, or leaf
                 pairs that are not listed from the most negative Y or are
-                not adjacent; or if the control points of a beam give an odd
+                not adjacent; if the machine names its Right, Left, Top or
+                Bottom jaw other than X1, X2, Y1 or Y2; or if the control
+                points of a beam give an odd
                 number of leaf positions or different numbers of leaf pairs.
                 If a beam has several control points and is neither step and
                 shoot nor a Dynamic Arc; if the weights of a Dynamic Arc are

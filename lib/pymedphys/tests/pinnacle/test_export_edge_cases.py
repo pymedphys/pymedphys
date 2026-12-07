@@ -770,14 +770,15 @@ def test_export_plan_leaf_positions_belong_to_their_boundaries(tmp_path, widths)
     """Each leaf pair's positions are those of the machine row it spans.
 
     The rows of the machine are listed from the most negative Y and are
-    unequal, with a half-opening equal to the row's width, as Pinnacle
-    lists the positions of its rows. The exported MLC is the Pinnacle
-    aperture turned 180 degrees about the beam axis, so its first leaf pair
-    is the machine's last row: it spans the boundaries from the most
-    negative Y, and has that row's half-opening. A symmetric set of rows
-    cannot show a mismatch.
+    unequal. Each row has its width as the position of its second bank's
+    leaf and half its width as the first bank's, as Pinnacle lists the
+    positions of its rows, so the two banks differ and no two rows have
+    the same openings. Leaf pair k of the export is the machine's row k:
+    it spans boundaries k and k + 1 and has that row's openings. A
+    symmetric set of rows cannot show a mismatch.
     """
-    points = [value / 10 for width in widths for value in (width, width)]
+    # (second bank, first bank) of each row, in cm
+    points = [value / 10 for width in widths for value in (width, width / 2)]
     plan = _make_rtplan(
         tmp_path,
         [
@@ -802,69 +803,61 @@ def test_export_plan_leaf_positions_belong_to_their_boundaries(tmp_path, widths)
     leaf_pair_widths = [
         upper - lower for lower, upper in zip(boundaries, boundaries[1:])
     ]
-    assert leaf_pair_widths == widths[::-1]
+    assert leaf_pair_widths == widths
     for cp in beam.ControlPointSequence:
         positions = _positions(cp, "MLCX")
-        assert positions[: len(widths)] == [-width for width in leaf_pair_widths]
+        assert positions[: len(widths)] == [-width / 2 for width in leaf_pair_widths]
         assert positions[len(widths) :] == leaf_pair_widths
 
 
 @pytest.mark.parametrize(
-    "change_machine, message",
+    "names",
     [
-        pytest.param(
-            lambda machine: machine["MultiLeaf"]["LeafPairList"].reverse(),
-            "not listed from the most negative Y",
-            id="listed-from-positive-y",
-        ),
-        pytest.param(
-            lambda machine: machine["MultiLeaf"]["LeafPairList"].insert(
-                1, machine["MultiLeaf"]["LeafPairList"].pop(2)
-            ),
-            "not listed from the most negative Y",
-            id="out-of-order",
-        ),
-        pytest.param(
-            lambda machine: machine["MultiLeaf"]["LeafPairList"][2].update(
-                YCenterPosition=0
-            ),
-            "not listed from the most negative Y",
-            id="repeated-position",
-        ),
+        {"RightJawName": "X2", "LeftJawName": "X1"},
+        {"RightJawName": "X2"},
+        {"LeftJawName": "X1"},
+        {"TopJawName": "Y2", "BottomJawName": "Y1"},
+        {"TopJawName": "Y2"},
+        {"BottomJawName": "Y1"},
+        {"RightJawName": "Right"},
     ],
 )
-def test_export_plan_rejects_leaf_pairs_in_an_unverified_order(
-    tmp_path, change_machine, message
-):
-    """Refuse a leaf pair list that is not in increasing order of Y.
+def test_export_plan_refuses_jaw_names_that_are_not_verified(tmp_path, names):
+    """A machine that names its jaws otherwise than the test data's is refused.
 
-    The Pinnacle test data lists its leaf pairs from the most negative Y,
-    and the leaf positions of a control point follow that list. A list in
-    another order would pair leaf positions with boundaries by a mapping
-    that is not verified, so no RT Plan is written.
+    The test data's machines name the Right, Left, Top and Bottom jaws X1,
+    X2, Y1 and Y2, and their exports equal Pinnacle's own RT Plan. Whether
+    another naming gives IEC axes or only display names has no evidence
+    here, so the jaw positions are not guessed: no RT Plan is written.
     """
     plan = _make_rtplan(
-        tmp_path,
-        [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1, leaf_pairs=3)])],
+        tmp_path, [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)])]
     )
-    plan.machine_info["MultiLeaf"] = _multileaf(tmp_path, [10, 10, 10])
-    change_machine(plan.machine_info)
+    plan.machine_info.update(names)
 
-    with pytest.raises(ValueError, match=message):
+    key = next(iter(names))
+    with pytest.raises(ValueError, match=f"names its {key} {names[key]!r}"):
         PinnacleExport.export_plan(plan, export_path=tmp_path)
 
     assert not list(tmp_path.glob("*.dcm"))
 
-def test_export_plan_warns_of_unexpected_jaw_names(tmp_path, caplog):
+
+def test_export_plan_accepts_the_verified_jaw_names(tmp_path):
     plan = _make_rtplan(
         tmp_path, [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)])]
     )
-    plan.machine_info.update({"RightJawName": "X2", "LeftJawName": "X1"})
+    plan.machine_info.update(
+        {
+            "RightJawName": "X1",
+            "LeftJawName": "X2",
+            "TopJawName": "Y1",
+            "BottomJawName": "Y2",
+        }
+    )
 
-    with caplog.at_level("WARNING"):
-        _export_rtplan(plan, tmp_path)
+    (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
 
-    assert "names its RightJawName as X2, not X1" in caplog.text
+    assert _positions(beam.ControlPointSequence[0], "ASYMX") == [-50, 50]
 
 
 def test_export_plan_asymmetric_aperture_orientation(tmp_path):
@@ -875,7 +868,7 @@ def test_export_plan_asymmetric_aperture_orientation(tmp_path):
     leaf pair lists the second bank's leaf (the X2 side) and then the
     first bank's (the X1 side) in the order of the machine's leaf pairs.
     The first bank of MLCX and the first jaw of a pair are at the
-    negative side of the beam limiting device's axis (PS3.3 C.8.8.14.1),
+    negative side of the beam limiting device's axis (PS3.3 Table C.8-50),
     so X1 = -Right, X2 = Left, Y1 = -Top and Y2 = Bottom, and the first
     bank is the negated second value of each leaf pair. The aperture is
     asymmetric about both axes so that turning it 180 degrees changes
@@ -903,41 +896,68 @@ def test_export_plan_asymmetric_aperture_orientation(tmp_path):
     assert _positions(cp, "MLCX") == [-15, -25, 10, 20]
 
 
-def test_export_plan_asymmetric_mlc_leaf_pair_order(tmp_path):
-    """The first leaf of a bank is at the first Leaf Position Boundary.
+def _rows_of_the_review_example(machine):
+    """Give three rows centres of -25, 15 and -10 mm and widths of 10, 30 and 20 mm.
 
-    The leaf pairs of the machine are listed from the most negative Y,
-    as are the leaf positions of a control point and the boundaries, so
-    the first leaf of each bank is the first leaf pair of the machine.
+    The rows are adjacent, but their order is neither increasing nor
+    decreasing, so no single reversal pairs them with their openings.
+    """
+    for pair, (centre_cm, width_cm) in zip(
+        machine["MultiLeaf"]["LeafPairList"], [(-2.5, 1), (1.5, 3), (-1.0, 2)]
+    ):
+        pair.update(YCenterPosition=centre_cm, Width=width_cm)
+
+
+@pytest.mark.parametrize(
+    "change_machine, message",
+    [
+        pytest.param(
+            lambda machine: machine["MultiLeaf"]["LeafPairList"].reverse(),
+            "not listed from the most negative Y",
+            id="listed-from-positive-y",
+        ),
+        pytest.param(
+            lambda machine: machine["MultiLeaf"]["LeafPairList"].insert(
+                1, machine["MultiLeaf"]["LeafPairList"].pop(2)
+            ),
+            "not listed from the most negative Y",
+            id="out-of-order",
+        ),
+        pytest.param(
+            lambda machine: machine["MultiLeaf"]["LeafPairList"][2].update(
+                YCenterPosition=0
+            ),
+            "not listed from the most negative Y",
+            id="repeated-position",
+        ),
+        pytest.param(
+            _rows_of_the_review_example,
+            "not listed from the most negative Y",
+            id="rows-minus-25-15-minus-10-mm",
+        ),
+    ],
+)
+def test_export_plan_rejects_leaf_pairs_in_an_unverified_order(
+    tmp_path, change_machine, message
+):
+    """Refuse a leaf pair list that is not in increasing order of Y.
+
+    The Pinnacle test data lists its leaf pairs from the most negative Y,
+    and the leaf positions of a control point follow that list. A list in
+    another order would pair leaf positions with boundaries by a mapping
+    that is not verified, so no RT Plan is written.
     """
     plan = _make_rtplan(
         tmp_path,
-        [
-            _beam(
-                "B1",
-                "Iso1",
-                "Static",
-                [_control_point(0, 1, 1, leaf_pairs=3)],
-            )
-        ],
+        [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1, leaf_pairs=3)])],
     )
-    plan.machine_info["MultiLeaf"] = _multileaf(tmp_path, [10, 20, 30])
-    plan.trial_info["BeamList"][0]["CPManager"]["CPManagerObject"]["ControlPointList"][
-        0
-    ]["MLCLeafPositions"] = {"RawData": {"Points[]": "1.0, 1.5, 2.0, 2.5, 3.0, 3.5"}}
+    plan.machine_info["MultiLeaf"] = _multileaf(tmp_path, [10, 10, 10])
+    change_machine(plan.machine_info)
 
-    (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
+    with pytest.raises(ValueError, match=message):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
 
-    assert _floats(_mlc(beam).LeafPositionBoundaries) == [-30, -20, 0, 30]
-    assert _positions(beam.ControlPointSequence[0], "MLCX") == [
-        -15,
-        -25,
-        -35,
-        10,
-        20,
-        30,
-    ]
-
+    assert not list(tmp_path.glob("*.dcm"))
 
 
 @pytest.mark.parametrize("leaf_pairs", [60, 40, 120])
