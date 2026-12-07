@@ -764,7 +764,15 @@ def convert_plan(plan, export_path):
         if machine_found:
             leaf_pairs = (machine_info.get("MultiLeaf") or {}).get("LeafPairList")
             for key, name in _EXPECTED_JAW_NAMES.items():
-                if key in machine_info and machine_info[key] != name:
+                if key not in machine_info:
+                    raise ValueError(
+                        f"The machine of beam {beam_count} in "
+                        f"plan.Pinnacle.Machines does not give its {key}. "
+                        "Which IEC jaw each Pinnacle jaw is has not been "
+                        "verified without it, so RT Plan export does not "
+                        "support this machine."
+                    )
+                if machine_info[key] != name:
                     raise ValueError(
                         f"The machine of beam {beam_count} in "
                         f"plan.Pinnacle.Machines names its {key} "

@@ -285,6 +285,10 @@ def _make_rtplan(path, beams):
     plan.machine_info = {
         "Name": "Linac",
         "VersionTimestamp": "2026-01-01",
+        "RightJawName": "X1",
+        "LeftJawName": "X2",
+        "TopJawName": "Y1",
+        "BottomJawName": "Y2",
         "PhotonEnergyList": [
             {
                 "Name": "6X",
@@ -893,6 +897,35 @@ def test_export_plan_refuses_jaw_names_that_are_not_verified(tmp_path, names):
 
     key = next(iter(names))
     with pytest.raises(ValueError, match=f"names its {key} {names[key]!r}"):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        ["RightJawName", "LeftJawName", "TopJawName", "BottomJawName"],
+        ["LeftJawName", "TopJawName", "BottomJawName"],
+        ["RightJawName"],
+        ["BottomJawName"],
+    ],
+    ids=["none-given", "only-right-given", "right-missing", "bottom-missing"],
+)
+def test_export_plan_refuses_missing_jaw_names(tmp_path, missing):
+    """A machine that does not name all four jaws is refused.
+
+    Every machine of the Pinnacle test data names its Right, Left, Top and
+    Bottom jaws, which is what the X1, X2, Y1 and Y2 mapping rests on. A
+    machine without a name would be exported with that mapping unchecked.
+    """
+    plan = _make_rtplan(
+        tmp_path, [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)])]
+    )
+    for key in missing:
+        del plan.machine_info[key]
+
+    with pytest.raises(ValueError, match=f"does not give its {missing[0]}"):
         PinnacleExport.export_plan(plan, export_path=tmp_path)
 
     assert not list(tmp_path.glob("*.dcm"))

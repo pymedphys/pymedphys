@@ -29,8 +29,8 @@ PyMedPhys 0.40.0; see the :doc:`release notes </release-notes>`.
    jaws X1, X2, Y1 and Y2, and list its MLC leaf pairs from the most negative Y,
    symmetric about Y = 0. The first value of each leaf pair is the X2 bank's,
    and the second the X1 bank's. Export raises ``ValueError`` for a machine
-   that names its jaws otherwise or lists its leaf pairs in another order or
-   off the axis, because no data here shows how those map to IEC axes. The MLC's Leaf Position Boundaries come
+   that does not name its four jaws, names them otherwise, or lists its leaf
+   pairs in another order or off the axis, because no data here shows how those map to IEC axes. The MLC's Leaf Position Boundaries come
    from the leaf pairs of the beam's machine. Without them, export raises
    ``ValueError`` for every MLC, because the number of leaf pairs does not
    identify the model: a Varian Millennium 120 and a Varian HD120 both have 60.
