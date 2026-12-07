@@ -154,99 +154,99 @@ class Pin:
 # To move to a new edition, update the edition and every digest, regenerate,
 # and review the changes to the generated tables.
 PIN = Pin(
-    edition="2026d",
+    edition="2026e",
     sources=(
         PinnedSource(
             "chtml/part15/chapter_E.html",
-            "cb214710fce798ed3688b4cb1d6b2d62ebd254e6946aa3efb3fc14038a41d58d",
+            "81d76c4a5954168f862945dd025e242fdac6394fd0a5c52f8a3f93a2a35e1813",
         ),
         PinnedSource(
             "chtml/part15/sect_E.3.4.html",
-            "d3bf68bd69f8623b34060b7599630634634bcd1a1bcefaf7112ef7847f15d3c9",
+            "d115cceeb57f618b4cbb9247ef88f6770a6a305c6c8989b0c89f7d33eae3b943",
         ),
         PinnedSource(
             "chtml/part15/sect_E.3.10.html",
-            "101ac4aedd9d45fba8adaa35cab22820d6c0cbda82cdf51d7456f4bf3dafe3a0",
+            "fbe78a642090a1c68099ce4fb31d1498167a1cc2078875e4951b0cbb24ebfb53",
         ),
         # The other pages of Annex E, which publish only paragraphs.
         PinnedSource(
             "chtml/part15/sect_E.2.html",
-            "a531a1b3a2800f4a3b458da4342c9593caf123c4a63d52891d5375dc4c4f2852",
+            "6e0ebdb98494190ce84b3329aa29aaeca65bd46957f876f390e369e9d520470b",
         ),
         PinnedSource(
             "chtml/part15/sect_E.3.html",
-            "4632ccf53339f22200870d337ba5d3214d9521827a4a856e00261d64b9c17e9b",
+            "8e4709d0317409469ea6375e05ab4b2143be2270c31a83b1ecce18a4f8715218",
         ),
         PinnedSource(
             "chtml/part15/sect_E.3.2.html",
-            "833c887370775884439566f302c9cadf5f2d019d9220352ccaaabedafa514f62",
+            "5fb0258310d7c45e48253cae8f0a54c4d52c383d95823b5737a7e337fddac0e8",
         ),
         PinnedSource(
             "chtml/part15/sect_E.3.3.html",
-            "e6774d9abb2929ca89550dbcdeb3183bada55f6b78f33e3eed0101b2b1d60d4b",
+            "c6d6f70c6010b8506476c676b931d7bde5b3c8ed904e8861c2ff9b7a82d1120c",
         ),
         PinnedSource(
             "chtml/part15/sect_E.3.5.html",
-            "43b1753b409cdc57ae7e7ede37c38e2fa9b173c2b793fd8ad4ffc4d3ebc7af44",
+            "a39cf73920304e20b6ea06ae53d9b7e3c6f0549b364e0683a8f4420fdb62cff9",
         ),
         PinnedSource(
             "chtml/part15/sect_E.3.6.html",
-            "383d3e53c8b31d8e75e38769faa662e7f72c16fda15ddafeb7e643b9d9becad4",
+            "3b606f39d8e949f3b048033d68ef6e236e67e6792999be647bed6cf4676152ec",
         ),
         PinnedSource(
             "chtml/part15/sect_E.3.7.html",
-            "5831237c2a2ac8133536287341b92f8e933b5062a84a6bb2ea565b075dd755ec",
+            "37718f150d643828becad903e2a2d310284460eb5a20697871af7afb0fe17b38",
         ),
         PinnedSource(
             "chtml/part15/sect_E.3.8.html",
-            "69c61c790299838082f0e9471fed8a2560012a3daa339944ac78139db554fd63",
+            "1d2f6b4ddeef5b562bba137bbe61bf353c6044f6b9b94bc79b1d5323e9178a08",
         ),
         PinnedSource(
             "chtml/part15/sect_E.3.9.html",
-            "eb72f4d70acffc480977797bf94533a06242d0b8838bfd650933af0dc406072c",
+            "8eb5aee83e04dd98b3f02078c10aa1fb89256364fe43206240cbd25895404d2b",
         ),
         PinnedSource(
             "chtml/part15/sect_E.3.11.html",
-            "374f953bbe0bda7e8029b14d532b2f5b1648140b74ec329fe45c521dfc7f048f",
+            "91cb360446283a7ab5a39a82a0272d9f989fc315e602397572dcd77a16fcc2e0",
         ),
         PinnedSource(
             "chtml/part06/chapter_6.html",
-            "7f3518a7edfccf99f5ff90e3efc40ac96e19f34efb7a803ce14962f460a0d2b1",
+            "2f516938a5c65e5185890ee05fb1949af24c2799c871fc554614bcd99ede1b9b",
         ),
         PinnedSource(
             "chtml/part06/chapter_A.html",
-            "778ad3e471c81885b828d814e71b9395fd06a5b64abfe43728e903173a461eff",
+            "1c6607a84cdd486c7bd7576a4e522e0984daae13ea2e2cf6a1d1412f03ee76a3",
         ),
         PinnedSource(
             "chtml/part16/chapter_8.html",
-            "14b5472ced78b0271643725b54a259ab943aafd20dc3d0ba43e6f2e7698c3471",
+            "379801bd7f320d301de2477e2d248bd03fa189fd3823c26cfb57612a491476af",
         ),
         PinnedSource(
             "chtml/part16/sect_CID_7050.html",
-            "075a339ca7a36cd5cee07ccb66a1b03fc4e3f2fb4f527f57ea68a7111971e834",
+            "866962325b6c93d62db1fa784c196066d81ee949c09df2ccc561f8dd995f9614",
         ),
         PinnedSource(
             "chtml/part16/sect_CID_7005.html",
-            "15d1ca542b46cda0a5525f59ea8417f3d253e0259037ac5f567ccf31972f28b0",
+            "d16f7c8c493621a3b09b3496e7046b9bac5f0e077c1603a99b60329b386d8849",
         ),
         PinnedSource(
             "chtml/part16/chapter_L.html",
-            "961864cd5810868701227bfb751eb4085b40c8fe2d6a9057f92e193f6d6c85a4",
+            "51d37d009ccde8af9f605b4ee3f9fcf19ca6a59b7887f6c7ecfa35bc3118865b",
         ),
         # Annex O, the SNOMED IDs of the retired SNOMED designators.
         PinnedSource(
             "chtml/part16/chapter_O.html",
-            "6ae23902e7053fcad0f1ea866f43c96083bb9f2216efcbb1eeba3090feeb271a",
+            "653dd25dfae0d234d59c112aa98b44c162f676614f4029c4bb16ab39ba864bce",
         ),
         PinnedSource(
             "chtml/part04/sect_B.5.html",
-            "a2e6f76967f3bab769299715c01f59757cede79cb9314b5bad60bb72a11e8846",
+            "a01b69473fba9ca8c7bff16c93ed03ee693d39f7f0fde5288706a659d06cb024",
         ),
         # PS3.3 on one page: its module and macro tables span dozens of chtml
         # pages.
         PinnedSource(
             "html/part03.html",
-            "6756c17c08913360c729b666277fb6eed6fda5d1d5b9fde427bbf27c6c1feec6",
+            "46e420b06932fae3bb0359e08327a42a313b6065a97274c9260a86987ad0fa67",
         ),
     ),
     # The real-time IODs' Current Frame Functional Groups Module gives Current
