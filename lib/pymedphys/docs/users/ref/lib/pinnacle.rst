@@ -15,6 +15,17 @@ PyMedPhys 0.40.0; see the :doc:`release notes </release-notes>`.
 
 .. include:: /messages/warning-pinnacle.rst
 
+.. warning::
+
+   **RT Plan export.** Before replacing earlier RT Plan exports, compare the new
+   export with an RT Plan that the same Pinnacle version exported for the same
+   plan: the beams, control point counts, cumulative weights, gantry angles and
+   directions, and isocentres. The exported apertures, meaning the jaws and the
+   MLC banks and their leaf order, are rotated 180 degrees about the beam axis
+   relative to Pinnacle's own RT Plan, so do not use them in an analysis that
+   depends on their orientation. Step-and-shoot, static and Dynamic Arc beams
+   are supported. Other beams with several control points raise ``ValueError``.
+
 .. seealso::
 
    For the command line interface, see :doc:`../cli/pinnacle`.

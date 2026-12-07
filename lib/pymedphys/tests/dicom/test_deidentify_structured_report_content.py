@@ -598,6 +598,8 @@ def _keepable(name, removed):
             "Series Instance UID": "K",
             "Content Date": "K",
             "Frame of Reference UID": "K",
+            # D under every option, writing its label's keyed token.
+            "Tracking Identifier": "D",
             "Tracking Unique Identifier": "K",
             "Source series for segmentation": "K",
         },
@@ -616,6 +618,7 @@ def _keepable(name, removed):
             "Study Date": "C",
             "Series Instance UID": "U",
             "Content Date": "C",
+            "Tracking Identifier": "D",
             "Tracking Unique Identifier": "U",
             "Source series for segmentation": "U",
             "Device Observer UID": "U",
@@ -648,9 +651,8 @@ def test_a_kept_tree_gives_each_listed_value_its_action(
 
     assert not plan.sequestrations
     assert _values_by_concept(dataset, actions) == values
-    # The other values, among them the Tracking Identifier, the Algorithm
-    # Name and Version, and the Patient Orientation, are not listed, so they
-    # take their own rules.
+    # The other values, among them the Algorithm Name and Version and the
+    # Patient Orientation, are not listed, so they take their own rules.
 
 
 @pytest.mark.parametrize("preset, options", [

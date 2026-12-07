@@ -239,10 +239,17 @@ class PinnacleExport:
         An MLC of 60 leaf pairs whose machine gives none is taken to be a
         Varian Millennium 120, with a warning.
 
+        Each beam is exported with its own control points, weights and
+        isocentre. Step-and-shoot, static and Dynamic Arc beams are
+        supported. The exported apertures are rotated 180 degrees about
+        the beam axis relative to a Pinnacle RT Plan, and RT Plan export
+        is not validated; compare the result with an RT Plan exported by
+        the same Pinnacle version.
+
         Parameters
         ----------
             plan : PinnaclePlan
-                The plan for which dose should be exported.
+                The plan for which the RT Plan should be exported.
             export_path : str, optional
                 The file system path where the DICOM object should be
                 exported to.
@@ -254,6 +261,13 @@ class PinnacleExport:
                 beam's MLC does not have 60, or gives a different number
                 from the beam's control points, or leaf pairs that are not
                 adjacent.
+                If a beam has several control points and is neither step and
+                shoot nor a Dynamic Arc; if the weights of a Dynamic Arc are
+                not non-negative fractions that end with 0 and sum to 1 within
+                1e-5; if the gantry turns both ways, by 180 degrees or more
+                between control points, or against the plan's GantryIsCCW and
+                GantryIsCW flags; or if the collimator or couch angle changes
+                during a beam. No RT Plan is written.
         """
 
         # Export rtplan for plan

@@ -28,6 +28,7 @@ from pymedphys._pinnacle.pinnacle_exceptions import (
     MissingBeamDoseError,
     MissingCTImageError,
     MissingTrialBeamsError,
+    UnsupportedBeamError,
 )
 from pymedphys._pinnacle.rtstruct import find_iso_center
 from pymedphys.pinnacle import PinnacleExport, PinnaclePlan
@@ -439,6 +440,11 @@ def test_export_plan_dynamic_arc_control_points(tmp_path):
         270,
         359,
     ]
+    assert [cp.GantryRotationDirection for cp in arc.ControlPointSequence] == [
+        "CW",
+        "CW",
+        "NONE",
+    ]
     assert _cumulative_weights(arc) == pytest.approx([0, 0.5, 1])
     assert [_positions(cp, "MLCX") for cp in arc.ControlPointSequence] == [
         [-10, -10, 10, 10],
@@ -451,6 +457,191 @@ def test_export_plan_dynamic_arc_control_points(tmp_path):
         None,
     ]
     assert _floats(arc.ControlPointSequence[0].IsocenterPosition) == [10, -20, -30]
+
+
+def _export_arc(tmp_path, gantries, weights, beam_type="Dynamic Arc", **cp_manager):
+    """Export one beam with a control point for each gantry angle and weight.
+
+    cp_manager gives further entries of the beam's control point manager,
+    such as the GantryIsCCW flag.
+    """
+    control_points = [
+        _control_point(gantry, weight, 1 + index)
+        for index, (gantry, weight) in enumerate(zip(gantries, weights))
+    ]
+    beam = _beam("ARC", "Iso1", beam_type, control_points)
+    beam["CPManager"]["CPManagerObject"].update(cp_manager)
+    plan = _make_rtplan(tmp_path, [beam])
+    (arc,) = _export_rtplan(plan, tmp_path).BeamSequence
+    return arc
+
+
+def _written_weights(beam):
+    """Return the cumulative weights as written in the file, as text."""
+    return [str(cp.CumulativeMetersetWeight) for cp in beam.ControlPointSequence]
+
+
+@pytest.mark.parametrize(
+    "gantries, cp_manager, directions",
+    [
+        pytest.param([181, 270, 359], {}, ["CW", "CW", "NONE"], id="cw-no-flag"),
+        pytest.param(
+            [181, 270, 359], {"GantryIsCCW": 0}, ["CW", "CW", "NONE"], id="cw-not-ccw"
+        ),
+        pytest.param(
+            [181, 270, 359], {"GantryIsCW": 1}, ["CW", "CW", "NONE"], id="cw-flag"
+        ),
+        pytest.param(
+            [350, 0, 10], {"GantryIsCW": 1}, ["CW", "CW", "NONE"], id="cw-across-zero"
+        ),
+        pytest.param(
+            [350, 0, 10], {}, ["CW", "CW", "NONE"], id="cw-across-zero-derived"
+        ),
+        pytest.param(
+            [10, 0, 350], {"GantryIsCCW": 1}, ["CC", "CC", "NONE"], id="ccw-across-zero"
+        ),
+        pytest.param(
+            [10, 0, 350], {}, ["CC", "CC", "NONE"], id="ccw-across-zero-derived"
+        ),
+        pytest.param([180, 90, 0], {"GantryIsCCW": 1}, ["CC", "CC", "NONE"], id="ccw"),
+        pytest.param([0, 0, 90], {}, ["NONE", "CW", "NONE"], id="pause-before-turn"),
+        pytest.param([45, 45, 45], {"GantryIsCCW": 1}, ["NONE"] * 3, id="stationary"),
+    ],
+)
+def test_export_plan_arc_rotation_directions(
+    tmp_path, gantries, cp_manager, directions
+):
+    """Write the direction of each segment, and NONE where the arc ends.
+
+    PS3.3 C.8.8.14.5 gives the rotation direction of the segment after a
+    control point and ends an arc with NONE. Increasing gantry angle is
+    clockwise, so a rise through 0 degrees, such as 350 to 10, is clockwise
+    and a fall through it counter-clockwise. A gantry that does not move
+    has no direction, whatever the plan's flags say.
+    """
+    arc = _export_arc(tmp_path, gantries, [0.5, 0.5, 0], **cp_manager)
+
+    written = [cp.get("GantryRotationDirection") for cp in arc.ControlPointSequence]
+    if len(set(gantries)) == 1:
+        assert written == ["NONE", None, None]
+    else:
+        assert written == directions
+        assert [cp.GantryAngle for cp in arc.ControlPointSequence] == gantries
+
+
+@pytest.mark.parametrize(
+    "gantries, cp_manager",
+    [
+        pytest.param([181, 270, 359], {"GantryIsCCW": 1}, id="rises-flagged-ccw"),
+        pytest.param([359, 270, 181], {"GantryIsCW": 1}, id="falls-flagged-cw"),
+        pytest.param([359, 270, 181], {"GantryIsCCW": 0}, id="falls-flagged-not-ccw"),
+        pytest.param([10, 20, 10], {}, id="turns-both-ways"),
+        pytest.param([0, 180, 90], {}, id="turn-of-180"),
+    ],
+)
+def test_export_plan_refuses_arc_without_a_direction(tmp_path, gantries, cp_manager):
+    """Refuse a moving gantry whose direction the source cannot settle."""
+    with pytest.raises(UnsupportedBeamError, match="Beam 1"):
+        _export_arc(tmp_path, gantries, [0.5, 0.5, 0], **cp_manager)
+
+    assert not list(tmp_path.glob("RP.*.dcm"))
+
+
+@pytest.mark.parametrize("keyword", ["Collimator", "Couch"])
+def test_export_plan_refuses_changing_collimator_or_couch(tmp_path, keyword):
+    """Refuse an angle that changes, as its rotation direction is unverified."""
+    control_points = [_control_point(0, 1, 1), _control_point(0, 0, 1)]
+    control_points[1][keyword] = 5
+    beam = _beam("B1", "Iso1", "Dynamic Arc", control_points)
+    plan = _make_rtplan(tmp_path, [beam])
+
+    with pytest.raises(UnsupportedBeamError, match=keyword.lower()):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "beam_type", ["Conformal Arc", "Sliding Window", "Static", "Motorised Wedge"]
+)
+def test_export_plan_refuses_other_beams_with_several_control_points(
+    tmp_path, beam_type
+):
+    """Only Dynamic Arc, whose weights were compared with Pinnacle, converts.
+
+    The weights of other beam types may follow other conventions, such as
+    a wedged and an open control point, so they are not guessed.
+    """
+    control_points = [_control_point(0, 0.5, 1), _control_point(0, 0.5, 2)]
+    plan = _make_rtplan(tmp_path, [_beam("B1", "Iso1", beam_type, control_points)])
+
+    with pytest.raises(UnsupportedBeamError, match="Beam 1"):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("RP.*.dcm"))
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        pytest.param([0, 0.5, 1], id="cumulative-weights"),
+        pytest.param([0.5, 0.4, 0], id="sum-below-one"),
+        pytest.param([0.6, 0.6, 0], id="sum-above-one"),
+        pytest.param([0.5, 0.5, 0.0001], id="last-weight-not-zero"),
+        pytest.param([1.5, -0.5, 0], id="negative"),
+        pytest.param([0.5, float("nan"), 0], id="not-finite"),
+        pytest.param([0.5, float("inf"), 0], id="infinite"),
+    ],
+)
+def test_export_plan_refuses_arc_weights_that_are_not_fractions(tmp_path, weights):
+    """Refuse weights that do not end at 0 and sum to 1 within rounding."""
+    with pytest.raises(UnsupportedBeamError, match="weights|weight"):
+        _export_arc(tmp_path, [181, 270, 359], weights)
+
+
+@pytest.mark.parametrize(
+    "fractions, expected",
+    [
+        pytest.param(
+            [0.57, 0.29, 0.12, 0.02, 0],
+            ["0", "0.57", "0.86", "0.98", "1"],
+            id="review-example",
+        ),
+        pytest.param([0.1, 0.2, 0.7, 0], ["0", "0.1", "0.3", "1"], id="tenths"),
+        pytest.param(
+            [0.333333, 0.333333, 0.333333, 0],
+            ["0", "0.33333333", "0.66666667", "1"],
+            id="rounded-thirds",
+        ),
+    ],
+)
+def test_export_plan_arc_cumulative_weights_are_decimal_strings(
+    tmp_path, fractions, expected
+):
+    """Write cumulative weights of at most 16 bytes ending at the final weight.
+
+    The expected values are the decimal sums of the fractions, which sum to
+    1 within 1e-6 where the source rounds them, and the cumulative weights
+    are scaled by that sum so that the beam ends at its declared weight.
+    """
+    arc = _export_arc(tmp_path, list(range(len(fractions))), fractions, GantryIsCW=1)
+
+    written = _written_weights(arc)
+    assert all(len(text) <= 16 for text in written)
+    assert written[-1] == "1" == arc.FinalCumulativeMetersetWeight
+    assert [float(text) for text in written] == pytest.approx(
+        [float(text) for text in expected], abs=1e-8
+    )
+    assert written == sorted(written, key=float)
+
+
+def test_export_plan_arc_weights_keep_the_pinnacle_proportions(tmp_path):
+    """Scale by the weights' rounded sum, which keeps each interval's share."""
+    fractions = [0.333333, 0.333333, 0.333333, 0]
+    arc = _export_arc(tmp_path, [0, 1, 2, 3], fractions)
+
+    cumulative = _cumulative_weights(arc)
+    intervals = [after - before for before, after in zip(cumulative, cumulative[1:])]
+
+    assert intervals == pytest.approx([1 / 3] * 3, abs=1e-8)
 
 
 def test_export_plan_static_beam_after_step_and_shoot(tmp_path):
