@@ -52,3 +52,8 @@ class MissingTrialBeamsError(Exception):
 class MissingBeamDoseError(Exception):
     # Raised when all plan beams are missing dose
     pass
+
+
+class UnsupportedBeamError(ValueError):
+    # Raised when RT Plan export cannot describe a beam without guessing
+    pass
