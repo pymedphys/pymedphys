@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018, 2021, 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,13 +16,15 @@
 """A test suite for the DICOM RT Dose toolbox."""
 
 import copy
+import io
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 from pymedphys._dicom import collection, create, dose, orientation
+from pymedphys._dicom.uid import PYMEDPHYS_ROOT_UID
 
-from ._synthetic_rtdose import ORIENTATIONS, rtdose
+from ._synthetic_rtdose import DOSE_GRID_SCALING, ORIENTATIONS, rtdose
 
 
 @pytest.mark.pydicom
@@ -199,3 +202,313 @@ def test_sum_doses_in_datasets():
         ds2.ImagePositionPatient = [-1, -1.1, -1]
         dose.sum_doses_in_datasets([ds1, ds2])
     ds2.ImagePositionPatient = [-1, -1, -1]
+
+
+def _rtdose_file(
+    pixel_values,
+    transfer_syntax,
+    sop_instance_uid,
+    extended_offsets=False,
+    pixel_representation=0,
+):
+    """Return a 16-bit RT Dose as read back from a file in `transfer_syntax`.
+
+    With `extended_offsets`, an encapsulated dose also carries the Extended
+    Offset Table, its Lengths and the Encapsulated Pixel Data Value Total
+    Length (PS3.3 C.7.6.3).
+    """
+    transfer_syntax = pydicom.uid.UID(transfer_syntax)
+    dataset = rtdose("HFS", shape=pixel_values.shape)
+    dataset.PatientID = "SYNTHETIC"
+    dataset.SOPClassUID = pydicom.uid.RTDoseStorage
+    dataset.SOPInstanceUID = sop_instance_uid
+    dataset.PixelRepresentation = pixel_representation
+    # pydicom encodes RLE Lossless with at most 16 bits allocated.
+    dataset.BitsAllocated, dataset.BitsStored, dataset.HighBit = 16, 16, 15
+    byte_order = "<" if transfer_syntax.is_little_endian else ">"
+    sample_type = "i2" if pixel_representation else "u2"
+    dataset.PixelData = pixel_values.astype(f"{byte_order}{sample_type}").tobytes()
+    dataset.file_meta = pydicom.dataset.FileMetaDataset()
+    if transfer_syntax.is_encapsulated:
+        dataset.file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+        dataset.compress(transfer_syntax, generate_instance_uid=False)
+        if extended_offsets:
+            frames = list(
+                pydicom.encaps.generate_frames(
+                    dataset.PixelData, number_of_frames=len(pixel_values)
+                )
+            )
+            encapsulated, offsets, lengths = pydicom.encaps.encapsulate_extended(frames)
+            dataset.PixelData = encapsulated
+            dataset.ExtendedOffsetTable = offsets
+            dataset.ExtendedOffsetTableLengths = lengths
+            dataset.EncapsulatedPixelDataValueTotalLength = len(encapsulated)
+    else:
+        dataset.file_meta.TransferSyntaxUID = transfer_syntax
+
+    buffer = io.BytesIO()
+    dataset.save_as(buffer, enforce_file_format=True)
+    buffer.seek(0)
+    return pydicom.dcmread(buffer)
+
+
+def _saved_and_read_back(dataset):
+    buffer = io.BytesIO()
+    dataset.save_as(buffer, enforce_file_format=True)
+    buffer.seek(0)
+    return pydicom.dcmread(buffer)
+
+
+def _pixel_array_from_public_decoder(dataset):
+    return pydicom.pixels.pixel_array(dataset)
+
+
+@pytest.fixture(name="public_pixel_decoder")
+def fixture_public_pixel_decoder(monkeypatch):
+    """Decode pixel data with pydicom's public decoder, in either behaviour.
+
+    pydicom 3.0's `Dataset.pixel_array` fails with pydicom's future behaviour,
+    before the code under test runs, so this replaces it for one test with
+    `pydicom.pixels.pixel_array`, the decoder that pydicom 4 keeps.
+    """
+    monkeypatch.setattr(
+        pydicom.dataset.Dataset,
+        "pixel_array",
+        property(_pixel_array_from_public_decoder),
+    )
+
+
+@pytest.mark.pydicom
+def test_sum_doses_in_datasets_gives_a_new_sop_instance_uid():
+    # The sum is a new RT Dose instance, so it needs a UID of its own (PS3.3
+    # C.12.1.1.1), which its File Meta Information repeats (PS3.10 Section
+    # 7.1). An archive holding the first dose could otherwise reject the sum
+    # as a duplicate, or replace one dose with the other.
+    input_uids = ["2.25.1", "2.25.2"]
+    datasets = [
+        _rtdose_file(
+            np.arange(60).reshape(3, 4, 5), pydicom.uid.ExplicitVRLittleEndian, uid
+        )
+        for uid in input_uids
+    ]
+
+    summed = dose.sum_doses_in_datasets(datasets)
+
+    uid = summed.SOPInstanceUID
+    assert uid not in input_uids
+    assert uid.is_valid
+    assert uid.startswith(f"{PYMEDPHYS_ROOT_UID}.")
+    assert summed.file_meta.MediaStorageSOPInstanceUID == uid
+    assert [ds.SOPInstanceUID for ds in datasets] == input_uids
+
+
+@pytest.mark.pydicom
+def test_sum_doses_in_datasets_clears_the_instance_creation_date_and_time():
+    # The creation date and time (PS3.3 Table C.12-1) record when the first
+    # dose's UID was assigned, which is not when the sum's was.
+    datasets = [
+        _rtdose_file(
+            np.arange(60).reshape(3, 4, 5), pydicom.uid.ExplicitVRLittleEndian, uid
+        )
+        for uid in ["2.25.1", "2.25.2"]
+    ]
+    datasets[0].InstanceCreationDate = "20200101"
+    datasets[0].InstanceCreationTime = "101010"
+
+    summed = dose.sum_doses_in_datasets(datasets)
+
+    assert "InstanceCreationDate" not in summed
+    assert "InstanceCreationTime" not in summed
+    assert datasets[0].InstanceCreationDate == "20200101"
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "transfer_syntax, summed_transfer_syntax",
+    [
+        ("ImplicitVRLittleEndian", "ImplicitVRLittleEndian"),
+        ("ExplicitVRLittleEndian", "ExplicitVRLittleEndian"),
+        ("DeflatedExplicitVRLittleEndian", "DeflatedExplicitVRLittleEndian"),
+        ("RLELossless", "ExplicitVRLittleEndian"),
+    ],
+)
+def test_sum_doses_in_datasets_pixel_data_match_transfer_syntax(
+    transfer_syntax, summed_transfer_syntax
+):
+    # The sum is stored as native Pixel Data, so an encapsulated (compressed)
+    # transfer syntax of the first dataset gives way to Explicit VR Little
+    # Endian.
+    transfer_syntax = getattr(pydicom.uid, transfer_syntax)
+    summed_transfer_syntax = getattr(pydicom.uid, summed_transfer_syntax)
+    pixel_values = 100 * np.arange(60).reshape(3, 4, 5)
+    datasets = [
+        _rtdose_file(pixel_values, transfer_syntax, "2.25.1"),
+        _rtdose_file(pixel_values + 50, transfer_syntax, "2.25.2"),
+    ]
+    # Dose is the stored value times Dose Grid Scaling (PS3.3 C.8.8.3).
+    expected = (2 * pixel_values + 50) * DOSE_GRID_SCALING
+
+    summed = dose.sum_doses_in_datasets(datasets)
+
+    assert summed.file_meta.TransferSyntaxUID == summed_transfer_syntax
+    # Only encapsulated Pixel Data has an undefined length (PS3.5 A.4).
+    # pynetdicom encodes a data set for sending without the correction that
+    # dcmwrite makes.
+    assert not summed["PixelData"].is_undefined_length
+    np.testing.assert_allclose(dose.dose_from_dataset(summed), expected, rtol=1e-6)
+
+    saved = _saved_and_read_back(summed)
+    assert saved.file_meta.TransferSyntaxUID == summed_transfer_syntax
+    # Native Pixel Data with more than 8 bits allocated is OW (PS3.5 Annex A).
+    assert saved["PixelData"].VR == "OW"
+    np.testing.assert_allclose(dose.dose_from_dataset(saved), expected, rtol=1e-6)
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour", "public_pixel_decoder")
+def test_sum_doses_in_datasets_writes_the_pixel_bytes_a_dicom_reader_expects():
+    # PS3.5 8.2 stores each 16-bit word of native little endian Pixel Data
+    # low byte first, and the low word of a 32-bit sample first. The hottest
+    # voxel holds 2**31 = 0x80000000, so its bytes are 00 00 00 80, and the
+    # others follow from the scaling. The words are read back here as 16-bit
+    # little endian values, independently of the code under test.
+    pixel_values = 1000 * np.arange(1, 61).reshape(3, 4, 5)
+    datasets = [
+        _rtdose_file(pixel_values, pydicom.uid.ExplicitVRLittleEndian, "2.25.1"),
+        _rtdose_file(pixel_values, pydicom.uid.ExplicitVRLittleEndian, "2.25.2"),
+    ]
+
+    summed = _saved_and_read_back(dose.sum_doses_in_datasets(datasets))
+
+    scaling = float(summed.DoseGridScaling)
+    codes = np.round(2 * pixel_values * DOSE_GRID_SCALING / scaling).astype(np.int64)
+    assert codes.max() == 2**31
+    stored = np.frombuffer(summed.PixelData, dtype="<u2")
+    # The 32-bit samples are within float32 rounding of the exact codes.
+    stored_codes = stored[0::2].astype(np.int64) + (stored[1::2].astype(np.int64) << 16)
+    np.testing.assert_allclose(stored_codes, codes.ravel(), rtol=1e-6)
+    hottest = int(np.argmax(codes.ravel()))
+    assert bytes(summed.PixelData[4 * hottest : 4 * hottest + 4]) == bytes(
+        [0x00, 0x00, 0x00, 0x80]
+    )
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("first", ["ExplicitVRBigEndian", "ExplicitVRLittleEndian"])
+def test_sum_doses_in_datasets_rejects_big_endian_doses(first):
+    # A Big Endian 32-bit sum cannot be written in the word order that
+    # PS3.5 8.2 prescribes, and a reader that follows it would give 1/65,536
+    # of the dose, so Big Endian doses are rejected, wherever they stand.
+    pixel_values = np.arange(60).reshape(3, 4, 5)
+    transfer_syntaxes = [first, "ExplicitVRBigEndian"]
+    datasets = [
+        _rtdose_file(pixel_values, getattr(pydicom.uid, syntax), f"2.25.{i}")
+        for i, syntax in enumerate(transfer_syntaxes)
+    ]
+    if first == "ExplicitVRBigEndian":
+        datasets = datasets[::-1]
+
+    with pytest.raises(ValueError, match="Big Endian"):
+        dose.sum_doses_in_datasets(datasets)
+
+
+@pytest.mark.pydicom
+def test_sum_doses_in_datasets_sums_legacy_signed_doses_into_unsigned_pixel_data():
+    # The sum is stored as unsigned 32-bit values, scaled so that the hottest
+    # voxel holds 2**31, even when the first dose's values are signed. Read as
+    # two's complement (Pixel Representation 1), that voxel would be negative.
+    dataset = rtdose("HFS")
+    dataset.PatientID = "SYNTHETIC"
+    dataset.PixelRepresentation = 1
+    expected = 2 * np.arange(60).reshape(3, 4, 5) * DOSE_GRID_SCALING
+
+    summed = dose.sum_doses_in_datasets([dataset, dataset])
+
+    assert summed.PixelRepresentation == 0
+    np.testing.assert_allclose(dose.dose_from_dataset(summed), expected, rtol=1e-6)
+
+
+@pytest.mark.pydicom
+def test_sum_doses_in_datasets_rejects_a_negative_sum():
+    # Unsigned pixel data would turn a voxel of -1 into a large positive one.
+    first = _rtdose_file(
+        np.array([-100, 400]).reshape(1, 1, 2),
+        pydicom.uid.ExplicitVRLittleEndian,
+        "2.25.1",
+        pixel_representation=1,
+    )
+    second = copy.deepcopy(first)
+    second.SOPInstanceUID = "2.25.2"
+
+    with pytest.raises(ValueError, match="negative"):
+        dose.sum_doses_in_datasets([first, second])
+    # Only the sum matters: the same voxels, summed with a larger dose, work.
+    third = _rtdose_file(
+        np.array([500, 400]).reshape(1, 1, 2),
+        pydicom.uid.ExplicitVRLittleEndian,
+        "2.25.3",
+        pixel_representation=1,
+    )
+    summed = dose.sum_doses_in_datasets([first, third])
+    np.testing.assert_allclose(
+        dose.dose_from_dataset(summed).ravel(),
+        np.array([400, 800]) * DOSE_GRID_SCALING,
+        rtol=1e-6,
+    )
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour", "public_pixel_decoder")
+def test_sum_doses_in_datasets_drops_the_offsets_of_the_encapsulated_stream():
+    # The Extended Offset Table, its Lengths and the Encapsulated Pixel Data
+    # Value Total Length describe encapsulated Pixel Data (PS3.3 C.7.6.3),
+    # which the native sum no longer holds.
+    pixel_values = 100 * np.arange(60).reshape(3, 4, 5)
+    datasets = [
+        _rtdose_file(
+            pixel_values + shift,
+            pydicom.uid.RLELossless,
+            f"2.25.{shift}",
+            extended_offsets=True,
+        )
+        for shift in (1, 2)
+    ]
+    extended_tags = (0x7FE00001, 0x7FE00002, 0x7FE00003)
+    assert all(tag in ds for ds in datasets for tag in extended_tags)
+    expected = (2 * pixel_values + 3) * DOSE_GRID_SCALING
+
+    summed = dose.sum_doses_in_datasets(datasets)
+
+    assert all(tag in ds for ds in datasets for tag in extended_tags)
+    assert not any(tag in summed for tag in extended_tags)
+    saved = _saved_and_read_back(summed)
+    assert not any(tag in saved for tag in extended_tags)
+    assert saved.file_meta.TransferSyntaxUID == pydicom.uid.ExplicitVRLittleEndian
+    # The tolerance covers one step of the sum's stored values.
+    np.testing.assert_allclose(
+        dose.dose_from_dataset(saved), expected, rtol=1e-6, atol=2e-9
+    )
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("transfer_syntax", ["ExplicitVRLittleEndian", "RLELossless"])
+@pytest.mark.usefixtures("pydicom_behaviour", "public_pixel_decoder")
+def test_sum_doses_in_datasets_encoding_with_future_pydicom_behaviour(transfer_syntax):
+    # The encoder, the save and the read back use no API that pydicom 4 will
+    # remove. `Dataset.pixel_array`, which `dose_from_dataset` uses, is
+    # replaced by pydicom's public decoder, as it fails in pydicom 3.0's
+    # future behaviour before the encoder is reached.
+    transfer_syntax = getattr(pydicom.uid, transfer_syntax)
+    pixel_values = 100 * np.arange(60).reshape(3, 4, 5)
+    datasets = [
+        _rtdose_file(pixel_values, transfer_syntax, "2.25.1"),
+        _rtdose_file(pixel_values + 50, transfer_syntax, "2.25.2"),
+    ]
+    expected = (2 * pixel_values + 50) * DOSE_GRID_SCALING
+
+    summed = dose.sum_doses_in_datasets(datasets)
+    saved = _saved_and_read_back(summed)
+
+    assert saved["PixelData"].VR == "OW"
+    assert saved.PixelRepresentation == 0
+    np.testing.assert_allclose(dose.dose_from_dataset(saved), expected, rtol=1e-6)

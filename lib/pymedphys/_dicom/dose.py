@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2025-2026 Matthew Jennings
 # Copyright (C) 2016-2021 Matthew Jennings and Simon Biggs
 
@@ -32,6 +33,7 @@ from .coords import (
 from .header import patient_ids_in_datasets_are_equal
 from .rtplan import get_surface_entry_point_with_fallback, require_gantries_be_zero
 from .structure import pull_structure
+from .uid import generate_uid
 
 # pylint: disable=C0103
 
@@ -384,10 +386,28 @@ def sum_doses_in_datasets(
     -------
     pydicom.dataset.Dataset
         A new DICOM RT Dose dataset whose dose is the sum of all doses
-        within `datasets`
+        within `datasets`. It is based on the first dataset, with a new SOP
+        Instance UID, and stores the sum as unsigned, uncompressed pixel data,
+        in the first dataset's transfer syntax or, if that one encapsulates
+        compressed pixel data, in Explicit VR Little Endian.
+
+    Raises
+    ------
+    ValueError
+        If a dataset is not a supported RT Dose, if the grids do not
+        coincide, if a dataset is stored in Explicit VR Big Endian, or if a
+        voxel of the sum is negative. Big Endian is not supported because its
+        32-bit sum cannot be written in the word order that DICOM prescribes
+        for Big Endian Pixel Data, and a negative sum, which legacy signed
+        inputs can give, cannot be stored in unsigned pixel data.
     """
     for ds in datasets:
         ensure_transfer_syntax(ds)
+
+    if not all(ds.file_meta.TransferSyntaxUID.is_little_endian for ds in datasets):
+        raise ValueError(
+            "DICOM RT Doses stored in Explicit VR Big Endian are not supported"
+        )
 
     if not all(ds.Modality == "RTDOSE" for ds in datasets):
         raise ValueError("`datasets` must only contain DICOM RT Dose datasets.")
@@ -413,9 +433,18 @@ def sum_doses_in_datasets(
 
     ds_summed = copy.deepcopy(datasets[0])
 
+    # The sum is a new instance, so it must not share the first dose's UID.
+    ds_summed.SOPInstanceUID = generate_uid()
+    ds_summed.file_meta.MediaStorageSOPInstanceUID = ds_summed.SOPInstanceUID
+    # The creation date and time (optional) belong to the first dose's UID.
+    for keyword in ("InstanceCreationDate", "InstanceCreationTime"):
+        if keyword in ds_summed:
+            delattr(ds_summed, keyword)
+
     ds_summed.BitsAllocated = 32
     ds_summed.BitsStored = 32
     ds_summed.HighBit = 31
+    ds_summed.PixelRepresentation = 0
     ds_summed.DoseSummationType = "MULTI_PLAN"
     ds_summed.DoseComment = "Summed Dose"
 
@@ -431,10 +460,29 @@ def sum_doses_in_datasets(
 
     doses = np.array([dose_from_dataset(ds) for ds in datasets])
     doses_summed = np.sum(doses, axis=0, dtype=np.float32)
+    if np.min(doses_summed) < 0:
+        raise ValueError(
+            "The summed dose has negative voxels, which unsigned pixel data cannot "
+            "store"
+        )
 
     ds_summed.DoseGridScaling = np.max(doses_summed) / (2 ** int(ds_summed.HighBit))
 
-    pixel_array_summed = (doses_summed / ds_summed.DoseGridScaling).astype(np.uint32)
+    # The sum is stored as native Pixel Data (OW, of defined length), in a
+    # little endian transfer syntax (checked above). An encapsulated
+    # (compressed) transfer syntax cannot describe it, so Explicit VR Little
+    # Endian replaces one, and the elements that describe the encapsulated
+    # stream (Extended Offset Table, its Lengths and the Encapsulated Pixel
+    # Data Value Total Length) are removed.
+    if ds_summed.file_meta.TransferSyntaxUID.is_encapsulated:
+        ds_summed.file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+    for tag in (0x7FE00001, 0x7FE00002, 0x7FE00003):
+        if tag in ds_summed:
+            del ds_summed[tag]
+
+    pixel_array_summed = (doses_summed / ds_summed.DoseGridScaling).astype("<u4")
     ds_summed.PixelData = pixel_array_summed.tobytes()
+    ds_summed["PixelData"].VR = "OW"
+    ds_summed["PixelData"].is_undefined_length = False
 
     return ds_summed
