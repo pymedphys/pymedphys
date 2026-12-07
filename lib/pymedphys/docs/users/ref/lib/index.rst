@@ -12,6 +12,7 @@ itself. Below is the documentation for a range of these libraries.
     coordinate-systems
     dicom
     gamma
+    grid
     interp
     mosaiq
     metersetmap

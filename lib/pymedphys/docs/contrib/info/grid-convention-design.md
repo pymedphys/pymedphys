@@ -21,7 +21,7 @@ The maintainers adopted the convention on 1 December 2026. From then on:
 
 Correcting code that gets an order wrong is a fix of its own, made in a pull request of its own.
 
-Rule 3 needs a grid type, `pymedphys.Grid`, which #2811 is adding. Until it exists, no public function can follow rule 3, and one added in the meantime that takes or returns a gridded array is a departure: list it in that table in the same pull request, with its grid form as what replaces it.
+Rule 3's grid type is `pymedphys.Grid` ([#2847](https://github.com/pymedphys/pymedphys/pull/2847)). Its constructor checks that every dimension has a unique, non-empty name and coordinates that fit the values along it; `transpose` and `with_coordinate_system` derive grids from it; and its [reference page](../../users/ref/lib/grid.rst) documents it for users. A new public function that takes or returns a gridded array takes or returns a `pymedphys.Grid`. No shared code matches two grids yet, so a new public function that takes two matches them by name itself, such as with `other.transpose(*grid.dims)`, and refuses them unless their `coordinate_system` values are equal (decision 12). Existing public functions still take and return arrays and their coordinates by position until their replacements, listed under "Where the stable surface departs", are released; none of those replacements exists yet.
 
 The existing functions of `pymedphys.interpolate` are an exception to rule 3. As #2811 plans, they stay on bare arrays, with coords in the order of the array's dimensions under rule 2, and only their parameters are renamed; `Grid.sample` is the form that takes names. `Grid.sample` is a second exception: #2811 plans it as pointwise, so it returns the value at each position it is given, shaped as the positions broadcast, and not a grid. Given positions that form a grid, as in the replacement for `dicom_dose_interpolate` under "Where the stable surface departs", it returns a gridded array without names, in the order in which the caller built the positions.
 
@@ -214,7 +214,7 @@ These already comply: `slice_axis`, `points_interp`, `keep_dims`, and `interp_co
 
 ## Decisions
 
-The maintainers made these decisions on 1 December 2026. Decisions 1 to 10 answer #2811's, with its numbering, and where #2811's text differs from a decision recorded here, this note holds. This note and its `AGENTS.md` section record decision 1, and decision 3's rename has merged. The rest, including rule 3 and the documentation for users, are not implemented yet; the pull requests that implement them refer to #2811.
+The maintainers made these decisions on 1 December 2026. Decisions 1 to 10 answer #2811's, with its numbering, and where #2811's text differs from a decision recorded here, this note holds. This note and its `AGENTS.md` section record decision 1, and decision 3's rename has merged. [#2847](https://github.com/pymedphys/pymedphys/pull/2847) implements decision 2's carrier, `pymedphys.Grid`, with its reference page; decision 3's names `Grid`, `dims`, `coords`, `values`, and `coordinate_system`; decision 12's `with_coordinate_system`; and decision 14's names of dimensions. [#2845](https://github.com/pymedphys/pymedphys/pull/2845) implements decision 13's conversion of positions, `pymedphys.coordinate_systems.convert_points` and `transform`, with `PatientSetup`; its conversion of grids is not implemented yet. The rest are not implemented yet, including the replacements under "Where the stable surface departs", gamma's matching of two grids, and the user guide; the pull requests that implement them refer to #2811.
 
 | # | Decision | Why |
 | --- | --- | --- |
@@ -235,9 +235,8 @@ The maintainers made these decisions on 1 December 2026. Decisions 1 to 10 answe
 
 ## How the convention is checked
 
-Today the convention is checked in review, against this note. These checks are planned:
+`pymedphys.Grid` refuses coordinates without names, a name that is empty or repeated, and coordinates whose length does not fit the values along their dimension. Beyond that, the convention is checked in review, against this note. These checks are planned:
 
-- a grid refuses coordinates without names, and coordinates whose length does not fit the array;
 - a function that takes a separate argument for each dimension takes each by name, as a keyword, as `Grid.sample(x=..., y=..., z=...)` will;
 - a test of the stable surface's names fails on `axes`, `zyx`, `mesh`, or `resolution` as a word in a name, except in the names listed under "Where the stable surface departs", which it allows until they are removed. It checks words and not meanings, so it backs the vocabulary and does not replace review;
 - a test that library code calls `numpy.meshgrid` with `indexing="ij"`;

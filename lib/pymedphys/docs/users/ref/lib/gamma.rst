@@ -105,25 +105,47 @@ Gamma at a reference point is a minimum over the whole evaluation dose.
 :func:`pymedphys.gamma` looks for it on shells of increasing radius around
 the point, ``search_step_fraction`` of the distance criterion apart, with the
 evaluation dose interpolated linearly at points no farther apart on each
-shell.
+shell. Both interpolators, ``"pymedphys"`` and ``"scipy"``, interpolate
+linearly on evaluation coordinates converted to float64. NumPy combines
+the reference coordinates with the shell offsets to build the query array.
+SciPy then converts that array to float64, which can round a position even
+on the zero-radius shell. For the ``"pymedphys"`` interpolator, supply float64
+reference coordinates if their dtype is unsupported by Numba, such as
+``numpy.longdouble`` on platforms where it is wider than float64. Conversion
+to float64 can round wider floating-point coordinates and integers beyond
+``2**53`` in magnitude. Recenter both grids before conversion when the
+offsets are small relative to the coordinates.
 
 - In exact arithmetic, the search can only overestimate gamma, because
   every point it samples is a candidate for the minimum, although values
   above ``gamma_cap`` are reported as the cap. Too coarse a step therefore
-  reports passing points as failing, never the reverse. This holds where the
-  evaluation dose is interpolated linearly between the coordinates given, as
-  it always is with ``interpolator="scipy"``. With the default interpolator,
-  it can fail on axes that are only nearly evenly spaced, as described
-  :ref:`below <gamma-search-nearly-even-axes>`.
+  reports passing points as failing, never the reverse.
 - In floating point, the interpolated doses and the values found from them
   are also rounded, in either direction, by an amount that grows with the
   magnitude of the doses relative to the dose criterion. So a gamma within
   that amount of 1 can be reported on either side of 1. For example, with
-  an evaluation dose of 4.3 at 0, 1, 2, and 3 mm, ``interpolator="scipy"``
+  an evaluation dose of 4.3 at 0, 1, 2, and 3 mm, the default interpolator
   gives 4.300000000000001 at 0.41 mm. Against a reference dose of
   5.300000000000001 there, at 1%/1 mm with a normalisation dose of 100 and
   ``lower_dose_cutoff_percent=0``, gamma is reported as 1.0, a pass, though
   its exact value for these float64 inputs is 1.0000000000000009, a fail.
+- Adding a shell offset to a large reference coordinate can round the
+  sampled position even when every input coordinate is exactly representable.
+  The search interpolates the dose at the rounded position and uses the
+  shell radius in the distance term. For example, take evaluation doses of
+  96, 100, and 100 Gy at 0, 1, and 2 mm, and a 100 Gy reference dose at
+  0 mm. With global 1%/0.75 mm, a normalisation dose of 100 Gy, and the
+  default step, gamma is about 1.264911, a fail. After adding :math:`2^{52}`
+  mm to all coordinates, the next float64 value above the reference
+  coordinate is 1 mm away.
+  The 0.525 mm shell then samples the node 1 mm away, and the search reports
+  gamma of 0.7, a pass. If the gap between representable coordinates
+  approaches or exceeds the search step, subtract a nearby common origin
+  from both grids before precision is lost. For integer coordinates,
+  use arithmetic that can represent every difference exactly before
+  converting to float64. In each unsigned dimension, choose a
+  representable origin at or below both grids' minimum coordinate to avoid
+  wraparound.
 - Where the minimum lies well inside the evaluation grid, the overestimate
   has a bound, given :ref:`below <gamma-search-bound>`. At the default step,
   where the evaluation dose changes by one dose criterion across one distance
@@ -186,35 +208,33 @@ axes with more than one value and
     c_2 = \tfrac{\sqrt{10}}{4} \approx 0.791, \qquad
     c_3 = \tfrac{\sqrt{19}}{4} \approx 1.090.
 
-Where no evaluation axis has more than one value, gamma is exact, except
-that values above ``gamma_cap`` are reported as the cap.
+For a single evaluation point, the search gives the exact gamma in exact
+arithmetic, subject to ``gamma_cap``.
 
 Moving a distance :math:`\rho` changes the distance term of gamma by at most
 :math:`\rho / \Delta d`, and the dose term by at most
 :math:`L \rho / \lvert \Delta D \rvert`, where the evaluation dose changes
 with position at a rate of at most :math:`L`. Points the search samples
-outside the evaluation grid are not used. So where a point of the exact
-minimum lies at least :math:`c_n h` inside every edge of the evaluation grid,
-along each of its axes with more than one value,
+outside the evaluation grid are not used. In exact arithmetic, where a
+point of the exact minimum lies at least :math:`c_n h` inside every edge of
+the evaluation grid along each dimension with more than one value,
 
 .. math::
 
     0 \le \gamma_{\mathrm{reported}} - \gamma \le c_n f \sqrt{1 + G^2},
     \qquad G = \frac{L\,\Delta d}{\lvert \Delta D \rvert},
 
-to within rounding, where :math:`L` is the largest rate of change of the
-interpolated evaluation dose, in any direction, within :math:`c_n h` of that
-point. :math:`G` is the largest change in the evaluation dose across one
+where :math:`L` is the largest rate of change of the interpolated evaluation
+dose, in any direction, within :math:`c_n h` of that point. :math:`G` is the
+largest change in the evaluation dose across one
 distance criterion, in multiples of :math:`\lvert \Delta D \rvert`. With
 local normalisation, :math:`\Delta D`, and so :math:`G`, belong to each
 reference point. The bound does not apply to values below 1 with
 ``skip_once_passed=True``, whose search may have stopped early, or to values
 reported as ``gamma_cap``, which can be below the exact minimum.
 
-Here :math:`\gamma` is the exact minimum for the evaluation dose
-interpolated linearly between the coordinates given. The default
-interpolator can depart from that on axes that are only nearly evenly
-spaced, as described :ref:`below <gamma-search-nearly-even-axes>`.
+Here :math:`\gamma` is the exact minimum at the supplied reference position
+for the evaluation dose interpolated linearly on the float64 evaluation grid.
 
 The points of the exact minimum lie within :math:`\gamma\,\Delta d` of the
 reference point. So the condition holds for every reference point that lies
@@ -285,89 +305,6 @@ spans :math:`-2 \le y \le 2` mm at 1 mm spacing, with the dose
 - With the steeper dose :math:`122.01375 - 40y` and :math:`x` first, the
   exact minimum is 0.550 and the bound is 3.163. Gamma is reported as 10.018,
   an overestimate of nearly three times the bound.
-
-.. _gamma-search-nearly-even-axes:
-
-Nearly evenly spaced evaluation axes
-====================================
-
-The statement that the search can only overestimate gamma, and the bound
-above, are for the evaluation dose interpolated linearly between the
-coordinates given. That is what ``interpolator="scipy"`` does, and what the
-default interpolator does on evenly spaced axes. The default interpolator
-also accepts an axis whose spacings match the spacing between its two lowest
-coordinates only to within the default tolerances of ``numpy.allclose``,
-relative 1e-5 and absolute 1e-8. It finds each point's cell from the
-coordinates given, but weights the dose within the cell by that spacing, so
-the weight at the far side of a cell is the ratio of the cell's width to
-that spacing instead of 1. A point on a boundary between cells, a grid point
-included, takes the cell below it. Write :math:`s_k` for the spacing between
-the two lowest coordinates of axis :math:`k`,
-:math:`r_k = \lvert w_k - s_k \rvert / s_k` for a cell of width :math:`w_k`
-along that axis, and :math:`R` for the largest minus the smallest dose at
-the cell's corners. Within the cell, the default interpolator's dose departs
-from linear interpolation between the coordinates given by at most
-
-.. math::
-
-    \tfrac{R}{2} \left[ \prod_k \left( 1 + 2 r_k \right) - 1 \right],
-
-to within rounding, and the dose jumps across the cell's upper boundaries
-by at most as much.
-
-Where only one axis has cells of another width, the limit is :math:`r_k R`,
-and the dose jumps only across cell boundaries along that axis. Where
-several axes do, their weights multiply. To first order in the
-:math:`r_k`, the limit is the sum of the single-axis limits :math:`r_k R`.
-Where a cell is wider than :math:`s_k` along two or more axes, the departure
-can exceed that sum, by up to :math:`2 r_j r_k R` for two axes, which
-matters where the :math:`r_k` are large. The limit is reached at the far
-corner of a cell whose corner doses alternate between two values, as on a
-chequerboard, where the cell is wider than :math:`s_k` along each axis with
-:math:`r_k > 0`, or where only one axis has :math:`r_k > 0`.
-
-:math:`r_k` can reach 1e-5 plus 1e-8 divided by :math:`s_k`, in the units of
-the coordinates. So it depends on the spacing: it is at most about 1e-5 on an
-axis with a spacing of 1 mm given in mm, about 1.4e-5 for 2.5 mm given in
-metres, and about 1e-2 for a spacing of 1e-6 in any unit.
-
-Gamma at each sample then differs from its value under linear interpolation
-by at most the departure there divided by :math:`\lvert \Delta D \rvert`.
-Write :math:`E` for the largest departure anywhere within the evaluation
-grid's extent, not only at its points, divided by
-:math:`\lvert \Delta D \rvert`. The largest of the cells' limits above serves
-for that departure. With local normalisation, :math:`E`, like :math:`G`,
-belongs to each reference point, and is largest where the reference dose is
-smallest in magnitude. Both interpolators sample the same points, and
-without ``skip_once_passed=True`` the search stops only where no farther
-shell can give a lower value. So the reported value then lies within
-:math:`E` of the value that ``interpolator="scipy"`` reports, wherever the
-reference point lies. A value not reported as ``gamma_cap`` is at least
-:math:`\gamma - E`, with ``skip_once_passed=True`` as well, and, where the
-bound :math:`b` for linear interpolation applies, at most
-:math:`\gamma + b + E`. These hold to within rounding.
-
-The two directions differ. Below :math:`\gamma`, the error in a value not
-reported as ``gamma_cap`` is limited by the departure at the sample that
-gives the value: the value is at least :math:`\gamma` minus that departure
-divided by :math:`\lvert \Delta D \rvert`. So a failing point is reported as
-passing only where the dose departs from linear interpolation at that
-sample. In the example below, that sample is the reference point, and the
-error is the departure there divided by :math:`\lvert \Delta D \rvert`.
-Above :math:`\gamma`, there is no such limit. The default interpolator can
-move the dose at some samples near the point of the exact minimum away from
-the reference dose, so that another sample, where the dose is exact, gives
-the reported value. So a passing point can be reported as failing even where
-the default interpolator gives the exact dose at the sample that sets the
-reported value.
-
-For example, take evaluation coordinates of 0, 1, 2.000009, and 3.000009 mm
-with doses of 98, 99, 100, and 100, and a reference dose of 101.000005 at
-2.000009 mm. At 1%/1 mm with a normalisation dose of 100, the exact gamma is
-1.000005, a fail, and ``interpolator="scipy"`` reports it. The default
-interpolator gives a dose of 100.000009 at the reference point and reports
-0.999996, a pass. Pass ``interpolator="scipy"`` where the evaluation
-coordinates are not evenly spaced to within rounding.
 
 
 **************

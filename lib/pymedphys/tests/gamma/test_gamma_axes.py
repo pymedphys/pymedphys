@@ -160,9 +160,10 @@ def test_evaluation_axes_may_mix_read_only_and_writable_arrays(read_only):
 
     # Whether an array can be written to says nothing about the doses or
     # where they are, so gamma must not change. Numba compiles the kernel
-    # separately for each mixture of array types, and with fastmath two such
-    # versions need not agree to the last bit, hence a tolerance in place of
-    # exact equality. It is far below the change that a wrong axis makes.
+    # separately for each mixture of array types. Without fast-math those
+    # versions should agree exactly, but a tolerance keeps this test about
+    # the axes, not code generation. It is far below the change that a wrong
+    # axis makes.
     np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
 
 
@@ -387,6 +388,29 @@ def test_far_disjoint_grids_skip_empty_search_shells():
 def test_nonfinite_evaluation_axis_is_rejected(axis):
     with pytest.raises(ValueError, match="finite"):
         pymedphys.gamma(np.array([0.0, 1.0]), np.ones(2), axis, np.ones(2), 3, 3)
+
+
+@pytest.mark.parametrize("interpolator", ["pymedphys", "scipy"])
+@pytest.mark.parametrize(
+    "coord", [np.array([-1e308, 1e308]), np.array([1e308, -1e308])]
+)
+def test_evaluation_coords_whose_spacing_overflows_are_rejected(coord, interpolator):
+    # The spacing of these finite coordinates overflows float64 to infinity,
+    # which passes the test for even spacing and gives a weight of 0, or NaN
+    # near the top of the cell: gamma at 0 mm came out as 0 against a
+    # reference dose of 20, where the evaluation dose is 60.
+    with pytest.raises(ValueError, match="too large for float64"):
+        pymedphys.gamma(
+            np.array([0.0]),
+            np.array([20.0]),
+            coord,
+            np.array([20.0, 100.0]),
+            1,
+            1,
+            normalisation_dose=100,
+            gamma_cap=2,
+            interpolator=interpolator,
+        )
 
 
 def test_nonfinite_reference_axis_is_rejected():
