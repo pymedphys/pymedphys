@@ -15,4 +15,7 @@
    unequal voxel sizes. A re-export has the same SOP Instance UID and file
    name as the earlier one: replace the earlier RT Dose in your analysis
    inputs, and check that your software has loaded the corrected geometry,
-   before repeating any analysis.
+   before repeating any analysis. The experimental DICOM RT viewer reads
+   the two Pixel Spacing values in the opposite order, so it displays dose
+   pixels of unequal row and column spacing distorted until pull request
+   #2832 corrects it.
