@@ -51,6 +51,7 @@ from pymedphys._imports import pydicom
 from pymedphys._pinnacle.pinnacle_exceptions import (
     MissingCTImageError,
     MissingTrialBeamsError,
+    UnsupportedBeamError,
 )
 
 from .constants import (
@@ -62,22 +63,31 @@ from .constants import (
     RTStructSOPClassUID,
 )
 
-# The Leaf Position Boundaries (mm) of a Varian Millennium 120 MLC, which
-# has 40 leaf pairs 5 mm wide between two sets of 10 pairs 10 mm wide
-MILLENNIUM_120_LEAF_POSITION_BOUNDARIES = (
-    list(range(-200, -100, 10)) + list(range(-100, 100, 5)) + list(range(100, 201, 10))
-)
+# How far (mm) a leaf pair's edge may be from the next one's: the rounding of the
+# values in the machine file, which have a few decimal places. The small
+# addition keeps a seam of exactly this size from failing on binary round-off.
+_ADJACENCY_TOLERANCE_MM = 0.01 + 1e-9
 
 
-def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number, logger):
-    """Return the Leaf Position Boundaries of a beam's MLC in mm.
+def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number):
+    """Return the Leaf Position Boundaries of a machine's MLC in mm.
 
     An MLC of N leaf pairs has N + 1 boundaries, the edges of its leaf
     pairs (PS3.3 C.8.8.14). Pinnacle gives each leaf pair of a machine's
-    MLC by its YCenterPosition and Width in cm. Without its machine's
-    leaf pairs, an MLC of 60 leaf pairs is taken, with a warning, to be a
-    Varian Millennium 120, whose boundaries earlier versions wrote for
-    every MLC.
+    MLC by its YCenterPosition and Width in cm, and gives the leaf
+    positions of a control point in the order of the machine's list. In the
+    Pinnacle 16.0 test data, whose list runs from the most negative Y, the
+    k-th Pinnacle row of a control point is the k-th leaf pair of Pinnacle's
+    own RT Plan, counting from the most negative Y (PS3.3 C.8.8.14). The
+    test data's 80 leaf pairs are all 5 mm wide, so it cannot tell the
+    order of rows of different widths. Only a list from the most negative Y
+    is accepted; another order would need a mapping that no data here
+    verifies.
+
+    The leaf count alone does not identify the MLC: a Varian Millennium 120
+    and a Varian HD120 both have 60 leaf pairs, 5 and 2.5 mm wide, over
+    different spans. Without the machine's leaf pairs no boundaries are
+    written.
 
     Parameters
     ----------
@@ -88,35 +98,28 @@ def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number, log
         The number of leaf pairs in the beam's MLC positions.
     beam_number : int
         The beam's number, for messages.
-    logger : logging.Logger
-        The logger for the warning.
 
     Returns
     -------
     list of float
-        The number_of_leaf_pairs + 1 boundaries, in increasing order.
+        The number_of_leaf_pairs + 1 boundaries, in increasing order, which
+        are those of the machine's leaf pairs in the order of its list.
 
     Raises
     ------
     ValueError
-        If there are no leaf pairs and the MLC does not have 60 leaf
-        pairs, or the leaf pairs differ in number from the MLC's or are
-        not adjacent.
+        If there are no leaf pairs, the leaf pairs differ in number from
+        the MLC's, are not listed from the most negative Y, or are not
+        adjacent.
     """
     if not leaf_pairs:
-        if number_of_leaf_pairs != 60:
-            raise ValueError(
-                "plan.Pinnacle.Machines gives no MLC leaf pairs for the machine "
-                f"of beam {beam_number}, so the Leaf Position Boundaries of its "
-                "MLC are unknown"
-            )
-        logger.warning(
-            "plan.Pinnacle.Machines gives no MLC leaf pairs for the machine of "
-            "beam %s; using the Leaf Position Boundaries of a Varian "
-            "Millennium 120 MLC",
-            beam_number,
+        raise ValueError(
+            "plan.Pinnacle.Machines gives no MLC leaf pairs for the machine "
+            f"of beam {beam_number}, so the Leaf Position Boundaries of its "
+            f"MLC are unknown, and its {number_of_leaf_pairs} leaf pairs do "
+            "not identify the MLC. Export the plan again from a Pinnacle "
+            "archive whose machine record has the MLC's leaf pairs."
         )
-        return list(MILLENNIUM_120_LEAF_POSITION_BOUNDARIES)
 
     if len(leaf_pairs) != number_of_leaf_pairs:
         raise ValueError(
@@ -125,10 +128,20 @@ def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number, log
             "the beam's control points"
         )
 
-    # In mm, from the most negative Y, whichever end the file lists first
-    centres_and_widths = sorted(
+    # In mm, in the order of the machine's list
+    centres_and_widths = [
         (10 * pair["YCenterPosition"], 10 * pair["Width"]) for pair in leaf_pairs
-    )
+    ]
+    if any(
+        later[0] <= earlier[0]
+        for earlier, later in zip(centres_and_widths, centres_and_widths[1:])
+    ):
+        raise ValueError(
+            f"The MLC leaf pairs of the machine of beam {beam_number} in "
+            "plan.Pinnacle.Machines are not listed from the most negative Y, "
+            "in increasing order, so which leaf positions belong to which "
+            "Leaf Position Boundaries is not verified"
+        )
     boundaries = [centre - width / 2 for centre, width in centres_and_widths]
     last_centre, last_width = centres_and_widths[-1]
     boundaries.append(last_centre + last_width / 2)
@@ -136,7 +149,7 @@ def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number, log
     # Each leaf pair must end where the next begins, within 0.01 mm for
     # the rounding of the values in the file
     for (_, width), lower, upper in zip(centres_and_widths, boundaries, boundaries[1:]):
-        if width <= 0 or not math.isclose(upper - lower, width, abs_tol=0.01):
+        if width <= 0 or abs(upper - lower - width) > _ADJACENCY_TOLERANCE_MM:
             raise ValueError(
                 f"The MLC leaf pairs of the machine of beam {beam_number} in "
                 "plan.Pinnacle.Machines are not adjacent, so Leaf Position "
@@ -158,11 +171,58 @@ _EXPECTED_JAW_NAMES = {
 }
 
 
-def _leaf_pairs_listed_from_positive_y(leaf_pairs):
-    """Return whether a machine's LeafPairList runs towards negative Y."""
-    if not leaf_pairs or len(leaf_pairs) < 2:
-        return False
-    return leaf_pairs[0]["YCenterPosition"] > leaf_pairs[-1]["YCenterPosition"]
+def _leaf_pair_count(beam_number, number_of_positions, leaf_pair_count):
+    """Return the number of leaf pairs that a control point's MLC positions give.
+
+    A beam's MLC has one number of leaf pairs N, and each of its control
+    points gives 2N positions (PS3.3 C.8.8.14).
+
+    Parameters
+    ----------
+    beam_number : int
+        The beam's number, for the error message.
+    number_of_positions : int
+        The number of MLC leaf positions of the control point.
+    leaf_pair_count : int or None
+        The number of leaf pairs of the beam's earlier control points, or
+        None for its first.
+
+    Raises
+    ------
+    UnsupportedBeamError
+        If the control point gives no positions or an odd number of them,
+        or a different number of leaf pairs from the beam's earlier
+        control points.
+    """
+    if number_of_positions == 0 or number_of_positions % 2:
+        raise UnsupportedBeamError(
+            f"Beam {beam_number}: a control point gives {number_of_positions} "
+            "MLC leaf positions, not two for each leaf pair. "
+            "RT Plan export does not support this beam."
+        )
+    pairs = number_of_positions // 2
+    if leaf_pair_count is not None and pairs != leaf_pair_count:
+        raise UnsupportedBeamError(
+            f"Beam {beam_number}: its control points give {leaf_pair_count} "
+            f"and {pairs} MLC leaf pairs. "
+            "RT Plan export does not support this beam."
+        )
+    return pairs
+
+
+# The only multi-control-point beam type whose weights were compared with
+# Pinnacle's own RT Plan: the VMAT arc of the repository's Pinnacle 16.0 test
+# data, whose "SetBeamType" is "Dynamic Arc".
+_ARC_BEAM_TYPE = "DYNAMIC ARC"
+
+# How far the weights of an arc may sum from 1. Pinnacle writes each weight
+# with 6 significant digits at most, so rounding moves a weight by at most
+# 5e-6 of its value, and a sum of fractions of 1 by at most 5e-6, whatever
+# the number of control points.
+_ARC_WEIGHT_TOLERANCE = 1e-5
+
+# A control point step of 180 degrees or more has no shortest way round.
+_AMBIGUOUS_STEP = 180
 
 
 def _value_changes(cp_values, key):
@@ -170,7 +230,127 @@ def _value_changes(cp_values, key):
     return any(values[key] != cp_values[0][key] for values in cp_values)
 
 
-def _add_control_point_values(control_point, cp_values, index):
+def _gantry_rotation_directions(beam_number, angles, cp_manager):
+    """Return the Gantry Rotation Direction of each DICOM control point.
+
+    DICOM gives the direction of the segment after a control point, and
+    ends an arc with NONE (PS3.3 C.8.8.14.5). Increasing gantry angle is
+    clockwise. A segment's direction is that of its shortest turn. It is
+    written only where it agrees with the Pinnacle plan's own
+    "GantryIsCCW" and "GantryIsCW" flags, which a native Pinnacle export of
+    the repository's arc (decreasing angles, GantryIsCCW 1) confirms for
+    counter-clockwise. A gantry that does not move gets NONE throughout.
+
+    Parameters
+    ----------
+    beam_number : int
+        The beam's number, for the error message.
+    angles : list of float
+        The gantry angle of each DICOM control point, in degrees.
+    cp_manager : dict
+        The beam's control point manager, which may hold the flags.
+
+    Raises
+    ------
+    UnsupportedBeamError
+        If the gantry turns in both directions, turns by 180 degrees or
+        more between control points, or turns against the beam's flags.
+    """
+    turns = []
+    for start, end in zip(angles, angles[1:]):
+        step = (end - start + 180) % 360 - 180
+        if abs(step) < 1e-9:
+            step = 0
+        elif abs(abs(step) - _AMBIGUOUS_STEP) < 1e-9:
+            raise UnsupportedBeamError(
+                f"Beam {beam_number}: the gantry turns {_AMBIGUOUS_STEP} degrees "
+                "between control points, so its direction cannot be determined. "
+                "RT Plan export does not support this beam."
+            )
+        turns.append(step)
+
+    moving = {"CW" if step > 0 else "CC" for step in turns if step}
+    if not moving:
+        return ["NONE"] * len(angles)
+    if len(moving) > 1:
+        raise UnsupportedBeamError(
+            f"Beam {beam_number}: the gantry turns both ways. "
+            "RT Plan export does not support this beam."
+        )
+    (direction,) = moving
+
+    flagged = set()
+    if cp_manager.get("GantryIsCCW") == 1:
+        flagged.add("CC")
+    if cp_manager.get("GantryIsCCW") == 0:
+        flagged.add("CW")
+    if cp_manager.get("GantryIsCW") == 1:
+        flagged.add("CW")
+    if flagged and flagged != {direction}:
+        raise UnsupportedBeamError(
+            f"Beam {beam_number}: the gantry angles turn {direction}, but the "
+            "plan's GantryIsCCW and GantryIsCW flags do not. "
+            "RT Plan export does not support this beam."
+        )
+
+    return ["NONE" if step == 0 else direction for step in turns] + ["NONE"]
+
+
+def _arc_cumulative_weights(beam_number, weights):
+    """Return an arc's cumulative meterset weights as DICOM Decimal Strings.
+
+    Each Pinnacle weight is the fraction of the beam's MU delivered from
+    its control point to the next, so the last is 0 and the weights sum to
+    1. The sum may differ from 1 by the rounding of the weights, and the
+    cumulative weights are scaled by it so that they keep the weights'
+    proportions and end at the Final Cumulative Meterset Weight of 1.
+
+    Parameters
+    ----------
+    beam_number : int
+        The beam's number, for the error message.
+    weights : list
+        The Weight of each Pinnacle control point.
+
+    Returns
+    -------
+    list of str
+        One value for each control point, of at most 16 bytes, from "0" to
+        exactly "1", that never decrease.
+
+    Raises
+    ------
+    UnsupportedBeamError
+        If a weight is negative or not finite, the last is not 0, or the
+        sum is further from 1 than the rounding of the weights explains.
+    """
+    values = [float(weight) for weight in weights]
+    if not all(math.isfinite(value) and value >= 0 for value in values):
+        raise UnsupportedBeamError(
+            f"Beam {beam_number}: a control point weight is negative or not "
+            "finite. RT Plan export does not support this beam."
+        )
+    total = math.fsum(values)
+    if values[-1] != 0 or abs(total - 1) > _ARC_WEIGHT_TOLERANCE:
+        raise UnsupportedBeamError(
+            f"Beam {beam_number}: the control point weights are not fractions "
+            "of the beam's MU that end at 0 and sum to 1. "
+            "RT Plan export does not support this beam."
+        )
+
+    cumulative = ["0"]
+    for index in range(1, len(values) - 1):
+        text = pydicom.valuerep.format_number_as_ds(
+            round(math.fsum(values[:index]) / total, 8)
+        )
+        if "." in text and "e" not in text.lower():
+            text = text.rstrip("0").rstrip(".")
+        cumulative.append(text)
+    cumulative.append("1")
+    return cumulative
+
+
+def _add_control_point_values(control_point, cp_values, index, gantry_direction="NONE"):
     """Add a Pinnacle control point's values to a later DICOM control point.
 
     A beam's first control point gives every value, and a value that
@@ -189,11 +369,16 @@ def _add_control_point_values(control_point, cp_values, index):
     index : int
         The index of the Pinnacle control point that the DICOM control
         point encodes.
+    gantry_direction : str, optional
+        The Gantry Rotation Direction of the control point, written with
+        the gantry angle where the gantry angle changes during the beam.
     """
     values = cp_values[index]
     for keyword in ("GantryAngle", "BeamLimitingDeviceAngle", "PatientSupportAngle"):
         if _value_changes(cp_values, keyword):
             setattr(control_point, keyword, values[keyword])
+    if _value_changes(cp_values, "GantryAngle"):
+        control_point.GantryRotationDirection = gantry_direction
 
     for device_type in ("ASYMX", "ASYMY", "MLCX"):
         if device_type == "MLCX" or _value_changes(cp_values, device_type):
@@ -406,10 +591,12 @@ def convert_plan(plan, export_path):
         plan.logger.debug("Number of control points: %s", numctrlpts)
 
         cp_values = []
+        leaf_pair_count = None
         for cp in cp_manager["ControlPointList"]:
             metersetweight.append(cp["Weight"])
 
             points = cp["MLCLeafPositions"]["RawData"]["Points[]"].split(",")
+            leaf_pair_count = _leaf_pair_count(beam_count, len(points), leaf_pair_count)
             p_count = 0
             leafpositions1 = []
             leafpositions2 = []
@@ -565,21 +752,10 @@ def convert_plan(plan, export_path):
                         "Using DosePerMuAtCalibration of: %s", dose_per_mu_at_cal
                     )
 
-        bounds = _leaf_position_boundaries(
-            leaf_pairs, len(leafpositions) // 2, beam_count, plan.logger
-        )
-
-        # The leaf positions of a control point are assumed to follow the
-        # order of the machine's LeafPairList. The boundaries increase, so
-        # a list from the most positive Y has its leaf positions reversed
-        # to match them.
-        if _leaf_pairs_listed_from_positive_y(leaf_pairs):
-            for values in cp_values:
-                half = len(values["MLCX"]) // 2
-                values["MLCX"] = (
-                    values["MLCX"][:half][::-1] + values["MLCX"][half:][::-1]
-                )
-            leafpositions = cp_values[0]["MLCX"]
+        # The leaf positions above are in the order of the machine's rows,
+        # from the most negative Y, so leaf pair k of the exported MLC is
+        # the machine's row k, between boundaries k and k + 1.
+        bounds = _leaf_position_boundaries(leaf_pairs, leaf_pair_count, beam_count)
 
         prescripdose = beam["MonitorUnitInfo"]["PrescriptionDose"]
         normdose = beam["MonitorUnitInfo"]["NormalizedDose"]
@@ -596,16 +772,46 @@ def convert_plan(plan, export_path):
                 beam_count - 1
             ].BeamMeterset = prescripdose / (normdose * dose_per_mu_at_cal)
 
-        gantryrotdir = "NONE"
-        if (
-            "GantryIsCCW" in cp_manager
-        ):  # This may be a problem here!!!! Not sure how to Pinnacle does this, could
-            # be 1 if CW, must be somewhere that states if gantry is rotating or not
-            if cp_manager["GantryIsCCW"] == 1:
-                gantryrotdir = "CC"
-        if "GantryIsCW" in cp_manager:
-            if cp_manager["GantryIsCW"] == 1:
-                gantryrotdir = "CW"
+        # Which Pinnacle control point each DICOM control point encodes, and
+        # what is verified for the beam. Anything else is refused.
+        beam_type = beam["SetBeamType"].upper()
+        step_and_shoot = "STEP" in beam_type and "SHOOT" in beam_type
+        if len(cp_values) != numctrlpts:
+            raise UnsupportedBeamError(
+                f"Beam {beam_count}: its number of control points does not "
+                "match its control point list."
+            )
+        if step_and_shoot:
+            dicom_indices = [j // 2 for j in range(2 * numctrlpts)]
+        elif numctrlpts == 1:
+            dicom_indices = [0, 0]
+        elif beam_type == _ARC_BEAM_TYPE:
+            dicom_indices = list(range(numctrlpts))
+        else:
+            raise UnsupportedBeamError(
+                f"Beam {beam_count}: RT Plan export supports step and shoot, "
+                "static and Dynamic Arc beams, not other beams with several "
+                "control points."
+            )
+        for keyword, axis in (
+            ("BeamLimitingDeviceAngle", "collimator"),
+            ("PatientSupportAngle", "couch"),
+        ):
+            if _value_changes(cp_values, keyword):
+                raise UnsupportedBeamError(
+                    f"Beam {beam_count}: the {axis} angle changes during the "
+                    "beam, and its direction of rotation is not verified. "
+                    "RT Plan export does not support this beam."
+                )
+        gantry_directions = _gantry_rotation_directions(
+            beam_count,
+            [cp_values[index]["GantryAngle"] for index in dicom_indices],
+            cp_manager,
+        )
+        gantryrotdir = gantry_directions[0]
+        arc_weights = None
+        if beam_type == _ARC_BEAM_TYPE and numctrlpts > 1 and not step_and_shoot:
+            arc_weights = _arc_cumulative_weights(beam_count, metersetweight[1:])
 
         plan.logger.debug(
             "Beam MU: %s",
@@ -617,10 +823,7 @@ def convert_plan(plan, export_path):
         doserate = 0
         if "DoseRate" in beam:  # TODO What to do if DoseRate isn't available in Beam?
             doserate = beam["DoseRate"]
-        if (
-            "STEP" in beam["SetBeamType"].upper()
-            and "SHOOT" in beam["SetBeamType"].upper()
-        ):
+        if step_and_shoot:
             plan.logger.debug("Using Step & Shoot")
 
             ds.BeamSequence[beam_count - 1].NumberOfControlPoints = numctrlpts * 2
@@ -783,6 +986,7 @@ def convert_plan(plan, export_path):
                         ds.BeamSequence[beam_count - 1].ControlPointSequence[j],
                         cp_values,
                         j // 2,
+                        gantry_directions[j],
                     )
                 ds.BeamSequence[
                     beam_count - 1
@@ -823,7 +1027,7 @@ def convert_plan(plan, export_path):
                 ].NumberOfLeafJawPairs = "1"
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
-                ].NumberOfLeafJawPairs = p_count / 2
+                ].NumberOfLeafJawPairs = leaf_pair_count
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
                 ].LeafPositionBoundaries = bounds
@@ -872,8 +1076,8 @@ def convert_plan(plan, export_path):
                 ].ReferencedDoseReferenceSequence.append(pydicom.dataset.Dataset())
                 ds.BeamSequence[beam_count - 1].ControlPointSequence[
                     j
-                ].CumulativeMetersetWeight = sum(
-                    float(weight) for weight in metersetweight[: j + 1]
+                ].CumulativeMetersetWeight = (
+                    metersetweight[j] if arc_weights is None else arc_weights[j]
                 )
                 if j == 0:  # first control point beam meterset always zero
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
@@ -992,6 +1196,7 @@ def convert_plan(plan, export_path):
                         ds.BeamSequence[beam_count - 1].ControlPointSequence[j],
                         cp_values,
                         min(j, numctrlpts - 1),
+                        gantry_directions[j],
                     )
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
@@ -1033,7 +1238,7 @@ def convert_plan(plan, export_path):
                 ].NumberOfLeafJawPairs = "1"
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
-                ].NumberOfLeafJawPairs = p_count / 2
+                ].NumberOfLeafJawPairs = leaf_pair_count
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
                 ].LeafPositionBoundaries = bounds

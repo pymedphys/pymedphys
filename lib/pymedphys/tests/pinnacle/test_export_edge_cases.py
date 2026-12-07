@@ -15,6 +15,9 @@
 
 """Exercise Pinnacle export edge cases without downloading patient datasets."""
 
+# pylint: disable = too-many-lines
+# One module holds the synthetic plan helpers that every export case shares.
+
 import functools
 import logging
 import struct
@@ -28,6 +31,7 @@ from pymedphys._pinnacle.pinnacle_exceptions import (
     MissingBeamDoseError,
     MissingCTImageError,
     MissingTrialBeamsError,
+    UnsupportedBeamError,
 )
 from pymedphys._pinnacle.rtstruct import find_iso_center
 from pymedphys.pinnacle import PinnacleExport, PinnaclePlan
@@ -191,15 +195,18 @@ def test_exports_reject_missing_trial_beams(tmp_path, exporter, beam_list):
     assert not list(tmp_path.glob("*.dcm"))
 
 
-def _control_point(gantry, weight, leaf_cm, jaw_cm=5, leaf_pairs=2):
+def _control_point(gantry, weight, leaf_cm, jaw_cm=5, leaf_pairs=2, points=None):
     """Supply a Pinnacle control point with an MLC of leaf_pairs leaf pairs.
 
     Every leaf is leaf_cm and every jaw jaw_cm from the central axis, so
     in DICOM its MLCX positions are -10 * leaf_cm mm on the first bank
     and 10 * leaf_cm mm on the second, and each jaw pair is at
-    -10 * jaw_cm and 10 * jaw_cm mm.
+    -10 * jaw_cm and 10 * jaw_cm mm. Points, if given, are the leaf
+    positions in cm as Pinnacle lists them, two for each leaf pair.
     """
-    points = ", ".join([str(leaf_cm)] * (2 * leaf_pairs))
+    if points is None:
+        points = [leaf_cm] * (2 * leaf_pairs)
+    points = ", ".join(str(point) for point in points)
     return {
         "Gantry": gantry,
         "Collimator": 0,
@@ -439,6 +446,11 @@ def test_export_plan_dynamic_arc_control_points(tmp_path):
         270,
         359,
     ]
+    assert [cp.GantryRotationDirection for cp in arc.ControlPointSequence] == [
+        "CW",
+        "CW",
+        "NONE",
+    ]
     assert _cumulative_weights(arc) == pytest.approx([0, 0.5, 1])
     assert [_positions(cp, "MLCX") for cp in arc.ControlPointSequence] == [
         [-10, -10, 10, 10],
@@ -451,6 +463,191 @@ def test_export_plan_dynamic_arc_control_points(tmp_path):
         None,
     ]
     assert _floats(arc.ControlPointSequence[0].IsocenterPosition) == [10, -20, -30]
+
+
+def _export_arc(tmp_path, gantries, weights, beam_type="Dynamic Arc", **cp_manager):
+    """Export one beam with a control point for each gantry angle and weight.
+
+    cp_manager gives further entries of the beam's control point manager,
+    such as the GantryIsCCW flag.
+    """
+    control_points = [
+        _control_point(gantry, weight, 1 + index)
+        for index, (gantry, weight) in enumerate(zip(gantries, weights))
+    ]
+    beam = _beam("ARC", "Iso1", beam_type, control_points)
+    beam["CPManager"]["CPManagerObject"].update(cp_manager)
+    plan = _make_rtplan(tmp_path, [beam])
+    (arc,) = _export_rtplan(plan, tmp_path).BeamSequence
+    return arc
+
+
+def _written_weights(beam):
+    """Return the cumulative weights as written in the file, as text."""
+    return [str(cp.CumulativeMetersetWeight) for cp in beam.ControlPointSequence]
+
+
+@pytest.mark.parametrize(
+    "gantries, cp_manager, directions",
+    [
+        pytest.param([181, 270, 359], {}, ["CW", "CW", "NONE"], id="cw-no-flag"),
+        pytest.param(
+            [181, 270, 359], {"GantryIsCCW": 0}, ["CW", "CW", "NONE"], id="cw-not-ccw"
+        ),
+        pytest.param(
+            [181, 270, 359], {"GantryIsCW": 1}, ["CW", "CW", "NONE"], id="cw-flag"
+        ),
+        pytest.param(
+            [350, 0, 10], {"GantryIsCW": 1}, ["CW", "CW", "NONE"], id="cw-across-zero"
+        ),
+        pytest.param(
+            [350, 0, 10], {}, ["CW", "CW", "NONE"], id="cw-across-zero-derived"
+        ),
+        pytest.param(
+            [10, 0, 350], {"GantryIsCCW": 1}, ["CC", "CC", "NONE"], id="ccw-across-zero"
+        ),
+        pytest.param(
+            [10, 0, 350], {}, ["CC", "CC", "NONE"], id="ccw-across-zero-derived"
+        ),
+        pytest.param([180, 90, 0], {"GantryIsCCW": 1}, ["CC", "CC", "NONE"], id="ccw"),
+        pytest.param([0, 0, 90], {}, ["NONE", "CW", "NONE"], id="pause-before-turn"),
+        pytest.param([45, 45, 45], {"GantryIsCCW": 1}, ["NONE"] * 3, id="stationary"),
+    ],
+)
+def test_export_plan_arc_rotation_directions(
+    tmp_path, gantries, cp_manager, directions
+):
+    """Write the direction of each segment, and NONE where the arc ends.
+
+    PS3.3 C.8.8.14.5 gives the rotation direction of the segment after a
+    control point and ends an arc with NONE. Increasing gantry angle is
+    clockwise, so a rise through 0 degrees, such as 350 to 10, is clockwise
+    and a fall through it counter-clockwise. A gantry that does not move
+    has no direction, whatever the plan's flags say.
+    """
+    arc = _export_arc(tmp_path, gantries, [0.5, 0.5, 0], **cp_manager)
+
+    written = [cp.get("GantryRotationDirection") for cp in arc.ControlPointSequence]
+    if len(set(gantries)) == 1:
+        assert written == ["NONE", None, None]
+    else:
+        assert written == directions
+        assert [cp.GantryAngle for cp in arc.ControlPointSequence] == gantries
+
+
+@pytest.mark.parametrize(
+    "gantries, cp_manager",
+    [
+        pytest.param([181, 270, 359], {"GantryIsCCW": 1}, id="rises-flagged-ccw"),
+        pytest.param([359, 270, 181], {"GantryIsCW": 1}, id="falls-flagged-cw"),
+        pytest.param([359, 270, 181], {"GantryIsCCW": 0}, id="falls-flagged-not-ccw"),
+        pytest.param([10, 20, 10], {}, id="turns-both-ways"),
+        pytest.param([0, 180, 90], {}, id="turn-of-180"),
+    ],
+)
+def test_export_plan_refuses_arc_without_a_direction(tmp_path, gantries, cp_manager):
+    """Refuse a moving gantry whose direction the source cannot settle."""
+    with pytest.raises(UnsupportedBeamError, match="Beam 1"):
+        _export_arc(tmp_path, gantries, [0.5, 0.5, 0], **cp_manager)
+
+    assert not list(tmp_path.glob("RP.*.dcm"))
+
+
+@pytest.mark.parametrize("keyword", ["Collimator", "Couch"])
+def test_export_plan_refuses_changing_collimator_or_couch(tmp_path, keyword):
+    """Refuse an angle that changes, as its rotation direction is unverified."""
+    control_points = [_control_point(0, 1, 1), _control_point(0, 0, 1)]
+    control_points[1][keyword] = 5
+    beam = _beam("B1", "Iso1", "Dynamic Arc", control_points)
+    plan = _make_rtplan(tmp_path, [beam])
+
+    with pytest.raises(UnsupportedBeamError, match=keyword.lower()):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "beam_type", ["Conformal Arc", "Sliding Window", "Static", "Motorised Wedge"]
+)
+def test_export_plan_refuses_other_beams_with_several_control_points(
+    tmp_path, beam_type
+):
+    """Only Dynamic Arc, whose weights were compared with Pinnacle, converts.
+
+    The weights of other beam types may follow other conventions, such as
+    a wedged and an open control point, so they are not guessed.
+    """
+    control_points = [_control_point(0, 0.5, 1), _control_point(0, 0.5, 2)]
+    plan = _make_rtplan(tmp_path, [_beam("B1", "Iso1", beam_type, control_points)])
+
+    with pytest.raises(UnsupportedBeamError, match="Beam 1"):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("RP.*.dcm"))
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        pytest.param([0, 0.5, 1], id="cumulative-weights"),
+        pytest.param([0.5, 0.4, 0], id="sum-below-one"),
+        pytest.param([0.6, 0.6, 0], id="sum-above-one"),
+        pytest.param([0.5, 0.5, 0.0001], id="last-weight-not-zero"),
+        pytest.param([1.5, -0.5, 0], id="negative"),
+        pytest.param([0.5, float("nan"), 0], id="not-finite"),
+        pytest.param([0.5, float("inf"), 0], id="infinite"),
+    ],
+)
+def test_export_plan_refuses_arc_weights_that_are_not_fractions(tmp_path, weights):
+    """Refuse weights that do not end at 0 and sum to 1 within rounding."""
+    with pytest.raises(UnsupportedBeamError, match="weights|weight"):
+        _export_arc(tmp_path, [181, 270, 359], weights)
+
+
+@pytest.mark.parametrize(
+    "fractions, expected",
+    [
+        pytest.param(
+            [0.57, 0.29, 0.12, 0.02, 0],
+            ["0", "0.57", "0.86", "0.98", "1"],
+            id="review-example",
+        ),
+        pytest.param([0.1, 0.2, 0.7, 0], ["0", "0.1", "0.3", "1"], id="tenths"),
+        pytest.param(
+            [0.333333, 0.333333, 0.333333, 0],
+            ["0", "0.33333333", "0.66666667", "1"],
+            id="rounded-thirds",
+        ),
+    ],
+)
+def test_export_plan_arc_cumulative_weights_are_decimal_strings(
+    tmp_path, fractions, expected
+):
+    """Write cumulative weights of at most 16 bytes ending at the final weight.
+
+    The expected values are the decimal sums of the fractions, which sum to
+    1 within 1e-6 where the source rounds them, and the cumulative weights
+    are scaled by that sum so that the beam ends at its declared weight.
+    """
+    arc = _export_arc(tmp_path, list(range(len(fractions))), fractions, GantryIsCW=1)
+
+    written = _written_weights(arc)
+    assert all(len(text) <= 16 for text in written)
+    assert written[-1] == "1" == arc.FinalCumulativeMetersetWeight
+    assert [float(text) for text in written] == pytest.approx(
+        [float(text) for text in expected], abs=1e-8
+    )
+    assert written == sorted(written, key=float)
+
+
+def test_export_plan_arc_weights_keep_the_pinnacle_proportions(tmp_path):
+    """Scale by the weights' rounded sum, which keeps each interval's share."""
+    fractions = [0.333333, 0.333333, 0.333333, 0]
+    arc = _export_arc(tmp_path, [0, 1, 2, 3], fractions)
+
+    cumulative = _cumulative_weights(arc)
+    intervals = [after - before for before, after in zip(cumulative, cumulative[1:])]
+
+    assert intervals == pytest.approx([1 / 3] * 3, abs=1e-8)
 
 
 def test_export_plan_static_beam_after_step_and_shoot(tmp_path):
@@ -568,51 +765,95 @@ def test_export_plan_leaf_position_boundaries_from_machine(
             assert len(_positions(cp, "MLCX")) == 2 * leaf_pairs
 
 
-def test_export_plan_leaf_pairs_listed_from_positive_y(tmp_path):
-    """The boundaries increase whichever end of the MLC is listed first."""
-    plan = _make_rtplan(
-        tmp_path, [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)])]
-    )
-    plan.machine_info["MultiLeaf"]["LeafPairList"].reverse()
+@pytest.mark.parametrize("widths", [[10, 20], [10, 20, 30], [30, 10, 20, 15]])
+def test_export_plan_leaf_positions_belong_to_their_boundaries(tmp_path, widths):
+    """Each leaf pair's positions are those of the machine row it spans.
 
-    (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
-
-    assert _floats(_mlc(beam).LeafPositionBoundaries) == [-10, 0, 10]
-
-
-def test_export_plan_leaf_positions_follow_leaf_pairs_listed_from_positive_y(
-    tmp_path,
-):
-    """The leaf positions are reordered with the boundaries.
-
-    A machine that lists its leaf pairs from the most positive Y, with
-    the leaf positions of a control point in the same order (assumed:
-    the order of Points[] is that of the machine's LeafPairList), has
-    its leaf pairs reversed to the increasing order of the boundaries,
-    so the MLC is not mirrored in Y.
+    The rows of the machine are listed from the most negative Y and are
+    unequal, with a half-opening equal to the row's width, as Pinnacle
+    lists the positions of its rows. The exported MLC is the Pinnacle
+    aperture turned 180 degrees about the beam axis, so its first leaf pair
+    is the machine's last row: it spans the boundaries from the most
+    negative Y, and has that row's half-opening. A symmetric set of rows
+    cannot show a mismatch.
     """
-    control_point = _control_point(0, 1, 1, leaf_pairs=3)
-    # (second bank, first bank) of the leaf pair at the most positive Y
-    # first, in cm
-    control_point["MLCLeafPositions"] = {
-        "RawData": {"Points[]": "1.0, 1.5, 2.0, 2.5, 3.0, 3.5"}
-    }
-    plan = _make_rtplan(tmp_path, [_beam("B1", "Iso1", "Static", [control_point])])
-    plan.machine_info["MultiLeaf"] = _multileaf(tmp_path, [10, 20, 30])
-    plan.machine_info["MultiLeaf"]["LeafPairList"].reverse()
+    points = [value / 10 for width in widths for value in (width, width)]
+    plan = _make_rtplan(
+        tmp_path,
+        [
+            _beam(
+                "B1",
+                "Iso1",
+                "Step & Shoot MLC",
+                [
+                    _control_point(0, 0.5, 1, points=points),
+                    _control_point(0, 0.5, 1, points=points),
+                ],
+            )
+        ],
+    )
+    plan.machine_info["MultiLeaf"] = _multileaf(tmp_path, widths)
 
     (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
 
-    assert _floats(_mlc(beam).LeafPositionBoundaries) == [-30, -20, 0, 30]
-    assert _positions(beam.ControlPointSequence[0], "MLCX") == [
-        -35,
-        -25,
-        -15,
-        30,
-        20,
-        10,
+    boundaries = _floats(_mlc(beam).LeafPositionBoundaries)
+    assert boundaries[0] == -sum(widths) / 2
+    assert boundaries[-1] == sum(widths) / 2
+    leaf_pair_widths = [
+        upper - lower for lower, upper in zip(boundaries, boundaries[1:])
     ]
+    assert leaf_pair_widths == widths[::-1]
+    for cp in beam.ControlPointSequence:
+        positions = _positions(cp, "MLCX")
+        assert positions[: len(widths)] == [-width for width in leaf_pair_widths]
+        assert positions[len(widths) :] == leaf_pair_widths
 
+
+@pytest.mark.parametrize(
+    "change_machine, message",
+    [
+        pytest.param(
+            lambda machine: machine["MultiLeaf"]["LeafPairList"].reverse(),
+            "not listed from the most negative Y",
+            id="listed-from-positive-y",
+        ),
+        pytest.param(
+            lambda machine: machine["MultiLeaf"]["LeafPairList"].insert(
+                1, machine["MultiLeaf"]["LeafPairList"].pop(2)
+            ),
+            "not listed from the most negative Y",
+            id="out-of-order",
+        ),
+        pytest.param(
+            lambda machine: machine["MultiLeaf"]["LeafPairList"][2].update(
+                YCenterPosition=0
+            ),
+            "not listed from the most negative Y",
+            id="repeated-position",
+        ),
+    ],
+)
+def test_export_plan_rejects_leaf_pairs_in_an_unverified_order(
+    tmp_path, change_machine, message
+):
+    """Refuse a leaf pair list that is not in increasing order of Y.
+
+    The Pinnacle test data lists its leaf pairs from the most negative Y,
+    and the leaf positions of a control point follow that list. A list in
+    another order would pair leaf positions with boundaries by a mapping
+    that is not verified, so no RT Plan is written.
+    """
+    plan = _make_rtplan(
+        tmp_path,
+        [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1, leaf_pairs=3)])],
+    )
+    plan.machine_info["MultiLeaf"] = _multileaf(tmp_path, [10, 10, 10])
+    change_machine(plan.machine_info)
+
+    with pytest.raises(ValueError, match=message):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("*.dcm"))
 
 def test_export_plan_warns_of_unexpected_jaw_names(tmp_path, caplog):
     plan = _make_rtplan(
@@ -698,26 +939,34 @@ def test_export_plan_asymmetric_mlc_leaf_pair_order(tmp_path):
     ]
 
 
-def test_export_plan_60_leaf_pairs_without_machine_leaf_pairs(tmp_path, caplog):
-    """Without its machine's leaf pairs, a 60-pair MLC is a Millennium 120.
 
-    A Varian Millennium 120 MLC has 40 leaf pairs 5 mm wide between two
-    sets of 10 pairs 10 mm wide, centred on the central axis. Earlier
-    versions wrote its boundaries for every MLC.
+@pytest.mark.parametrize("leaf_pairs", [60, 40, 120])
+def test_export_plan_refuses_an_mlc_without_machine_leaf_pairs(tmp_path, leaf_pairs):
+    """Without its machine's leaf pairs, the MLC's boundaries are unknown.
+
+    A Varian Millennium 120 and a Varian HD120 both have 60 leaf pairs but
+    span -200 to 200 mm and -110 to 110 mm, so the number of leaf pairs
+    does not identify the MLC. Earlier versions wrote the boundaries of a
+    Millennium 120 for every 60-pair MLC.
     """
     plan = _make_rtplan(
         tmp_path,
-        [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1, leaf_pairs=60)])],
+        [
+            _beam(
+                "B1",
+                "Iso1",
+                "Static",
+                [_control_point(0, 1, 1, leaf_pairs=leaf_pairs)],
+            )
+        ],
     )
     del plan.machine_info["MultiLeaf"]
 
-    (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
+    with pytest.raises(ValueError, match="do not identify the MLC") as error:
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
 
-    widths = [10] * 10 + [5] * 40 + [10] * 10
-    assert _floats(_mlc(beam).LeafPositionBoundaries) == [
-        -200 + sum(widths[:pair]) for pair in range(61)
-    ]
-    assert "Varian Millennium 120" in caplog.text
+    assert f"{leaf_pairs} leaf pairs" in str(error.value)
+    assert not list(tmp_path.glob("*.dcm"))
 
 
 @pytest.mark.parametrize(
@@ -760,6 +1009,91 @@ def test_export_plan_rejects_unknown_leaf_boundaries(tmp_path, change_machine, m
     change_machine(plan.machine_info)
 
     with pytest.raises(ValueError, match=message):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.parametrize(
+    "second_centre_cm, adjacent",
+    [
+        pytest.param(-18.5, True, id="no-gap"),
+        pytest.param(-18.4991, True, id="gap-0.009-mm"),
+        pytest.param(-18.499, True, id="gap-0.010-mm"),
+        pytest.param(-18.4989, False, id="gap-0.011-mm"),
+        pytest.param(-18.501, True, id="overlap-0.010-mm"),
+        pytest.param(-18.5011, False, id="overlap-0.011-mm"),
+    ],
+)
+def test_export_plan_leaf_pair_adjacency_threshold(
+    tmp_path, second_centre_cm, adjacent
+):
+    """A seam of up to 0.010 mm between leaf pairs is rounding, and no more.
+
+    The limit is inclusive, so a seam of exactly 0.010 mm, which binary
+    arithmetic gives as 0.010000000000019 mm, passes.
+    """
+    plan = _make_rtplan(
+        tmp_path, [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)])]
+    )
+    pairs = plan.machine_info["MultiLeaf"]["LeafPairList"]
+    pairs[0].update(YCenterPosition=-19.5, Width=1)
+    pairs[1].update(YCenterPosition=second_centre_cm, Width=1)
+
+    if adjacent:
+        (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
+        assert _mlc(beam).NumberOfLeafJawPairs == 2
+    else:
+        with pytest.raises(ValueError, match="not adjacent"):
+            PinnacleExport.export_plan(plan, export_path=tmp_path)
+        assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.parametrize(
+    "beam_type, positions, message",
+    [
+        pytest.param(
+            "Step & Shoot MLC",
+            [4, 6],
+            "give 2 and 3 MLC leaf pairs",
+            id="step-and-shoot-more-later",
+        ),
+        pytest.param(
+            "Step & Shoot MLC",
+            [4, 2],
+            "give 2 and 1 MLC leaf pairs",
+            id="step-and-shoot-fewer-later",
+        ),
+        pytest.param(
+            "Dynamic Arc", [4, 4, 6], "give 2 and 3 MLC leaf pairs", id="arc-last"
+        ),
+        pytest.param(
+            "Step & Shoot MLC",
+            [4, 5, 4],
+            "gives 5 MLC leaf positions",
+            id="odd-interior-array",
+        ),
+        pytest.param(
+            "Step & Shoot MLC", [3, 3, 3], "gives 3 MLC leaf positions", id="odd-all"
+        ),
+        pytest.param("Static", [3], "gives 3 MLC leaf positions", id="odd-static"),
+    ],
+)
+def test_export_plan_rejects_inconsistent_leaf_counts(
+    tmp_path, beam_type, positions, message
+):
+    """Every control point gives 2N positions for the same N leaf pairs.
+
+    An odd array, and a later control point whose count differs from the
+    first's, are refused whichever control point they are at, so no RT Plan
+    declares one number of leaf pairs and writes another.
+    """
+    control_points = [
+        _control_point(0, 0.5, 1, points=[1] * count) for count in positions
+    ]
+    plan = _make_rtplan(tmp_path, [_beam("B1", "Iso1", beam_type, control_points)])
+
+    with pytest.raises(UnsupportedBeamError, match=f"Beam 1.*{message}"):
         PinnacleExport.export_plan(plan, export_path=tmp_path)
 
     assert not list(tmp_path.glob("*.dcm"))
