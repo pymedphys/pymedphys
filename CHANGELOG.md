@@ -12,6 +12,14 @@ This project adheres to
 
 ## Unreleased
 
+### Bounded iCOM connection attempts
+
+The iCOM listener applies its ten-second socket timeout before connecting,
+so connection attempts use the same bound as reads. A failed or interrupted
+connection attempt closes the newly allocated socket before propagating
+the error to the existing retry handler.
+[PR #2718](https://github.com/pymedphys/pymedphys/pull/2718)
+
 ### Executed-test coverage evidence
 
 Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.
