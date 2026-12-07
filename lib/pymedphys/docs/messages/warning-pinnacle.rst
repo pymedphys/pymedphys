@@ -9,3 +9,10 @@
    version, and some objects may not be converted correctly. Before using the
    output in research, compare it with the corresponding DICOM objects
    exported directly by the same Pinnacle version.
+
+   RT Dose exported with earlier versions of PyMedPhys may place the
+   dose in the wrong positions for feet-first plans and for dose grids with
+   unequal voxel sizes. A re-export has the same SOP Instance UID and file
+   name as the earlier one: replace the earlier RT Dose in your analysis
+   inputs, and check that your software has loaded the corrected geometry,
+   before repeating any analysis.
