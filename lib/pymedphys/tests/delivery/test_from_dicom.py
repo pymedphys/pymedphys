@@ -15,7 +15,8 @@
 # limitations under the License.
 
 
-# pylint: disable = redefined-outer-name
+# The plan builders below are shared with the export tests.
+# pylint: disable = redefined-outer-name, too-many-lines
 
 from copy import deepcopy
 
@@ -914,7 +915,9 @@ def _plan_with_two_definitions_of_beam_one():
 @pytest.mark.parametrize("method", ["from_dicom", "to_dicom"])
 def test_two_definitions_of_a_referenced_beam_number_are_an_error(method):
     plan = _plan_with_two_definitions_of_beam_one()
-    delivery = pymedphys.Delivery.from_dicom(_plan_referencing((_field(1, 0, 6, 20), 40.0)))
+    delivery = pymedphys.Delivery.from_dicom(
+        _plan_referencing((_field(1, 0, 6, 20), 40.0))
+    )
 
     with pytest.raises(ValueError, match=r"Beam Number 1.*more than one beam"):
         if method == "from_dicom":

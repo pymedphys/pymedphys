@@ -435,7 +435,11 @@ def test_to_dicom_rules_out_a_group_whose_field_is_far_from_the_measured_angle()
 
 @pytest.mark.parametrize(
     ("turns", "perturbation"),
-    [(turns, perturbation) for turns in (-2, -1, 0, 2) for perturbation in (0.0, 0.1, -0.1)]
+    [
+        (turns, perturbation)
+        for turns in (-2, -1, 0, 2)
+        for perturbation in (0.0, 0.1, -0.1)
+    ]
     # A lone 540 degree angle is outside what import converts.
     + [(1, 0.1), (1, -0.1)],
 )

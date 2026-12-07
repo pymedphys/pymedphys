@@ -14,6 +14,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# The reader, the writer and their shared helpers read one RT Plan together.
+# pylint: disable = too-many-lines
+
 import math
 import os
 import sys
@@ -825,7 +828,8 @@ class DeliveryDicom(DeliveryBase):
         distances = gantry.physical_separation(angles[:, None], measured_angles)
         points = np.arange(len(measured_angles))
         competing_matches = (
-            distances <= distances[beam_by_control_point, points]
+            distances
+            <= distances[beam_by_control_point, points]
             + utilities.GANTRY_ANGLE_ROUND_OFF
         )
         competing_matches[beam_by_control_point, points] = False
