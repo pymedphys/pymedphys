@@ -62,6 +62,7 @@ URL delimiters, avoiding connection failures or unintended destinations.
   (mandatory, optimal, suggested) are reported separately from the local
   hard/soft grading. [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033)
 
+
 ### Mosaiq treatment sessions follow Mosaiq's rule
 
 The private Mosaiq session helpers in `pymedphys._mosaiq.sessions` now group

@@ -194,9 +194,10 @@ def convert_positional_items(
     dataframe2 = dataframe.iloc[:, column_start_index:column_end_index].divide(10)
 
     # The isocentric table angle is recorded in whole degrees, so it keeps
-    # the value read from the file.
+    # the value read from the file, as the default integer type so that
+    # arithmetic on it cannot wrap around the 16 bits of the stored value.
     table_isocentric = "Table Isocentric/Scaled Actual (deg)"
-    dataframe2[table_isocentric] = dataframe[table_isocentric]
+    dataframe2[table_isocentric] = dataframe[table_isocentric].astype(int)
 
     # Remaining columns post 'Mlc Status/Actual Value (None)'.
     dataframe3 = dataframe.iloc[:, column_end_index:]

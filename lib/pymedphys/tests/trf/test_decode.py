@@ -100,14 +100,14 @@ def test_conversions():
             convert_and_check_against_baseline(filepath, output_directory)
 
 
-def _version_3_trf(item_parts, rows):
-    """Return a synthetic version 3 TRF with one table row per item of rows.
+def _synthetic_trf(item_parts, rows, version=3):
+    """Return a synthetic TRF with one table row per item of rows.
 
     The header holds the date, time zone, field and machine, each preceded
     by its length in one byte, then the MU as a float64, the version and the
     number of columns as int32, and the pair of int16 item parts that names
-    each column. Each table row is an int64 timestamp then one int16 value
-    per column.
+    each column. Each table row is one int16 value per column, preceded by
+    an int64 timestamp from version 2 on.
     """
 
     def with_length(text):
@@ -119,11 +119,11 @@ def _version_3_trf(item_parts, rows):
         + with_length(b"1-1/AP G0")
         + with_length(b"2619")
         + np.array([100.0], dtype=np.float64).tobytes()
-        + np.array([3, len(item_parts)], dtype=np.int32).tobytes()
+        + np.array([version, len(item_parts)], dtype=np.int32).tobytes()
         + np.array(item_parts, dtype=np.int16).tobytes()
     )
     table = b"".join(
-        np.array([timestamp], dtype=np.int64).tobytes()
+        (np.array([timestamp], dtype=np.int64).tobytes() if version > 1 else b"")
         + np.array(row, dtype=np.int16).tobytes()
         for timestamp, row in enumerate(rows)
     )
@@ -131,10 +131,12 @@ def _version_3_trf(item_parts, rows):
     return header + table
 
 
-def test_the_isocentric_table_angle_is_read_as_recorded():
+@pytest.mark.parametrize("version", [1, 3])
+def test_the_isocentric_table_angle_is_read_as_recorded(version):
     # The gantry angle is recorded in tenths of a degree, so 1805 is 180.5
-    # degrees. The isocentric table angle is recorded in whole degrees, and
-    # versions before 0.40.0 returned it unchanged.
+    # degrees. The isocentric table angle is recorded in whole degrees.
+    # Versions before 0.40.0 returned it unchanged, and v0.40.0 and later
+    # return the default integer type.
     item_parts = [
         (2543, 111),  # Linac State
         (2238, 111),  # Step Dose
@@ -147,9 +149,14 @@ def test_the_isocentric_table_angle_is_read_as_recorded():
     # Radiation on (42), no dose, wedge out (2) and the gantry at 180.5 degrees.
     rows = [(42, 0, 0, 2, 1805, angle) for angle in table_angles]
 
-    _, table = pymedphys.trf.read(io.BytesIO(_version_3_trf(item_parts, rows)))
-
-    np.testing.assert_array_equal(
-        table["Table Isocentric/Scaled Actual (deg)"], table_angles
+    _, table = pymedphys.trf.read(
+        io.BytesIO(_synthetic_trf(item_parts, rows, version=version))
     )
+
+    table_angle = table["Table Isocentric/Scaled Actual (deg)"]
+    np.testing.assert_array_equal(table_angle, table_angles)
+    assert table_angle.dtype == np.dtype(int)
+    # A stored 16-bit value would wrap here: 350 degrees is 35,000
+    # centidegrees, which does not fit in 16 bits.
+    assert (table_angle * 100).max() == 35900
     np.testing.assert_array_equal(table["Step Gantry/Scaled Actual (deg)"], 180.5)
