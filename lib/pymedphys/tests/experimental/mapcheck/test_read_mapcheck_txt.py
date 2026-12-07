@@ -91,3 +91,33 @@ def test_read_mapcheck_dose_is_indexed_by_x_then_y(
     assert result.dose[0, -1] == pytest.approx(
         _dose_at(x_values[0], y_values_from_top[0])
     )
+
+
+@pytest.mark.parametrize(
+    "doses_per_line",
+    [[2, 4], [4, 2], [3, 3, 2], [3, 4, 2]],
+    ids=["short-then-long", "long-then-short", "one-short", "short-and-long"],
+)
+def test_read_mapcheck_rejects_lines_without_one_dose_per_column(
+    tmp_path, doses_per_line
+):
+    """A line with another number of doses than x columns is an error.
+
+    Lines of two and four doses under three x columns fill the total of six
+    doses of two lines, so the total alone cannot tell them from a rectangular
+    table; reshaping them would carry the first dose of the second line into
+    the first line.
+    """
+    x_values = [-2.0, -1.0, 0.0]
+    lines = ["Dose Interpolated", "Ycm\tROW"]
+    y_values = list(range(len(doses_per_line), 0, -1))
+    for y, count in zip(y_values, doses_per_line):
+        doses = [f"{20 + 10 * y + k:.1f}" for k in range(count)]
+        lines.append("\t".join([f"{y:.1f}", str(y), *doses]))
+    lines.append("\t".join(["", "COL", "1", "2", "3"]))
+    lines.append("\t".join(["", "Xcm", *(f"{x:.1f}" for x in x_values)]))
+    file_path = tmp_path / "ragged_mapcheck.txt"
+    file_path.write_text("\n".join(lines) + "\n")
+
+    with pytest.raises(ValueError, match="x columns"):
+        read_mapcheck(file_path)
