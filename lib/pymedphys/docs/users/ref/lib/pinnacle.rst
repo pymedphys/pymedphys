@@ -25,6 +25,11 @@ PyMedPhys 0.40.0; see the :doc:`release notes </release-notes>`.
    relative to Pinnacle's own RT Plan, so do not use them in an analysis that
    depends on their orientation. Step-and-shoot, static and Dynamic Arc beams
    are supported. Other beams with several control points raise ``ValueError``.
+   The MLC's Leaf Position Boundaries come from the leaf pairs of the beam's
+   machine in ``plan.Pinnacle.Machines``, which must be listed from the most
+   negative Y. Without them, export raises ``ValueError`` for every MLC,
+   because the number of leaf pairs does not identify the model: a Varian
+   Millennium 120 and a Varian HD120 both have 60.
 
 .. seealso::
 

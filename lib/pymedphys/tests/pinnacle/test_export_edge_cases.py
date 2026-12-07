@@ -15,6 +15,9 @@
 
 """Exercise Pinnacle export edge cases without downloading patient datasets."""
 
+# pylint: disable = too-many-lines
+# One module holds the synthetic plan helpers that every export case shares.
+
 import functools
 import logging
 import struct

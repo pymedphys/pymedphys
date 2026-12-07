@@ -235,9 +235,13 @@ class PinnacleExport:
         """Exports the RTPLAN DICOM modality.
 
         The Leaf Position Boundaries of each beam's MLC are the edges of
-        the MLC leaf pairs of the beam's machine in 'plan.Pinnacle.Machines'.
-        An MLC of 60 leaf pairs whose machine gives none is taken to be a
-        Varian Millennium 120, with a warning.
+        the MLC leaf pairs of the beam's machine in 'plan.Pinnacle.Machines',
+        the single machine record whose name and version the beam gives. The
+        machine's leaf pairs must be listed from the most negative Y and be
+        adjacent. Without them no boundaries are written, whatever the number
+        of leaf pairs: 60 leaf pairs do not identify a Varian Millennium 120
+        or a Varian HD120. Every control point of a beam gives two leaf
+        positions for each leaf pair of the machine.
 
         Each beam is exported with its own control points, weights and
         isocentre. Step-and-shoot, static and Dynamic Arc beams are
@@ -257,10 +261,11 @@ class PinnacleExport:
         Raises
         ------
             ValueError
-                If the machine of a beam gives no MLC leaf pairs and the
-                beam's MLC does not have 60, or gives a different number
-                from the beam's control points, or leaf pairs that are not
-                adjacent.
+                If the machine of a beam gives no MLC leaf pairs, or a
+                different number from the beam's control points, or leaf
+                pairs that are not listed from the most negative Y or are
+                not adjacent; or if the control points of a beam give an odd
+                number of leaf positions or different numbers of leaf pairs.
                 If a beam has several control points and is neither step and
                 shoot nor a Dynamic Arc; if the weights of a Dynamic Arc are
                 not non-negative fractions that end with 0 and sum to 1 within
