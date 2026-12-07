@@ -314,6 +314,85 @@ def test_plan_arc_matches_native_gantry_and_weights(pinn):
     assert arcs_compared == 1
 
 
+def _mlc_device(beam):
+    """Return the MLCX item of a beam's Beam Limiting Device Sequence."""
+    (mlc,) = [
+        device
+        for device in beam.BeamLimitingDeviceSequence
+        if device.RTBeamLimitingDeviceType == "MLCX"
+    ]
+    return mlc
+
+
+def _mlc_positions(control_point):
+    """Return the MLCX leaf positions of a control point, or None."""
+    for device in getattr(control_point, "BeamLimitingDevicePositionSequence", []):
+        if device.RTBeamLimitingDeviceType == "MLCX":
+            return np.array([float(value) for value in device.LeafJawPositions])
+    return None
+
+
+@pytest.mark.slow
+@pytest.mark.pydicom
+def test_plan_mlc_matches_native_leaf_pairs(pinn):
+    """Compare each exported MLC with the one in Pinnacle's own RT Plan.
+
+    The test data's machine has 80 leaf pairs 5 mm wide, so the exported
+    number of leaf pairs and its 81 Leaf Position Boundaries, from -200 to
+    200 mm, equal Pinnacle's, and every control point has 2 * 80 leaf
+    positions. The exported apertures are Pinnacle's turned 180 degrees
+    about the beam axis: the first bank's positions are the second bank's
+    of Pinnacle, negated, and the leaf pairs are in the opposite order. The
+    arc's leaves are not symmetric, so this identifies which Pinnacle row
+    each exported leaf pair has, and that the k-th Pinnacle row is the k-th
+    leaf pair of Pinnacle's own RT Plan from the most negative Y.
+    """
+    beams_compared = 0
+    positions_compared = 0
+    for p in pinn:
+        export_path = os.path.join(
+            working_path, "output", p.patient_info["MedicalRecordNumber"], "RTPLAN_MLC"
+        )
+        os.makedirs(export_path)
+        p.export_plan(p.plans[0], export_path)
+
+        (exported_file,) = [f for f in os.listdir(export_path) if f.startswith("RP")]
+        exported_plan = pydicom.dcmread(os.path.join(export_path, exported_file))
+        native_plan = find_corresponding_dicom(exported_plan)
+
+        for exported, native in zip(
+            exported_plan.BeamSequence, native_plan.BeamSequence
+        ):
+            beams_compared += 1
+            exported_mlc = _mlc_device(exported)
+            native_mlc = _mlc_device(native)
+            pairs = int(native_mlc.NumberOfLeafJawPairs)
+            assert pairs == 80
+            assert int(exported_mlc.NumberOfLeafJawPairs) == pairs
+            assert len(exported_mlc.LeafPositionBoundaries) == pairs + 1
+            assert [float(v) for v in exported_mlc.LeafPositionBoundaries] == (
+                pytest.approx([float(v) for v in native_mlc.LeafPositionBoundaries])
+            )
+
+            for exported_cp, native_cp in zip(
+                exported.ControlPointSequence, native.ControlPointSequence
+            ):
+                exported_positions = _mlc_positions(exported_cp)
+                native_positions = _mlc_positions(native_cp)
+                assert len(exported_positions) == 2 * pairs
+                if native_positions is None:
+                    continue
+                positions_compared += 1
+                assert exported_positions == pytest.approx(
+                    -np.concatenate(
+                        [native_positions[pairs:][::-1], native_positions[:pairs][::-1]]
+                    )
+                )
+
+    assert beams_compared >= 3
+    assert positions_compared >= 180
+
+
 @pytest.mark.slow
 def test_missing_image():
     zip_ref = ZipFile(get_online_data("pinnacle_test_data_no_image.zip"), "r")

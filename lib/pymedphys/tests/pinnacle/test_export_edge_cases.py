@@ -192,15 +192,18 @@ def test_exports_reject_missing_trial_beams(tmp_path, exporter, beam_list):
     assert not list(tmp_path.glob("*.dcm"))
 
 
-def _control_point(gantry, weight, leaf_cm, jaw_cm=5, leaf_pairs=2):
+def _control_point(gantry, weight, leaf_cm, jaw_cm=5, leaf_pairs=2, points=None):
     """Supply a Pinnacle control point with an MLC of leaf_pairs leaf pairs.
 
     Every leaf is leaf_cm and every jaw jaw_cm from the central axis, so
     in DICOM its MLCX positions are -10 * leaf_cm mm on the first bank
     and 10 * leaf_cm mm on the second, and each jaw pair is at
-    -10 * jaw_cm and 10 * jaw_cm mm.
+    -10 * jaw_cm and 10 * jaw_cm mm. Points, if given, are the leaf
+    positions in cm as Pinnacle lists them, two for each leaf pair.
     """
-    points = ", ".join([str(leaf_cm)] * (2 * leaf_pairs))
+    if points is None:
+        points = [leaf_cm] * (2 * leaf_pairs)
+    points = ", ".join(str(point) for point in points)
     return {
         "Gantry": gantry,
         "Collimator": 0,
@@ -759,38 +762,124 @@ def test_export_plan_leaf_position_boundaries_from_machine(
             assert len(_positions(cp, "MLCX")) == 2 * leaf_pairs
 
 
-def test_export_plan_leaf_pairs_listed_from_positive_y(tmp_path):
-    """The boundaries increase whichever end of the MLC is listed first."""
+@pytest.mark.parametrize("widths", [[10, 20], [10, 20, 30], [30, 10, 20, 15]])
+def test_export_plan_leaf_positions_belong_to_their_boundaries(tmp_path, widths):
+    """Each leaf pair's positions are those of the machine row it spans.
+
+    The rows of the machine are listed from the most negative Y and are
+    unequal, with a half-opening equal to the row's width, as Pinnacle
+    lists the positions of its rows. The exported MLC is the Pinnacle
+    aperture turned 180 degrees about the beam axis, so its first leaf pair
+    is the machine's last row: it spans the boundaries from the most
+    negative Y, and has that row's half-opening. A symmetric set of rows
+    cannot show a mismatch.
+    """
+    points = [value / 10 for width in widths for value in (width, width)]
     plan = _make_rtplan(
-        tmp_path, [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)])]
+        tmp_path,
+        [
+            _beam(
+                "B1",
+                "Iso1",
+                "Step & Shoot MLC",
+                [
+                    _control_point(0, 0.5, 1, points=points),
+                    _control_point(0, 0.5, 1, points=points),
+                ],
+            )
+        ],
     )
-    plan.machine_info["MultiLeaf"]["LeafPairList"].reverse()
+    plan.machine_info["MultiLeaf"] = _multileaf(tmp_path, widths)
 
     (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
 
-    assert _floats(_mlc(beam).LeafPositionBoundaries) == [-10, 0, 10]
+    boundaries = _floats(_mlc(beam).LeafPositionBoundaries)
+    assert boundaries[0] == -sum(widths) / 2
+    assert boundaries[-1] == sum(widths) / 2
+    leaf_pair_widths = [
+        upper - lower for lower, upper in zip(boundaries, boundaries[1:])
+    ]
+    assert leaf_pair_widths == widths[::-1]
+    for cp in beam.ControlPointSequence:
+        positions = _positions(cp, "MLCX")
+        assert positions[: len(widths)] == [-width for width in leaf_pair_widths]
+        assert positions[len(widths) :] == leaf_pair_widths
 
 
-def test_export_plan_60_leaf_pairs_without_machine_leaf_pairs(tmp_path, caplog):
-    """Without its machine's leaf pairs, a 60-pair MLC is a Millennium 120.
+@pytest.mark.parametrize(
+    "change_machine, message",
+    [
+        pytest.param(
+            lambda machine: machine["MultiLeaf"]["LeafPairList"].reverse(),
+            "not listed from the most negative Y",
+            id="listed-from-positive-y",
+        ),
+        pytest.param(
+            lambda machine: machine["MultiLeaf"]["LeafPairList"].insert(
+                1, machine["MultiLeaf"]["LeafPairList"].pop(2)
+            ),
+            "not listed from the most negative Y",
+            id="out-of-order",
+        ),
+        pytest.param(
+            lambda machine: machine["MultiLeaf"]["LeafPairList"][2].update(
+                YCenterPosition=0
+            ),
+            "not listed from the most negative Y",
+            id="repeated-position",
+        ),
+    ],
+)
+def test_export_plan_rejects_leaf_pairs_in_an_unverified_order(
+    tmp_path, change_machine, message
+):
+    """Refuse a leaf pair list that is not in increasing order of Y.
 
-    A Varian Millennium 120 MLC has 40 leaf pairs 5 mm wide between two
-    sets of 10 pairs 10 mm wide, centred on the central axis. Earlier
-    versions wrote its boundaries for every MLC.
+    The Pinnacle test data lists its leaf pairs from the most negative Y,
+    and the leaf positions of a control point follow that list. A list in
+    another order would pair leaf positions with boundaries by a mapping
+    that is not verified, so no RT Plan is written.
     """
     plan = _make_rtplan(
         tmp_path,
-        [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1, leaf_pairs=60)])],
+        [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1, leaf_pairs=3)])],
+    )
+    plan.machine_info["MultiLeaf"] = _multileaf(tmp_path, [10, 10, 10])
+    change_machine(plan.machine_info)
+
+    with pytest.raises(ValueError, match=message):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.parametrize("leaf_pairs", [60, 40, 120])
+def test_export_plan_refuses_an_mlc_without_machine_leaf_pairs(tmp_path, leaf_pairs):
+    """Without its machine's leaf pairs, the MLC's boundaries are unknown.
+
+    A Varian Millennium 120 and a Varian HD120 both have 60 leaf pairs but
+    span -200 to 200 mm and -110 to 110 mm, so the number of leaf pairs
+    does not identify the MLC. Earlier versions wrote the boundaries of a
+    Millennium 120 for every 60-pair MLC.
+    """
+    plan = _make_rtplan(
+        tmp_path,
+        [
+            _beam(
+                "B1",
+                "Iso1",
+                "Static",
+                [_control_point(0, 1, 1, leaf_pairs=leaf_pairs)],
+            )
+        ],
     )
     del plan.machine_info["MultiLeaf"]
 
-    (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
+    with pytest.raises(ValueError, match="do not identify the MLC") as error:
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
 
-    widths = [10] * 10 + [5] * 40 + [10] * 10
-    assert _floats(_mlc(beam).LeafPositionBoundaries) == [
-        -200 + sum(widths[:pair]) for pair in range(61)
-    ]
-    assert "Varian Millennium 120" in caplog.text
+    assert f"{leaf_pairs} leaf pairs" in str(error.value)
+    assert not list(tmp_path.glob("*.dcm"))
 
 
 @pytest.mark.parametrize(
@@ -833,6 +922,91 @@ def test_export_plan_rejects_unknown_leaf_boundaries(tmp_path, change_machine, m
     change_machine(plan.machine_info)
 
     with pytest.raises(ValueError, match=message):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.parametrize(
+    "second_centre_cm, adjacent",
+    [
+        pytest.param(-18.5, True, id="no-gap"),
+        pytest.param(-18.4991, True, id="gap-0.009-mm"),
+        pytest.param(-18.499, True, id="gap-0.010-mm"),
+        pytest.param(-18.4989, False, id="gap-0.011-mm"),
+        pytest.param(-18.501, True, id="overlap-0.010-mm"),
+        pytest.param(-18.5011, False, id="overlap-0.011-mm"),
+    ],
+)
+def test_export_plan_leaf_pair_adjacency_threshold(
+    tmp_path, second_centre_cm, adjacent
+):
+    """A seam of up to 0.010 mm between leaf pairs is rounding, and no more.
+
+    The limit is inclusive, so a seam of exactly 0.010 mm, which binary
+    arithmetic gives as 0.010000000000019 mm, passes.
+    """
+    plan = _make_rtplan(
+        tmp_path, [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)])]
+    )
+    pairs = plan.machine_info["MultiLeaf"]["LeafPairList"]
+    pairs[0].update(YCenterPosition=-19.5, Width=1)
+    pairs[1].update(YCenterPosition=second_centre_cm, Width=1)
+
+    if adjacent:
+        (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
+        assert _mlc(beam).NumberOfLeafJawPairs == 2
+    else:
+        with pytest.raises(ValueError, match="not adjacent"):
+            PinnacleExport.export_plan(plan, export_path=tmp_path)
+        assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.parametrize(
+    "beam_type, positions, message",
+    [
+        pytest.param(
+            "Step & Shoot MLC",
+            [4, 6],
+            "give 2 and 3 MLC leaf pairs",
+            id="step-and-shoot-more-later",
+        ),
+        pytest.param(
+            "Step & Shoot MLC",
+            [4, 2],
+            "give 2 and 1 MLC leaf pairs",
+            id="step-and-shoot-fewer-later",
+        ),
+        pytest.param(
+            "Dynamic Arc", [4, 4, 6], "give 2 and 3 MLC leaf pairs", id="arc-last"
+        ),
+        pytest.param(
+            "Step & Shoot MLC",
+            [4, 5, 4],
+            "gives 5 MLC leaf positions",
+            id="odd-interior-array",
+        ),
+        pytest.param(
+            "Step & Shoot MLC", [3, 3, 3], "gives 3 MLC leaf positions", id="odd-all"
+        ),
+        pytest.param("Static", [3], "gives 3 MLC leaf positions", id="odd-static"),
+    ],
+)
+def test_export_plan_rejects_inconsistent_leaf_counts(
+    tmp_path, beam_type, positions, message
+):
+    """Every control point gives 2N positions for the same N leaf pairs.
+
+    An odd array, and a later control point whose count differs from the
+    first's, are refused whichever control point they are at, so no RT Plan
+    declares one number of leaf pairs and writes another.
+    """
+    control_points = [
+        _control_point(0, 0.5, 1, points=[1] * count) for count in positions
+    ]
+    plan = _make_rtplan(tmp_path, [_beam("B1", "Iso1", beam_type, control_points)])
+
+    with pytest.raises(UnsupportedBeamError, match=f"Beam 1.*{message}"):
         PinnacleExport.export_plan(plan, export_path=tmp_path)
 
     assert not list(tmp_path.glob("*.dcm"))

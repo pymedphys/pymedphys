@@ -63,22 +63,31 @@ from .constants import (
     RTStructSOPClassUID,
 )
 
-# The Leaf Position Boundaries (mm) of a Varian Millennium 120 MLC, which
-# has 40 leaf pairs 5 mm wide between two sets of 10 pairs 10 mm wide
-MILLENNIUM_120_LEAF_POSITION_BOUNDARIES = (
-    list(range(-200, -100, 10)) + list(range(-100, 100, 5)) + list(range(100, 201, 10))
-)
+# How far (mm) a leaf pair's edge may be from the next one's: the rounding of the
+# values in the machine file, which have a few decimal places. The small
+# addition keeps a seam of exactly this size from failing on binary round-off.
+_ADJACENCY_TOLERANCE_MM = 0.01 + 1e-9
 
 
-def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number, logger):
-    """Return the Leaf Position Boundaries of a beam's MLC in mm.
+def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number):
+    """Return the Leaf Position Boundaries of a machine's MLC in mm.
 
     An MLC of N leaf pairs has N + 1 boundaries, the edges of its leaf
     pairs (PS3.3 C.8.8.14). Pinnacle gives each leaf pair of a machine's
-    MLC by its YCenterPosition and Width in cm. Without its machine's
-    leaf pairs, an MLC of 60 leaf pairs is taken, with a warning, to be a
-    Varian Millennium 120, whose boundaries earlier versions wrote for
-    every MLC.
+    MLC by its YCenterPosition and Width in cm, and gives the leaf
+    positions of a control point in the order of the machine's list. In the
+    Pinnacle 16.0 test data, whose list runs from the most negative Y, the
+    k-th Pinnacle row of a control point is the k-th leaf pair of Pinnacle's
+    own RT Plan, counting from the most negative Y (PS3.3 C.8.8.14). The
+    test data's 80 leaf pairs are all 5 mm wide, so it cannot tell the
+    order of rows of different widths. Only a list from the most negative Y
+    is accepted; another order would need a mapping that no data here
+    verifies.
+
+    The leaf count alone does not identify the MLC: a Varian Millennium 120
+    and a Varian HD120 both have 60 leaf pairs, 5 and 2.5 mm wide, over
+    different spans. Without the machine's leaf pairs no boundaries are
+    written.
 
     Parameters
     ----------
@@ -89,35 +98,28 @@ def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number, log
         The number of leaf pairs in the beam's MLC positions.
     beam_number : int
         The beam's number, for messages.
-    logger : logging.Logger
-        The logger for the warning.
 
     Returns
     -------
     list of float
-        The number_of_leaf_pairs + 1 boundaries, in increasing order.
+        The number_of_leaf_pairs + 1 boundaries, in increasing order, which
+        are those of the machine's leaf pairs in the order of its list.
 
     Raises
     ------
     ValueError
-        If there are no leaf pairs and the MLC does not have 60 leaf
-        pairs, or the leaf pairs differ in number from the MLC's or are
-        not adjacent.
+        If there are no leaf pairs, the leaf pairs differ in number from
+        the MLC's, are not listed from the most negative Y, or are not
+        adjacent.
     """
     if not leaf_pairs:
-        if number_of_leaf_pairs != 60:
-            raise ValueError(
-                "plan.Pinnacle.Machines gives no MLC leaf pairs for the machine "
-                f"of beam {beam_number}, so the Leaf Position Boundaries of its "
-                "MLC are unknown"
-            )
-        logger.warning(
-            "plan.Pinnacle.Machines gives no MLC leaf pairs for the machine of "
-            "beam %s; using the Leaf Position Boundaries of a Varian "
-            "Millennium 120 MLC",
-            beam_number,
+        raise ValueError(
+            "plan.Pinnacle.Machines gives no MLC leaf pairs for the machine "
+            f"of beam {beam_number}, so the Leaf Position Boundaries of its "
+            f"MLC are unknown, and its {number_of_leaf_pairs} leaf pairs do "
+            "not identify the MLC. Export the plan again from a Pinnacle "
+            "archive whose machine record has the MLC's leaf pairs."
         )
-        return list(MILLENNIUM_120_LEAF_POSITION_BOUNDARIES)
 
     if len(leaf_pairs) != number_of_leaf_pairs:
         raise ValueError(
@@ -126,10 +128,20 @@ def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number, log
             "the beam's control points"
         )
 
-    # In mm, from the most negative Y, whichever end the file lists first
-    centres_and_widths = sorted(
+    # In mm, in the order of the machine's list
+    centres_and_widths = [
         (10 * pair["YCenterPosition"], 10 * pair["Width"]) for pair in leaf_pairs
-    )
+    ]
+    if any(
+        later[0] <= earlier[0]
+        for earlier, later in zip(centres_and_widths, centres_and_widths[1:])
+    ):
+        raise ValueError(
+            f"The MLC leaf pairs of the machine of beam {beam_number} in "
+            "plan.Pinnacle.Machines are not listed from the most negative Y, "
+            "in increasing order, so which leaf positions belong to which "
+            "Leaf Position Boundaries is not verified"
+        )
     boundaries = [centre - width / 2 for centre, width in centres_and_widths]
     last_centre, last_width = centres_and_widths[-1]
     boundaries.append(last_centre + last_width / 2)
@@ -137,7 +149,7 @@ def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number, log
     # Each leaf pair must end where the next begins, within 0.01 mm for
     # the rounding of the values in the file
     for (_, width), lower, upper in zip(centres_and_widths, boundaries, boundaries[1:]):
-        if width <= 0 or not math.isclose(upper - lower, width, abs_tol=0.01):
+        if width <= 0 or abs(upper - lower - width) > _ADJACENCY_TOLERANCE_MM:
             raise ValueError(
                 f"The MLC leaf pairs of the machine of beam {beam_number} in "
                 "plan.Pinnacle.Machines are not adjacent, so Leaf Position "
@@ -147,6 +159,45 @@ def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number, log
     # Rounding removes floating-point error, which could make a value
     # longer than the 16 characters of a DS (PS3.5 Table 6.2-1)
     return [round(boundary, 5) for boundary in boundaries]
+
+
+def _leaf_pair_count(beam_number, number_of_positions, leaf_pair_count):
+    """Return the number of leaf pairs that a control point's MLC positions give.
+
+    A beam's MLC has one number of leaf pairs N, and each of its control
+    points gives 2N positions (PS3.3 C.8.8.14).
+
+    Parameters
+    ----------
+    beam_number : int
+        The beam's number, for the error message.
+    number_of_positions : int
+        The number of MLC leaf positions of the control point.
+    leaf_pair_count : int or None
+        The number of leaf pairs of the beam's earlier control points, or
+        None for its first.
+
+    Raises
+    ------
+    UnsupportedBeamError
+        If the control point gives no positions or an odd number of them,
+        or a different number of leaf pairs from the beam's earlier
+        control points.
+    """
+    if number_of_positions == 0 or number_of_positions % 2:
+        raise UnsupportedBeamError(
+            f"Beam {beam_number}: a control point gives {number_of_positions} "
+            "MLC leaf positions, not two for each leaf pair. "
+            "RT Plan export does not support this beam."
+        )
+    pairs = number_of_positions // 2
+    if leaf_pair_count is not None and pairs != leaf_pair_count:
+        raise UnsupportedBeamError(
+            f"Beam {beam_number}: its control points give {leaf_pair_count} "
+            f"and {pairs} MLC leaf pairs. "
+            "RT Plan export does not support this beam."
+        )
+    return pairs
 
 
 # The only multi-control-point beam type whose weights were compared with
@@ -529,10 +580,12 @@ def convert_plan(plan, export_path):
         plan.logger.debug("Number of control points: %s", numctrlpts)
 
         cp_values = []
+        leaf_pair_count = None
         for cp in cp_manager["ControlPointList"]:
             metersetweight.append(cp["Weight"])
 
             points = cp["MLCLeafPositions"]["RawData"]["Points[]"].split(",")
+            leaf_pair_count = _leaf_pair_count(beam_count, len(points), leaf_pair_count)
             p_count = 0
             leafpositions1 = []
             leafpositions2 = []
@@ -669,9 +722,16 @@ def convert_plan(plan, export_path):
                         "Using DosePerMuAtCalibration of: %s", dose_per_mu_at_cal
                     )
 
-        bounds = _leaf_position_boundaries(
-            leaf_pairs, len(leafpositions) // 2, beam_count, plan.logger
-        )
+        # The leaf positions above are listed from the last Pinnacle row,
+        # so leaf pair k of the exported MLC is the machine's row
+        # N - 1 - k, turned about the beam axis with the rest of the
+        # aperture. Its boundaries are the machine's, reversed and negated.
+        bounds = [
+            round(0.0 - boundary, 5)
+            for boundary in reversed(
+                _leaf_position_boundaries(leaf_pairs, leaf_pair_count, beam_count)
+            )
+        ]
 
         prescripdose = beam["MonitorUnitInfo"]["PrescriptionDose"]
         normdose = beam["MonitorUnitInfo"]["NormalizedDose"]
@@ -943,7 +1003,7 @@ def convert_plan(plan, export_path):
                 ].NumberOfLeafJawPairs = "1"
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
-                ].NumberOfLeafJawPairs = p_count / 2
+                ].NumberOfLeafJawPairs = leaf_pair_count
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
                 ].LeafPositionBoundaries = bounds
@@ -1154,7 +1214,7 @@ def convert_plan(plan, export_path):
                 ].NumberOfLeafJawPairs = "1"
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
-                ].NumberOfLeafJawPairs = p_count / 2
+                ].NumberOfLeafJawPairs = leaf_pair_count
                 ds.BeamSequence[beam_count - 1].BeamLimitingDeviceSequence[
                     2
                 ].LeafPositionBoundaries = bounds
