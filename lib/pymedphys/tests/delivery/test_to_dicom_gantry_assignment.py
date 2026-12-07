@@ -354,3 +354,154 @@ def test_to_dicom_compares_competing_fields_across_the_signed_boundary(
                 -jaw,
                 jaw,
             ]
+
+
+def _static_field(number, gantry, energy, half_jaw_width):
+    beam = _field(number, gantry, energy, half_jaw_width)
+    beam.BeamType = "STATIC"
+    for point in beam.ControlPointSequence:
+        point.GantryRotationDirection = "NONE"
+
+    return beam
+
+
+def _assert_each_field_keeps_its_meterset_energy_and_jaws(written, fields):
+    """Check the written beams against (meterset, energy, half jaw) in order."""
+    references = written.FractionGroupSequence[0].ReferencedBeamSequence
+    assert [float(reference.BeamMeterset) for reference in references] == [
+        meterset for meterset, _, _ in fields
+    ]
+    for beam, (_, energy, jaw) in zip(written.BeamSequence, fields, strict=True):
+        for point in beam.ControlPointSequence:
+            assert point.NominalBeamEnergy == energy
+            assert point.BeamLimitingDevicePositionSequence[0].LeafJawPositions == [
+                -jaw,
+                jaw,
+            ]
+
+
+@pytest.mark.parametrize(
+    ("narrow_angle", "wide_measured", "wide_template"),
+    [
+        (184, 180.1, 180),
+        (184, 180.1, -180),
+        (176, 179.9, 180),
+        (176, 179.9, -180),
+    ],
+)
+def test_to_dicom_asks_for_the_group_when_a_field_matches_across_the_signed_boundary(
+    narrow_angle, wide_measured, wide_template
+):
+    # The 6 and 15 MV fields are physically the template group 1 fields, to
+    # within 0.1 degree. Group 2's single 10 MV field covers both measured
+    # angles, so only the explicit group can say which energy delivered.
+    source = _plan_referencing(
+        (_static_field(1, narrow_angle, 6, 20), 50.0),
+        (_static_field(2, wide_measured, 15, 40), 50.0),
+    )
+    other_angle = 182 if narrow_angle > 180 else 178
+    template = _plan_with_competing_fraction_groups(
+        [
+            (_static_field(1, narrow_angle, 6, 20), 50.0),
+            (_static_field(2, wide_template, 15, 40), 50.0),
+        ],
+        [(_static_field(3, other_angle, 10, 30), 100.0)],
+    )
+    delivery = pymedphys.Delivery.from_dicom(source, 1)
+
+    with pytest.raises(ValueError, match="manually define the fraction group"):
+        delivery.to_dicom(template)
+
+
+def test_to_dicom_rules_out_a_group_whose_field_is_far_from_the_measured_angle():
+    source = _plan_referencing(
+        (_static_field(1, 184, 6, 20), 50.0),
+        (_static_field(2, 180.1, 15, 40), 50.0),
+    )
+    template = _plan_with_competing_fraction_groups(
+        [
+            (_static_field(1, 184, 6, 20), 50.0),
+            (_static_field(2, 90, 15, 40), 50.0),
+        ],
+        [(_static_field(3, 182, 10, 30), 100.0)],
+    )
+
+    written = pymedphys.Delivery.from_dicom(source, 1).to_dicom(template)
+
+    assert written.FractionGroupSequence[0].FractionGroupNumber == 2
+    assert written.FractionGroupSequence[0].NumberOfFractionsPlanned == 5
+    assert written.BeamSequence[0].ControlPointSequence[0].NominalBeamEnergy == 10
+
+
+@pytest.mark.parametrize(
+    ("turns", "perturbation"),
+    [(turns, perturbation) for turns in (-2, -1, 0, 2) for perturbation in (0.0, 0.1, -0.1)]
+    # A lone 540 degree angle is outside what import converts.
+    + [(1, 0.1), (1, -0.1)],
+)
+def test_to_dicom_never_moves_a_field_to_another_energy_across_whole_turns(
+    turns, perturbation
+):
+    # Angles that differ by whole turns are the same orientation (DICOM PS3.3
+    # C.8.8.14.13). A 0.1 degree perturbation keeps the 15 MV field nearer
+    # to its template angle than the 6 MV field is to its own.
+    narrow_angle = 181 + 360 * turns
+    wide_measured = 180 + 360 * turns + perturbation
+    source = _plan_referencing(
+        (_static_field(1, narrow_angle, 6, 20), 40.0),
+        (_static_field(2, wide_measured, 15, 40), 60.0),
+    )
+    template = _plan_referencing(
+        (_static_field(1, narrow_angle, 6, 20), 40.0),
+        (_static_field(2, 180, 15, 40), 0.0),
+    )
+    delivery = pymedphys.Delivery.from_dicom(source, 1)
+
+    try:
+        written = delivery.to_dicom(template, fraction_group_number=1)
+    except ValueError:
+        return
+
+    _assert_each_field_keeps_its_meterset_energy_and_jaws(
+        written, [(40.0, 6, 20), (60.0, 15, 40)]
+    )
+
+
+@pytest.mark.parametrize("first_angle", [-539, 901])
+def test_to_dicom_refuses_fields_two_turns_apart_in_the_template(first_angle):
+    # Measured 40 MU at 6 MV, then 60 MU at 15 MV one degree away in the
+    # stored angle, which is the same orientation as the template's 15 MV
+    # field at +180 degrees. DICOM allows both stored values.
+    second_angle = first_angle - 1
+    source = _plan_referencing(
+        (_static_field(1, first_angle, 6, 20), 40.0),
+        (_static_field(2, second_angle, 15, 40), 60.0),
+    )
+    template = _plan_referencing(
+        (_static_field(1, first_angle, 6, 20), 40.0),
+        (_static_field(2, 180, 15, 40), 0.0),
+    )
+    delivery = pymedphys.Delivery.from_dicom(source, 1)
+
+    with pytest.raises(ValueError, match="more than one template beam"):
+        delivery.to_dicom(template, fraction_group_number=1)
+
+
+@pytest.mark.parametrize("wide_template", [180, -180])
+def test_to_dicom_keeps_a_distant_field_beside_whole_turn_stored_angles(wide_template):
+    source = _plan_referencing(
+        (_static_field(1, -539, 6, 20), 40.0),
+        (_static_field(2, 90, 15, 40), 60.0),
+    )
+    template = _plan_referencing(
+        (_static_field(1, -539, 6, 20), 40.0),
+        (_static_field(2, 90, 15, 40), 0.0),
+        (_static_field(3, wide_template, 10, 30), 0.0),
+    )
+    delivery = pymedphys.Delivery.from_dicom(source, 1)
+
+    written = delivery.to_dicom(template, fraction_group_number=1)
+
+    _assert_each_field_keeps_its_meterset_energy_and_jaws(
+        written, [(40.0, 6, 20), (60.0, 15, 40), (0.0, 10, 30)]
+    )

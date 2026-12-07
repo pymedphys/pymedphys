@@ -404,9 +404,10 @@ class DeliveryDicom(DeliveryBase):
             Its signed gantry angle is derived from the complete sequence
             of control points, as on import.
             Export raises ``ValueError`` when multiple beams share a measured
-            orientation, a competing field across the signed 180-degree
-            boundary is at least as close as the signed match, or a moving
-            zero-meterset beam could irradiate there. Increases in Cumulative
+            orientation, a competing field is at least as close as the
+            match when angles are compared modulo whole turns (across the
+            signed 180-degree boundary, or stored a turn or more apart), or a
+            moving zero-meterset beam could irradiate there. Increases in Cumulative
             Meterset Weight identify where that beam could irradiate,
             excluding beam-off positioning moves.
             Equivalent orientations such as 0 and 360 degrees are stationary
@@ -797,14 +798,16 @@ class DeliveryDicom(DeliveryBase):
         beam_by_control_point = np.argmax(masks, axis=0)
         # Each point already has a match within the signed tolerance. A
         # closer or tied candidate across the boundary makes it ambiguous.
+        # Orientations are compared modulo whole turns, so that a template
+        # beam stored at -540 degrees competes with a measured 180 degrees.
         angles = np.asarray(gantry_angles)
-        signed_distances = np.abs(angles[beam_by_control_point] - measured_angles)
-        wrapped_distances = gantry.separation_across_signed_boundary(
-            np.abs(angles[:, None] - measured_angles)
-        )
+        distances = gantry.physical_separation(angles[:, None], measured_angles)
+        points = np.arange(len(measured_angles))
         competing_matches = (
-            wrapped_distances <= signed_distances + utilities.GANTRY_ANGLE_ROUND_OFF
+            distances <= distances[beam_by_control_point, points]
+            + utilities.GANTRY_ANGLE_ROUND_OFF
         )
+        competing_matches[beam_by_control_point, points] = False
         if np.any(competing_matches):
             raise self._template_assignment_error(
                 gantry_angles,
@@ -865,13 +868,11 @@ class DeliveryDicom(DeliveryBase):
         # Only rule out the group on geometry if even the widest supported
         # acceptance windows cannot cover the measured points and planned beams.
         measured_angles = np.asarray(self.gantry, dtype=float)
-        separations = np.abs(np.asarray(gantry_angles)[:, None] - measured_angles)
         possible = (
-            separations
+            gantry.physical_separation(
+                np.asarray(gantry_angles)[:, None], measured_angles
+            )
             <= utilities.MAX_GANTRY_TOLERANCE + utilities.GANTRY_ANGLE_ROUND_OFF
-        ) | (
-            gantry.separation_across_signed_boundary(separations)
-            <= utilities.GANTRY_ANGLE_ROUND_OFF
         )
         if competing_matches is not None:
             possible |= competing_matches

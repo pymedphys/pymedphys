@@ -76,9 +76,15 @@ def same_orientation(first, last):
     return abs(math.remainder(last - first, 360)) <= utilities.GANTRY_ANGLE_ROUND_OFF
 
 
-def separation_across_signed_boundary(separations):
-    """Measure the other way round from an unsigned linear separation."""
-    return np.abs(separations - 360)
+def physical_separation(first, last):
+    """The angle between two gantry orientations, from 0 to 180 degrees.
+
+    DICOM allows a gantry angle to be stored with any number of whole turns,
+    so the separation is taken modulo 360 degrees, whatever the stored values.
+    """
+    difference = np.asarray(first, dtype=float) - np.asarray(last, dtype=float)
+
+    return np.abs(difference - 360 * np.rint(difference / 360))
 
 
 def static_gantry_angle(steps):
