@@ -209,8 +209,23 @@ def gamma(
         result. A single 1D NumPy array is accepted for one-dimensional
         doses.
     dose_reference : array_like
-        The reference dose grid. Gamma is found for each point of this grid
-        and returned on it.
+        The reference dose grid, of bool, integer, or real floating-point
+        values. Gamma is found for each point of this grid and returned on
+        it. Both doses are calculated in float64 whatever their dtype, so a
+        result is the one for the same values cast to float64. That cast is
+        exact for bool, float16, float32, and integers up to ``2**53`` in
+        magnitude. It rounds extended precision, and a value too large to
+        round to a finite float64 becomes infinite, which raises
+        ``ValueError`` as an infinite dose does.
+
+        A masked array's mask is honoured only by the default
+        ``normalisation_dose``, which ignores masked values, and by the
+        checks for NaN and infinite doses, which skip masked values apart
+        from positive infinity. The cutoff and the search read the values
+        under the mask, so a masked point is eligible for analysis as an
+        unmasked one is. To leave reference points out of the analysis, set
+        them to NaN and pass ``exclude_nan_reference=True``, for example
+        with ``np.ma.filled(dose_reference.astype(float), np.nan)``.
     axes_evaluation : tuple of array_like
         The evaluation coordinates, in the same form. Unevenly spaced axes
         need the SciPy interpolator. An axis with a single value makes the
@@ -219,8 +234,15 @@ def gamma(
         point only, and adds each reference point's distance from it, so
         results do not depend on the coordinate origin.
     dose_evaluation : array_like
-        The evaluation dose grid, which is interpolated and searched around
-        each reference point.
+        The evaluation dose grid, of bool, integer, or real floating-point
+        values, which is interpolated and searched around each reference
+        point. It is calculated in float64, as ``dose_reference`` is. A
+        masked array's mask is honoured only by the check for NaN and
+        infinite doses, which skips masked values. The search interpolates
+        the values under the mask, so a masked NaN or infinity that it
+        reaches can change gamma, or raise ``RuntimeError`` if gamma cannot
+        then be found for an analysed reference point. Where evaluation dose
+        is missing, crop the evaluation grid to the region with valid dose.
     dose_criterion_percent : float or list of float
         The dose-difference criterion, in percent of ``normalisation_dose``
         for global normalisation, or of each reference point's dose for
@@ -247,9 +269,11 @@ def gamma(
         Defaults to no cap.
     skip_once_passed : bool, optional
         Stop searching for a reference point as soon as its gamma is below 1.
-        This is faster and does not change which points pass, but the gamma
-        values of passing points are then upper bounds, not minima, so do not
-        use it where the values themselves are reported. Defaults to False.
+        This is faster and does not change which points pass, compared with
+        the same search with early stopping disabled, but the gamma values of
+        passing points are then upper bounds on what that search would
+        return, not its minima, so do not use it where the values themselves
+        are reported. Defaults to False.
     random_subset : int, optional
         Analyse only this many reference points, chosen at random from those
         at or above the lower dose cutoff. It is a number of points, not a
@@ -265,27 +289,81 @@ def gamma(
         example unmeasured detector positions or points outside a region of
         interest. They are not analysed, and the default
         ``normalisation_dose`` ignores them. Defaults to False, which raises
-        ``ValueError`` if ``dose_reference`` contains NaN, so that NaN from
-        an upstream error is not silently dropped. Infinite reference doses,
-        and NaN or infinite evaluation doses, always raise.
+        ``ValueError`` if ``dose_reference`` holds NaN where it is not
+        masked, so that NaN from an upstream error is not silently dropped.
+        Infinite reference doses, and NaN or infinite evaluation doses, raise
+        ``ValueError`` where they are not masked, and positive infinity in
+        ``dose_reference`` raises it even where masked.
     search_step_fraction : float, optional
         The step between search shells, and between the points sampled on
         each shell, as a fraction of the distance criterion. It must be
         greater than 0 and at most 1, and defaults to 0.1. A smaller step
-        finds gamma more accurately and takes longer. The search can only
-        overestimate gamma, so too coarse a step reports passing points as
-        failing, never the reverse. Where the evaluation dose changes by
-        ``G`` dose criteria across one distance criterion, gamma can be
-        overestimated by up to about ``search_step_fraction * sqrt(1 +
-        G**2)``. Lower the step where a tight dose criterion meets a large
-        distance criterion or a steep dose gradient, until the percentage
-        passed stops changing.
+        lowers the bound given below and usually takes longer, but it
+        samples different points, so it can raise some gamma values.
+
+        In exact arithmetic, where the evaluation dose is interpolated
+        linearly between the coordinates given, the search can only
+        overestimate gamma, apart from values reported as ``gamma_cap``, so
+        too coarse a step reports passing points as failing, never the
+        reverse. ``interpolator`` describes when the default interpolator
+        departs from this. In floating point, the interpolated doses and the
+        values found from them are also rounded, in either direction, by an
+        amount that grows with the magnitude of the doses relative to the
+        dose criterion, so a gamma within that amount of 1 can be reported
+        on either side of 1.
+
+        For a dose interpolated linearly between the coordinates given,
+        where a point of the exact minimum lies at least ``c`` search steps
+        inside the edges of the evaluation grid, along each of its axes with
+        more than one value, gamma is overestimated by at most
+        ``c * search_step_fraction * sqrt(1 + G**2)``, to within rounding.
+        That holds for every reference point at least
+        ``gamma * distance_criterion_mm`` plus ``c`` search steps inside
+        those edges, with ``gamma`` the reported value. ``G`` is the
+        steepest slope of the evaluation dose, in any direction, within
+        ``c`` search steps of the minimum, in dose criteria per distance
+        criterion, and ``c`` is 0.5, 0.791, or 1.090 for an evaluation grid
+        with 1, 2, or 3 axes of more than one value. The bound does not
+        apply to values below 1 with ``skip_once_passed=True``, whose search
+        may have stopped early, or to values reported as ``gamma_cap``,
+        which can be below the exact minimum. Nearer the grid's edge, and on
+        a grid narrower than the search step, the overestimate can be
+        larger, enough to report a passing point as failing, as
+        :ref:`Accuracy of the search <gamma-search-accuracy>` shows.
+
+        Where the bound applies, a step of at most
+        ``e / (c * sqrt(1 + G**2))`` keeps the overestimate to at most ``e``.
+        Lower the step where ``G`` is large, as where a tight dose criterion
+        meets a large distance criterion or the dose gradient is steep, and
+        where many points have gamma near 1. To check a result, compare
+        several smaller steps and look at points with gamma near 1: the
+        percentage passed can be the same at two steps and still be wrong.
     interpolator : {"pymedphys", "scipy"}, optional
         The implementation that interpolates the evaluation dose. Both
-        interpolate linearly. By default the calculation uses "pymedphys",
-        or "scipy" where the evaluation axes are unevenly spaced, and the
-        result records which was used. Asking for "pymedphys" with unevenly
-        spaced evaluation axes raises ``ValueError``.
+        interpolate linearly, except as described below for "pymedphys". By
+        default the calculation uses "pymedphys", or "scipy" where the
+        evaluation axes are unevenly spaced, without a warning, and the
+        result records which was used in ``result.settings.interpolator``.
+        Asking for "pymedphys" with unevenly spaced evaluation axes raises
+        ``ValueError``.
+
+        An axis counts as evenly spaced when each of its spacings matches
+        the spacing between its two lowest coordinates within the default
+        tolerances of ``numpy.allclose``, relative 1e-5 and absolute 1e-8.
+        "pymedphys" finds each point's cell from the coordinates given, but
+        weights the dose within the cell by that spacing, not by the cell's
+        own width. Where the widths differ, its dose departs from linear
+        interpolation between the coordinates given, by an amount that can
+        be larger on finer axes, where the tolerance admits a larger
+        difference in width relative to the spacing, and that compounds
+        where a cell differs in width along several axes.
+        Gamma can then come out below the exact minimum, so that a failing
+        point is reported as passing, or above it by more than the bound
+        given under ``search_step_fraction``, so that a passing point is
+        reported as failing.
+        :ref:`Nearly evenly spaced evaluation axes <gamma-search-nearly-even-axes>`
+        gives the limits and an example. "scipy" interpolates with the actual
+        spacings.
     memory_budget_bytes : int, optional
         A budget for the search's working memory, used to split the work
         into chunks. It does not change results and is not a limit on the
@@ -322,15 +400,23 @@ def gamma(
     Raises
     ------
     TypeError
-        If an option has the wrong type.
+        If an option has the wrong type, or either dose grid holds values
+        that are not real numbers, such as complex, object, or text values.
+        A complex dose is refused even when its imaginary parts are zero.
     ValueError
         If a criterion is not finite and greater than zero, a list of
         criteria is empty or repeats a value, the axes do not match the
-        doses, either dose grid contains infinite values, ``dose_evaluation``
-        contains NaN, ``dose_reference`` contains NaN (unless
-        ``exclude_nan_reference=True``) or no finite values, local
-        normalisation meets an analysed reference point of zero dose, or
-        another option is outside its documented range.
+        doses, either dose grid holds an unmasked value that is infinite or
+        becomes infinite in float64, ``dose_reference`` holds positive
+        infinity, or a value that becomes it, under its mask,
+        ``dose_evaluation`` holds an unmasked NaN or is wholly masked,
+        ``dose_reference`` holds an unmasked NaN (unless
+        ``exclude_nan_reference=True``) or every value outside its mask is
+        NaN, local normalisation meets an analysed reference point of zero
+        dose, or another option is outside its documented range.
+    RuntimeError
+        If gamma cannot be found for an analysed reference point because the
+        search reached NaN or infinity under the mask of ``dose_evaluation``.
 
     Warns
     -----
@@ -459,9 +545,11 @@ def gamma(
         options, np.shape(dose_reference), lower_dose_cutoff_percent
     )
 
+    # Counted from the float64 reference that was compared with the cutoff,
+    # not from the caller's array, which may be stored in another dtype.
     with np.errstate(invalid="ignore"):
         eligible = int(
-            np.count_nonzero(np.asarray(dose_reference) >= options.lower_dose_cutoff)
+            np.count_nonzero(options.flat_dose_reference >= options.lower_dose_cutoff)
         )
     selected = int(np.count_nonzero(options.reference_points_to_calc))
     if selected == 0:
