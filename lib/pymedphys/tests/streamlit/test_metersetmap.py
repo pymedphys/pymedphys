@@ -271,6 +271,7 @@ def test_run_calculation_without_deliveries_asks_for_both():
     _assert_calculation_asks_for(app_test, "reference or evaluation")
 
 
+@pytest.mark.usefixtures("pydicom_behaviour")
 def test_run_calculation_without_evaluation_deliveries_asks_for_them():
     app_test = _load_file_upload_metersetmap()
     utl.widget(app_test.file_uploader, "Upload DICOM RT Plan File").set_value(
