@@ -71,7 +71,8 @@ _ARC_BEAM_TYPE = "DYNAMIC ARC"
 
 # How far the weights of an arc may sum from 1. Pinnacle writes each weight
 # with 6 significant digits at most, so rounding moves a weight by at most
-# 5e-9 and the sum of an arc of up to 2000 control points by at most 1e-5.
+# 5e-6 of its value, and a sum of fractions of 1 by at most 5e-6, whatever
+# the number of control points.
 _ARC_WEIGHT_TOLERANCE = 1e-5
 
 # A control point step of 180 degrees or more has no shortest way round.
