@@ -59,7 +59,7 @@ A plan stays loadable when that representation is missing or has only a family
 name, as DICOM allows. MetersetMap then formats the label from the first
 representation that contains a ``^``, so ``=山田^太郎=やまだ^たろう`` is labelled
 ``山田, 太郎``. If no representation contains a ``^``, it uses the first one that has
-text in upper case, and ``(no patient name)`` if there is none. The name never
+text, upper-cased, and ``(no patient name)`` if there is none. The name never
 changes the MetersetMap or gamma results; check the label on a report against the
 Patient ID.
 

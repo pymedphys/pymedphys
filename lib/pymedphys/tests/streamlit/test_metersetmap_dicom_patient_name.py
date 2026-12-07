@@ -51,6 +51,7 @@ def _synthetic_plan_bytes(patient_name):
     return buffer
 
 
+@pytest.mark.usefixtures("pydicom_behaviour")
 @pytest.mark.parametrize(
     "patient_name, expected_label",
     [
