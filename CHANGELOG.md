@@ -38,6 +38,14 @@ patient identifier; retry diagnostics no longer copy those values to terminal
 output or an application logger. Raised exceptions retain their original
 contents for callers that handle them directly. [PR #2635](https://github.com/pymedphys/pymedphys/pull/2635)
 
+### Monaco patient-name cache limited to one Streamlit session
+
+The Monaco plan picker now caches patient names within each Streamlit session
+rather than sharing cached names between sessions requesting the same path.
+Reruns in the same session still reuse the cached result. Filesystem access,
+other caches, and clinical calculations are unchanged.
+[PR #2774](https://github.com/pymedphys/pymedphys/pull/2774)
+
 ### Mosaiq mock-database credential handling
 
 Mosaiq mock-database connections now construct SQLAlchemy URLs from separate
