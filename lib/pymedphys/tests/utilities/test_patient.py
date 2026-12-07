@@ -1,6 +1,10 @@
 from pymedphys._imports import pytest
 
-from pymedphys._utilities.patient import convert_patient_name
+from pymedphys._utilities.patient import (
+    NO_PATIENT_NAME_LABEL,
+    convert_dicom_patient_name_for_display,
+    convert_patient_name,
+)
 
 
 def test_convert_patient_name():
@@ -56,3 +60,65 @@ def test_invalid_patient_name_error_omits_identifiers():
 
     assert sensitive not in str(captured.value)
     assert "123456789" not in str(captured.value)
+
+
+# In a DICOM Person Name, "=" separates the alphabetic, ideographic and
+# phonetic component groups (DICOM PS3.5 Section 6.2.1.2), and "^" separates
+# the components of each group, of which the family name and the given name
+# are the first two (DICOM PS3.5 Table 6.2-1, PN).
+@pytest.mark.parametrize(
+    "person_name, expected_patient_name",
+    [
+        # DICOM PS3.5 Example H.3-1 (Japanese)
+        ("Yamada^Tarou=山田^太郎=やまだ^たろう", "YAMADA, Tarou"),
+        # DICOM PS3.5 Example J.3-1 (Chinese), whose phonetic group is empty
+        ("Wang^XiaoDong=王^小东=", "WANG, Xiaodong"),
+    ],
+)
+def test_convert_patient_name_uses_alphabetic_component_group(
+    person_name, expected_patient_name
+):
+    assert convert_patient_name(person_name) == expected_patient_name
+
+
+@pytest.mark.parametrize(
+    "person_name",
+    [
+        # Any component group may be absent, including the alphabetic group
+        "=山田^太郎=やまだ^たろう",
+        # An alphabetic group with a family name but no given name
+        "Yamada=山田^太郎=やまだ^たろう",
+    ],
+)
+def test_convert_patient_name_without_alphabetic_given_name(person_name):
+    with pytest.raises(ValueError) as exception_info:
+        convert_patient_name(person_name)
+
+    message = str(exception_info.value)
+    for name in person_name.replace("=", "^").split("^"):
+        if name:
+            assert name not in message
+
+
+@pytest.mark.parametrize(
+    "person_name, expected_label",
+    [
+        # An alphabetic group is formatted as before
+        ("Yamada^Tarou=山田^太郎=やまだ^たろう", "YAMADA, Tarou"),
+        ("Sample^^Middle=山田^太郎", "SAMPLE, "),
+        # The alphabetic group is absent: first group that has a "^"
+        ("=山田^太郎=やまだ^たろう", "山田, 太郎"),
+        # The alphabetic group has a family name only
+        ("Sample=山田^太郎", "山田, 太郎"),
+        ("Sample=山田^太郎=やまだ^たろう", "山田, 太郎"),
+        # No group has a "^": first group with text
+        ("Sample", "SAMPLE"),
+        ("Sample=山田", "SAMPLE"),
+        ("=山田", "山田"),
+        # No text at all
+        ("", NO_PATIENT_NAME_LABEL),
+        ("==", NO_PATIENT_NAME_LABEL),
+    ],
+)
+def test_dicom_patient_name_for_display_never_raises(person_name, expected_label):
+    assert convert_dicom_patient_name_for_display(person_name) == expected_label

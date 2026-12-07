@@ -26,6 +26,9 @@ from pymedphys._imports import streamlit as st
 import pymedphys
 from pymedphys import _config as pmp_config
 
+from ..dicom.conftest import (  # pylint: disable = unused-import
+    fixture_pydicom_behaviour,
+)
 from . import apptest_utilities as utl
 
 

@@ -45,6 +45,24 @@ without ``--address``, ``server.allowedHosts`` to Streamlit on the command
 line, so these settings override Streamlit's configuration files and
 environment variables.
 
+MetersetMap patient names
+-------------------------
+
+MetersetMap labels each imported plan with a patient name beside the Patient ID:
+on the DICOM page, in the overview and, for the plan used as the reference, in
+the header of the PDF and PNG reports. A DICOM Person Name can hold alphabetic,
+ideographic and phonetic representations separated by ``=``. The label is
+``LASTNAME, Firstname`` formatted from the alphabetic representation, so
+``Yamada^Tarou=山田^太郎=やまだ^たろう`` is labelled ``YAMADA, Tarou``.
+
+A plan stays loadable when that representation is missing or has only a family
+name, as DICOM allows. MetersetMap then formats the label from the first
+representation that contains a ``^``, so ``=山田^太郎=やまだ^たろう`` is labelled
+``山田, 太郎``. If no representation contains a ``^``, it uses the first one that has
+text, upper-cased, and ``(no patient name)`` if there is none. The name never
+changes the MetersetMap or gamma results; check the label on a report against the
+Patient ID.
+
 Command line options
 --------------------
 
