@@ -194,8 +194,10 @@ def _fraction_group_beams_and_metersets(rtplan_dataset, fraction_group_number):
     that the group gives for each, or ``None`` where it gives none.
 
     A fraction group that declares zero beams (Number of Beams (300A,0080))
-    and has no Referenced Beam Sequence references none; a group with a
-    positive count requires at least one reference.
+    and has no Referenced Beam Sequence, or an empty one, references none.
+    A group with a positive count requires at least one reference, and an
+    empty sequence with a missing or negative count is an error. Each
+    referenced Beam Number must identify exactly one beam of the plan.
     """
     fraction_group_index = _pmp_rtplan.get_fraction_group_index(
         rtplan_dataset, fraction_group_number
@@ -210,19 +212,35 @@ def _fraction_group_beams_and_metersets(rtplan_dataset, fraction_group_number):
 
     referenced_beams = fraction_group.ReferencedBeamSequence
     if not referenced_beams:
-        if fraction_group.get("NumberOfBeams", 0) > 0:
+        number_of_beams = fraction_group.get("NumberOfBeams")
+        if number_of_beams is not None and number_of_beams > 0:
             raise ValueError(
                 f"Fraction group {fraction_group_number} declares beams but its "
                 "Referenced Beam Sequence is empty."
             )
+        if number_of_beams != 0:
+            raise ValueError(
+                f"Fraction group {fraction_group_number} has an empty Referenced "
+                "Beam Sequence, so its Number of Beams (300A,0080) must be 0, "
+                f"but it is {'missing' if number_of_beams is None else number_of_beams}."
+            )
         return [], []
 
-    beams_by_number = {beam.BeamNumber: beam for beam in rtplan_dataset.BeamSequence}
+    beams_by_number: dict = {}
+    for beam in rtplan_dataset.BeamSequence:
+        beams_by_number.setdefault(beam.BeamNumber, []).append(beam)
 
-    beams = [
-        beams_by_number[referenced_beam.ReferencedBeamNumber]
-        for referenced_beam in referenced_beams
-    ]
+    beams = []
+    for referenced_beam in referenced_beams:
+        candidates = beams_by_number[referenced_beam.ReferencedBeamNumber]
+        if len(candidates) != 1:
+            raise ValueError(
+                f"Fraction group {fraction_group_number} references Beam Number "
+                f"{referenced_beam.ReferencedBeamNumber}, which more than one beam "
+                "of the plan's Beam Sequence has, so the beam it references "
+                "is unknown."
+            )
+        beams.append(candidates[0])
     # Beam Meterset (300A,0086) is optional (Type 3), so it may be absent.
     metersets = [
         getattr(referenced_beam, "BeamMeterset", None)
@@ -322,8 +340,11 @@ class DeliveryDicom(DeliveryBase):
             fraction group that is read; if a beam that delivers a
             meterset has empty Cumulative Meterset Weights or an absent,
             empty or zero Final Cumulative Meterset Weight; if a group
-            declares beams but supplies an empty Referenced Beam Sequence;
-            or if a beam's beam limiting devices are not supported.
+            declares beams but supplies an empty Referenced Beam Sequence,
+            or supplies one with a missing or negative Number of Beams
+            (an explicit zero declares that the group has no beams); if a
+            Beam Number that a group references belongs to more than one
+            beam; or if a beam's beam limiting devices are not supported.
 
         """
 

@@ -900,3 +900,102 @@ def test_to_dicom_refuses_to_match_a_non_finite_template_meterset(invalid_meters
         ValueError, match="Fraction group 1 has a non-finite Beam Meterset"
     ):
         delivery.to_dicom(template)
+
+
+def _plan_with_two_definitions_of_beam_one():
+    first = _field(1, 0, 6, 20)
+    last = _field(1, 90, 15, 40)
+    plan = _plan_referencing((first, 40.0))
+    plan.BeamSequence = [first, last]
+
+    return plan
+
+
+@pytest.mark.parametrize("method", ["from_dicom", "to_dicom"])
+def test_two_definitions_of_a_referenced_beam_number_are_an_error(method):
+    plan = _plan_with_two_definitions_of_beam_one()
+    delivery = pymedphys.Delivery.from_dicom(_plan_referencing((_field(1, 0, 6, 20), 40.0)))
+
+    with pytest.raises(ValueError, match=r"Beam Number 1.*more than one beam"):
+        if method == "from_dicom":
+            pymedphys.Delivery.from_dicom(plan, 1)
+        else:
+            delivery.to_dicom(plan, fraction_group_number=1)
+
+
+def test_a_duplicated_beam_number_that_the_group_does_not_reference_is_not_an_error():
+    plan = _plan_referencing((_field(1, 0, 6, 20), 40.0))
+    unreferenced = _field(2, 90, 15, 40)
+    plan.BeamSequence = [unreferenced, plan.BeamSequence[0], deepcopy(unreferenced)]
+
+    delivery = pymedphys.Delivery.from_dicom(plan, 1)
+    written = delivery.to_dicom(plan, fraction_group_number=1)
+
+    np.testing.assert_array_equal(delivery.mu, [0, 40])
+    assert [beam.BeamNumber for beam in written.BeamSequence] == [1]
+    assert written.BeamSequence[0].ControlPointSequence[0].NominalBeamEnergy == 6
+
+
+@pytest.mark.parametrize("reverse_definitions", [False, True])
+@pytest.mark.parametrize("numbers", [(1, 2), (7, 3)], ids=["consecutive", "unordered"])
+def test_unique_beam_numbers_keep_each_beams_energy_and_jaws(
+    numbers, reverse_definitions
+):
+    narrow = _field(numbers[0], 0, 6, 20)
+    wide = _field(numbers[1], 90, 15, 40)
+    plan = _plan_referencing((narrow, 40.0), (wide, 60.0))
+    if reverse_definitions:
+        plan.BeamSequence = [wide, narrow]
+
+    delivery = pymedphys.Delivery.from_dicom(plan, 1)
+    written = delivery.to_dicom(plan, fraction_group_number=1)
+
+    references = written.FractionGroupSequence[0].ReferencedBeamSequence
+    assert [ref.ReferencedBeamNumber for ref in references] == list(numbers)
+    assert [float(ref.BeamMeterset) for ref in references] == [40, 60]
+    beams = {beam.BeamNumber: beam for beam in written.BeamSequence}
+    for number, energy, jaw in [(numbers[0], 6, 20), (numbers[1], 15, 40)]:
+        for point in beams[number].ControlPointSequence:
+            assert point.NominalBeamEnergy == energy
+            assert point.BeamLimitingDevicePositionSequence[0].LeafJawPositions == [
+                -jaw,
+                jaw,
+            ]
+
+
+def _plan_with_an_empty_second_group(number_of_beams):
+    plan = _plan_referencing(_treatment_beams()[0])
+    group = _item(FractionGroupNumber=2, ReferencedBeamSequence=[])
+    if number_of_beams is not ABSENT:
+        group.NumberOfBeams = number_of_beams
+
+    plan.FractionGroupSequence.append(group)
+
+    return plan
+
+
+@pytest.mark.parametrize("number_of_beams", [ABSENT, -1], ids=["missing", "negative"])
+@pytest.mark.parametrize("fraction_group_number", [2, "all"])
+def test_an_empty_group_needs_a_beam_count_of_zero(
+    number_of_beams, fraction_group_number
+):
+    plan = _plan_with_an_empty_second_group(number_of_beams)
+
+    with pytest.raises(ValueError, match=r"Fraction group 2.*Number of Beams"):
+        pymedphys.Delivery.from_dicom(plan, fraction_group_number)
+
+
+def test_an_empty_group_with_a_beam_count_of_zero_is_left_out_of_all_groups():
+    plan = _plan_with_an_empty_second_group(0)
+
+    assert list(pymedphys.Delivery.from_dicom(plan, "all")) == [1]
+    with pytest.raises(ValueError, match="No beam in this fraction group"):
+        pymedphys.Delivery.from_dicom(plan, 2)
+
+
+@pytest.mark.parametrize("fraction_group_number", [2, "all"])
+def test_an_empty_group_with_a_positive_beam_count_is_an_error(fraction_group_number):
+    plan = _plan_with_an_empty_second_group(1)
+
+    with pytest.raises(ValueError, match=r"Fraction group 2.*Sequence is empty"):
+        pymedphys.Delivery.from_dicom(plan, fraction_group_number)
