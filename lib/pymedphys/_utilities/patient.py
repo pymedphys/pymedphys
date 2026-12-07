@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -43,3 +44,48 @@ def convert_patient_name(original_patient_name):
     patient_name = convert_patient_name_from_split(*patient_split[0:2])
 
     return patient_name
+
+
+NO_PATIENT_NAME_LABEL = "(no patient name)"
+
+
+def convert_dicom_patient_name_for_display(person_name):
+    """Format a DICOM Person Name as a label, whatever component groups it has.
+
+    The label is the one ``convert_patient_name`` gives, ``LASTNAME, Firstname``
+    from the alphabetic component group. A valid DICOM Person Name need not
+    have that group (DICOM PS3.5 Section 6.2.1.2, Table 6.2-1), for example
+    ``=Yamada^Tarou`` with the alphabetic group absent, or ``Yamada=...`` with
+    only a family name in it. Then the label is formatted from the first
+    component group that contains a ``^``, or else upper-cased from the first
+    group that has any text, or else is ``NO_PATIENT_NAME_LABEL``.
+
+    Parameters
+    ----------
+    person_name
+        The Person Name value, converted with ``str``.
+
+    Returns
+    -------
+    str
+        The label. It never raises for a Person Name, so that a plan with an
+        unusual name still loads.
+    """
+    person_name = str(person_name)
+
+    try:
+        return convert_patient_name(person_name)
+    except ValueError:
+        pass
+
+    groups = person_name.split("=")
+
+    for group in groups:
+        if "^" in group:
+            return convert_patient_name(group)
+
+    for group in groups:
+        if group.strip():
+            return group.strip().upper()
+
+    return NO_PATIENT_NAME_LABEL

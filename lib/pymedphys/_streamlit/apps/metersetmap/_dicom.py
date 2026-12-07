@@ -139,7 +139,7 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
     st.write(f"Patient ID: `{patient_id}`")
 
     patient_name = str(dicom_plan.PatientName)
-    patient_name = utl_patient.convert_patient_name(patient_name)
+    patient_name = utl_patient.convert_dicom_patient_name_for_display(patient_name)
 
     st.write(f"Patient Name: `{patient_name}`")
 

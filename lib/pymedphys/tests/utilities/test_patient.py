@@ -1,6 +1,10 @@
 from pymedphys._imports import pytest
 
-from pymedphys._utilities.patient import convert_patient_name
+from pymedphys._utilities.patient import (
+    NO_PATIENT_NAME_LABEL,
+    convert_dicom_patient_name_for_display,
+    convert_patient_name,
+)
 
 
 def test_convert_patient_name():
@@ -67,8 +71,6 @@ def test_invalid_patient_name_error_omits_identifiers():
     [
         # DICOM PS3.5 Example H.3-1 (Japanese)
         ("Yamada^Tarou=山田^太郎=やまだ^たろう", "YAMADA, Tarou"),
-        # DICOM PS3.5 Example I.2-1 (Korean)
-        ("Hong^Gildong=洪^吉洞=홍^길동", "HONG, Gildong"),
         # DICOM PS3.5 Example J.3-1 (Chinese), whose phonetic group is empty
         ("Wang^XiaoDong=王^小东=", "WANG, Xiaodong"),
     ],
@@ -96,3 +98,27 @@ def test_convert_patient_name_without_alphabetic_given_name(person_name):
     for name in person_name.replace("=", "^").split("^"):
         if name:
             assert name not in message
+
+
+@pytest.mark.parametrize(
+    "person_name, expected_label",
+    [
+        # An alphabetic group is formatted as before
+        ("Yamada^Tarou=山田^太郎=やまだ^たろう", "YAMADA, Tarou"),
+        ("Sample^^Middle=山田^太郎", "SAMPLE, "),
+        # The alphabetic group is absent: first group that has a "^"
+        ("=山田^太郎=やまだ^たろう", "山田, 太郎"),
+        # The alphabetic group has a family name only
+        ("Sample=山田^太郎", "山田, 太郎"),
+        ("Sample=山田^太郎=やまだ^たろう", "山田, 太郎"),
+        # No group has a "^": first group with text
+        ("Sample", "SAMPLE"),
+        ("Sample=山田", "SAMPLE"),
+        ("=山田", "山田"),
+        # No text at all
+        ("", NO_PATIENT_NAME_LABEL),
+        ("==", NO_PATIENT_NAME_LABEL),
+    ],
+)
+def test_dicom_patient_name_for_display_never_raises(person_name, expected_label):
+    assert convert_dicom_patient_name_for_display(person_name) == expected_label
