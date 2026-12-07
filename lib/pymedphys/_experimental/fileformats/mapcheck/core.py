@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018 Paul King
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -30,9 +31,24 @@ def read_mapcheck_txt(file_name):
     Returns
     -------
     MapCheck : named tuple
-        | MapCheck.x = np.array, float x-coords
-        | MapCheck.y = np.array, float y-coords
-        | MapCheck.dose = np.array (x,y), float dose
+        | MapCheck.x = np.array, float x-coords in cm, one per column of
+          the Dose Interpolated table, in file order
+        | MapCheck.y = np.array, float y-coords in cm, one per line of the
+          table, in reverse file order (ascending when the file lists the
+          largest y first)
+        | MapCheck.dose = np.array (x,y), float dose with shape
+          (len(x), len(y)): dose[i, j] is the dose at (x[i], y[j]). To plot
+          it with x across and y up, use for example
+          ``plt.pcolormesh(x, y, dose.T, shading="nearest")``.
+
+    Raises
+    ------
+    ValueError
+        | If a line of the table does not have one dose per x column. The
+          coordinate pairing above holds for rectangular tables, so a line
+          with a different number of doses is rejected instead of shifting
+          values into the neighbouring line. Square and non-square tables
+          are both read.
     """
 
     Mapcheck = namedtuple("Mapcheck", ["x", "y", "dose"])
@@ -50,10 +66,18 @@ def read_mapcheck_txt(file_name):
         if len(line) > 1:
             try:
                 line = [float(r) for r in line]
-                y_coord = np.insert(y_coord, 0, float(line[0]))
-                dose = np.append(dose, line[2:])
             except ValueError:
-                pass
+                continue
+            if len(line) - 2 != len(x_coord):
+                raise ValueError(
+                    f"The line for y = {line[0]} cm has {len(line) - 2} doses, "
+                    f"but the table has {len(x_coord)} x columns."
+                )
+            y_coord = np.insert(y_coord, 0, line[0])
+            dose = np.append(dose, line[2:])
     dose = np.array(dose).flatten().astype(float)
-    dose.shape = (len(x_coord), len(y_coord))
+    # Each line of the table holds the doses at one y, one per x column, so
+    # the lines form a (y, x) array. y_coord lists their y values in reverse
+    # file order, so reverse the lines to match, then transpose to (x, y).
+    dose = dose.reshape(len(y_coord), len(x_coord))[::-1].T
     return Mapcheck(x_coord, y_coord, dose)

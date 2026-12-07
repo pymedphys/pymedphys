@@ -46,6 +46,25 @@ credential and endpoint fields. Passwords containing reserved URL characters
 URL delimiters, avoiding connection failures or unintended destinations.
 [PR #2634](https://github.com/pymedphys/pymedphys/pull/2634)
 
+### MapCHECK dose arrays
+
+The experimental `pymedphys.experimental.fileformats.read_mapcheck` returned
+most doses at the wrong coordinates. `dose[i, j]` is documented as the dose at
+`(x[i], y[j])`, but the reader shaped the file's dose table, which has one line
+per y, as if it had one line per x, and reversed the y values without reversing
+the lines. On square grids, such as the 45 × 45 grid of the MapCHECK export in
+PyMedPhys's test data, the map came back rotated by a quarter turn about its
+centre: the dose at x = 1 cm, y = 0 was reported at x = 0, y = 1 cm. In that
+export, 1802 of the 2025 doses were wrong, by up to 73% of the maximum dose. On
+grids with different numbers of lines and columns, doses from different lines
+were mixed together. **Repeat any analysis, such as a gamma comparison, that
+used doses from `read_mapcheck`.** `dose[i, j]` is now the dose at
+`(x[i], y[j])` for every rectangular table, square or not, with one dose per x
+column on each line; `x`, `y` and the shape of `dose` are unchanged. A table
+with a line that has a different number of doses raises `ValueError`.
+[Issue #2133](https://github.com/pymedphys/pymedphys/issues/2133)
+[PR #2835](https://github.com/pymedphys/pymedphys/pull/2835)
+
 ### Head & neck DVH constraint library
 
 - Added ``pymedphys._constraints.head_neck_dvh``: a head & neck DVH
@@ -57,7 +76,6 @@ URL delimiters, avoiding connection failures or unintended destinations.
   EQD2 comparison under stated assumptions. Published source roles
   (mandatory, optimal, suggested) are reported separately from the local
   hard/soft grading. [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033)
-
 
 ### Mosaiq treatment sessions follow Mosaiq's rule
 
@@ -812,6 +830,7 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define one ASYMY and one MLCX device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
+- `pymedphys.experimental.fileformats.read_mapcheck` returns its doses in a different order; see "MapCHECK dose arrays" above. The dose array keeps its shape `(len(x), len(y))`, and `x` and `y` are unchanged. For square grids, `plt.imshow(result.dose)` showed the map as the file lays it out, with x across and the largest y at the top; it now shows x down the page and y across. Plot the dose at the exported coordinates, with x across and y up, with `plt.pcolormesh(result.x, result.y, result.dose.T, shading="nearest")`. [PR #2835](https://github.com/pymedphys/pymedphys/pull/2835)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 - `pymedphys gui` now serves only the computer that runs it. It listens on `127.0.0.1` instead of every network interface, and accepts the WebSocket connections that run the apps only when they are addressed to `localhost` or `127.0.0.1`, which protects those connections against DNS rebinding. To serve other computers, for example from a department server, pass the address to listen on with the new `--address` option, such as `pymedphys gui --address 0.0.0.0`. The apps have no login and handle patient data, so anyone who can reach that address and port can use them, over unencrypted HTTP. The GUI also turns off Streamlit's usage statistics. It passes these settings to Streamlit on the command line, so they override Streamlit's configuration files and environment variables: a `server.address` set there no longer takes effect; use `--address` instead. See [Graphical apps](https://docs.pymedphys.com/en/latest/users/ref/cli/gui.html). [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166), [PR #2167](https://github.com/pymedphys/pymedphys/pull/2167)
 - `pymedphys[mosaiq]` no longer installs attrs, scikit-learn, SQLAlchemy, or toml. Install `pymedphys[trf,mosaiq]` to identify TRF files against Mosaiq, and `pymedphys[user]` for everything else. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)

@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018 Paul King
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,6 +16,7 @@
 import os
 
 from pymedphys._imports import numpy as np
+from pymedphys._imports import pytest
 
 import pymedphys
 from pymedphys.experimental.fileformats import read_mapcheck
@@ -34,4 +36,88 @@ def test_read_mapcheck_txt():
     assert len(set(result.x)) == len(set(result.x))  # x vals unique
     assert len(set(result.y)) == len(set(result.y))  # y vals unique
     assert np.all([i >= 0 for i in result.dose.flatten()])  # doses >= 0
-    assert np.allclose(result.dose[20][20], 92.03876716076289)
+    # The file's line for y = 1.0 cm gives this dose in its column for x = -1.0 cm
+    assert (result.x[20], result.y[24]) == (-1.0, 1.0)
+    assert np.allclose(result.dose[20][24], 92.03876716076289)
+
+
+def _dose_at(x, y):
+    """Dose for the synthetic exports, different at every point of their grids."""
+    return 100 + 10 * x + y
+
+
+@pytest.mark.parametrize(
+    "x_values, y_values_from_top",
+    [
+        ([-1.0, -0.5, 0.0], [3.0, 2.0, 1.0, 0.0]),
+        ([-1.0, -0.5, 0.0, 0.5], [2.0, 1.0, 0.0]),
+        ([-1.0, -0.5, 0.0], [2.0, 1.0, 0.0]),
+    ],
+    ids=["more-lines-than-columns", "more-columns-than-lines", "square"],
+)
+def test_read_mapcheck_dose_is_indexed_by_x_then_y(
+    tmp_path, x_values, y_values_from_top
+):
+    """dose[i, j] is the dose at (x[i], y[j]), for square and non-square grids.
+
+    The synthetic export has the layout of the Dose Interpolated table in the
+    MapCHECK file read above: one line per y, from the largest y down, giving
+    y, the row number and the dose in each x column, then the COL and Xcm
+    lines. The grids are off-centre, with different spacings in x and y, and
+    each point has a different dose, so a transposed, flipped or scrambled
+    array cannot pass.
+    """
+    lines = ["Dose Interpolated", "Ycm\tROW"]
+    for line_index, y in enumerate(y_values_from_top):
+        row_number = len(y_values_from_top) - line_index
+        doses = [f"{_dose_at(x, y):.3f}" for x in x_values]
+        lines.append("\t".join([f"{y:.1f}", str(row_number), *doses]))
+    columns = range(1, len(x_values) + 1)
+    lines.append("\t".join(["", "COL", *(str(column) for column in columns)]))
+    lines.append("\t".join(["", "Xcm", *(f"{x:.1f}" for x in x_values)]))
+    file_path = tmp_path / "synthetic_mapcheck.txt"
+    file_path.write_text("\n".join(lines) + "\n")
+
+    result = read_mapcheck(file_path)
+
+    y_ascending = sorted(y_values_from_top)
+    np.testing.assert_array_equal(result.x, x_values)
+    np.testing.assert_array_equal(result.y, y_ascending)
+    expected = np.array([[_dose_at(x, y) for y in y_ascending] for x in x_values])
+    np.testing.assert_allclose(result.dose, expected)
+
+    # The first dose in the table, at its top left, is at the smallest x and
+    # the largest y.
+    assert result.dose[0, -1] == pytest.approx(
+        _dose_at(x_values[0], y_values_from_top[0])
+    )
+
+
+@pytest.mark.parametrize(
+    "doses_per_line",
+    [[2, 4], [4, 2], [3, 3, 2], [3, 4, 2]],
+    ids=["short-then-long", "long-then-short", "one-short", "short-and-long"],
+)
+def test_read_mapcheck_rejects_lines_without_one_dose_per_column(
+    tmp_path, doses_per_line
+):
+    """A line with another number of doses than x columns is an error.
+
+    Lines of two and four doses under three x columns fill the total of six
+    doses of two lines, so the total alone cannot tell them from a rectangular
+    table; reshaping them would carry the first dose of the second line into
+    the first line.
+    """
+    x_values = [-2.0, -1.0, 0.0]
+    lines = ["Dose Interpolated", "Ycm\tROW"]
+    y_values = list(range(len(doses_per_line), 0, -1))
+    for y, count in zip(y_values, doses_per_line):
+        doses = [f"{20 + 10 * y + k:.1f}" for k in range(count)]
+        lines.append("\t".join([f"{y:.1f}", str(y), *doses]))
+    lines.append("\t".join(["", "COL", "1", "2", "3"]))
+    lines.append("\t".join(["", "Xcm", *(f"{x:.1f}" for x in x_values)]))
+    file_path = tmp_path / "ragged_mapcheck.txt"
+    file_path.write_text("\n".join(lines) + "\n")
+
+    with pytest.raises(ValueError, match="x columns"):
+        read_mapcheck(file_path)
