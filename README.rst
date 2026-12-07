@@ -162,6 +162,8 @@ Run automated tests with:
     uv run -- pymedphys dev tests
 
 
+.. START_OF_TEAM
+
 Our Team
 ========
 
@@ -223,6 +225,11 @@ support.
 
 * `Matthew Ward <https://github.com/MattAWard>`_
 
+* `Guopei Zhu`_
+    * Shanghai Ninth People's Hospital, China
+
+.. _`Guopei Zhu`: https://github.com/antica1
+
 Contributor acknowledgements
 ****************************
 
@@ -275,40 +282,6 @@ See the `GitHub contributor history`_ for more contributors.
 
 .. _`GitHub contributor history`: https://github.com/pymedphys/pymedphys/graphs/contributors
 
-Third-party content
-*******************
-
-PyMedPhys includes third-party code and data under their own licences, whose
-files the package lists in its metadata.
-
-PyMedPhys's DICOM de-identification includes tables generated from the DICOM
-Standard, edition 2026e, and rule files that name its attributes and codes:
-
-* DICOM PS3.3 2026e, © NEMA
-* DICOM PS3.4 2026e, © NEMA
-* DICOM PS3.6 2026e, © NEMA
-* DICOM PS3.15 2026e, © NEMA
-* DICOM PS3.16 2026e, © NEMA
-
-The National Electrical Manufacturers Association (NEMA) publishes the DICOM
-Standard at https://www.dicomstandard.org/. The tables were extracted
-automatically from the published DICOM Standard and may contain errors. The
-published Standard is authoritative. PyMedPhys regenerates the tables for each
-new edition of the DICOM Standard.
-
-DICOM® is the registered trademark of the National Electrical Manufacturers
-Association (NEMA) for its standards publications relating to digital
-communications of medical information. NEMA does not endorse, sponsor, or
-certify PyMedPhys.
-
-Some of PyMedPhys's data tables include LOINC codes, which carry this notice:
-
-This material contains content from LOINC (http://loinc.org). LOINC is
-copyright © Regenstrief Institute, Inc. and the Logical Observation
-Identifiers Names and Codes (LOINC) Committee and is available at no cost
-under the license at http://loinc.org/license. LOINC® is a registered United
-States trademark of Regenstrief Institute, Inc.
-
 ..
    Unfortunately :target: being a variable name is no longer supported by
    GitHub within README.rst files. So... unfortunately we have some duplication
@@ -348,6 +321,42 @@ States trademark of Regenstrief Institute, Inc.
 .. _`Cancer Care Riverina`: https://cancercare.com.au/clinics/cancer-care-riverina/
 
 .. _`Hansraj College`: https://hansrajcollege.ac.in/
+
+.. END_OF_TEAM
+
+Third-party content
+*******************
+
+PyMedPhys includes third-party code and data under their own licences, whose
+files the package lists in its metadata.
+
+PyMedPhys's DICOM de-identification includes tables generated from the DICOM
+Standard, edition 2026e, and rule files that name its attributes and codes:
+
+* DICOM PS3.3 2026e, © NEMA
+* DICOM PS3.4 2026e, © NEMA
+* DICOM PS3.6 2026e, © NEMA
+* DICOM PS3.15 2026e, © NEMA
+* DICOM PS3.16 2026e, © NEMA
+
+The National Electrical Manufacturers Association (NEMA) publishes the DICOM
+Standard at https://www.dicomstandard.org/. The tables were extracted
+automatically from the published DICOM Standard and may contain errors. The
+published Standard is authoritative. PyMedPhys regenerates the tables for each
+new edition of the DICOM Standard.
+
+DICOM® is the registered trademark of the National Electrical Manufacturers
+Association (NEMA) for its standards publications relating to digital
+communications of medical information. NEMA does not endorse, sponsor, or
+certify PyMedPhys.
+
+Some of PyMedPhys's data tables include LOINC codes, which carry this notice:
+
+This material contains content from LOINC (http://loinc.org). LOINC is
+copyright © Regenstrief Institute, Inc. and the Logical Observation
+Identifiers Names and Codes (LOINC) Committee and is available at no cost
+under the license at http://loinc.org/license. LOINC® is a registered United
+States trademark of Regenstrief Institute, Inc.
 
 .. _`Astropy Project`: https://www.astropy.org/
 .. _`PyPI`: https://pypi.org/project/pymedphys/

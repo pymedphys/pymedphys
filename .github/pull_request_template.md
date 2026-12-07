@@ -23,6 +23,7 @@
 ## How was this tested?
 
 <!-- The commands you ran and what they showed, or why no local testing was needed. -->
+<!-- For a scientific change, give an example input, its expected result, and the independent source for that expectation. -->
 
 ```bash
 # For example:
@@ -32,6 +33,8 @@
 ## Reviewer focus
 
 <!-- The technical detail a reviewer needs, and what to check first: risky areas, assumptions, and anything CI does not check. -->
+<!-- Which open issues or pull requests touch this workflow? Link them and explain how they fit together or which should merge first. If you found none, say so. -->
+<!-- For a scientific change, which assumption should someone familiar with the workflow check before merge? -->
 
 ## Breaking changes
 
