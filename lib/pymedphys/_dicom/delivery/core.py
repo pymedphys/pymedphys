@@ -838,7 +838,7 @@ class DeliveryDicom(DeliveryBase):
                 gantry_angles,
                 planned_angles,
                 "Delivery.to_dicom found more than one template beam for a "
-                "measured gantry orientation across the signed angle boundary.",
+                "measured gantry orientation.",
                 competing_matches=competing_matches,
             )
 

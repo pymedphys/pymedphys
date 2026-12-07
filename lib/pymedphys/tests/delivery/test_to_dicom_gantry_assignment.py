@@ -338,7 +338,10 @@ def test_to_dicom_compares_competing_fields_across_the_signed_boundary(
     template = pydicom.dcmread(template_path)
 
     if not can_export:
-        with pytest.raises(ValueError, match="across the signed angle boundary"):
+        with pytest.raises(
+            ValueError,
+            match="more than one template beam for a measured gantry orientation",
+        ):
             delivery.to_dicom(template, fraction_group_number=1)
         return
 
@@ -463,7 +466,10 @@ def test_to_dicom_never_moves_a_field_to_another_energy_across_whole_turns(
 
     try:
         written = delivery.to_dicom(template, fraction_group_number=1)
-    except ValueError:
+    except ValueError as error:
+        assert "more than one template beam for a measured gantry orientation" in str(
+            error
+        )
         return
 
     _assert_each_field_keeps_its_meterset_energy_and_jaws(
