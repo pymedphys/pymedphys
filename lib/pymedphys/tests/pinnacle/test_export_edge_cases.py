@@ -765,17 +765,24 @@ def test_export_plan_leaf_position_boundaries_from_machine(
             assert len(_positions(cp, "MLCX")) == 2 * leaf_pairs
 
 
-@pytest.mark.parametrize("widths", [[10, 20], [10, 20, 30], [30, 10, 20, 15]])
+@pytest.mark.parametrize(
+    "widths",
+    [
+        pytest.param([10, 5, 5, 10], id="outer-10-inner-5"),
+        pytest.param([10, 10, 5, 5, 5, 5, 10, 10], id="millennium-like"),
+        pytest.param([20, 10, 30, 10, 20], id="odd-count-centre-30"),
+    ],
+)
 def test_export_plan_leaf_positions_belong_to_their_boundaries(tmp_path, widths):
     """Each leaf pair's positions are those of the machine row it spans.
 
-    The rows of the machine are listed from the most negative Y and are
-    unequal, with a half-opening equal to the row's width, as Pinnacle
-    lists the positions of its rows. The exported MLC is the Pinnacle
-    aperture turned 180 degrees about the beam axis, so its first leaf pair
-    is the machine's last row: it spans the boundaries from the most
-    negative Y, and has that row's half-opening. A symmetric set of rows
-    cannot show a mismatch.
+    The rows of the machine are listed from the most negative Y, unequal
+    in width and symmetric about Y = 0, with a half-opening equal to the
+    row's width, as Pinnacle lists the positions of its rows. The exported
+    MLC is the Pinnacle aperture turned 180 degrees about the beam axis, so
+    its first leaf pair is the machine's last row. A symmetric table has the
+    same boundaries either way, so each pair's boundary width must equal
+    its position.
     """
     points = [value / 10 for width in widths for value in (width, width)]
     plan = _make_rtplan(
@@ -807,6 +814,50 @@ def test_export_plan_leaf_positions_belong_to_their_boundaries(tmp_path, widths)
         positions = _positions(cp, "MLCX")
         assert positions[: len(widths)] == [-width for width in leaf_pair_widths]
         assert positions[len(widths) :] == leaf_pair_widths
+
+
+def _shift_leaf_pairs(machine, shift_cm):
+    for pair in machine["MultiLeaf"]["LeafPairList"]:
+        pair["YCenterPosition"] += shift_cm
+
+
+@pytest.mark.parametrize(
+    "widths, shift_cm",
+    [
+        pytest.param([10, 20], 0, id="unequal-rows"),
+        pytest.param([10, 20, 30], 0, id="rising-widths"),
+        pytest.param([30, 10, 20, 15], 0, id="mixed-widths"),
+        pytest.param([10, 10, 10, 10], 0.5, id="four-10-mm-pairs-5-mm-off-axis"),
+        pytest.param(
+            [10, 10, 10, 10], -0.5, id="four-10-mm-pairs-5-mm-off-axis-negative"
+        ),
+        pytest.param([10, 5, 5, 15], 0, id="outer-widths-differ"),
+    ],
+)
+def test_export_plan_rejects_leaf_pairs_not_symmetric_about_the_axis(
+    tmp_path, widths, shift_cm
+):
+    """Refuse a table whose row mapping the data cannot settle.
+
+    The test data's 80 leaf pairs are 5 mm wide and centred on the axis, so
+    it does not show whether Pinnacle's row k is the machine list's row k,
+    or whether Pinnacle's Y is the DICOM one. Those readings give different
+    boundaries for rows of unequal width on either side of the axis, and
+    for a table that is off the axis: four 10 mm pairs centred 5 mm off it
+    would span -25 to 15 mm or -15 to 25 mm. Neither is written.
+    """
+    pairs = len(widths)
+    plan = _make_rtplan(
+        tmp_path,
+        [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1, leaf_pairs=pairs)])],
+    )
+    plan.machine_info["MultiLeaf"] = _multileaf(tmp_path, widths)
+    _shift_leaf_pairs(plan.machine_info, shift_cm)
+
+    with pytest.raises(UnsupportedBeamError, match="not symmetric about the central"):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("*.dcm"))
 
 
 @pytest.mark.parametrize(
@@ -895,7 +946,7 @@ def test_export_plan_refuses_an_mlc_without_machine_leaf_pairs(tmp_path, leaf_pa
         ),
         pytest.param(
             lambda machine: machine.update(Name="Other"),
-            "gives no MLC leaf pairs",
+            "was not found in plan.Pinnacle.Machines",
             id="other-machine",
         ),
         pytest.param(
@@ -931,30 +982,28 @@ def test_export_plan_rejects_unknown_leaf_boundaries(tmp_path, change_machine, m
 
 
 @pytest.mark.parametrize(
-    "second_centre_cm, adjacent",
+    "centre_cm, adjacent",
     [
-        pytest.param(-18.5, True, id="no-gap"),
-        pytest.param(-18.4991, True, id="gap-0.009-mm"),
-        pytest.param(-18.499, True, id="gap-0.010-mm"),
-        pytest.param(-18.4989, False, id="gap-0.011-mm"),
-        pytest.param(-18.501, True, id="overlap-0.010-mm"),
-        pytest.param(-18.5011, False, id="overlap-0.011-mm"),
+        pytest.param(0.5, True, id="no-gap"),
+        pytest.param(0.50045, True, id="gap-0.009-mm"),
+        pytest.param(0.5005, True, id="gap-0.010-mm"),
+        pytest.param(0.50055, False, id="gap-0.011-mm"),
+        pytest.param(0.4995, True, id="overlap-0.010-mm"),
+        pytest.param(0.49945, False, id="overlap-0.011-mm"),
     ],
 )
-def test_export_plan_leaf_pair_adjacency_threshold(
-    tmp_path, second_centre_cm, adjacent
-):
+def test_export_plan_leaf_pair_adjacency_threshold(tmp_path, centre_cm, adjacent):
     """A seam of up to 0.010 mm between leaf pairs is rounding, and no more.
 
     The limit is inclusive, so a seam of exactly 0.010 mm, which binary
-    arithmetic gives as 0.010000000000019 mm, passes.
+    arithmetic gives as a little more than 0.010 mm, passes.
     """
     plan = _make_rtplan(
         tmp_path, [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)])]
     )
     pairs = plan.machine_info["MultiLeaf"]["LeafPairList"]
-    pairs[0].update(YCenterPosition=-19.5, Width=1)
-    pairs[1].update(YCenterPosition=second_centre_cm, Width=1)
+    pairs[0].update(YCenterPosition=-centre_cm, Width=1)
+    pairs[1].update(YCenterPosition=centre_cm, Width=1)
 
     if adjacent:
         (beam,) = _export_rtplan(plan, tmp_path).BeamSequence

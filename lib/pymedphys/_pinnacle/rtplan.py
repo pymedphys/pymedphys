@@ -69,20 +69,25 @@ from .constants import (
 _ADJACENCY_TOLERANCE_MM = 0.01 + 1e-9
 
 
-def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number):
+def _leaf_position_boundaries(
+    leaf_pairs, number_of_leaf_pairs, beam_number, machine_found=True
+):
     """Return the Leaf Position Boundaries of a machine's MLC in mm.
 
     An MLC of N leaf pairs has N + 1 boundaries, the edges of its leaf
     pairs (PS3.3 C.8.8.14). Pinnacle gives each leaf pair of a machine's
     MLC by its YCenterPosition and Width in cm, and gives the leaf
-    positions of a control point in the order of the machine's list. In the
-    Pinnacle 16.0 test data, whose list runs from the most negative Y, the
-    k-th Pinnacle row of a control point is the k-th leaf pair of Pinnacle's
-    own RT Plan, counting from the most negative Y (PS3.3 C.8.8.14). The
-    test data's 80 leaf pairs are all 5 mm wide, so it cannot tell the
-    order of rows of different widths. Only a list from the most negative Y
-    is accepted; another order would need a mapping that no data here
-    verifies.
+    positions of a control point in the order of the machine's list.
+
+    In the Pinnacle 16.0 test data the k-th Pinnacle row of a control point
+    is the k-th leaf pair of Pinnacle's own RT Plan, counting from the most
+    negative Y. Its 80 leaf pairs are 5 mm wide and centred on the central
+    axis, so the data does not show whether a row is the machine list's row
+    or whether Pinnacle's Y axis is the DICOM one. For a table that is
+    symmetric about Y = 0 every such reading gives the same boundaries, so
+    only a symmetric table, listed from the most negative Y, is accepted.
+    A table of rows that differ in width on either side of the axis, or
+    that is centred off the axis, is refused.
 
     The leaf count alone does not identify the MLC: a Varian Millennium 120
     and a Varian HD120 both have 60 leaf pairs, 5 and 2.5 mm wide, over
@@ -98,21 +103,31 @@ def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number):
         The number of leaf pairs in the beam's MLC positions.
     beam_number : int
         The beam's number, for messages.
+    machine_found : bool, optional
+        Whether the beam's machine is the machine record in
+        plan.Pinnacle.Machines, for messages.
 
     Returns
     -------
     list of float
-        The number_of_leaf_pairs + 1 boundaries, in increasing order, which
-        are those of the machine's leaf pairs in the order of its list.
+        The number_of_leaf_pairs + 1 boundaries, in increasing order.
 
     Raises
     ------
     ValueError
         If there are no leaf pairs, the leaf pairs differ in number from
-        the MLC's, are not listed from the most negative Y, or are not
-        adjacent.
+        the MLC's, are not listed from the most negative Y, are not
+        adjacent, or are not symmetric about Y = 0.
     """
     if not leaf_pairs:
+        if not machine_found:
+            raise ValueError(
+                f"The machine of beam {beam_number} was not found in "
+                "plan.Pinnacle.Machines by its name and version, so the Leaf "
+                "Position Boundaries of its MLC are unknown. Export the plan "
+                "again from a Pinnacle archive whose machine record is the "
+                "beam's machine."
+            )
         raise ValueError(
             "plan.Pinnacle.Machines gives no MLC leaf pairs for the machine "
             f"of beam {beam_number}, so the Leaf Position Boundaries of its "
@@ -136,7 +151,7 @@ def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number):
         later[0] <= earlier[0]
         for earlier, later in zip(centres_and_widths, centres_and_widths[1:])
     ):
-        raise ValueError(
+        raise UnsupportedBeamError(
             f"The MLC leaf pairs of the machine of beam {beam_number} in "
             "plan.Pinnacle.Machines are not listed from the most negative Y, "
             "in increasing order, so which leaf positions belong to which "
@@ -155,6 +170,22 @@ def _leaf_position_boundaries(leaf_pairs, number_of_leaf_pairs, beam_number):
                 "plan.Pinnacle.Machines are not adjacent, so Leaf Position "
                 "Boundaries cannot describe them"
             )
+
+    # The row order of an asymmetric table is not verified
+    if any(
+        abs(centre + opposite_centre) > _ADJACENCY_TOLERANCE_MM
+        or abs(width - opposite_width) > _ADJACENCY_TOLERANCE_MM
+        for (centre, width), (opposite_centre, opposite_width) in zip(
+            centres_and_widths, reversed(centres_and_widths)
+        )
+    ):
+        raise UnsupportedBeamError(
+            f"The MLC leaf pairs of the machine of beam {beam_number} in "
+            "plan.Pinnacle.Machines are not symmetric about the central axis, "
+            "so which leaf positions belong to which Leaf Position Boundaries "
+            "is not verified. RT Plan export supports only an MLC whose leaf "
+            "pairs are symmetric about Y = 0."
+        )
 
     # Rounding removes floating-point error, which could make a value
     # longer than the 16 characters of a DS (PS3.5 Table 6.2-1)
@@ -709,10 +740,11 @@ def convert_plan(plan, export_path):
         # from the machine data
         dose_per_mu_at_cal = -1
         leaf_pairs = None
-        if (
+        machine_found = (
             machine_info["Name"] == machinename
             and machine_info["VersionTimestamp"] == machineversion
-        ):
+        )
+        if machine_found:
             leaf_pairs = (machine_info.get("MultiLeaf") or {}).get("LeafPairList")
             for energy in machine_info["PhotonEnergyList"]:
                 if energy["Name"] == machineenergyname:
@@ -723,16 +755,12 @@ def convert_plan(plan, export_path):
                         "Using DosePerMuAtCalibration of: %s", dose_per_mu_at_cal
                     )
 
-        # The leaf positions above are listed from the last Pinnacle row,
-        # so leaf pair k of the exported MLC is the machine's row
-        # N - 1 - k, turned about the beam axis with the rest of the
-        # aperture. Its boundaries are the machine's, reversed and negated.
-        bounds = [
-            round(0.0 - boundary, 5)
-            for boundary in reversed(
-                _leaf_position_boundaries(leaf_pairs, leaf_pair_count, beam_count)
-            )
-        ]
+        # The leaf positions above are listed from the last Pinnacle row.
+        # The boundaries are symmetric about Y = 0, so reversing the rows
+        # leaves them as they are.
+        bounds = _leaf_position_boundaries(
+            leaf_pairs, leaf_pair_count, beam_count, machine_found
+        )
 
         prescripdose = beam["MonitorUnitInfo"]["PrescriptionDose"]
         normdose = beam["MonitorUnitInfo"]["NormalizedDose"]

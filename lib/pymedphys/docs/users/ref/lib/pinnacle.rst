@@ -27,7 +27,8 @@ PyMedPhys 0.40.0; see the :doc:`release notes </release-notes>`.
    are supported. Other beams with several control points raise ``ValueError``.
    The MLC's Leaf Position Boundaries come from the leaf pairs of the beam's
    machine in ``plan.Pinnacle.Machines``, which must be listed from the most
-   negative Y. Without them, export raises ``ValueError`` for every MLC,
+   negative Y and be symmetric about Y = 0; other layouts raise
+   ``ValueError``. Without them, export raises ``ValueError`` for every MLC,
    because the number of leaf pairs does not identify the model: a Varian
    Millennium 120 and a Varian HD120 both have 60.
 
