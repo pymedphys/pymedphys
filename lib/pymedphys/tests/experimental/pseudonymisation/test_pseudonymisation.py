@@ -14,6 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import functools
 import logging
 import os
 import pathlib
@@ -128,13 +129,9 @@ get_pepper = strategy._get_pepper  # pylint: disable = protected-access
 get_epoch_jitter = strategy._get_epoch_jitter  # pylint: disable = protected-access
 
 
-def _open_in_cp1252(file, mode="r", **kwargs):
-    """Open a text file that names no encoding in cp1252, the ANSI code page of
-    Western European versions of Windows, as Python does there unless its UTF-8
-    mode is on, whatever the platform."""
-    if "b" not in mode:
-        kwargs.setdefault("encoding", "cp1252")
-    return open(file, mode, **kwargs)  # pylint: disable = unspecified-encoding
+# Python's default on Western European versions of Windows, unless its UTF-8 mode
+# is on, whatever the platform; a call that names an encoding overrides it.
+_open_in_cp1252 = functools.partial(open, encoding="cp1252")
 
 
 @pytest.fixture(name="config_dir")

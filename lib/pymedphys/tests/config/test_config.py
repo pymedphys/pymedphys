@@ -15,6 +15,7 @@
 
 """Reading a PyMedPhys ``config.toml`` and following its ``redirect`` entries."""
 
+import functools
 import os
 import pathlib
 import stat
@@ -34,13 +35,9 @@ def _redirect(path: pathlib.Path, target) -> pathlib.Path:
     return _write(path, f"redirect = '{target}'\n")
 
 
-def _open_in_cp1252(file, mode="r", **kwargs):
-    """Open a text file that names no encoding in cp1252, the ANSI code page of
-    Western European versions of Windows, as Python does there unless its UTF-8
-    mode is on, whatever the platform."""
-    if "b" not in mode:
-        kwargs.setdefault("encoding", "cp1252")
-    return open(file, mode, **kwargs)  # pylint: disable = unspecified-encoding
+# Python's default on Western European versions of Windows, unless its UTF-8 mode
+# is on, whatever the platform; a call that names an encoding overrides it.
+_open_in_cp1252 = functools.partial(open, encoding="cp1252")
 
 
 @pytest.fixture(name="ansi_code_page")

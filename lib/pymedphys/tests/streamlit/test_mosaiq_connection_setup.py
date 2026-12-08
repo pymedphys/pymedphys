@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Derek Lane
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,6 +22,7 @@ Mosaiq connectivity.
 
 # pylint: disable = redefined-outer-name, import-outside-toplevel
 
+import functools
 import pathlib
 from typing import Dict, Iterator, List, Tuple
 
@@ -150,13 +152,9 @@ def _username_label(app_test):
     return label
 
 
-def _open_in_cp1252(file, mode="r", **kwargs):
-    """Open a text file that names no encoding in cp1252, the ANSI code page of
-    Western European versions of Windows, as Python does there unless its UTF-8
-    mode is on, whatever the platform."""
-    if "b" not in mode:
-        kwargs.setdefault("encoding", "cp1252")
-    return open(file, mode, **kwargs)  # pylint: disable = unspecified-encoding
+# Python's default on Western European versions of Windows, unless its UTF-8 mode
+# is on, whatever the platform; a call that names an encoding overrides it.
+_open_in_cp1252 = functools.partial(open, encoding="cp1252")
 
 
 def _saved_sites(config_dir):
