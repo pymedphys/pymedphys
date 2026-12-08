@@ -119,15 +119,15 @@ def test_store_block_from_issue_is_skipped(tmp_path):
             id="escaped-quote-in-string",
         ),
         pytest.param(
-            'Store = {\n  /* { */\n  At .Pm = StringKeyDict {\n  };\n};\n',
+            "Store = {\n  /* { */\n  At .Pm = StringKeyDict {\n  };\n};\n",
             id="open-brace-in-comment",
         ),
         pytest.param(
-            'Store = {\n  /* } */\n  At .Pm = StringKeyDict {\n  };\n};\n',
+            "Store = {\n  /* } */\n  At .Pm = StringKeyDict {\n  };\n};\n",
             id="close-brace-in-comment",
         ),
         pytest.param(
-            'Store = {\n  /* {\n  } } */\n  At .Pm = StringKeyDict {\n  };\n};\n',
+            "Store = {\n  /* {\n  } } */\n  At .Pm = StringKeyDict {\n  };\n};\n",
             id="braces-in-multiline-comment",
         ),
         pytest.param(
@@ -250,9 +250,7 @@ def test_store_block_closing_on_the_last_line_is_refused(tmp_path):
     # blocks were skipped, so a block that closes there looks cut off.
     template = 'Trial ={\n  Name = "Trial_1";\n  STORE'
     path = _write(tmp_path / "plan.Trial", template, "Store = {\n};")
-    with_footer = _write(
-        tmp_path / "footer", template + "\n};\n", "Store = {\n};\n"
-    )
+    with_footer = _write(tmp_path / "footer", template + "\n};\n", "Store = {\n};\n")
 
     with pytest.raises(ValueError, match="where a Store block ends"):
         pinn_to_dict(path)
