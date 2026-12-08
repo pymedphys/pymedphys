@@ -64,7 +64,7 @@ DICOM_RESERVED_UID_PREFIX = "1.2.840.10008."
 # Each UID is the prefix, a modality component ("1.", "2." or "3.") and the
 # leading digits of a hash of the plan's identity, up to 64 characters in all.
 # The digits are not uniform: the first is 1 about a third of the time, which
-# raises the chance that two plans share them by about 1.65 times. These 20
+# raises the chance that two plans share them by about 1.7 times. These 20
 # digits then leave roughly 1 chance in 100 million of any two of a million
 # plans sharing a UID, and roughly 1 in a million for ten million plans, where
 # 10 digits give roughly 1 chance in 100 for ten thousand. The default prefix
