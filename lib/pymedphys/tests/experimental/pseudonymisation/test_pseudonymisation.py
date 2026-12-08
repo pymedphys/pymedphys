@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020 Stuart Swerdloff, Simon Biggs
 
@@ -13,6 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import functools
 import logging
 import os
 import pathlib
@@ -22,9 +24,10 @@ from os.path import exists
 from os.path import join as pjoin
 from shutil import copyfile
 
-from pymedphys._imports import pydicom, pytest
+from pymedphys._imports import pydicom, pytest, toml
 
 import pymedphys._utilities.test as pmp_test_utils
+from pymedphys import _config as pmp_config
 from pymedphys._dicom.anonymise import (
     anonymise_dataset,
     anonymise_file,
@@ -33,6 +36,7 @@ from pymedphys._dicom.anonymise import (
 )
 from pymedphys._dicom.constants.core import DICOM_SOP_CLASS_NAMES_MODE_PREFIXES
 from pymedphys._dicom.utilities import remove_file
+from pymedphys._experimental.pseudonymisation import strategy
 from pymedphys.experimental import pseudonymisation as pseudonymisation_api
 from pymedphys.tests.dicom.test_anonymise import (
     copy_test_file_into,
@@ -118,6 +122,48 @@ def test_pseudonymise_leaves_patient_sex_unchanged(tmp_path):
         ds_output = pydicom.dcmread(output_file, force=True)
         assert ds_output.PatientSex == "F"
         assert ds_output.PatientID != ds_input.PatientID
+
+
+# The strategy stores these secrets in config.toml and caches them.
+get_pepper = strategy._get_pepper  # pylint: disable = protected-access
+get_epoch_jitter = strategy._get_epoch_jitter  # pylint: disable = protected-access
+
+
+# Python's default on Western European versions of Windows, unless its UTF-8 mode
+# is on, whatever the platform; a call that names an encoding overrides it.
+_open_in_cp1252 = functools.partial(open, encoding="cp1252")
+
+
+@pytest.fixture(name="config_dir")
+def fixture_config_dir(tmp_path, monkeypatch):
+    """An empty ``~/.pymedphys``, with no pepper or epoch jitter cached."""
+    directory = tmp_path / ".pymedphys"
+    directory.mkdir()
+    monkeypatch.setattr(pmp_config, "config_dir_path", lambda: directory)
+
+    get_pepper.cache_clear()
+    get_epoch_jitter.cache_clear()
+    yield directory
+    get_pepper.cache_clear()
+    get_epoch_jitter.cache_clear()
+
+
+def test_saving_the_pepper_and_epoch_jitter_keeps_the_config_utf8(
+    config_dir, monkeypatch
+):
+    # TOML files are UTF-8, whatever the platform's default encoding.
+    for module in (pmp_config, strategy):
+        monkeypatch.setattr(module, "open", _open_in_cp1252, raising=False)
+    config_path = config_dir / "config.toml"
+    config_path.write_text("[[site]]\nname = 'Ávila'\n", encoding="utf-8")
+
+    pepper = get_pepper()
+    epoch_jitter = get_epoch_jitter()
+
+    assert toml.loads(config_path.read_text(encoding="utf-8")) == {
+        "site": [{"name": "Ávila"}],
+        "pseudo": {"pepper": pepper.decode("ascii"), "epoch_jitter": epoch_jitter},
+    }
 
 
 @pytest.mark.pydicom

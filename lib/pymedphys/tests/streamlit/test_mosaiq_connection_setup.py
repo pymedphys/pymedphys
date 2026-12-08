@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Derek Lane
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,6 +22,7 @@ Mosaiq connectivity.
 
 # pylint: disable = redefined-outer-name, import-outside-toplevel
 
+import functools
 import pathlib
 from typing import Dict, Iterator, List, Tuple
 
@@ -150,6 +152,11 @@ def _username_label(app_test):
     return label
 
 
+# Python's default on Western European versions of Windows, unless its UTF-8 mode
+# is on, whatever the platform; a call that names an encoding overrides it.
+_open_in_cp1252 = functools.partial(open, encoding="cp1252")
+
+
 def _saved_sites(config_dir):
     path = config_dir / "config.toml"
     if not path.exists():
@@ -258,6 +265,22 @@ def test_saving_writes_to_the_file_config_is_read_from(config_dir, hops):
     [site] = pmp_config.get_config()["site"]
     assert site["name"] == "clinic"
     assert site["mosaiq"]["hostname"] == HOSTNAME
+
+
+def test_saving_keeps_the_config_utf8(config_dir, monkeypatch):
+    """TOML files are UTF-8, whatever the platform's default encoding."""
+    from pymedphys._streamlit.utilities import mosaiq as st_mosaiq
+
+    for module in (pmp_config, st_mosaiq):
+        monkeypatch.setattr(module, "open", _open_in_cp1252, raising=False)
+
+    (config_dir / "config.toml").write_text(
+        "version = 0\n\n[[site]]\nname = 'Ávila'\n", encoding="utf-8"
+    )
+
+    st_mosaiq.save_mosaiq_config_to_file("Hôpital", HOSTNAME)
+
+    assert [site["name"] for site in _saved_sites(config_dir)] == ["Ávila", "Hôpital"]
 
 
 def test_failed_endpoint_is_not_saved_and_can_be_corrected(
