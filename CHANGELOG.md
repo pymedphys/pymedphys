@@ -55,14 +55,36 @@ UIDs they generated for RTPLAN, RTDOSE and RTSTRUCT files were under the
 PyMedPhys root, `1.2.826.0.1.3680043.10.202.`, except the RTSTRUCT's Series
 Instance UID, which was under pydicom's root. Every UID that the export
 generates now starts with the prefix; UIDs taken from the Pinnacle data, such
-as the Study Instance UID, are unchanged. **Re-export plans that you exported
-with `-u`** if their files must carry your prefix. The new files have different
-UIDs from the earlier ones, so a system that already holds the earlier files
-treats them as new objects rather than replacing them. Without `-u`, the SOP
-Instance UIDs are unchanged, and the RTSTRUCT's Series Instance UID, which is
-random, uses the PyMedPhys root instead of pydicom's.
+as the Study Instance UID, are unchanged.
 `pymedphys.pinnacle.PinnaclePlan` has a new `uid_prefix` property: setting it
-from Python now takes effect too, and an invalid prefix raises `ValueError`.
+from Python now takes effect too.
+
+A prefix is numbers without leading zeros, each followed by a full stop, such as
+`1.2.3.4.`, of at most 42 characters including the last full stop (DICOM PS3.5
+section 9). A longer prefix, a prefix that is not of that form (including one
+that ends in a line feed), and a prefix that starts with `1.2.840.10008.`, which
+DICOM reserves for the UIDs that the standard defines, are refused:
+`PinnaclePlan.uid_prefix` raises `ValueError` and leaves the plan's prefix and
+UIDs as they were, and the command line reports the error and stops with exit
+status 1 before it reads the input or writes any file. Use a root, or a
+sub-prefix of one, that is allocated to you for these exports. The limit leaves
+20 or more digits of a hash of the plan in each UID, so that the UIDs of
+different plans stay distinct: about 1 chance in 200 million that any two of a
+million plans share one. A longer prefix would leave fewer digits, and with 10
+digits two of ten thousand plans share a UID about once in 200.
+
+**Re-export plans that you exported with `-u`** with the same prefix, if their
+files must carry your prefix. The earlier files carry UIDs under the PyMedPhys
+root, so the new files have different UIDs, and a system that already holds the
+earlier files treats them as new objects rather than replacing them. The
+RTPLAN, RTDOSE and RTSTRUCT of a plan refer to one another by UID, so re-export
+all of those you need, with the same prefix, including when you export them in
+separate commands. An RTPLAN exported alone with a new prefix refers to the new
+RTSTRUCT UID while an RTDOSE exported earlier still refers to the old RTPLAN
+UID. If you gave `-u` the PyMedPhys root itself, or no `-u`, the instance UIDs
+are unchanged and nothing needs re-exporting. Without `-u`, only the RTSTRUCT's
+Series Instance UID, which is random, uses the PyMedPhys root instead of
+pydicom's.
 [PR #2831](https://github.com/pymedphys/pymedphys/pull/2831)
 
 ### Mosaiq treatment sessions follow Mosaiq's rule
@@ -756,7 +778,7 @@ Given lists of dose and distance criteria, `pymedphys.gamma` returns gamma for e
 ### (Potentially) breaking changes
 
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define one ASYMY and one MLCX device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
-- `pymedphys pinnacle export -u/--uid-prefix`, and setting `uid_prefix` on a `pymedphys.pinnacle.PinnaclePlan`, now change the UIDs that the RTPLAN, RTDOSE and RTSTRUCT exports generate; see "Pinnacle export UID prefix" above. Re-exporting a plan that an earlier version exported with `-u` gives files with different UIDs. A prefix longer than 52 characters leaves too little room for the rest of each UID, so it now stops the export with `ValueError` where earlier versions ignored it. Without `-u`, only the RTSTRUCT's randomly generated Series Instance UID changes, from pydicom's root to the PyMedPhys root. [PR #2831](https://github.com/pymedphys/pymedphys/pull/2831)
+- `pymedphys pinnacle export -u/--uid-prefix`, and setting `uid_prefix` on a `pymedphys.pinnacle.PinnaclePlan`, now change the UIDs that the RTPLAN, RTDOSE and RTSTRUCT exports generate; see "Pinnacle export UID prefix" above. A prefix is refused, with `ValueError` or, on the command line, an error and exit status 1 before anything is written, when it is not numbers without leading zeros each followed by a full stop, is longer than 42 characters (earlier versions ignored the prefix, whatever it was), or starts with `1.2.840.10008.`. Re-export the related RTPLAN, RTDOSE and RTSTRUCT of a plan that an earlier version exported with a prefix other than the PyMedPhys root, all with the same prefix: the new files have different UIDs. Without `-u`, only the RTSTRUCT's randomly generated Series Instance UID changes, from pydicom's root to the PyMedPhys root. [PR #2831](https://github.com/pymedphys/pymedphys/pull/2831)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 - `pymedphys gui` now serves only the computer that runs it. It listens on `127.0.0.1` instead of every network interface, and accepts the WebSocket connections that run the apps only when they are addressed to `localhost` or `127.0.0.1`, which protects those connections against DNS rebinding. To serve other computers, for example from a department server, pass the address to listen on with the new `--address` option, such as `pymedphys gui --address 0.0.0.0`. The apps have no login and handle patient data, so anyone who can reach that address and port can use them, over unencrypted HTTP. The GUI also turns off Streamlit's usage statistics. It passes these settings to Streamlit on the command line, so they override Streamlit's configuration files and environment variables: a `server.address` set there no longer takes effect; use `--address` instead. See [Graphical apps](https://docs.pymedphys.com/en/latest/users/ref/cli/gui.html). [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166), [PR #2167](https://github.com/pymedphys/pymedphys/pull/2167)
 - `pymedphys[mosaiq]` no longer installs attrs, scikit-learn, SQLAlchemy, or toml. Install `pymedphys[trf,mosaiq]` to identify TRF files against Mosaiq, and `pymedphys[user]` for everything else. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)

@@ -46,6 +46,7 @@ import tarfile
 import tempfile
 
 from .pinnacle import PinnacleExport
+from .pinnacle_plan import uid_prefix_problem
 
 
 def extract_tar(archive_path, destination):
@@ -119,6 +120,13 @@ def export_cli(args):
     ch.setFormatter(formatter)
     ch.setLevel(log_level)
     logger.addHandler(ch)
+
+    # Check the UID prefix before anything is read or written
+    if uid_prefix is not None:
+        problem = uid_prefix_problem(uid_prefix)
+        if problem:
+            logger.error("UID prefix supplied is invalid: %s", problem)
+            sys.exit(1)
 
     # If no modality given, export all modalities
     if len(modality) == 0:
@@ -217,10 +225,7 @@ def export_cli(args):
         logger.info("Creating output directory: %s", output_directory)
         os.makedirs(output_directory)
 
-    if uid_prefix:
-        if not plan.is_prefix_valid(uid_prefix):
-            logger.error("UID Prefix supplied is invalid")
-            sys.exit()
+    if uid_prefix is not None:
         plan.uid_prefix = uid_prefix
 
     primary_image_exported = False

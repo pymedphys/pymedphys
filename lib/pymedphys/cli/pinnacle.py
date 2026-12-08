@@ -106,7 +106,19 @@ def export_pinnacle(pinnacle_subparsers):
     )
 
     parser.add_argument(
-        "-u", "--uid-prefix", help=("Prefix to use for generated UIDs.")
+        "-u",
+        "--uid-prefix",
+        help=(
+            "Prefix to use for the UIDs generated for the RTPLAN, RTDOSE and "
+            "RTSTRUCT files. Use a root, or a sub-prefix of one, that is "
+            "allocated to you for these exports, such as '1.2.3.4.': numbers "
+            "without leading zeros, each followed by a full stop, of at most "
+            "42 characters. '1.2.840.10008.' is reserved by DICOM and "
+            "refused. Export the RTPLAN, RTDOSE and RTSTRUCT of a plan with "
+            "the same prefix, even in separate runs, as they refer to one "
+            "another by UID. The default is the PyMedPhys root "
+            "'1.2.826.0.1.3680043.10.202.'."
+        ),
     )
 
     parser.add_argument(
