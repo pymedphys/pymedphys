@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -171,6 +172,22 @@ def test_exports_reject_missing_primary_image(tmp_path, exporter):
         exporter(plan, export_path=tmp_path)
 
     assert not list(tmp_path.glob("*.dcm"))
+
+
+def test_export_struct_writes_referring_physician_name(tmp_path):
+    (tmp_path / "plan.roi").write_text("")
+    plan = _make_plan(tmp_path, [])
+    plan.points = []
+    plan.pinnacle.patient_info["ReferringPhysician"] = "Referrer^Synthetic"
+    plan.primary_image.image_header = {"patient_position": "HFS"}
+    plan.primary_image.image_info[0].update(
+        TablePosition=0, SeriesUID="1.2.3.9", InstanceUID="1.2.3.10"
+    )
+
+    PinnacleExport.export_struct(plan, export_path=tmp_path)
+
+    (struct_file,) = tmp_path.glob("RS.*.dcm")
+    assert pydicom.dcmread(struct_file).ReferringPhysicianName == "Referrer^Synthetic"
 
 
 @pytest.mark.parametrize(
