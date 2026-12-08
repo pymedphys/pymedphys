@@ -14,7 +14,7 @@ This project adheres to
 
 ### Configuration files are read as UTF-8
 
-PyMedPhys now reads `~/.pymedphys/config.toml`, and any file it redirects to, as UTF-8. A `config.toml` that holds non-ASCII text, such as an accented letter in a site name or in a folder name, and was saved in the Windows ANSI code page, can now load with changed names and paths and no error, or stop the command line or an app with `UnicodeDecodeError`. For example, the bytes `C2 A3`, which the ANSI code page reads as `Â£`, now read as `£`. Before you upgrade, open each such file, and each file it redirects to, in its original encoding, check the names and paths, and save it as UTF-8; see [Configuration file encoding](https://docs.pymedphys.com/en/latest/users/ref/cli/index.html#configuration-file-encoding). [PR #2827](https://github.com/pymedphys/pymedphys/pull/2827)
+PyMedPhys now reads `~/.pymedphys/config.toml`, and any file it redirects to, as UTF-8. A `config.toml` that holds non-ASCII text, such as an accented letter in a site name or in a folder name, and was saved in the Windows ANSI code page, can now load with changed names and paths and no error, or stop the command line or an app with `UnicodeDecodeError`. For example, the bytes `C2 A3`, which the ANSI code page reads as `Â£`, now read as `£`. When you upgrade, open each such file, and each file it redirects to, in its original encoding, check the names and paths, and save it as UTF-8; see [Configuration file encoding](https://docs.pymedphys.com/en/latest/users/ref/cli/index.html#configuration-file-encoding). [PR #2827](https://github.com/pymedphys/pymedphys/pull/2827)
 
 ### Executed-test coverage evidence
 

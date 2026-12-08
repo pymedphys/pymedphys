@@ -30,10 +30,9 @@ Configuration file encoding
 ---------------------------
 
 PyMedPhys reads ``~/.pymedphys/config.toml``, and any file that it
-``redirect`` s to, as UTF-8, as the TOML format requires. A byte-order mark at
-the start of a file is accepted. The command line (which reads the file before
-running most commands), the graphical apps and the experimental
-pseudonymisation tool also write it as UTF-8.
+``redirect``\ s to, as UTF-8, as the TOML format requires. A byte-order mark at
+the start of a file is accepted. Experimental pseudonymisation and the GUI's
+Mosaiq connection setup also write it as UTF-8.
 
 Earlier versions read the file in Python's default text encoding, which on
 Windows is the ANSI code page, such as cp1252, unless Python's UTF-8 mode is
