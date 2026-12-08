@@ -258,3 +258,42 @@ def test_mean_session_offset_counts_zero_offsets(monkeypatch, offsets, expected)
     )
     mean = mean_session_offset_for_site(None, 1)
     assert (None if mean is None else mean.tolist()) == expected
+
+
+def mean_offset_from_rows(rows):
+    """Mean offset for one session per row, each imaged just before treatment"""
+    tx = [at(10, days=day) for day in range(len(rows))]
+    offsets = [
+        (at(10, days=day) - timedelta(minutes=5), *row) for day, row in enumerate(rows)
+    ]
+    mean = mean_session_offset_for_site(FakeConnection(tx, offsets=offsets), 1)
+    return None if mean is None else mean.tolist()
+
+
+@pytest.mark.parametrize(
+    "rows, expected",
+    [
+        # known zeros count; a row of SQL NULL (None) is left out, as on main
+        (
+            [(2.0, -1.0, 0.5), (None, None, None), (0.0, 0.0, 0.0)],
+            [1.0, -0.5, 0.25],
+        ),
+        ([(None, None, None), (0.0, 0.0, 0.0)], [0.0, 0.0, 0.0]),
+        ([(None, None, None)], None),
+        # a row with some translations missing is left out whole
+        (
+            [(2.0, -1.0, 0.5), (4.0, None, 1.0), (0.0, 0.0, 0.0)],
+            [1.0, -0.5, 0.25],
+        ),
+        ([(3.0, None, None), (None, 0.0, 0.0)], None),
+    ],
+    ids=[
+        "null-row-with-known-rows",
+        "null-row-with-zero",
+        "only-null-row",
+        "partial-row-with-known-rows",
+        "only-partial-rows",
+    ],
+)
+def test_mean_session_offset_leaves_out_missing_translations(rows, expected):
+    assert mean_offset_from_rows(rows) == expected
