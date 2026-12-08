@@ -51,8 +51,8 @@ def test_table_e3_4_1_has_the_kept_rows_of_the_2026d_table():
     # are of the coding schemes the pin leaves out.
     table = structured_content.load_table_e3_4_1()
 
-    assert table.edition == "2026d"
-    assert table.acknowledgement == "DICOM PS3.15 2026d, © NEMA"
+    assert table.edition == "2026e"
+    assert table.acknowledgement == "DICOM PS3.15 2026e, © NEMA"
     assert len(table.concepts) == 207
     assert collections.Counter(c.scheme_designator for c in table.concepts) == {
         "DCM": 189,
