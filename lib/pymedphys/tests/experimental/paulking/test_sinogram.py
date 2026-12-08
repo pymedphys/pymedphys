@@ -56,15 +56,17 @@ def test_read_bin_file():
     assert sinogram.max() <= 1
 
 
-def test_read_bin_file_reads_little_endian_float32(tmp_path):
+@pytest.mark.parametrize("number_of_projections", [3, 800])
+def test_read_bin_file_reads_little_endian_float32(tmp_path, number_of_projections):
     # A BIN sinogram holds one little-endian 4-byte float per leaf, 64 leaves
     # per projection: the fraction of the projection that the leaf is open,
     # from 0 to 1. MLC_all_test_old_800P.bin is 800 projections in 204800
     # bytes. Multiples of 1/64 are exact in 4-byte floats; these differ
-    # between neighbouring leaves and between neighbouring projections.
+    # between neighbouring leaves and between neighbouring projections. An
+    # odd count of projections (3) was rejected by the 8-byte reader.
     leaf_open_fractions = [
         [((projection + leaf) % 65) / 64 for leaf in range(64)]
-        for projection in range(800)
+        for projection in range(number_of_projections)
     ]
     path = tmp_path / "sinogram.bin"
     path.write_bytes(
@@ -73,7 +75,7 @@ def test_read_bin_file_reads_little_endian_float32(tmp_path):
 
     sinogram = read_bin_file(str(path))
 
-    assert sinogram.shape == (800, 64)
+    assert sinogram.shape == (number_of_projections, 64)
     assert np.array_equal(sinogram, leaf_open_fractions)
 
 
