@@ -343,7 +343,7 @@ def get_dose_grid_structure_mask(
     mask = np.zeros((len(z_dose), rows, columns), dtype=bool)
 
     # A ContourSequence may list its contours in any order, so apply each
-    # contour to the dose slice nearest its own z.
+    # contour to the dose slice at its own z.
     for x_contour, y_contour, dose_index in zip(x_structure, y_structure, dose_indices):
         structure_polygon = matplotlib.path.Path(
             np.column_stack((x_contour, y_contour))
