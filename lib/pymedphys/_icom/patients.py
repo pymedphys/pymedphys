@@ -75,6 +75,7 @@ def _write_archive(filename, data, output_dir):
             )
             return candidate
 
+        occupied = candidate
         number += 1
         collision_dir = output_dir.joinpath(
             "archive_path_collision", filename.parent.name
@@ -82,9 +83,9 @@ def _write_archive(filename, data, output_dir):
         collision_dir.mkdir(parents=True, exist_ok=True)
         candidate = collision_dir.joinpath(f"{filename.stem}_{number}{filename.suffix}")
         logging.warning(
-            "%(filename)s already holds a different record. Will instead save "
+            "%(occupied)s already holds a different record. Will instead save "
             "the record within %(candidate)s.",
-            {"filename": filename, "candidate": candidate},
+            {"occupied": occupied, "candidate": candidate},
         )
 
 

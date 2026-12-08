@@ -15,16 +15,15 @@
 
 import logging
 import lzma
-import types
 
+from pymedphys._data import download
 from pymedphys._icom import patients
 
 IP = "192.168.100.200"
-OTHER_IP = "192.168.100.201"
 START = "2026-09-28T10:00:00"
 
 
-def _icom_item(index, patient_id=None, patient_name=None, trailer=b""):
+def _icom_item(index, patient_id=None, patient_name=None):
     """Return a minimal iCOM data item.
 
     It holds a timestamp, the item's index in the stream, and optionally the
@@ -37,7 +36,7 @@ def _icom_item(index, patient_id=None, patient_name=None, trailer=b""):
         item += _icom_field(b"0 \x00LO\x00P", patient_id)
     if patient_name is not None:
         item += _icom_field(b"0\x10\x00PN\x00P", patient_name)
-    return item + trailer
+    return item
 
 
 def _icom_field(key, text):
@@ -102,61 +101,54 @@ def test_a_delivery_that_cannot_be_archived_does_not_stop_recording(tmp_path, ca
         assert f.read() == next_delivery
 
 
-def _record_two_deliveries_from_two_sources(output_dir, monkeypatch):
-    """Record, from two sources, two different deliveries of one patient that
-    start in the same second. The second source's deliveries differ in
-    content."""
-    # A mock for this test only: the items are not deliveries that pymedphys
-    # can read, so a delivery with MU stands in for every record.
-    monkeypatch.setattr(
-        patients, "validate_data", lambda data: types.SimpleNamespace(mu=[0.0, 1.0])
-    )
-    first = _icom_item(0, patient_id="123456", patient_name="SMITH")
-    second = _icom_item(0, patient_id="123456", patient_name="SMITH", trailer=b"B")
-    patient_icom_data = patients.PatientIcomData(output_dir)
-
-    patient_icom_data.update_data(IP, first)
-    patient_icom_data.update_data(OTHER_IP, second)
-    patient_icom_data.update_data(IP, _icom_item(1))
-    patient_icom_data.update_data(OTHER_IP, _icom_item(1))
-
-    return first, second, patient_icom_data
-
-
-def _decompressed(paths):
-    contents = []
-    for path in paths:
+def _two_recorded_deliveries_of_one_patient():
+    """Return two different recorded deliveries of one patient from the iCOM
+    demonstration records, which pymedphys can read."""
+    paths = [
+        path
+        for path in download.zip_data_paths("metersetmap-gui-e2e-data.zip")
+        if path.suffix == ".xz" and path.parent.name.startswith("979797_")
+    ]
+    records = []
+    for path in sorted(paths)[1:3]:
         with lzma.open(path) as f:
-            contents.append(f.read())
-    return contents
+            records.append(f.read())
+
+    assert records[0] != records[1]
+    return records
 
 
-def test_deliveries_that_share_an_archive_path_are_both_kept(
-    tmp_path, monkeypatch, caplog
-):
-    """Two sources can record deliveries of the same patient that start in the
-    same second. The second delivery must not replace the first."""
+def _decompressed(path):
+    with lzma.open(path) as f:
+        return f.read()
+
+
+def test_deliveries_that_share_an_archive_path_are_both_kept(tmp_path, caplog):
+    """Two sources can record deliveries of one patient that start in the
+    same second, and then the archive path is the same. The second delivery
+    must not replace the first."""
+    first, second = _two_recorded_deliveries_of_one_patient()
+
     with caplog.at_level(logging.WARNING):
-        first, second, _ = _record_two_deliveries_from_two_sources(
-            tmp_path, monkeypatch
-        )
+        patients.save_patient_data(START, [first], tmp_path)
+        patients.save_patient_data(START, [second], tmp_path)
 
-    normal_path = tmp_path / "123456_SMITH" / "20260928_100000.xz"
-    assert _decompressed([normal_path]) == [first]
+    normal_path = tmp_path / "979797_PHYSICS, TEST" / "20260928_100000.xz"
+    assert _decompressed(normal_path) == first
 
     (collision,) = (path for path in tmp_path.rglob("*.xz") if path != normal_path)
-    assert _decompressed([collision]) == [second]
-    assert "already holds a different record" in caplog.text
-    assert str(normal_path) in caplog.text
+    assert collision.parent.parent.name == "archive_path_collision"
+    assert _decompressed(collision) == second
+    assert f"{normal_path} already holds a different record" in caplog.text
+    assert str(collision) in caplog.text
 
 
-def test_a_record_already_archived_at_its_path_is_not_archived_again(
-    tmp_path, monkeypatch
-):
-    first, _, _ = _record_two_deliveries_from_two_sources(tmp_path, monkeypatch)
-    archives_before = sorted(tmp_path.rglob("*.xz"))
+def test_a_record_already_archived_at_its_path_is_not_archived_again(tmp_path):
+    (first,) = _two_recorded_deliveries_of_one_patient()[:1]
 
-    # The first source sends the same delivery again.
+    patients.save_patient_data(START, [first], tmp_path)
+    archives = sorted(tmp_path.rglob("*.xz"))
     patients.save_patient_data(START, [first], tmp_path)
 
-    assert sorted(tmp_path.rglob("*.xz")) == archives_before
+    assert len(archives) == 1
+    assert sorted(tmp_path.rglob("*.xz")) == archives
