@@ -69,6 +69,17 @@ from .constants import (
 _ADJACENCY_TOLERANCE_MM = 0.01 + 1e-9
 
 
+def _machine_not_found_error(beam_number):
+    """Return the error for a beam whose machine record is not found."""
+    return ValueError(
+        f"The machine of beam {beam_number} was not found in "
+        "plan.Pinnacle.Machines by its name and version, so the Leaf "
+        "Position Boundaries of its MLC are unknown. Export the plan "
+        "again from a Pinnacle archive whose machine record is the "
+        "beam's machine."
+    )
+
+
 def _leaf_position_boundaries(
     leaf_pairs, number_of_leaf_pairs, beam_number, machine_found=True
 ):
@@ -121,13 +132,7 @@ def _leaf_position_boundaries(
     """
     if not leaf_pairs:
         if not machine_found:
-            raise ValueError(
-                f"The machine of beam {beam_number} was not found in "
-                "plan.Pinnacle.Machines by its name and version, so the Leaf "
-                "Position Boundaries of its MLC are unknown. Export the plan "
-                "again from a Pinnacle archive whose machine record is the "
-                "beam's machine."
-            )
+            raise _machine_not_found_error(beam_number)
         raise ValueError(
             "plan.Pinnacle.Machines gives no MLC leaf pairs for the machine "
             f"of beam {beam_number}, so the Leaf Position Boundaries of its "
@@ -813,6 +818,10 @@ def convert_plan(plan, export_path):
             machine_info["Name"] == machinename
             and machine_info["VersionTimestamp"] == machineversion
         )
+        # The machine gives the dose per MU of every beam, whether or not
+        # the beam uses its MLC
+        if not machine_found:
+            raise _machine_not_found_error(beam_count)
         if machine_found:
             leaf_pairs = (machine_info.get("MultiLeaf") or {}).get("LeafPairList")
             for key, name in _EXPECTED_JAW_NAMES.items():
