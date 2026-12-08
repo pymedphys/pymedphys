@@ -34,6 +34,9 @@ PyMedPhys 0.40.0; see the :doc:`release notes </release-notes>`.
    from the leaf pairs of the beam's machine. Without them, export raises
    ``ValueError`` for every MLC, because the number of leaf pairs does not
    identify the model: a Varian Millennium 120 and a Varian HD120 both have 60.
+   A beam whose ``UseMLC`` is 0 does not use its MLC and is written with its
+   jaws only, as in Pinnacle's own RT Plan, without MLC checks; a beam whose
+   ``UseMLC`` is missing or is neither 0 nor 1 raises ``ValueError``.
 
 .. seealso::
 

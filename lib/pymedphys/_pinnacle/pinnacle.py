@@ -243,7 +243,9 @@ class PinnacleExport:
         written, whatever the number of leaf pairs: 60 leaf pairs do not
         identify a Varian Millennium 120 or a Varian HD120. Every control
         point of a beam gives two leaf positions for each leaf pair of the
-        machine.
+        machine. A beam whose 'UseMLC' is 0 does not use its MLC, as in
+        Pinnacle's own RT Plan: it is written with its jaws only, and its
+        leaf positions and the machine's leaf pairs are not read.
 
         Each beam is exported with its own control points, weights and
         isocentre. Step-and-shoot, static and Dynamic Arc beams are
@@ -285,7 +287,8 @@ class PinnacleExport:
                 name its Right, Left, Top and Bottom jaws, or names them other
                 than X1, X2, Y1 and Y2; or if the control points of a beam
                 give an odd number of leaf positions or different numbers of
-                leaf pairs.
+                leaf pairs; or if a beam's 'UseMLC' is missing or is neither
+                0 nor 1.
                 If a beam has several control points and is neither step and
                 shoot nor a Dynamic Arc; if the weights of a Dynamic Arc are
                 not non-negative fractions that end with 0 and sum to 1 within
