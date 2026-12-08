@@ -1161,3 +1161,27 @@ def test_export_plan_refuses_a_beam_without_a_known_use_of_its_mlc(tmp_path, use
         PinnacleExport.export_plan(plan, export_path=tmp_path)
 
     assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.parametrize("field", ["Name", "VersionTimestamp"])
+def test_export_plan_refuses_a_machine_not_found_for_a_beam_without_an_mlc(
+    tmp_path, field
+):
+    """The machine gives every beam's dose per MU, so it must be found.
+
+    A beam that does not use its MLC has no leaf pairs to check, but a
+    machine that does not match the beam's name and version would give it
+    a dose per MU of -1 and a negative Beam Meterset.
+    """
+    plan = _make_rtplan(
+        tmp_path,
+        [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 0.25)], use_mlc=0)],
+    )
+    plan.machine_info[field] = "other"
+
+    with pytest.raises(
+        ValueError, match="beam 1 was not found in plan.Pinnacle.Machines"
+    ):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("*.dcm"))
