@@ -1327,3 +1327,18 @@ def test_export_plan_refuses_a_machine_not_found_for_a_beam_without_an_mlc(
         PinnacleExport.export_plan(plan, export_path=tmp_path)
 
     assert not list(tmp_path.glob("*.dcm"))
+
+
+def test_export_plan_checks_jaw_names_for_a_beam_without_an_mlc(tmp_path):
+    """A beam that does not use its MLC still needs verified jaw names."""
+    plan = _make_rtplan(
+        tmp_path,
+        [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)], use_mlc=0)],
+    )
+    plan.machine_info["RightJawName"] = "X2"
+    plan.machine_info["LeftJawName"] = "X1"
+
+    with pytest.raises(ValueError, match="names its RightJawName 'X2'"):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("*.dcm"))
