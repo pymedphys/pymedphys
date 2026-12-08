@@ -51,8 +51,8 @@ FIRST_RELEASE = {
 
 @pytest.mark.deid_requirement("MIDI-BP-03")
 def test_the_first_supported_release_iods_are_generated(tables):
-    assert tables.edition == "2026d"
-    assert tables.acknowledgement == "DICOM PS3.3 2026d, © NEMA"
+    assert tables.edition == "2026e"
+    assert tables.acknowledgement == "DICOM PS3.3 2026e, © NEMA"
     assert {name: tables.iods[name].label for name in FIRST_RELEASE} == FIRST_RELEASE
     assert [len(tables.iods[name].modules) for name in FIRST_RELEASE] == [
         26,
