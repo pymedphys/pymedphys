@@ -54,6 +54,7 @@ from pymedphys._imports import pydicom, pytest
 
 from pymedphys._data import download
 from pymedphys._pinnacle.image import convert_image
+from pymedphys._pinnacle.pinnacle_cli import export_cli
 from pymedphys._pinnacle.rtdose import construct_dose_from_binary, read_binary_data
 from pymedphys.pinnacle import PinnacleExport
 
@@ -754,3 +755,94 @@ def test_image_conversion_writes_patient_name_and_birth_date(tmp_path):
         assert dataset.PatientName == "Synthetic^Test"
         assert dataset.PatientID == "synthetic"
         assert dataset.PatientBirthDate == "20000101"
+
+
+class _StubPinnacleExport:
+    """Two image sets without DICOM files, and RT exporters that record calls."""
+
+    def __init__(self, images):
+        self.images = images
+        self.logger = logging.getLogger(__name__)
+        self.calls = []
+        primary = images[0]
+        self.plans = [
+            SimpleNamespace(
+                plan_info={"PlanName": "Plan"},
+                primary_image=primary,
+                uid_prefix=None,
+            )
+        ]
+
+    def export_image(self, image=None, series_uid="", export_path="."):
+        return PinnacleExport.export_image(self, image, series_uid, export_path)
+
+    def export_struct(self, **_):
+        self.calls.append("RTSTRUCT")
+
+    def export_plan(self, **_):
+        self.calls.append("RTPLAN")
+
+    def export_dose(self, **_):
+        self.calls.append("RTDOSE")
+
+
+def _two_image_sets(tmp_path, second_dims):
+    images = []
+    for index, (x_dim, y_dim) in enumerate([(2, 2), second_dims]):
+        folder = tmp_path / f"image_{index}"
+        folder.mkdir()
+        image = _make_image_set(folder, x_dim, y_dim, pixel_size_cm=(0.1, 0.1))
+        image.image_header["series_UID"] = f"1.2.3.{index}"
+        for info in image.image_info:
+            info["SeriesUID"] = f"1.2.3.{index}"
+            info["InstanceUID"] = f"1.2.3.{index}.{info['SliceNumber']}"
+        images.append(image)
+    return images
+
+
+def _cli_args(output_directory, image, modality):
+    return SimpleNamespace(
+        output_directory=str(output_directory),
+        verbose=False,
+        modality=modality,
+        plan=None,
+        trial=None,
+        list=False,
+        image=image,
+        uid_prefix=None,
+        roiskip=None,
+        input_path=str(output_directory),
+        mrn=False,
+    )
+
+
+@pytest.mark.pydicom
+def test_cli_image_all_stops_at_unequal_dimensions_and_rt_only_rerun_exports(
+    tmp_path, monkeypatch
+):
+    """``--image all`` keeps earlier CT files and skips the RT objects.
+
+    The second image set has 4 X and 2 Y pixels. Running again without
+    ``--image`` and with ``-m RTSTRUCT -m RTPLAN -m RTDOSE`` exports the RT
+    objects and no CT.
+    """
+    images = _two_image_sets(tmp_path, (4, 2))
+    stub = _StubPinnacleExport(images)
+    monkeypatch.setattr(
+        "pymedphys._pinnacle.pinnacle_cli.PinnacleExport", lambda *_: stub
+    )
+    output = tmp_path / "out"
+
+    with pytest.raises(ValueError, match="X and Y dimensions are not equal"):
+        export_cli(_cli_args(output, "all", ["RTSTRUCT", "RTPLAN", "RTDOSE"]))
+
+    assert sorted(path.name for path in output.glob("CT.*.dcm")) == [
+        "CT.1.2.3.0.1.dcm",
+        "CT.1.2.3.0.2.dcm",
+    ]
+    assert not stub.calls
+
+    export_cli(_cli_args(output, None, ["RTSTRUCT", "RTPLAN", "RTDOSE"]))
+
+    assert stub.calls == ["RTSTRUCT", "RTPLAN", "RTDOSE"]
+    assert len(list(output.glob("CT.*.dcm"))) == 2
