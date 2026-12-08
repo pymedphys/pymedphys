@@ -17,7 +17,6 @@
 """A DICOM RT Dose toolbox"""
 
 import copy
-import warnings
 from typing import Sequence
 
 from pymedphys._imports import matplotlib, plt, pydicom, scipy
@@ -27,7 +26,6 @@ from . import orientation
 from .compat import ensure_transfer_syntax
 from .coords import (
     _COORDINATE_ACCEPTANCE_TOLERANCE_MM,
-    _COORDINATE_QUIET_TOLERANCE_MM,
     _NUMERICAL_TOLERANCE_MM,
     _DoseGridGeometry,
     coords_from_xyz_axes,
@@ -250,12 +248,14 @@ def get_dose_grid_structure_mask(
     undergo a mask when the contours and dose grids do not align
     inter-slice contour interpolation would be required.
 
-    Each contour is applied to the nearest dose slice, because contour and
-    dose slice positions are rounded independently. A contour plane within
-    0.01 mm of a dose slice is accepted, one up to 0.1 mm away is accepted
-    with a warning, and one further away is rejected. These are the limits
-    used to compare dose grids, each with a separate 1e-9 mm allowance for
-    arithmetic round-off; they do not assess clinical significance.
+    A contour is applied to the dose slice at the same z. Dose slice
+    positions are computed in binary from Image Position (Patient) and Grid
+    Frame Offset Vector, so a slice and a contour written at the same decimal z
+    can differ by round-off. Positions within 1e-9 mm are treated as equal;
+    a contour that matches no dose slice, or more than one, is rejected. The
+    contour planes must match consecutive dose slices, in any order. The
+    structure set and the dose must already share a patient coordinate system:
+    only the numerical positions are compared, not the Frame of Reference UIDs.
 
     For now, having two contours for the same structure name on a single
     slice is also not supported. The contours may be listed in any order.
@@ -283,12 +283,6 @@ def get_dose_grid_structure_mask(
     ValueError
         If an unsupported contour is provided or the dose grid does not
         align with the structure planes.
-
-    Warns
-    -----
-    UserWarning
-        If a contour plane lies more than 0.01 mm, but no more than 0.1 mm,
-        from the nearest dose slice.
 
     """
     geometry = _DoseGridGeometry.from_dataset(dose_dataset)
@@ -320,39 +314,31 @@ def get_dose_grid_structure_mask(
 
     # Dose slice positions are sums of two decimal values computed in binary,
     # so they can miss a contour's decimal z by round-off: -150.3 + 22.5 is
-    # -127.80000000000001, not -127.8. Apply each contour to its nearest dose
-    # slice, within the limits used to compare dose grids. The contour slices
-    # must be consecutive dose slices.
-    plane_to_slice = np.abs(np.subtract.outer(contour_z_values, z_dose))
-    dose_indices = np.argmin(plane_to_slice, axis=1)
-    distances = np.min(plane_to_slice, axis=1)
-    accepted = _COORDINATE_ACCEPTANCE_TOLERANCE_MM + _NUMERICAL_TOLERANCE_MM
-    quiet = _COORDINATE_QUIET_TOLERANCE_MM + _NUMERICAL_TOLERANCE_MM
-    contour_slices = np.unique(dose_indices)
-    if not (
-        np.all(distances <= accepted)
-        and np.ptp(contour_slices) == contour_slices.size - 1
-    ):
+    # -127.80000000000001, not -127.8. Match positions within that round-off
+    # only. Contour z values may be decimal.Decimal-backed (pydicom's decimal
+    # mode), so compare them as floats.
+    plane_to_slice = np.abs(
+        np.subtract.outer(np.asarray(contour_z_values, dtype=float), z_dose)
+    )
+    matches = plane_to_slice <= _NUMERICAL_TOLERANCE_MM
+    if np.any(matches.sum(axis=1) != 1):
         raise ValueError(
             "Only contours where both, there are no gaps in the "
             "z-axis of the contours, and the contour axis and dose "
-            "axis, are aligned are supported. Each contour must lie within "
-            f"{_COORDINATE_ACCEPTANCE_TOLERANCE_MM} mm of a dose slice."
+            "axis, are aligned are supported. Each contour must lie on a "
+            "dose slice."
         )
-    # Distinct contour planes can lie within the tolerance of one dose slice.
+    dose_indices = np.argmax(matches, axis=1)
+    contour_slices = np.unique(dose_indices)
+    if np.ptp(contour_slices) != contour_slices.size - 1:
+        raise ValueError(
+            "Only contours where both, there are no gaps in the "
+            "z-axis of the contours, and the contour axis and dose "
+            "axis, are aligned are supported."
+        )
+    # Distinct contour planes can lie within round-off of one dose slice.
     if contour_slices.size != dose_indices.size:
         raise ValueError("Only one contour per slice is currently supported")
-    if np.any(distances > quiet):
-        warnings.warn(
-            "At least one contour plane lies more than "
-            f"{_COORDINATE_QUIET_TOLERANCE_MM} mm, but no more than "
-            f"{_COORDINATE_ACCEPTANCE_TOLERANCE_MM} mm, from the nearest dose "
-            "slice. Each contour is applied to its nearest dose slice without "
-            "interpolation. This geometric tolerance does not assess clinical "
-            "significance.",
-            UserWarning,
-            stacklevel=2,
-        )
 
     mask = np.zeros((len(z_dose), rows, columns), dtype=bool)
 

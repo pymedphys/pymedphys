@@ -13,11 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import warnings
 from decimal import Decimal
 
 import pytest
 from pymedphys._imports import numpy as np
+from pymedphys._imports import pydicom
 from pymedphys._imports import shapely
 
 from pymedphys._dicom.coords import xyz_axes_from_dataset
@@ -218,38 +218,11 @@ def test_structure_mask_matches_contours_to_slices_despite_round_off(
     )
 
 
-# The tolerance tests below move one contour off the slice at -140.3 mm. In
-# binary, shifts of +0.01 mm and +0.1 mm leave it 0.010000000000019 mm and
-# 0.10000000000002 mm away, so they test the separate 1e-9 mm allowance for
-# arithmetic round-off that dose-grid comparisons add to each limit.
-
-
 @pytest.mark.pydicom
-@pytest.mark.parametrize("shift", ["0.01", "-0.01"])
-def test_structure_mask_accepts_contours_within_0_01_mm_silently(shift):
-    structure_dataset, dose_dataset = _with_shifted_contour(shift)
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        mask = get_dose_grid_structure_mask("columns", structure_dataset, dose_dataset)
-
-    np.testing.assert_array_equal(mask, _expected_mask())
-
-
-@pytest.mark.pydicom
-@pytest.mark.parametrize("shift", ["0.05", "0.1", "-0.1"])
-def test_structure_mask_warns_for_contours_up_to_0_1_mm_away(shift):
-    structure_dataset, dose_dataset = _with_shifted_contour(shift)
-
-    with pytest.warns(UserWarning, match="nearest dose slice"):
-        mask = get_dose_grid_structure_mask("columns", structure_dataset, dose_dataset)
-
-    np.testing.assert_array_equal(mask, _expected_mask())
-
-
-@pytest.mark.pydicom
-@pytest.mark.parametrize("shift", ["0.11", "-0.11"])
-def test_structure_mask_rejects_contours_over_0_1_mm_away(shift):
+@pytest.mark.parametrize("shift", ["0.000001", "-0.000001", "0.01", "-0.05", "0.11"])
+def test_structure_mask_rejects_contours_off_every_dose_slice(shift):
+    # Only round-off is matched. A contour displaced from its slice by more
+    # than 1e-9 mm is rejected, not applied to the nearest slice.
     structure_dataset, dose_dataset = _with_shifted_contour(shift)
 
     with pytest.raises(ValueError, match="no gaps"):
@@ -257,13 +230,44 @@ def test_structure_mask_rejects_contours_over_0_1_mm_away(shift):
 
 
 @pytest.mark.pydicom
-def test_structure_mask_rejects_two_contours_near_one_slice():
+@pytest.mark.parametrize("descending", [False, True])
+def test_structure_mask_rejects_contour_halfway_between_slices(descending):
+    # Slices at 0 and 0.015625 mm and a contour at 0.0078125 mm, all exactly
+    # representable. Neither slice matches, whichever order the frames are in.
+    planes = [Decimal("0"), Decimal("0.015625")]
+    dose_dataset = _dose_on_planes(planes, descending)
+    structure_dataset = _column_structure([Decimal("0.0078125")])
+
+    with pytest.raises(ValueError, match="no gaps"):
+        get_dose_grid_structure_mask("columns", structure_dataset, dose_dataset)
+
+
+@pytest.mark.pydicom
+def test_structure_mask_accepts_exactly_aligned_contours_in_decimal_mode():
+    planes = [Decimal("0"), Decimal("2.5")]
+    dose_dataset = _dose_on_planes(planes)
+    pydicom.config.DS_decimal(True)
+    try:
+        structure_dataset = _column_structure(planes)
+        mask = get_dose_grid_structure_mask("columns", structure_dataset, dose_dataset)
+        doses = find_dose_within_structure("columns", structure_dataset, dose_dataset)
+    finally:
+        pydicom.config.DS_decimal(False)
+
+    expected = _expected_mask()[:2]
+    np.testing.assert_array_equal(mask, expected)
+    np.testing.assert_array_equal(
+        doses, dose_dataset.pixel_array[expected] * DOSE_GRID_SCALING
+    )
+
+
+@pytest.mark.pydicom
+def test_structure_mask_rejects_non_consecutive_slices():
     planes = _planes("-150.3")
     dose_dataset = _dose_on_planes(planes)
-    # Both contours lie within 0.01 mm of the slice at -140.3 mm.
-    structure_dataset = _column_structure([*planes, planes[4] + Decimal("0.005")])
+    structure_dataset = _column_structure([planes[2], planes[4]])
 
-    with pytest.raises(ValueError, match="one contour per slice"):
+    with pytest.raises(ValueError, match="no gaps"):
         get_dose_grid_structure_mask("columns", structure_dataset, dose_dataset)
 
 
