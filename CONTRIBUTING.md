@@ -61,7 +61,14 @@ describes additional checks, conditional coverage, and troubleshooting.
 
 ## Open and review a pull request
 
-These rules apply to every pull request.
+These rules apply to every pull request, including those from the
+[maintainers](https://github.com/pymedphys/pymedphys/blob/main/AGENTS.md#project-maintainers),
+except where a rule says otherwise.
+
+We welcome AI assistance with finding defects, writing patches and tests, and
+reviewing code. If you submit a change or ask an agent to submit it for you,
+you are responsible for understanding it, checking the evidence, and seeing it
+through review.
 
 - **Scope.** Keep each pull request small, digestible, and focused on one
   concern. As a sizing guide, aim for no more than about 400 lines of
@@ -70,6 +77,26 @@ These rules apply to every pull request.
   data (lock files, generated tables, propagated requirements) separate from
   hand-written logic where possible, so reviewers check the generator and its
   tests rather than the generated lines.
+- **Related work.** When planning a change, search open issues and pull
+  requests by the affected function, device, or workflow. Before requesting
+  review, link related work and explain how the changes fit together. If two
+  changes duplicate each other or assume different behaviour, agree with the
+  other author which change to pursue or which should go first.
+- **Pace.** Have no more than five of your pull requests ready for review at
+  once, across all of your work; check your count before marking one ready.
+  Keep the rest in draft or on a branch, and record the order you propose in
+  the related issue or tracking issue. If you
+  already have more than five ready, move the rest to draft; maintainers may
+  also move them for you. Flag urgent findings promptly in the issue, so
+  maintainers can reprioritise; report a suspected security vulnerability
+  privately instead, as the
+  [security policy](https://github.com/pymedphys/pymedphys/blob/main/SECURITY.md#reporting-a-vulnerability)
+  describes. The CI and Security Scan workflows skip their jobs on draft pull
+  requests, and marking one ready for review starts both. This limit, and
+  keeping stacked pull requests in draft, protect the maintainers' review
+  time, so the maintainers may set a different pace for their own work in its
+  tracking issue. Write access to the repository alone does not make someone
+  a maintainer.
 - **Documentation and evidence.** Ship relevant tests and evidence with the
   change: NumPy-style docstrings for new or changed public functions, classes,
   and CLI options (behaviour, failure modes, and any standard clause they
@@ -77,6 +104,26 @@ These rules apply to every pull request.
   `CHANGELOG.md` entry. Documentation-only changes need documentation checks,
   such as a documentation build with warnings as errors, not invented runtime
   tests or docstrings.
+- **Scientific review.** For a change that can alter a calculated result, the
+  interpretation of device data, or the meaning of an exported treatment plan,
+  give a concrete input and expected result. Explain how you established that
+  expectation independently of the proposed code. For example, check a dose
+  voxel's physical position against a calculation from the DICOM definition.
+  Before merge, a second person familiar with the workflow checks the
+  evidence and confirms the expected result in the pull request. Their review
+  should say what they checked and which inputs or devices their conclusion
+  covers. AI reviews are welcome on all pull requests, but on a
+  contributor's pull request they do not replace this check. On a
+  maintainer's own pull request, an AI review can perform the same evidence
+  check. To count, it must confirm the independently established expected
+  result in the pull request, describe what it checked and which inputs or
+  devices its conclusion covers, and state its model and reasoning level. As
+  of December 2026, use high reasoning on Claude's Opus or Codex's Sol model,
+  or a newer model of at least that tier, with Fable or Astra preferred. The
+  maintainers update this floor as models change. If you cannot find a
+  suitable person, say so in the pull request, and a maintainer will arrange
+  the check or keep the question open in the issue or draft pull request
+  until someone with that experience can answer it.
 - **Changelog.** Consolidate related entries made on the same branch: update
   the existing entry to describe the final effect rather than the sequence of
   edits. File each entry under the section for its main effect; a change that
@@ -84,6 +131,10 @@ These rules apply to every pull request.
 - **Description.** State the scope, what is deferred, how the change was
   verified, and what reviewers should check first. Describe the state being
   merged, not the revisions made during review.
+- **During review.** Respond to feedback, resolve merge conflicts, and keep
+  the description current. After resolving a conflict, check the resulting
+  diff and rerun the affected checks. If you need to set the work aside, move
+  the pull request to draft and say what it needs before review can resume.
 - **Readers.** Many PyMedPhys users, contributors, and reviewers are
   physicists and other scientists rather than full-time software developers.
   Write pull request descriptions, issues, and reviews so that they can follow
@@ -103,8 +154,12 @@ These rules apply to every pull request.
   values, counterexamples, and configurations that CI does not exercise.
 - **Stacked pull requests.** When a change depends on another open pull
   request, open it against that pull request's branch and name the parent in
-  the description. Merge (do not rebase) the parent's changes into it before
-  review and before merge, and retarget it to `main` once the parent merges.
+  the description. Keep the child in draft while the parent is open, unless
+  the maintainer exception under **Pace** applies. Merge (do not rebase) the
+  parent's changes into it before review and before merge, and retarget it to
+  `main` once the parent merges. If the parent's branch is in a fork and
+  cannot be targeted here, keep the child on a branch in your fork until the
+  parent merges.
 - **Deprecation.** Do not deprecate an interface until its replacement and
   migration guidance are released. Until then, disclose known limitations or
   risks in the documentation, and with runtime warnings that are not
@@ -116,7 +171,8 @@ These rules apply to every pull request.
 - **Programmes of work.** Record the scope, decisions, and roadmap of work
   that spans many pull requests in a design document, and list its pull
   requests in a tracking issue, where each pull request maintains its own
-  entry. A pull request that changes a decision updates the design document,
+  entry, and record the proposed order of the remaining work there (see
+  **Pace**). A pull request that changes a decision updates the design document,
   the user documentation, and affected code together. Plan milestones by
   outcome rather than by a fixed number of pull requests, and distinguish
   planned, merged, and released behaviour. Tests, traceability, and evidence
@@ -137,8 +193,11 @@ approved. The branch need not include the latest `main`: the queue tests the
 prospective merged state with the quick Ubuntu/Python 3.14 unit matrix and
 every integration, database and security check. A nightly run on main and
 releases run the full OS/Python matrix; platform failures first discovered on
-main are corrected or reverted there. Admins may explicitly bypass the review requirement;
-review is encouraged for their PRs too. The CI requirements still apply.
+main are corrected or reverted there. Admins may explicitly bypass GitHub's
+`main-reviews` ruleset when merging a pull request, whoever wrote it.
+Every pull request to `main` still needs approval from a member of the
+PyMedPhys Maintainers team and must pass required CI. Changes covered by
+**Scientific review** also require the evidence check described above.
 Approvals are not automatically dismissed by later commits, so request another
 review when making substantive changes after approval.
 
@@ -148,6 +207,10 @@ Use [Discussions](https://github.com/pymedphys/pymedphys/discussions) for questi
 and [Issues](https://github.com/pymedphys/pymedphys/issues) for reproducible bugs.
 Follow the [security policy](https://github.com/pymedphys/pymedphys/blob/main/SECURITY.md)
 when reporting a suspected vulnerability.
+
+## Coordinates, dimensions, and grids
+
+Code, tests, and documentation that handle coordinates, array dimensions, or grids follow one convention for their order and one meaning for each word that names them. Read [Coordinates, dimensions, and grids](https://docs.pymedphys.com/en/latest/contrib/info/grid-convention-design.html) before you write or change such code: it gives the three rules and the vocabulary, with the examples that show why they matter. [`AGENTS.md`](https://github.com/pymedphys/pymedphys/blob/main/AGENTS.md#coordinates-dimensions-and-grids) repeats the rules and the vocabulary for coding agents.
 
 ## Language
 
