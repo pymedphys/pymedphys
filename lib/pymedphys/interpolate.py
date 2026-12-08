@@ -54,7 +54,7 @@ Example:
     >>>
     >>> # Perform interpolation
     >>> interpolated_values = interp(
-    ...     [x, y, z], values, axes_interp=[x_interp, y_interp, z_interp]
+    ...     (x, y, z), values, axes_interp=(x_interp, y_interp, z_interp)
     ... )
 
 For more detailed information, refer to the individual function docstrings.
