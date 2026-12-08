@@ -335,7 +335,7 @@ class Stack:
         describes, so that today's sampling takes it."""
         return self._aligned
 
-    def grid(self) -> qc_surfaces.Grid:
+    def grid(self) -> qc_surfaces.AlignedGrid:
         """An aligned stack's grid, as the face finder and the QC pack's
         previews make it: its slices placed along the unnormalised cross
         product, and its rows and columns from its first pixel.
@@ -769,7 +769,9 @@ def _finite(values: object, name: str) -> np.ndarray:
     return array
 
 
-def _grid_lattice(grid: qc_surfaces.Grid, origin: np.ndarray, voxel: float) -> Lattice:
+def _grid_lattice(
+    grid: qc_surfaces.AlignedGrid, origin: np.ndarray, voxel: float
+) -> Lattice:
     """The lattice of an aligned stack's grid, as the face finder finds its
     own: each axis's voxels as
     :func:`~pymedphys._dicom.deidentify.qc_surfaces.sampled_indices` counts

@@ -460,7 +460,7 @@ def with_holders(key):
     return tuple(keys)
 
 
-def _evidence(series, sop_class, sop_instance, study=STUDY):
+def evidence_sequence(series, sop_class, sop_instance, study=STUDY):
     """Return an evidence sequence that references one instance."""
     referenced = pydicom.Dataset()
     referenced.ReferencedSOPClassUID = sop_class
@@ -1196,12 +1196,12 @@ def chest_cad_report(optional=(), *, verified=False):
     from an earlier report, that report.
     """
     evidence = {
-        "CurrentRequestedProcedureEvidenceSequence": _evidence(
+        "CurrentRequestedProcedureEvidenceSequence": evidence_sequence(
             DX_SERIES, DX_FOR_PRESENTATION, DX_IMAGE
         )
     }
     if "TID 4104 row 10" in optional:
-        evidence["PertinentOtherEvidenceSequence"] = _evidence(
+        evidence["PertinentOtherEvidenceSequence"] = evidence_sequence(
             PRIOR_CHEST_CAD[0], CHEST_CAD_SR, PRIOR_CHEST_CAD[1], PRIOR_STUDY
         )
     return _report(
@@ -1222,7 +1222,7 @@ def colon_cad_report(optional=(), *, verified=False):
         (COLON_CAD_SR, COLON_CAD, "4120"),
         colon_cad_tree(optional),
         verified,
-        CurrentRequestedProcedureEvidenceSequence=_evidence(
+        CurrentRequestedProcedureEvidenceSequence=evidence_sequence(
             CT_SERIES, CT_IMAGE_STORAGE, CT_IMAGE
         ),
     )
@@ -1276,7 +1276,7 @@ def waveform_annotations(optional=(), *, verified=False):
     references = {"TID 3750 row 12", "TID 3750 row 19", "TID 3750 row 20"}
     evidence = (
         {
-            "CurrentRequestedProcedureEvidenceSequence": _evidence(
+            "CurrentRequestedProcedureEvidenceSequence": evidence_sequence(
                 EEG_SERIES, ROUTINE_SCALP_EEG, EEG_WAVEFORM
             )
         }
