@@ -40,6 +40,54 @@ def validate_data(data_to_be_saved):
     return delivery
 
 
+def _read_archive(path):
+    try:
+        with lzma.open(path) as f:
+            return f.read()
+    except (EOFError, lzma.LZMAError):
+        # A file that cannot be decompressed does not hold any record.
+        return None
+
+
+def _write_archive(filename, data, output_dir):
+    """Write ``data`` to ``filename`` without replacing a different record.
+
+    Two sources can record deliveries of the same patient that start in the
+    same second, and then they share a path. If ``filename`` holds a different
+    record, ``data`` is kept in ``output_dir / "archive_path_collision"``
+    instead, and a warning names both paths. If ``filename`` already holds
+    ``data``, nothing is written.
+    """
+    candidate = filename
+    number = 0
+    while True:
+        try:
+            with lzma.open(candidate, "xb") as f:
+                f.write(data)
+            return candidate
+        except FileExistsError:
+            pass
+
+        if _read_archive(candidate) == data:
+            logging.info(
+                "The record is already archived within %(candidate)s.",
+                {"candidate": candidate},
+            )
+            return candidate
+
+        number += 1
+        collision_dir = output_dir.joinpath(
+            "archive_path_collision", filename.parent.name
+        )
+        collision_dir.mkdir(parents=True, exist_ok=True)
+        candidate = collision_dir.joinpath(f"{filename.stem}_{number}{filename.suffix}")
+        logging.warning(
+            "%(filename)s already holds a different record. Will instead save "
+            "the record within %(candidate)s.",
+            {"filename": filename, "candidate": candidate},
+        )
+
+
 def save_patient_data(start_timestamp, patient_data, output_dir: pathlib.Path):
     _, patient_id = extract.extract(patient_data[0], "Patient ID")
 
@@ -107,8 +155,7 @@ def save_patient_data(start_timestamp, patient_data, output_dir: pathlib.Path):
             f"Will instead save the record within {str(filename)}."
         )
 
-    with lzma.open(filename, "w") as f:
-        f.write(data)
+    _write_archive(filename, data, output_dir)
 
 
 class PatientIcomData:
