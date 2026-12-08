@@ -59,6 +59,8 @@ Each beam has one number of leaf pairs N, declared once and checked against the 
 - the machine's leaf pairs are not listed in increasing order of `YCenterPosition`, are not adjacent (a seam of up to 0.010 mm is rounding), or are not symmetric about Y = 0, such as a table of unequal rows that is not mirrored or one centred off the axis;
 - a control point gives an odd number of leaf positions, or a different number of leaf pairs from the beam's first control point.
 
+A beam whose `UseMLC` is 0 in the trial file does not use its MLC, and Pinnacle's own RT Plan gives it jaws only. Beams that do not use their MLC were exported with the stored leaf positions as an MLC, which can close the field (a 5 mm slit in the Pinnacle 16.0 test data's Plan_2, where Pinnacle's own RT Plan is open 10 x 10 cm); they are now written with jaws only, and none of the MLC checks above apply to them. A beam whose `UseMLC` is missing, or is neither 0 nor 1, raises `ValueError`, since it cannot be told whether its MLC shapes the beam.
+
 `pymedphys pinnacle export` exports RT Plan before RT Dose, so an RT Plan that cannot be exported stops the command before the dose, after any CT and structure set have been written. To export only structures and dose, use `--modality RTSTRUCT --modality RTDOSE`. RT Plan export is still not validated and still warns so. [Issue #1809](https://github.com/pymedphys/pymedphys/issues/1809), [PR #2822](https://github.com/pymedphys/pymedphys/pull/2822)
 
 ### Pinnacle RT Plan control points and isocentres

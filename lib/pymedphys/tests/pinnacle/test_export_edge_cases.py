@@ -221,9 +221,13 @@ def _control_point(gantry, weight, leaf_cm, jaw_cm=5, leaf_pairs=2, points=None)
     }
 
 
-def _beam(name, isocenter_name, beam_type, control_points):
-    """Supply a beam prescribed to its isocentre."""
-    return {
+def _beam(name, isocenter_name, beam_type, control_points, use_mlc=1):
+    """Supply a beam prescribed to its isocentre.
+
+    The beam uses its MLC (Pinnacle's "UseMLC" is 1) unless use_mlc says
+    otherwise, and has no "UseMLC" at all if use_mlc is None.
+    """
+    beam = {
         "Name": name,
         "FieldID": name,
         "IsocenterName": isocenter_name,
@@ -242,6 +246,9 @@ def _beam(name, isocenter_name, beam_type, control_points):
             }
         },
     }
+    if use_mlc is not None:
+        beam["UseMLC"] = use_mlc
+    return beam
 
 
 def _multileaf(path, widths_mm):
@@ -1059,6 +1066,98 @@ def test_export_plan_rejects_inconsistent_leaf_counts(
     plan = _make_rtplan(tmp_path, [_beam("B1", "Iso1", beam_type, control_points)])
 
     with pytest.raises(UnsupportedBeamError, match=f"Beam 1.*{message}"):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.parametrize(
+    "beam_type, gantries",
+    [
+        pytest.param("Static", [0], id="static"),
+        pytest.param("Step & Shoot MLC", [0, 0], id="step-and-shoot"),
+        pytest.param("Dynamic Arc", [0, 90], id="arc"),
+    ],
+)
+@pytest.mark.parametrize("use_mlc", [0, "0"])
+def test_export_plan_beam_not_using_its_mlc_has_jaws_only(
+    tmp_path, beam_type, gantries, use_mlc
+):
+    """A beam whose UseMLC is 0 is shaped by its jaws alone.
+
+    Pinnacle stores the leaf positions of such a beam, here a 5 mm slit,
+    but they do not shape it, and its own RT Plan has jaws only. The
+    machine needs no leaf table either.
+    """
+    # The last weight of an arc is 0: each is the fraction of the MU to the next.
+    weights = {
+        "Static": [1],
+        "Step & Shoot MLC": [0.5, 0.5],
+        "Dynamic Arc": [1, 0],
+    }[beam_type]
+    control_points = [
+        _control_point(gantry, weight, 0.25, jaw_cm=5)
+        for gantry, weight in zip(gantries, weights)
+    ]
+    plan = _make_rtplan(
+        tmp_path,
+        [_beam("B1", "Iso1", beam_type, control_points, use_mlc=use_mlc)],
+    )
+    del plan.machine_info["MultiLeaf"]
+
+    (beam,) = _export_rtplan(plan, tmp_path).BeamSequence
+
+    assert [
+        device.RTBeamLimitingDeviceType for device in beam.BeamLimitingDeviceSequence
+    ] == ["ASYMX", "ASYMY"]
+    assert all("NumberOfLeafJawPairs" in d for d in beam.BeamLimitingDeviceSequence)
+    for control_point in beam.ControlPointSequence:
+        assert _positions(control_point, "MLCX") is None
+    first = beam.ControlPointSequence[0]
+    assert _positions(first, "ASYMX") == [-50, 50]
+    assert _positions(first, "ASYMY") == [-50, 50]
+
+
+def test_export_plan_mixes_beams_with_and_without_an_mlc(tmp_path):
+    """Only the beam that uses its MLC is given one."""
+    plan = _make_rtplan(
+        tmp_path,
+        [
+            _beam("B1", "Iso1", "Static", [_control_point(0, 1, 0.25)], use_mlc=0),
+            _beam("B2", "Iso1", "Static", [_control_point(90, 1, 1)], use_mlc=1),
+        ],
+    )
+
+    without, with_mlc = _export_rtplan(plan, tmp_path).BeamSequence
+
+    assert [d.RTBeamLimitingDeviceType for d in without.BeamLimitingDeviceSequence] == [
+        "ASYMX",
+        "ASYMY",
+    ]
+    assert [_positions(cp, "MLCX") for cp in without.ControlPointSequence] == [
+        None,
+        None,
+    ]
+    assert _mlc(with_mlc).NumberOfLeafJawPairs == 2
+    assert [_positions(cp, "MLCX") for cp in with_mlc.ControlPointSequence] == [
+        [-10, -10, 10, 10],
+        [-10, -10, 10, 10],
+    ]
+
+
+@pytest.mark.parametrize("use_mlc", [None, 2, -1, "", "yes", True, 0.5])
+def test_export_plan_refuses_a_beam_without_a_known_use_of_its_mlc(tmp_path, use_mlc):
+    """A beam without a UseMLC of 0 or 1 is refused.
+
+    Whether its MLC shapes the beam cannot be told, so neither its leaf
+    positions nor jaws only can be written.
+    """
+    plan = _make_rtplan(
+        tmp_path,
+        [_beam("B1", "Iso1", "Static", [_control_point(0, 1, 1)], use_mlc=use_mlc)],
+    )
+
+    with pytest.raises(UnsupportedBeamError, match="Beam 1.*UseMLC"):
         PinnacleExport.export_plan(plan, export_path=tmp_path)
 
     assert not list(tmp_path.glob("*.dcm"))
