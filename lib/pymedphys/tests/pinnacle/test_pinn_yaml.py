@@ -118,6 +118,34 @@ def test_store_block_from_issue_is_skipped(tmp_path):
             'Store = {\n  At .Note = SimpleString {\n    String = "a \\" {";\n  };\n};\n',
             id="escaped-quote-in-string",
         ),
+        pytest.param(
+            'Store = {\n  /* { */\n  At .Pm = StringKeyDict {\n  };\n};\n',
+            id="open-brace-in-comment",
+        ),
+        pytest.param(
+            'Store = {\n  /* } */\n  At .Pm = StringKeyDict {\n  };\n};\n',
+            id="close-brace-in-comment",
+        ),
+        pytest.param(
+            'Store = {\n  /* {\n  } } */\n  At .Pm = StringKeyDict {\n  };\n};\n',
+            id="braces-in-multiline-comment",
+        ),
+        pytest.param(
+            "Store = {\n  At .Pm = StringKeyDict {\n  }; /* end of Pm */\n};\n",
+            id="comment-after-inner-closing-brace",
+        ),
+        pytest.param(
+            "Store = {\n  At .Pm = StringKeyDict {\n  };\n}; /* end of Store */\n",
+            id="comment-after-closing-brace",
+        ),
+        pytest.param(
+            'Store = { At .Note = "}"\n  At .Pm = StringKeyDict {\n  };\n};\n',
+            id="quoted-brace-on-opening-line",
+        ),
+        pytest.param(
+            'Store = {\n  At .Note = SimpleString {\n    String = "one {\n two";\n  };\n};\n',
+            id="string-over-several-lines",
+        ),
     ],
 )
 def test_store_blocks_leave_the_rest_unchanged(tmp_path, store_block):
@@ -166,11 +194,19 @@ def test_store_block_without_its_end_is_refused(tmp_path, template, store_block)
         pinn_to_dict(path)
 
 
-def test_file_that_starts_with_a_store_block_is_refused(tmp_path):
+@pytest.mark.parametrize(
+    "store_block",
+    [
+        pytest.param(ISSUE_STORE_BLOCK, id="issue-1555"),
+        pytest.param('Store = { At .Note = "}"\n};\n', id="quoted-brace"),
+        pytest.param("Store = { /* note */\n};\n", id="comment"),
+    ],
+)
+def test_file_that_starts_with_a_store_block_is_refused(tmp_path, store_block):
     # pinn_to_dict splits a file at each copy of its first line. A Store block
     # there would leave both trials in one section, which keeps only the last.
     path = _write(
-        tmp_path / "plan.Trial", "STORE\n" + TWO_TRIALS_WITH_LISTS, ISSUE_STORE_BLOCK
+        tmp_path / "plan.Trial", "STORE\n" + TWO_TRIALS_WITH_LISTS, store_block
     )
 
     with pytest.raises(ValueError, match="first line opens a Store block"):
@@ -190,10 +226,6 @@ def test_one_line_store_block_on_the_first_line_is_dropped_as_before(tmp_path):
         # pinn_to_dict leaves out a file's last line, so a file of one line
         # reads as None.
         pytest.param("Store = {\n", None, id="file-of-one-line"),
-        # The converter drops a line that ends a comment before any Store check.
-        pytest.param(
-            "Store = { /* note */\nA = 1;\n/* end */\n", {"A": 1}, id="ends-a-comment"
-        ),
     ],
 )
 def test_first_lines_left_to_the_old_code_read_as_before(tmp_path, text, expected):
@@ -211,3 +243,55 @@ def test_keys_that_only_resemble_store_are_kept(tmp_path):
         "StoreName": "Store",
         "NumberOfFractions": 25,
     }
+
+
+def test_store_block_closing_on_the_last_line_is_refused(tmp_path):
+    # pinn_to_dict leaves out the last line of a file, as it did before Store
+    # blocks were skipped, so a block that closes there looks cut off.
+    template = 'Trial ={\n  Name = "Trial_1";\n  STORE'
+    path = _write(tmp_path / "plan.Trial", template, "Store = {\n};")
+    with_footer = _write(
+        tmp_path / "footer", template + "\n};\n", "Store = {\n};\n"
+    )
+
+    with pytest.raises(ValueError, match="where a Store block ends"):
+        pinn_to_dict(path)
+    assert pinn_to_dict(with_footer) == {"Trial": {"Name": "Trial_1"}}
+
+
+@pytest.mark.parametrize(
+    "block_line",
+    [
+        pytest.param("Store = {", id="store-like-line"),
+        pytest.param("Store = {\n};", id="store-like-block"),
+    ],
+)
+def test_store_looking_text_in_a_multiline_field_is_kept(tmp_path, block_line):
+    # The Store-looking lines are part of a quoted value, so they are text.
+    # The text keeps the reader's usual rewrite of " = " to " : ", and its
+    # line holding "}" is dropped, as in every other field.
+    path = tmp_path / "Patient"
+    path.write_text(
+        'Patient ={\n  PatientID = "1";\n  Comment = "Header\n'
+        + block_line
+        + '\nFooter";\n  Sex = "F";\n};\n',
+        encoding="latin-1",
+        newline="\n",
+    )
+
+    patient = pinn_to_dict(path)["Patient"]
+
+    assert patient["Comment"] == "Header Store : { Footer"
+    assert patient["Sex"] == "F"
+
+
+def test_indented_store_ends_at_its_own_closing_line(tmp_path):
+    # A comment holding a brace must not stretch the block past its end.
+    path = _write(
+        tmp_path / "plan.Trial",
+        ONE_TRIAL,
+        'Store = {\n  At .Note = SimpleString {\n    String = "x";\n'
+        "    /* see { below */\n  };\n};\n",
+    )
+
+    assert pinn_to_dict(path)["Trial"]["Prescription"]["NumberOfFractions"] == 25
