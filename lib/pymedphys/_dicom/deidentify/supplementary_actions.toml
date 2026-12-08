@@ -31,8 +31,8 @@
 # replaces the value.
 
 schema = "pymedphys-deid-supplementary-actions/1"
-edition = "2026d"
-acknowledgement = "DICOM PS3.6 2026d, © NEMA"
+edition = "2026e"
+acknowledgement = "DICOM PS3.6 2026e, © NEMA"
 link = "https://www.dicomstandard.org/"
 notice = "DICOM® is the registered trademark of the National Electrical Manufacturers Association (NEMA) for its standards publications relating to digital communications of medical information. NEMA does not endorse, sponsor, or certify PyMedPhys."
 
@@ -1515,7 +1515,7 @@ note = "An identifier of a Nuclear Medicine image that PS3.3 says the user or th
 tag = "(0062,0020)"
 keyword = "TrackingID"
 action = "X/Z/D"
-note = "A text label that tracks a finding or feature across reporting objects over time and that PS3.3 requires to be unique within the domain in which it is used, so it identifies a record about the patient. Table E.1-1 replaces Tracking UID, which accompanies it, but this is text, which takes no keyed UID replacement, so it is removed by Type under every option, which replaces it with a dummy value where it is required."
+note = "A text label that tracks a finding or feature across reporting objects over time and that PS3.3 requires to be unique within the domain in which it is used, so it identifies a record about the patient. Table E.1-1 replaces Tracking UID, which accompanies it, but this is text, which takes no keyed UID replacement, so it is removed by Type under every option. Where it is required, D writes a keyed token of the label in place of the generic dummy value, so that each tracked finding keeps a label of its own, the same in every instance of a run."
 
 [[attribute]]
 tag = "(0088,0130)"
