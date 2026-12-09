@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -50,6 +51,55 @@ from .rtstruct import find_iso_center
 # (http://www.medicalconnections.co.uk/FreeUID.html)
 # Their service was used to obtain the following root UID for this tool:
 UID_PREFIX = "1.2.826.0.1.3680043.10.202."
+
+# DICOM PS3.5 section 9: a UID has at most 64 characters, and consists of
+# components of digits, separated by full stops, with no leading zero in a
+# component of more than one digit.
+UID_PREFIX_PATTERN = re.compile(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))*\.")
+
+# DICOM PS3.5 section 9: the root 1.2.840.10008 is reserved for the UIDs that
+# the standard defines.
+DICOM_RESERVED_UID_PREFIX = "1.2.840.10008."
+
+# Each UID is the prefix, a modality component ("1.", "2." or "3.") and the
+# leading digits of a hash of the plan's identity, up to 64 characters in all.
+# The digits are not uniform: the first is 1 about a third of the time, which
+# raises the chance that two plans share them by about 1.7 times. These 20
+# digits then leave roughly 1 chance in 100 million of any two of a million
+# plans sharing a UID, and roughly 1 in a million for ten million plans, where
+# 10 digits give roughly 1 chance in 100 for ten thousand. The default prefix
+# leaves 35 digits.
+UID_HASH_DIGITS_MIN = 20
+UID_MODALITY_COMPONENT_LENGTH = 2
+UID_PREFIX_MAX_LENGTH = 64 - UID_MODALITY_COMPONENT_LENGTH - UID_HASH_DIGITS_MIN
+
+
+def uid_prefix_problem(prefix):
+    """Return why ``prefix`` cannot be used as a UID prefix, or None if it can."""
+
+    if not isinstance(prefix, str):
+        return "A UID prefix must be a string"
+
+    if not UID_PREFIX_PATTERN.fullmatch(prefix):
+        return (
+            "A UID prefix must be numbers without leading zeros, each "
+            "followed by a full stop, for example '1.2.3.4.'"
+        )
+
+    if len(prefix) > UID_PREFIX_MAX_LENGTH:
+        return (
+            f"A UID prefix must be at most {UID_PREFIX_MAX_LENGTH} characters "
+            f"long, including its last full stop, to leave room for distinct "
+            f"UIDs, but this one has {len(prefix)}"
+        )
+
+    if prefix.startswith(DICOM_RESERVED_UID_PREFIX):
+        return (
+            f"A UID prefix must not start with '{DICOM_RESERVED_UID_PREFIX}', "
+            "which DICOM reserves for the UIDs that the standard defines"
+        )
+
+    return None
 
 
 class PinnaclePlan:
@@ -320,10 +370,52 @@ class PinnaclePlan:
             True if valid, False otherwise.
         """
 
-        if re.match(pydicom.uid.RE_VALID_UID_PREFIX, prefix):
-            return True
+        return uid_prefix_problem(prefix) is None
 
-        return False
+    @property
+    def uid_prefix(self):
+        """Get and set the prefix of the UIDs generated for this plan.
+
+        Every UID that the RTPLAN, RTDOSE and RTSTRUCT exports generate
+        starts with this prefix, which is the PyMedPhys root UID,
+        ``1.2.826.0.1.3680043.10.202.``, unless set. UIDs taken from the
+        Pinnacle data, such as the Study Instance UID, are kept. Setting a
+        prefix discards any UIDs already generated for this plan, so that
+        they are generated again with the new prefix.
+
+        Use a root, or a sub-prefix of one, that is allocated to you for these
+        exports, as DICOM PS3.5 section 9 describes. The root
+        ``1.2.840.10008.`` is reserved for the UIDs that the standard defines
+        and is refused. Export the related RTPLAN, RTDOSE and RTSTRUCT of a
+        plan with the same prefix, even in separate runs, because each refers
+        to the others by UID.
+
+        A prefix is numbers without leading zeros, each followed by a full
+        stop, for example ``1.2.3.4.``, of at most 42 characters including the
+        last full stop. The rest of each 64 character UID, which is a
+        modality component and then 20 or more digits of a hash of the plan,
+        keeps the UIDs of different plans distinct.
+
+        Raises
+        ------
+        ValueError
+            If the prefix is not a string, does not have that form, is longer
+            than 42 characters or starts with ``1.2.840.10008.``. The plan's
+            prefix and its generated UIDs are then left as they were.
+        """
+
+        return self._uid_prefix
+
+    @uid_prefix.setter
+    def uid_prefix(self, prefix):
+        problem = uid_prefix_problem(prefix)
+        if problem:
+            raise ValueError(problem)
+
+        self._uid_prefix = prefix
+        self._plan_inst_uid = None
+        self._dose_inst_uid = None
+        self._struct_inst_uid = None
 
     def generate_uids(self, uid_type="HASH"):
         """Generates UIDs to be used for exporting this plan.
