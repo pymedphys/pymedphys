@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018 Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -54,3 +55,18 @@ def test_large_travel():
     linear[-1] = 0.5
 
     assert np.allclose(linear, metersetmap, atol=0.001)
+
+
+def test_tips_crossing_during_a_control_point():
+    """Tips that cross while moving close a pixel but do not subtract from it."""
+    # The left tip moves from x = -1 to 1 mm while the right tip stays at
+    # x = 0, so the tips overlap for the second half of the control point.
+    # The pixel from -1.5 to -0.5 mm starts half open and closes linearly a
+    # quarter of the way through: a mean open fraction of 0.5 / 2 / 4. The
+    # pixel from -0.5 to 0.5 mm stays half open for the first quarter, closes
+    # linearly by halfway and stays closed while the tips overlap:
+    # 0.5 / 4 + 0.5 / 2 / 4.
+    x, metersetmap = single_mlc_pair((-1, 1), (0, 0), min_step_per_pixel=1000)
+
+    assert np.allclose(x, [-1, 0])
+    assert np.allclose(metersetmap, [0.0625, 0.1875], atol=0.001)
