@@ -245,3 +245,67 @@ def test_pinnacle_cli_native_tar(tmp_path):
     assert [len(beam.ControlPointSequence) for beam in actual_beams] == [
         len(beam.ControlPointSequence) for beam in reference_beams
     ]
+
+    # The number of leaf pairs and the Leaf Position Boundaries of each MLC
+    mlc_beams_compared = 0
+    for actual_beam, reference_beam in zip(actual_beams, reference_beams):
+        reference_mlcs = [
+            device
+            for device in reference_beam.BeamLimitingDeviceSequence
+            if device.RTBeamLimitingDeviceType == "MLCX"
+        ]
+        actual_mlcs = [
+            device
+            for device in actual_beam.BeamLimitingDeviceSequence
+            if device.RTBeamLimitingDeviceType == "MLCX"
+        ]
+        assert len(actual_mlcs) == len(reference_mlcs)
+        for actual_mlc, reference_mlc in zip(actual_mlcs, reference_mlcs):
+            mlc_beams_compared += 1
+            pairs = int(reference_mlc.NumberOfLeafJawPairs)
+            assert int(actual_mlc.NumberOfLeafJawPairs) == pairs
+            assert len(actual_mlc.LeafPositionBoundaries) == pairs + 1
+            assert np.allclose(
+                [float(value) for value in actual_mlc.LeafPositionBoundaries],
+                [float(value) for value in reference_mlc.LeafPositionBoundaries],
+                atol=1e-3,
+            )
+            for control_point in actual_beam.ControlPointSequence:
+                for device in control_point.BeamLimitingDevicePositionSequence:
+                    if device.RTBeamLimitingDeviceType == "MLCX":
+                        assert len(device.LeafJawPositions) == 2 * pairs
+    # Plan_2's beams do not use their MLC (UseMLC = 0), so Pinnacle's own RT
+    # Plan has jaws only for them, and so must the export.
+    assert mlc_beams_compared == sum(
+        any(
+            device.RTBeamLimitingDeviceType == "MLCX"
+            for device in beam.BeamLimitingDeviceSequence
+        )
+        for beam in reference_beams
+    )
+
+    # The jaw positions of each beam's first control point. Pinnacle's own RT
+    # Plan names the jaws X and Y, the export ASYMX and ASYMY.
+    jaw_types = {"X": "ASYMX", "Y": "ASYMY"}
+    for actual_beam, reference_beam in zip(actual_beams, reference_beams):
+        reference_jaws = {
+            jaw_types[device.RTBeamLimitingDeviceType]: [
+                float(value) for value in device.LeafJawPositions
+            ]
+            for device in reference_beam.ControlPointSequence[
+                0
+            ].BeamLimitingDevicePositionSequence
+            if device.RTBeamLimitingDeviceType in jaw_types
+        }
+        actual_jaws = {
+            device.RTBeamLimitingDeviceType: [
+                float(value) for value in device.LeafJawPositions
+            ]
+            for device in actual_beam.ControlPointSequence[
+                0
+            ].BeamLimitingDevicePositionSequence
+            if device.RTBeamLimitingDeviceType in jaw_types.values()
+        }
+        assert set(actual_jaws) == set(reference_jaws)
+        for jaw, positions in reference_jaws.items():
+            assert np.allclose(actual_jaws[jaw], positions, atol=1e-3)
