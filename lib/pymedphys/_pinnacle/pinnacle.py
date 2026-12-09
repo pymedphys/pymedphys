@@ -234,13 +234,68 @@ class PinnacleExport:
     def export_plan(plan, export_path="."):
         """Exports the RTPLAN DICOM modality.
 
+        The Leaf Position Boundaries of each beam's MLC are the edges of
+        the MLC leaf pairs of the beam's machine in 'plan.Pinnacle.Machines',
+        the single machine record whose name and version the beam gives. The
+        machine's leaf pairs must be listed from the most negative Y, be
+        adjacent and be symmetric about Y = 0, as a Varian Millennium 120's
+        are; no other layout is verified. Without them no boundaries are
+        written, whatever the number of leaf pairs: 60 leaf pairs do not
+        identify a Varian Millennium 120 or a Varian HD120. Every control
+        point of a beam gives two leaf positions for each leaf pair of the
+        machine. A beam whose 'UseMLC' is 0 does not use its MLC, as in
+        Pinnacle's own RT Plan: it is written with its jaws only, and its
+        leaf positions and the machine's leaf pairs are not read.
+
+        Each beam is exported with its own control points, weights and
+        isocentre. Step-and-shoot, static and Dynamic Arc beams are
+        supported.
+
+        The jaws and MLC are written in the IEC beam limiting device
+        coordinates (PS3.3 Table C.8-50), as in a Pinnacle RT Plan. The
+        machine in 'plan.Pinnacle.Machines' must name its Right, Left,
+        Top and Bottom jaws (RightJawName, LeftJawName, TopJawName and
+        BottomJawName) X1, X2, Y1 and Y2, which gives ASYMX from the
+        negated Right position and the Left position, and ASYMY from the
+        negated Top position and the Bottom position. Pinnacle gives each
+        leaf pair as the X2 bank's position and then the X1 bank's. MLCX
+        lists the X1 bank first, as the negated second value of each leaf
+        pair, and then the X2 bank, as the first value, the leaf pairs in
+        the order of the machine's leaf pair list, which is that of the
+        Leaf Position Boundaries. For the Pinnacle 16.0 test data these
+        equal Pinnacle's own RT Plan, the jaws to its whole millimetres. No
+        other jaw naming or leaf pair order has been compared with
+        Pinnacle's own RT Plan, so none is exported. RT Plan export is not
+        validated; compare the result with an RT Plan exported by the same
+        Pinnacle version.
+
         Parameters
         ----------
             plan : PinnaclePlan
-                The plan for which dose should be exported.
+                The plan for which the RT Plan should be exported.
             export_path : str, optional
                 The file system path where the DICOM object should be
                 exported to.
+
+        Raises
+        ------
+            ValueError
+                If the machine of a beam gives no MLC leaf pairs, or a
+                different number from the beam's control points, or leaf
+                pairs that are not listed from the most negative Y, not
+                adjacent or not symmetric about Y = 0; if the machine does not
+                name its Right, Left, Top and Bottom jaws, or names them other
+                than X1, X2, Y1 and Y2; or if the control points of a beam
+                give an odd number of leaf positions or different numbers of
+                leaf pairs; or if a beam's 'UseMLC' is missing or is neither
+                0 nor 1.
+                If a beam has several control points and is neither step and
+                shoot nor a Dynamic Arc; if the weights of a Dynamic Arc are
+                not non-negative fractions that end with 0 and sum to 1 within
+                1e-5; if the gantry turns both ways, by 180 degrees or more
+                between control points, or against the plan's GantryIsCCW and
+                GantryIsCW flags; or if the collimator or couch angle changes
+                during a beam. No RT Plan is written.
         """
 
         # Export rtplan for plan
