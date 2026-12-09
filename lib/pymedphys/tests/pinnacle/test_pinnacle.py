@@ -260,6 +260,61 @@ def test_plan(pinn):
 
 
 @pytest.mark.slow
+@pytest.mark.pydicom
+def test_plan_arc_matches_native_gantry_and_weights(pinn):
+    """Compare an exported arc's gantry motion and weights with Pinnacle's own.
+
+    The repository's Pinnacle 16.0 data holds a VMAT arc turning
+    counter-clockwise through 180 control points. Pinnacle's own RT Plan
+    gives each control point's angle and direction, and ends with NONE.
+    Its cumulative weights have at most 7 significant digits, so they
+    agree with the export, which sums the source's weights, to 1e-5.
+    """
+    arcs_compared = 0
+    for p in pinn:
+        export_path = os.path.join(
+            working_path, "output", p.patient_info["MedicalRecordNumber"], "RTPLAN_ARC"
+        )
+        os.makedirs(export_path)
+        p.export_plan(p.plans[0], export_path)
+
+        (exported_file,) = [f for f in os.listdir(export_path) if f.startswith("RP")]
+        exported_plan = pydicom.dcmread(os.path.join(export_path, exported_file))
+        native_plan = find_corresponding_dicom(exported_plan)
+        assert len(exported_plan.BeamSequence) == len(native_plan.BeamSequence)
+
+        for exported, native in zip(
+            exported_plan.BeamSequence, native_plan.BeamSequence
+        ):
+            exported_points = exported.ControlPointSequence
+            if len(exported_points) <= 2:
+                continue
+            arcs_compared += 1
+            native_points = native.ControlPointSequence
+
+            assert len(exported_points) == len(native_points)
+            assert [float(cp.GantryAngle) for cp in exported_points] == pytest.approx(
+                [float(cp.GantryAngle) for cp in native_points]
+            )
+            assert [cp.GantryRotationDirection for cp in exported_points] == [
+                cp.GantryRotationDirection for cp in native_points
+            ]
+            assert exported_points[-1].GantryRotationDirection == "NONE"
+            assert [
+                float(cp.CumulativeMetersetWeight) for cp in exported_points
+            ] == pytest.approx(
+                [float(cp.CumulativeMetersetWeight) for cp in native_points],
+                abs=1e-5,
+            )
+            assert all(
+                len(str(cp.CumulativeMetersetWeight)) <= 16 for cp in exported_points
+            )
+            assert str(exported_points[-1].CumulativeMetersetWeight) == "1"
+
+    assert arcs_compared == 1
+
+
+@pytest.mark.slow
 def test_missing_image():
     zip_ref = ZipFile(get_online_data("pinnacle_test_data_no_image.zip"), "r")
     zip_ref.extractall(data_path)

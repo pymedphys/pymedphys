@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,6 +15,7 @@
 
 """Exercise Pinnacle export edge cases without downloading patient datasets."""
 
+import functools
 import logging
 import struct
 from types import SimpleNamespace
@@ -25,8 +27,10 @@ from pymedphys._pinnacle.pinnacle_exceptions import (
     MissingBeamDoseError,
     MissingCTImageError,
     MissingTrialBeamsError,
+    UnsupportedBeamError,
 )
-from pymedphys.pinnacle import PinnacleExport
+from pymedphys._pinnacle.rtstruct import find_iso_center
+from pymedphys.pinnacle import PinnacleExport, PinnaclePlan
 
 pytestmark = pytest.mark.pydicom
 
@@ -185,3 +189,470 @@ def test_exports_reject_missing_trial_beams(tmp_path, exporter, beam_list):
         exporter(plan, export_path=tmp_path)
 
     assert not list(tmp_path.glob("*.dcm"))
+
+
+def _control_point(gantry, weight, leaf_cm, jaw_cm=5):
+    """Supply a Pinnacle control point with two leaf pairs.
+
+    Every leaf is leaf_cm and every jaw jaw_cm from the central axis, so
+    in DICOM its MLCX positions are -10 * leaf_cm mm on the first bank
+    and 10 * leaf_cm mm on the second, and each jaw pair is at
+    -10 * jaw_cm and 10 * jaw_cm mm.
+    """
+    return {
+        "Gantry": gantry,
+        "Collimator": 0,
+        "Couch": 0,
+        "Weight": weight,
+        "LeftJawPosition": jaw_cm,
+        "RightJawPosition": jaw_cm,
+        "TopJawPosition": jaw_cm,
+        "BottomJawPosition": jaw_cm,
+        "WedgeContext": {"WedgeName": "No Wedge"},
+        "MLCLeafPositions": {"RawData": {"Points[]": ", ".join([str(leaf_cm)] * 4)}},
+    }
+
+
+def _beam(name, isocenter_name, beam_type, control_points):
+    """Supply a beam prescribed to its isocentre."""
+    return {
+        "Name": name,
+        "FieldID": name,
+        "IsocenterName": isocenter_name,
+        "PrescriptionName": "rx",
+        "PrescriptionPointName": isocenter_name,
+        "MachineNameAndVersion": "Linac: 2026-01-01",
+        "MachineEnergyName": "6X",
+        "Modality": "Photons",
+        "SetBeamType": beam_type,
+        "SSD": 95,
+        "MonitorUnitInfo": {"PrescriptionDose": 100, "NormalizedDose": 1},
+        "CPManager": {
+            "CPManagerObject": {
+                "NumberOfControlPoints": len(control_points),
+                "ControlPointList": control_points,
+            }
+        },
+    }
+
+
+def _make_rtplan(path, beams):
+    """Supply a head first supine plan with two isocentre points.
+
+    For this orientation the Pinnacle point (x, y, z) cm is the DICOM
+    point (10x, -10y, -10z) mm, so Iso1 at (1, 2, 3) cm is
+    (10, -20, -30) mm and Iso2 at (-4, -5, -6) cm is (-40, 50, 60) mm.
+    As for a plan read from Pinnacle files, the plan's own isocentre is
+    the last point named like an isocentre, Iso2.
+    """
+    plan = _make_plan(path, [])
+    plan.trial_info["BeamList"] = beams
+    plan.machine_info = {
+        "Name": "Linac",
+        "VersionTimestamp": "2026-01-01",
+        "PhotonEnergyList": [
+            {
+                "Name": "6X",
+                "PhysicsData": {"OutputFactor": {"DosePerMuAtCalibration": 0.01}},
+            }
+        ],
+    }
+    plan.primary_image.image_header = {"patient_position": "HFS"}
+    plan.points = [
+        {"Name": "Iso1", "XCoord": 1, "YCoord": 2, "ZCoord": 3},
+        {"Name": "Iso2", "XCoord": -4, "YCoord": -5, "ZCoord": -6},
+    ]
+    plan.convert_point = functools.partial(PinnaclePlan.convert_point, plan)
+    find_iso_center(plan)
+    return plan
+
+
+def _export_rtplan(plan, path):
+    PinnacleExport.export_plan(plan, export_path=path)
+    (rtplan_path,) = path.glob("RP.*.dcm")
+    return pydicom.dcmread(rtplan_path)
+
+
+def _floats(values):
+    return None if values is None else [float(value) for value in values]
+
+
+def _positions(control_point, device_type):
+    """Return a control point's positions of one device, or None."""
+    for device in control_point.BeamLimitingDevicePositionSequence:
+        if device.RTBeamLimitingDeviceType == device_type:
+            return _floats(device.LeafJawPositions)
+    return None
+
+
+def _cumulative_weights(beam):
+    return [float(cp.CumulativeMetersetWeight) for cp in beam.ControlPointSequence]
+
+
+def test_export_plan_step_and_shoot_segments(tmp_path):
+    """Each segment keeps its own aperture and weight, each beam its isocentre.
+
+    A step and shoot segment is a pair of DICOM control points with its
+    aperture, between which the segment's Pinnacle weight is delivered
+    (PS3.3 C.8.8.14.5). A value that changes during a beam, such as the
+    jaws of the first beam, is given at every control point, and one that
+    does not, such as the gantry angle, at the first only.
+    """
+    plan = _make_rtplan(
+        tmp_path,
+        [
+            _beam(
+                "B1",
+                "Iso1",
+                "Step & Shoot MLC",
+                [
+                    _control_point(0, 0.3, 1, jaw_cm=2),
+                    _control_point(0, 0.7, 2, jaw_cm=3),
+                ],
+            ),
+            _beam(
+                "B2",
+                "Iso2",
+                "Step & Shoot MLC",
+                [_control_point(90, 0.6, 3), _control_point(90, 0.4, 4)],
+            ),
+        ],
+    )
+
+    first, second = _export_rtplan(plan, tmp_path).BeamSequence
+
+    assert first.NumberOfControlPoints == 4
+    assert _cumulative_weights(first) == pytest.approx([0, 0.3, 0.3, 1])
+    assert [_positions(cp, "MLCX") for cp in first.ControlPointSequence] == [
+        [-10, -10, 10, 10],
+        [-10, -10, 10, 10],
+        [-20, -20, 20, 20],
+        [-20, -20, 20, 20],
+    ]
+    for device_type in ("ASYMX", "ASYMY"):
+        assert [_positions(cp, device_type) for cp in first.ControlPointSequence] == [
+            [-20, 20],
+            [-20, 20],
+            [-30, 30],
+            [-30, 30],
+        ]
+    assert [cp.get("GantryAngle") for cp in first.ControlPointSequence] == [
+        0,
+        None,
+        None,
+        None,
+    ]
+    assert _floats(first.ControlPointSequence[0].IsocenterPosition) == [10, -20, -30]
+
+    assert second.NumberOfControlPoints == 4
+    assert _cumulative_weights(second) == pytest.approx([0, 0.6, 0.6, 1])
+    assert [_positions(cp, "MLCX") for cp in second.ControlPointSequence] == [
+        [-30, -30, 30, 30],
+        [-30, -30, 30, 30],
+        [-40, -40, 40, 40],
+        [-40, -40, 40, 40],
+    ]
+    assert [_positions(cp, "ASYMX") for cp in second.ControlPointSequence] == [
+        [-50, 50],
+        None,
+        None,
+        None,
+    ]
+    assert [cp.get("GantryAngle") for cp in second.ControlPointSequence] == [
+        90,
+        None,
+        None,
+        None,
+    ]
+    assert _floats(second.ControlPointSequence[0].IsocenterPosition) == [-40, 50, 60]
+
+
+def test_export_plan_dynamic_arc_control_points(tmp_path):
+    """Each Pinnacle control point of an arc is one DICOM control point.
+
+    The weight of a dynamic beam's Pinnacle control point is the fraction
+    of the beam's MU delivered from it to the next one, so the last weight
+    is 0 and the cumulative meterset weight of a DICOM control point is the
+    sum of the weights before it. The gantry angle changes during the arc,
+    so it is given at every control point (PS3.3 C.8.8.14.5).
+    """
+    plan = _make_rtplan(
+        tmp_path,
+        [
+            _beam(
+                "ARC",
+                "Iso1",
+                "Dynamic Arc",
+                [
+                    _control_point(181, 0.5, 1),
+                    _control_point(270, 0.5, 2),
+                    _control_point(359, 0, 3),
+                ],
+            )
+        ],
+    )
+
+    (arc,) = _export_rtplan(plan, tmp_path).BeamSequence
+
+    assert arc.NumberOfControlPoints == 3
+    assert [cp.get("GantryAngle") for cp in arc.ControlPointSequence] == [
+        181,
+        270,
+        359,
+    ]
+    assert [cp.GantryRotationDirection for cp in arc.ControlPointSequence] == [
+        "CW",
+        "CW",
+        "NONE",
+    ]
+    assert _cumulative_weights(arc) == pytest.approx([0, 0.5, 1])
+    assert [_positions(cp, "MLCX") for cp in arc.ControlPointSequence] == [
+        [-10, -10, 10, 10],
+        [-20, -20, 20, 20],
+        [-30, -30, 30, 30],
+    ]
+    assert [_positions(cp, "ASYMY") for cp in arc.ControlPointSequence] == [
+        [-50, 50],
+        None,
+        None,
+    ]
+    assert _floats(arc.ControlPointSequence[0].IsocenterPosition) == [10, -20, -30]
+
+
+def _export_arc(tmp_path, gantries, weights, beam_type="Dynamic Arc", **cp_manager):
+    """Export one beam with a control point for each gantry angle and weight.
+
+    cp_manager gives further entries of the beam's control point manager,
+    such as the GantryIsCCW flag.
+    """
+    control_points = [
+        _control_point(gantry, weight, 1 + index)
+        for index, (gantry, weight) in enumerate(zip(gantries, weights))
+    ]
+    beam = _beam("ARC", "Iso1", beam_type, control_points)
+    beam["CPManager"]["CPManagerObject"].update(cp_manager)
+    plan = _make_rtplan(tmp_path, [beam])
+    (arc,) = _export_rtplan(plan, tmp_path).BeamSequence
+    return arc
+
+
+def _written_weights(beam):
+    """Return the cumulative weights as written in the file, as text."""
+    return [str(cp.CumulativeMetersetWeight) for cp in beam.ControlPointSequence]
+
+
+@pytest.mark.parametrize(
+    "gantries, cp_manager, directions",
+    [
+        pytest.param([181, 270, 359], {}, ["CW", "CW", "NONE"], id="cw-no-flag"),
+        pytest.param(
+            [181, 270, 359], {"GantryIsCCW": 0}, ["CW", "CW", "NONE"], id="cw-not-ccw"
+        ),
+        pytest.param(
+            [181, 270, 359], {"GantryIsCW": 1}, ["CW", "CW", "NONE"], id="cw-flag"
+        ),
+        pytest.param(
+            [350, 0, 10], {"GantryIsCW": 1}, ["CW", "CW", "NONE"], id="cw-across-zero"
+        ),
+        pytest.param(
+            [350, 0, 10], {}, ["CW", "CW", "NONE"], id="cw-across-zero-derived"
+        ),
+        pytest.param(
+            [10, 0, 350], {"GantryIsCCW": 1}, ["CC", "CC", "NONE"], id="ccw-across-zero"
+        ),
+        pytest.param(
+            [10, 0, 350], {}, ["CC", "CC", "NONE"], id="ccw-across-zero-derived"
+        ),
+        pytest.param([180, 90, 0], {"GantryIsCCW": 1}, ["CC", "CC", "NONE"], id="ccw"),
+        pytest.param([0, 0, 90], {}, ["NONE", "CW", "NONE"], id="pause-before-turn"),
+        pytest.param([45, 45, 45], {"GantryIsCCW": 1}, ["NONE"] * 3, id="stationary"),
+    ],
+)
+def test_export_plan_arc_rotation_directions(
+    tmp_path, gantries, cp_manager, directions
+):
+    """Write the direction of each segment, and NONE where the arc ends.
+
+    PS3.3 C.8.8.14.5 gives the rotation direction of the segment after a
+    control point and ends an arc with NONE. Increasing gantry angle is
+    clockwise, so a rise through 0 degrees, such as 350 to 10, is clockwise
+    and a fall through it counter-clockwise. A gantry that does not move
+    has no direction, whatever the plan's flags say.
+    """
+    arc = _export_arc(tmp_path, gantries, [0.5, 0.5, 0], **cp_manager)
+
+    written = [cp.get("GantryRotationDirection") for cp in arc.ControlPointSequence]
+    if len(set(gantries)) == 1:
+        assert written == ["NONE", None, None]
+    else:
+        assert written == directions
+        assert [cp.GantryAngle for cp in arc.ControlPointSequence] == gantries
+
+
+@pytest.mark.parametrize(
+    "gantries, cp_manager",
+    [
+        pytest.param([181, 270, 359], {"GantryIsCCW": 1}, id="rises-flagged-ccw"),
+        pytest.param([359, 270, 181], {"GantryIsCW": 1}, id="falls-flagged-cw"),
+        pytest.param([359, 270, 181], {"GantryIsCCW": 0}, id="falls-flagged-not-ccw"),
+        pytest.param([10, 20, 10], {}, id="turns-both-ways"),
+        pytest.param([0, 180, 90], {}, id="turn-of-180"),
+    ],
+)
+def test_export_plan_refuses_arc_without_a_direction(tmp_path, gantries, cp_manager):
+    """Refuse a moving gantry whose direction the source cannot settle."""
+    with pytest.raises(UnsupportedBeamError, match="Beam 1"):
+        _export_arc(tmp_path, gantries, [0.5, 0.5, 0], **cp_manager)
+
+    assert not list(tmp_path.glob("RP.*.dcm"))
+
+
+@pytest.mark.parametrize("keyword", ["Collimator", "Couch"])
+def test_export_plan_refuses_changing_collimator_or_couch(tmp_path, keyword):
+    """Refuse an angle that changes, as its rotation direction is unverified."""
+    control_points = [_control_point(0, 1, 1), _control_point(0, 0, 1)]
+    control_points[1][keyword] = 5
+    beam = _beam("B1", "Iso1", "Dynamic Arc", control_points)
+    plan = _make_rtplan(tmp_path, [beam])
+
+    with pytest.raises(UnsupportedBeamError, match=keyword.lower()):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+
+@pytest.mark.parametrize(
+    "beam_type", ["Conformal Arc", "Sliding Window", "Static", "Motorised Wedge"]
+)
+def test_export_plan_refuses_other_beams_with_several_control_points(
+    tmp_path, beam_type
+):
+    """Only Dynamic Arc, whose weights were compared with Pinnacle, converts.
+
+    The weights of other beam types may follow other conventions, such as
+    a wedged and an open control point, so they are not guessed.
+    """
+    control_points = [_control_point(0, 0.5, 1), _control_point(0, 0.5, 2)]
+    plan = _make_rtplan(tmp_path, [_beam("B1", "Iso1", beam_type, control_points)])
+
+    with pytest.raises(UnsupportedBeamError, match="Beam 1"):
+        PinnacleExport.export_plan(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("RP.*.dcm"))
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        pytest.param([0, 0.5, 1], id="cumulative-weights"),
+        pytest.param([0.5, 0.4, 0], id="sum-below-one"),
+        pytest.param([0.6, 0.6, 0], id="sum-above-one"),
+        pytest.param([0.5, 0.5, 0.0001], id="last-weight-not-zero"),
+        pytest.param([1.5, -0.5, 0], id="negative"),
+        pytest.param([0.5, float("nan"), 0], id="not-finite"),
+        pytest.param([0.5, float("inf"), 0], id="infinite"),
+    ],
+)
+def test_export_plan_refuses_arc_weights_that_are_not_fractions(tmp_path, weights):
+    """Refuse weights that do not end at 0 and sum to 1 within rounding."""
+    with pytest.raises(UnsupportedBeamError, match="weights|weight"):
+        _export_arc(tmp_path, [181, 270, 359], weights)
+
+
+@pytest.mark.parametrize(
+    "fractions, expected",
+    [
+        pytest.param(
+            [0.57, 0.29, 0.12, 0.02, 0],
+            ["0", "0.57", "0.86", "0.98", "1"],
+            id="review-example",
+        ),
+        pytest.param([0.1, 0.2, 0.7, 0], ["0", "0.1", "0.3", "1"], id="tenths"),
+        pytest.param(
+            [0.333333, 0.333333, 0.333333, 0],
+            ["0", "0.33333333", "0.66666667", "1"],
+            id="rounded-thirds",
+        ),
+    ],
+)
+def test_export_plan_arc_cumulative_weights_are_decimal_strings(
+    tmp_path, fractions, expected
+):
+    """Write cumulative weights of at most 16 bytes ending at the final weight.
+
+    The expected values are the decimal sums of the fractions, which sum to
+    1 within 1e-6 where the source rounds them, and the cumulative weights
+    are scaled by that sum so that the beam ends at its declared weight.
+    """
+    arc = _export_arc(tmp_path, list(range(len(fractions))), fractions, GantryIsCW=1)
+
+    written = _written_weights(arc)
+    assert all(len(text) <= 16 for text in written)
+    assert written[-1] == "1" == arc.FinalCumulativeMetersetWeight
+    assert [float(text) for text in written] == pytest.approx(
+        [float(text) for text in expected], abs=1e-8
+    )
+    assert written == sorted(written, key=float)
+
+
+def test_export_plan_arc_weights_keep_the_pinnacle_proportions(tmp_path):
+    """Scale by the weights' rounded sum, which keeps each interval's share."""
+    fractions = [0.333333, 0.333333, 0.333333, 0]
+    arc = _export_arc(tmp_path, [0, 1, 2, 3], fractions)
+
+    cumulative = _cumulative_weights(arc)
+    intervals = [after - before for before, after in zip(cumulative, cumulative[1:])]
+
+    assert intervals == pytest.approx([1 / 3] * 3, abs=1e-8)
+
+
+def test_export_plan_static_beam_after_step_and_shoot(tmp_path):
+    """A static beam's single control point opens and closes its field."""
+    plan = _make_rtplan(
+        tmp_path,
+        [
+            _beam(
+                "B1",
+                "Iso1",
+                "Step & Shoot MLC",
+                [_control_point(0, 0.3, 1), _control_point(0, 0.7, 2)],
+            ),
+            _beam("B2", "Iso1", "Static", [_control_point(45, 1, 2)]),
+        ],
+    )
+
+    _, static = _export_rtplan(plan, tmp_path).BeamSequence
+
+    assert static.NumberOfControlPoints == 2
+    assert _cumulative_weights(static) == pytest.approx([0, 1])
+    assert [_positions(cp, "MLCX") for cp in static.ControlPointSequence] == [
+        [-20, -20, 20, 20],
+        [-20, -20, 20, 20],
+    ]
+    assert [cp.get("GantryAngle") for cp in static.ControlPointSequence] == [45, None]
+
+
+def test_export_plan_isocentre_fallbacks(tmp_path):
+    """Use the plan's isocentre only for a beam whose isocentre is not a point.
+
+    No beam's prescription point is a point, so each beam's dose is
+    specified at its isocentre.
+    """
+    beams = [
+        _beam(name, isocenter_name, "Static", [_control_point(0, 1, 1)])
+        for name, isocenter_name in [("B1", "Iso1"), ("B2", "Missing"), ("B3", None)]
+    ]
+    del beams[2]["IsocenterName"]
+    for beam in beams:
+        beam["PrescriptionPointName"] = "Missing"
+    plan = _make_rtplan(tmp_path, beams)
+
+    rtplan = _export_rtplan(plan, tmp_path)
+
+    expected = [[10, -20, -30], [-40, 50, 60], [-40, 50, 60]]
+    assert [
+        _floats(beam.ControlPointSequence[0].IsocenterPosition)
+        for beam in rtplan.BeamSequence
+    ] == expected
+    assert [
+        _floats(reference.BeamDoseSpecificationPoint)
+        for reference in rtplan.FractionGroupSequence[0].ReferencedBeamSequence
+    ] == expected
