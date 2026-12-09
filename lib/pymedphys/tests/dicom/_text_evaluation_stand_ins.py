@@ -17,6 +17,7 @@ whose boxes are known, invented frames, texts, and cases, and a run of the
 evaluation on them. Every value is invented."""
 
 import dataclasses
+import os
 
 from pymedphys._imports import numpy as np
 
@@ -65,6 +66,31 @@ class BoxDetector:
 
     def boxes_of_points(self, frame, points):
         return grid_boxes(self.probabilities(frame), points)
+
+
+class _ProcessNoted(BoxDetector):
+    """A :class:`BoxDetector` that notes, in a file, the process measuring
+    each frame."""
+
+    def __init__(self, path):
+        super().__init__()
+        self.path = path
+
+    def probabilities(self, frame):
+        with open(self.path, "a", encoding="utf-8") as noted:
+            noted.write(f"{os.getpid()}\n")
+        return super().probabilities(frame)
+
+
+@dataclasses.dataclass(frozen=True)
+class ProcessNotingDetector:
+    """Makes a :class:`BoxDetector` that notes the process measuring each
+    frame in ``path``; picklable for worker processes."""
+
+    path: str
+
+    def __call__(self):
+        return _ProcessNoted(self.path)
 
 
 def box_detector():
