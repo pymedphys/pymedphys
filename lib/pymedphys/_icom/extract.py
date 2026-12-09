@@ -16,12 +16,18 @@ def get_data_points(data):
     return data_points
 
 
+# The regular expressions below read a field as its key, the 32-bit
+# little-endian length of its value, and the value. They match the length as
+# any byte followed by three zero bytes, which needs re.DOTALL: without it,
+# "." does not match a length of 10, the byte for a newline.
+
+
 @functools.lru_cache()
 def get_coll_regex(label, number):
     header = rb"0\xb8\x00DS\x00R.\x00\x00\x00" + label + b"\n"
     item = rb"0\x1c\x01DS\x00R.\x00\x00\x00(-?\d+\.\d+)"
 
-    regex = re.compile(header + b"\n".join([item] * number))
+    regex = re.compile(header + b"\n".join([item] * number), re.DOTALL)
     return regex
 
 
@@ -40,7 +46,8 @@ def extract_coll(data, label, number):
 @functools.lru_cache()
 def get_extraction_regex(key):
     regex = re.compile(
-        rb"""[0\x00pP]""" + key + rb""".\x00\x00\x00([,\-'"a-zA-Z0-9 \.-]+)"""
+        rb"""[0\x00pP]""" + key + rb""".\x00\x00\x00([,\-'"a-zA-Z0-9 \.-]+)""",
+        re.DOTALL,
     )
     return regex
 
