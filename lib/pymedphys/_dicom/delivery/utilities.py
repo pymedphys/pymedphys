@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -39,22 +40,39 @@ def mlc_dd2dcm(mlc):
     return dicom_mlc_format
 
 
-def angle_dd2dcm(angle):
-    diff = np.append(np.diff(angle), 0)
-    movement = (np.empty_like(angle)).astype(str)  # pylint: disable = no-member
+def equivalent_orientations(start, end):
+    """Compare orientations with allowance for floating-point round-off."""
+    start = np.asarray(start, dtype=float)
+    end = np.asarray(end, dtype=float)
+    distance = np.abs(end - start)
+    remainder = np.remainder(distance, 360)
+    distance_to_turn = np.minimum(remainder, 360 - remainder)
+    roundoff = (
+        np.spacing(np.abs(start)) + np.spacing(np.abs(end)) + np.spacing(distance)
+    )
+    # Apply the round-off allowance around full turns, so a small movement
+    # between distinct nearby angles stays a movement.
+    return (distance == 0) | ((distance >= 180) & (distance_to_turn <= roundoff))
 
-    movement[diff > 0] = "CW"
-    movement[diff < 0] = "CC"
-    movement[diff == 0] = "NONE"
+
+def angle_dd2dcm(angle):
+    values = np.asarray(angle, dtype=float)
+    diff = np.diff(values)
 
     # Copy, so that adding 360 to negative angles leaves the caller's array
     # unchanged.
     converted_angle = np.array(angle)
     converted_angle[converted_angle < 0] = converted_angle[converted_angle < 0] + 360
+    encoded_angles = converted_angle.astype(str)
 
-    converted_angle = converted_angle.astype(str).tolist()
+    # The direction tag describes the endpoints actually written to DICOM.
+    moving = ~equivalent_orientations(encoded_angles[:-1], encoded_angles[1:])
+    movement = np.full(values.shape, "NONE", dtype="<U4")
+    movement[:-1] = np.select(
+        [(diff > 0) & moving, (diff < 0) & moving], ["CW", "CC"], default="NONE"
+    )
 
-    return converted_angle, movement.tolist()
+    return encoded_angles.tolist(), movement.tolist()
 
 
 def gantry_tol_from_gantry_angles(gantry_angles):

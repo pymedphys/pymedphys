@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Cancer Care Associates and Simon Biggs
 
@@ -160,6 +161,63 @@ def _check_control_points_that_leave_out_a_device(
             )
 
 
+def _refuse_monitor_units_between_beams(monitor_units, masks):
+    """Refuse monitor units delivered between the control points of two beams.
+
+    Each beam is written from the control points that match its gantry
+    angle, with its monitor units counted from its own first control
+    point, so monitor units delivered between control points that match
+    different beams would be left out of the plan.
+    """
+    beams = np.argmax(np.asarray(masks), axis=0)
+    delivered = np.diff(np.asarray(monitor_units, dtype=float)) > 0
+    if np.any(delivered & (np.diff(beams) != 0)):
+        raise ValueError(
+            "Monitor units are delivered between control points that match "
+            "different beams of the template, such as during an arc from one "
+            "beam's gantry angle to another's. The beams written would leave "
+            "those monitor units out."
+        )
+
+
+def _refuse_collimator_half_turns(monitor_units, collimator):
+    """Refuse a collimator half-turn while monitor units are delivered.
+
+    The direction of rotation is written from the sign of the change in
+    angle, which cannot tell a clockwise half-turn from an anticlockwise
+    one, and a delivery records the angles alone.
+    """
+    delivered = np.diff(np.asarray(monitor_units, dtype=float)) > 0
+    # DICOM permits equivalent encodings separated by whole turns.
+    changes = np.diff(np.asarray(collimator, dtype=float))
+    half_turn = np.isclose(np.remainder(changes, 360), 180, rtol=0, atol=1e-6)
+    if np.any(delivered & half_turn):
+        raise ValueError(
+            "The collimator turns by 180 degrees between two control points "
+            "while monitor units are delivered. Its direction cannot be told "
+            "from the angles, so it cannot be written."
+        )
+
+
+def _read_bipolar_angles(control_points, angle_keyword, direction_keyword):
+    angles = _pmp_rtplan.get_cp_attribute_leaning_on_prior(
+        control_points, angle_keyword
+    )
+    equivalent = utilities.equivalent_orientations(angles[:-1], angles[1:])
+    direction = None
+    for point, same_orientation in zip(control_points[:-1], equivalent, strict=True):
+        direction = point.get(direction_keyword, direction)
+        # PS3.3 C.8.8.14.8 defines equal orientations with CW or CC as a
+        # full revolution. Delivery stores angles and cannot represent it.
+        if same_orientation and direction in ("CW", "CC"):
+            raise ValueError(
+                f"{direction_keyword} specifies a full revolution between "
+                "equivalent angles. Delivery cannot represent that motion."
+            )
+
+    return convert_IEC_angle_to_bipolar(angles)
+
+
 class DeliveryDicom(DeliveryBase):
     @classmethod
     def from_dicom(cls, rtplan: dicom_path_or_dataset, fraction_group_number=None):
@@ -184,6 +242,23 @@ class DeliveryDicom(DeliveryBase):
         -------
         delivery : pymedphys.Delivery or dict of pymedphys.Delivery
 
+        Raises
+        ------
+        ValueError
+            If a gantry or collimator segment explicitly specifies a full
+            revolution between equivalent angles. Delivery stores angles
+            alone and cannot represent that motion.
+
+        Notes
+        -----
+        Gantry and collimator angles given from 0 to 360 degrees, as
+        IEC 61217 holds them, are returned from -180 to 180 degrees: an
+        angle above 180 has 360 subtracted once. An angle outside 0 to
+        360 degrees, which DICOM permits as an equivalent encoding, is
+        not wrapped into that range, so 541 is returned as 181. An angle
+        of exactly 180 degrees takes the sign of the beam's nearest
+        control point at another angle, and stays 180 where that control
+        point is at 0 or 360 degrees.
         """
 
         if isinstance(rtplan, pydicom.Dataset):
@@ -259,7 +334,13 @@ class DeliveryDicom(DeliveryBase):
             Weight is not a positive, finite number or is below
             ``sys.float_info.min``, where a float no longer has full
             precision, or if no single fraction group matches the
-            delivery.
+            delivery. Also if monitor units are delivered between two
+            control points that match different template beams, such
+            as during an arc from one beam's gantry angle to another's,
+            because the beams written would leave them out, or while
+            the collimator turns by 180 degrees between two control
+            points, because the angles do not tell the direction of
+            that turn.
 
         Notes
         -----
@@ -286,7 +367,12 @@ class DeliveryDicom(DeliveryBase):
         -180 to 180 degrees without wrapping round at 180 degrees, so
         beams at 179 and 181 degrees count as 358 degrees apart, and a
         lone beam at 180 degrees takes control points at 179.5 degrees
-        but not at 180.5 degrees.
+        but not at 180.5 degrees. The exporter derives rotation tags from
+        the signed angle change. For a collimator stored at 179 and -179
+        degrees it writes 179 and 181 degrees with ``CC``, a 2-degree turn
+        viewed from the radiation source. Equivalent orientations are
+        written with direction ``NONE``. The half-turn check compares
+        orientations modulo 360 degrees.
         """
         filtered = self._filter_cps()
         if fraction_group_number is None:
@@ -302,8 +388,15 @@ class DeliveryDicom(DeliveryBase):
 
         gantry_tol = utilities.gantry_tol_from_gantry_angles(template_gantry_angles)
 
-        all_masked_delivery_data = filtered._mask_by_gantry(  # pylint: disable = protected-access
+        masks = filtered._gantry_angle_masks(  # pylint: disable = protected-access
             template_gantry_angles, gantry_tol
+        )
+        _refuse_monitor_units_between_beams(filtered.monitor_units, masks)
+        _refuse_collimator_half_turns(filtered.monitor_units, filtered.collimator)
+
+        all_masked_delivery_data = tuple(
+            filtered._apply_mask_to_delivery_data(mask)  # pylint: disable = protected-access
+            for mask in masks
         )
 
         fraction_index = _pmp_rtplan.get_fraction_group_index(
@@ -437,14 +530,14 @@ class DeliveryDicom(DeliveryBase):
             for control_point, weight in zip(control_points, cumulative_meterset_weight)
         ]
 
-        gantry_angles = convert_IEC_angle_to_bipolar(
-            _pmp_rtplan.get_cp_attribute_leaning_on_prior(control_points, "GantryAngle")
+        gantry_angles = _read_bipolar_angles(
+            control_points, "GantryAngle", "GantryRotationDirection"
         )
 
-        collimator_angles = convert_IEC_angle_to_bipolar(
-            _pmp_rtplan.get_cp_attribute_leaning_on_prior(
-                control_points, "BeamLimitingDeviceAngle"
-            )
+        collimator_angles = _read_bipolar_angles(
+            control_points,
+            "BeamLimitingDeviceAngle",
+            "BeamLimitingDeviceRotationDirection",
         )
 
         return cls(mu, gantry_angles, collimator_angles, mlcs, jaw)
