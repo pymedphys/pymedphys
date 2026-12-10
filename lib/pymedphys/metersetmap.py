@@ -27,5 +27,6 @@ import textwrap as _textwrap
 from ._metersetmap.metersetmap import calc_metersetmap as calculate
 from ._metersetmap.metersetmap import display_metersetmap as display
 from ._metersetmap.metersetmap import get_grid as grid
+from ._metersetmap.metersetmap import metersetmap_grid
 
 WARNING_MESSAGE = _textwrap.dedent(__doc__.split("WARNING::")[-1])

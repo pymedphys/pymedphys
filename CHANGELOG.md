@@ -19,6 +19,15 @@ This project adheres to
 The result keeps a z dimension for a single slice.
 [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
 
+### Labelled MetersetMaps
+
+`pymedphys.metersetmap.metersetmap_grid` and
+`Delivery.metersetmap_grid` return grids labelled `("jaw", "mlc")`.
+Set grid spacing in mm with `spacing` and pass the grid directly to
+`pymedphys.metersetmap.display`. An explicit sequence of gantry angles
+returns a tuple in the same order.
+[#2811](https://github.com/pymedphys/pymedphys/issues/2811)
+
 ### Executed-test coverage evidence
 
 Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.
