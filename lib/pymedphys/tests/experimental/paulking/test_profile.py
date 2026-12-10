@@ -503,7 +503,7 @@ def test_symmetry_of_a_profile_kept_after_make_centered():
 
 
 @pytest.mark.parametrize(
-    "left, right, step", [(62, 66, 1), (-100, 100, 10)], ids=["narrow", "wide"]
+    "left, right, step", [(62, 66, 1), (-100, 100, 5)], ids=["narrow", "wide"]
 )
 def test_integer_positions_give_the_same_umbra_and_symmetry_as_floats(
     left, right, step
