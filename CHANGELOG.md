@@ -12,6 +12,13 @@ This project adheres to
 
 ## Unreleased
 
+### Labelled DICOM dose grids
+
+`pymedphys.dicom.dose_grid(dataset)` returns scaled RT Dose values as a
+`Grid` with ascending z, y and x coordinates in the DICOM patient system.
+The result keeps a z dimension for a single slice.
+[#2811](https://github.com/pymedphys/pymedphys/issues/2811)
+
 ### Executed-test coverage evidence
 
 Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.

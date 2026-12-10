@@ -21,6 +21,9 @@ from typing import Sequence
 from pymedphys._imports import matplotlib, plt, pydicom, scipy
 from pymedphys._imports import numpy as np
 
+from pymedphys._coordinate_systems.transforms import DICOM_PATIENT
+from pymedphys._grid.grid import Grid
+
 from . import orientation
 from .compat import ensure_transfer_syntax
 from .coords import (
@@ -96,6 +99,37 @@ def dose_from_dataset(ds):
     r"""Extract the dose grid from a DICOM RT Dose file."""
     ensure_transfer_syntax(ds)
     return ds.pixel_array * ds.DoseGridScaling
+
+
+def dose_grid(dataset) -> Grid:
+    """Read a DICOM RT Dose as a grid of patient coordinates.
+
+    Parameters
+    ----------
+    dataset : pydicom.dataset.Dataset
+        An RT Dose dataset in one of the supported transverse cardinal
+        orientations.
+
+    Returns
+    -------
+    pymedphys.Grid
+        Scaled dose indexed by ``("z", "y", "x")`` in the DICOM patient
+        coordinate system, with ascending coordinates in mm. A single slice
+        has a z dimension of length one.
+
+    Notes
+    -----
+    The same geometry rules apply as for
+    :func:`pymedphys.dicom.zyx_and_dose_from_dataset`. Before comparing doses,
+    establish that their coordinates are in a common physical frame and apply
+    any required registration.
+    """
+    coords, values = zyx_and_dose_from_dataset(dataset)
+    return Grid(
+        values,
+        dict(zip(("z", "y", "x"), coords, strict=True)),
+        coordinate_system=DICOM_PATIENT,
+    )
 
 
 def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):

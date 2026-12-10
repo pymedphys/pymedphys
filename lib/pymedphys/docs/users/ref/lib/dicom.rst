@@ -33,6 +33,8 @@ Dose
 ----
 A suite of functions for manipulating dose in a DICOM context.
 
+.. autofunction:: pymedphys.dicom.dose_grid
+
 .. autofunction:: pymedphys.dicom.zyx_and_dose_from_dataset
 
 .. autofunction:: pymedphys.dicom.depth_dose

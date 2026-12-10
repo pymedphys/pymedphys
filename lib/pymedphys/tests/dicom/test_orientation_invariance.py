@@ -143,6 +143,38 @@ def test_all_encodings_recover_the_same_physical_grid(orientation, reverse_slice
         np.testing.assert_array_equal(actual, expected)
     np.testing.assert_array_equal(actual_dose, pixels * DOSE_GRID_SCALING)
 
+    labelled = pymedphys.dicom.dose_grid(dataset)
+    assert labelled.dims == ("z", "y", "x")
+    assert labelled.coordinate_system == pymedphys.coordinate_systems.DICOM_PATIENT
+    for name, expected in zip(labelled.dims, axes, strict=True):
+        np.testing.assert_array_equal(labelled.coords[name], expected)
+    np.testing.assert_array_equal(labelled.values, pixels * DOSE_GRID_SCALING)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("z", [(313.5,), (311.0, 313.5, 317.0)])
+def test_dose_grid_preserves_single_and_uneven_slices(z):
+    axes, pixels = _physical_grid()
+    axes = (np.array(z), *axes[1:])
+    pixels = pixels[: len(z)]
+    dataset = _encode_grid("FFDL", axes, pixels, reverse_slices=True)
+
+    labelled = pymedphys.dicom.dose_grid(dataset)
+
+    np.testing.assert_array_equal(labelled.coords["z"], z)
+    np.testing.assert_array_equal(labelled.values, pixels * DOSE_GRID_SCALING)
+
+
+@pytest.mark.pydicom
+def test_dose_grid_rejects_oblique_geometry():
+    axes, pixels = _physical_grid()
+    dataset = _encode_grid("HFS", axes, pixels)
+    diagonal = 2**-0.5
+    dataset.ImageOrientationPatient = [diagonal, diagonal, 0, -diagonal, diagonal, 0]
+
+    with pytest.raises(ValueError, match="(?i)orient"):
+        pymedphys.dicom.dose_grid(dataset)
+
 
 @pytest.mark.pydicom
 @pytest.mark.parametrize("reference_orientation", sorted(STORAGE_ORDER))
