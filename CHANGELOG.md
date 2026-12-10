@@ -26,7 +26,7 @@ The result keeps a z dimension for a single slice.
 Set grid spacing in mm with `spacing` and pass the grid directly to
 `pymedphys.metersetmap.display`. An explicit sequence of gantry angles
 returns a tuple in the same order.
-[#2811](https://github.com/pymedphys/pymedphys/issues/2811)
+[PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
 
 ### Executed-test coverage evidence
 
