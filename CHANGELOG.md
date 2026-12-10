@@ -423,7 +423,6 @@ Given lists of dose and distance criteria, `pymedphys.gamma` returns gamma for e
   archives whose contents depend on which entry a reader selects.
   [PR #2624](https://github.com/pymedphys/pymedphys/pull/2624)
 
-- **[Contributor facing only]** The opt-in Anthropic API key test, selected with `--anthropic`, no longer fails for a working key when the model's greeting is not four to six words long. It asks the model to say hello in exactly five words, and failed with `Expected approximately 5 words` whenever the reply had fewer than four or more than six words; it now accepts any text reply and still fails when the API returns none. [Issue #1902](https://github.com/pymedphys/pymedphys/issues/1902) [PR #2833](https://github.com/pymedphys/pymedphys/pull/2833)
 - **[Contributor facing only]** The locked pre-commit environment now uses virtualenv 21.14.13, fixing shell-prompt command execution in generated activation scripts. Recreate affected environments with the updated tool to receive the corrected scripts. [PR #2445](https://github.com/pymedphys/pymedphys/pull/2445)
 - **[Contributor facing only]** UID replacement property tests retain valid and invalid inputs while allowing distinct pairs to shrink to small examples. They now pass the input-generation health checks in Hypothesis 6.170.2 used by dependency-update validation. [PR #2411](https://github.com/pymedphys/pymedphys/pull/2411)
 - **[Contributor facing only]** The de-identification tests, including the
@@ -690,7 +689,7 @@ Given lists of dose and distance criteria, `pymedphys.gamma` returns gamma for e
   configuration at startup, so a configured log file is not opened before
   pytest isolates the home directory.
   [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042)
-- **[Contributor facing only]** `--include-slow`, `--include-mosaiqdb`, and `--include-anthropic` add their tests to the default selection. `--slow`, `--mosaiqdb`, `--pydicom`, and the new `--anthropic` (for tests that need an Anthropic API key) run only the marked tests, and combining several of them selects the union instead of skipping every test. [PR #1843](https://github.com/pymedphys/pymedphys/pull/1843), [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042)
+- **[Contributor facing only]** `--include-slow`, `--include-mosaiqdb`, and `--include-anthropic` add their tests to the default selection. `--slow`, `--mosaiqdb`, `--pydicom`, and the new `--anthropic` (for tests that need an Anthropic API key) run only the marked tests, and combining several of them selects the union instead of skipping every test. The `--anthropic` test checks the key by listing one model through the API, so it does not depend on a particular model or on the wording of a reply. It is skipped when `ANTHROPIC_API_KEY` is not set. [Issue #1902](https://github.com/pymedphys/pymedphys/issues/1902), [PR #1843](https://github.com/pymedphys/pymedphys/pull/1843), [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042), [PR #2833](https://github.com/pymedphys/pymedphys/pull/2833)
 - **[Contributor facing only]** `pymedphys dev tests <path>` now runs only the
   given file, directory, or test ID, relative to `lib/pymedphys` or the current
   directory. Previously the whole suite ran whatever path was given. Values of
