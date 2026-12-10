@@ -17,7 +17,7 @@ This project adheres to
 `pymedphys.dicom.dose_grid(dataset)` returns scaled RT Dose values as a
 `Grid` with ascending z, y and x coordinates in the DICOM patient system.
 The result keeps a z dimension for a single slice.
-[#2811](https://github.com/pymedphys/pymedphys/issues/2811)
+[PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
 
 ### Executed-test coverage evidence
 
