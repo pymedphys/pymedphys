@@ -22,9 +22,10 @@ getmlcdata - Reads in the DICOM data from openPlan and extracts the MLC and
     dictionaries. Each beam itself is a dictionary of numpy arrays for each CP
 
     The devices a beam declares in its Beam Limiting Device Sequence must give
-    their positions at the first control point (DICOM PS3.3 C.8.8.14); later
-    control points list only the devices that move, and the others keep their
-    positions. The MLC must be an MLCX whose declared Leaf Position Boundaries
+    their positions at the first control point (DICOM PS3.3 C.8.8.14). A
+    device that moves anywhere in the beam is listed at every control point;
+    a device that never moves may be listed at the first control point only,
+    and the later control points then keep its positions. The MLC must be an MLCX whose declared Leaf Position Boundaries
     (300A,00BE) are those of the 60 leaf pairs of the Millennium 120 MLC
     (data.py). A jaw pair that the beam does not declare does not limit the
     field. A control point that adds no meterset is only a repositioning, and
@@ -168,8 +169,9 @@ def getMLCdata(ds):
         jawPositions = {}
         segWeight = {}
         maxJaws = np.zeros(4)
-        # After the first control point, only the devices that move are
-        # listed (DICOM PS3.3 C.8.8.14), so the others keep their positions.
+        # A device that moves anywhere in the beam is listed at every control
+        # point, and one that never moves may be listed at the first only
+        # (DICOM PS3.3 C.8.8.14), so an unlisted device keeps its positions.
         devices = {}
         for i in range(0, cp):  # looping through control points
             devices.update(_listedDevices(cps[i], beamIndex, i, declared))

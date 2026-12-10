@@ -19,10 +19,15 @@ Supported plans:
 - ASYMX or X jaws and ASYMY or Y jaws, as declared in the Beam Limiting Device
   Sequence. A jaw pair that a beam does not declare does not limit the field.
   A declared device that the first control point does not give is rejected.
-- Control points may list only the devices that move.
+- A device that moves anywhere in the beam is listed at every control point; a
+  device that never moves may be listed at the first control point only.
 
 Limits:
-- It has been tested on plans exported by Pinnacle. Native exports from other
+- A beam whose aperture is closed while it delivers meterset, for example a
+  sliding-window beam whose leaves start closed, makes the beam irregularity
+  calculation raise ZeroDivisionError.
+- The original code, before this revision, was tested on plans exported by
+  Pinnacle. Native exports from other
   systems have not been checked.
 - Beam area, irregularity and modulation take an interval's aperture at its
   first control point, so they approximate the aperture swept by an arc.
