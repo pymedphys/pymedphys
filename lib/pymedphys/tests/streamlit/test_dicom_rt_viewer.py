@@ -362,3 +362,52 @@ def test_a_dose_grid_that_cannot_be_placed_is_refused(
         for element in elements
     ]
     assert not [message for message in messages if "123.25" in message]
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("dose_orientation", ["FFDL", "HFDR"])
+def test_a_dose_grid_with_exchanged_axes_is_refused_and_the_ct_is_still_drawn(
+    tmp_path, dose_orientation
+):
+    """The heatmap cannot draw rows that run along patient x.
+
+    The dose planes lie at z = 10, 5 and 0 mm (feet first) or 10, 15 and 20 mm
+    (head first), so for the feet first grid they match CT slices.
+    """
+    dose = _dose(dose_orientation, 10.0, [0.0, 5.0, 10.0])
+    app_test, ct_slices = _open_viewer(tmp_path, "HFS", dose)
+
+    errors = [element.value for element in app_test.error]
+    assert len(errors) == 1 and errors[0].startswith("Error loading RTDOSE:"), errors
+    assert "rows and columns exchanged" in errors[0], errors
+    assert not [
+        element.value for element in app_test.success if "RTDOSE" in element.value
+    ]
+
+    # Step through every CT slice: the CT is drawn and no dose overlay is.
+    for index in range(len(CT_SLICE_Z)):
+        app_test.slider(key="slice_slider").set_value(index).run()
+        figure = _figure(app_test)
+        assert not _dose_overlays(figure)
+        np.testing.assert_allclose(
+            _drawn_positions(figure["data"][0]),
+            _pixel_positions(ct_slices[index])[..., :2],
+            rtol=0,
+            atol=1e-4,
+        )
+
+
+@pytest.mark.pydicom
+def test_a_multi_slice_dose_without_offsets_is_refused_without_assuming_one_slice(
+    tmp_path,
+):
+    dose = _dose("HFS", 0.0, [0.0, 5.0, 10.0])
+    del dose.GridFrameOffsetVector
+    app_test, _ = _open_viewer(tmp_path, "HFS", dose)
+
+    errors = [element.value for element in app_test.error]
+    assert len(errors) == 1 and errors[0].startswith("Error loading RTDOSE:"), errors
+    assert not [
+        element.value for element in app_test.warning if "Assuming" in element.value
+    ]
+    assert not _dose_overlays(_figure(app_test))

@@ -481,7 +481,13 @@ def load_rt_dose(
 
     Raises:
         ValueError: If the file is not a valid RTDOSE DICOM file, required attributes are missing,
-            or the dose slices are not transverse or their GridFrameOffsetVector is invalid.
+            or the dose slices are not transverse, their rows and columns are exchanged
+            (rows along patient x), or their GridFrameOffsetVector is invalid.
+
+    The dose must come from the same frame of reference as the CT. Each dose slice is
+    drawn on the CT slice within 0.001 mm of its z position, and skipped, with a warning,
+    when there is none. Single-frame RT Dose is not supported: only its first pixel row
+    would be read as the slice.
     """
     fpath = pathlib.Path(fpath)
     try:
@@ -506,7 +512,10 @@ def load_rt_dose(
         raise ValueError(f"Error processing dose pixel data: {e}") from e
 
     # Extract dose grid information
-    if getattr(ds, "GridFrameOffsetVector", None) is None:
+    if (
+        getattr(ds, "GridFrameOffsetVector", None) is None
+        and int(getattr(ds, "NumberOfFrames", 1)) == 1
+    ):
         st.warning(
             "GridFrameOffsetVector missing. Assuming single dose slice at origin."
         )
@@ -528,6 +537,15 @@ def load_rt_dose(
             "transverse, with rows and columns along the patient x and y axes, "
             "and a multi-slice dose needs a valid GridFrameOffsetVector."
         ) from e
+
+    # The overlay is a heatmap with the column index along x and the row index
+    # along y. A grid whose rows run along x passes the helper but would be
+    # drawn with both steps zero, so refuse it before mapping any slice.
+    if abs(float(ds.ImageOrientationPatient[0])) < 0.5:
+        raise ValueError(
+            "The dose grid has its rows and columns exchanged: its columns "
+            "must step along patient x and its rows along patient y."
+        )
 
     slice_z_positions = [header["ipp"][2] for header in ct_headers]
 
@@ -565,14 +583,6 @@ def load_rt_dose(
             ) / 2
 
         # Calculate spatial coordinates for the dose slice
-        dose_iop = getattr(ds, "ImageOrientationPatient", None)
-        dose_pixel_spacing = getattr(ds, "PixelSpacing", None)
-        if dose_iop is None or dose_pixel_spacing is None:
-            st.warning(
-                f"Missing ImageOrientationPatient or PixelSpacing for dose slice {idx + 1}. Cannot compute spatial coordinates."
-            )
-            continue
-
         try:
             X_slice, Y_slice = compute_patient_coordinates(
                 ds.Rows,
