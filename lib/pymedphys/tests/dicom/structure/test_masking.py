@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -12,13 +13,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from decimal import Decimal
+
 import pytest
 from pymedphys._imports import numpy as np
+from pymedphys._imports import pydicom
 from pymedphys._imports import shapely
 
 from pymedphys._dicom.coords import xyz_axes_from_dataset
 from pymedphys._dicom.create import dicom_dataset_from_dict
-from pymedphys._dicom.dose import get_dose_grid_structure_mask
+from pymedphys._dicom.dose import (
+    find_dose_within_structure,
+    get_dose_grid_structure_mask,
+)
+
+from .._synthetic_rtdose import DOSE_GRID_SCALING, rtdose
 
 # The structure mask is private and uses matplotlib, which no public DICOM
 # function needs, so the dicom extra's CI job skips this file.
@@ -177,3 +186,148 @@ def _loop_based_mask_approach(xx, yy, points_within_contour):
         mask[np.logical_and(xx == coord[0], yy == coord[1])] = True
 
     return mask
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "first_plane, descending",
+    [("-150.3", False), ("-12.3", False), ("-12.3", True)],
+    ids=["from -150.3 mm", "from -12.3 mm", "from -12.3 mm, decreasing offsets"],
+)
+def test_structure_mask_matches_contours_to_slices_despite_round_off(
+    first_plane, descending
+):
+    planes = _planes(first_plane)
+    dose_dataset = _dose_on_planes(planes, descending)
+    structure_dataset = _column_structure(planes)
+    # In binary, IPP z + offset misses the DS value of at least one plane, for
+    # example -150.3 + 22.5 = -127.80000000000001 for the plane at -127.8.
+    slice_planes = planes[::-1] if descending else planes
+    assert any(
+        float(slice_planes[0]) + float(plane - slice_planes[0]) != float(plane)
+        for plane in slice_planes
+    )
+    expected = _expected_mask(descending)
+
+    mask = get_dose_grid_structure_mask("columns", structure_dataset, dose_dataset)
+
+    np.testing.assert_array_equal(mask, expected)
+    np.testing.assert_array_equal(
+        find_dose_within_structure("columns", structure_dataset, dose_dataset),
+        dose_dataset.pixel_array[expected] * DOSE_GRID_SCALING,
+    )
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("shift", ["0.000001", "-0.000001", "0.01", "-0.05", "0.11"])
+def test_structure_mask_rejects_contours_off_every_dose_slice(shift):
+    # Only round-off is matched. A contour displaced from its slice by more
+    # than 1e-9 mm is rejected, not applied to the nearest slice.
+    structure_dataset, dose_dataset = _with_shifted_contour(shift)
+
+    with pytest.raises(ValueError, match="no gaps"):
+        get_dose_grid_structure_mask("columns", structure_dataset, dose_dataset)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("descending", [False, True])
+def test_structure_mask_rejects_contour_halfway_between_slices(descending):
+    # Slices at 0 and 0.015625 mm and a contour at 0.0078125 mm, all exactly
+    # representable. Neither slice matches, whichever order the frames are in.
+    planes = [Decimal("0"), Decimal("0.015625")]
+    dose_dataset = _dose_on_planes(planes, descending)
+    structure_dataset = _column_structure([Decimal("0.0078125")])
+
+    with pytest.raises(ValueError, match="no gaps"):
+        get_dose_grid_structure_mask("columns", structure_dataset, dose_dataset)
+
+
+@pytest.mark.pydicom
+def test_structure_mask_accepts_exactly_aligned_contours_in_decimal_mode():
+    planes = [Decimal("0"), Decimal("2.5")]
+    dose_dataset = _dose_on_planes(planes)
+    pydicom.config.DS_decimal(True)
+    try:
+        structure_dataset = _column_structure(planes)
+        mask = get_dose_grid_structure_mask("columns", structure_dataset, dose_dataset)
+        doses = find_dose_within_structure("columns", structure_dataset, dose_dataset)
+    finally:
+        pydicom.config.DS_decimal(False)
+
+    expected = _expected_mask()[:2]
+    np.testing.assert_array_equal(mask, expected)
+    np.testing.assert_array_equal(
+        doses, dose_dataset.pixel_array[expected] * DOSE_GRID_SCALING
+    )
+
+
+@pytest.mark.pydicom
+def test_structure_mask_rejects_non_consecutive_slices():
+    planes = _planes("-150.3")
+    dose_dataset = _dose_on_planes(planes)
+    structure_dataset = _column_structure([planes[2], planes[4]])
+
+    with pytest.raises(ValueError, match="no gaps"):
+        get_dose_grid_structure_mask("columns", structure_dataset, dose_dataset)
+
+
+def _planes(first):
+    """Ten contour planes 2.5 mm apart, in mm, ascending from ``first``."""
+    return [Decimal(first) + Decimal("2.5") * k for k in range(10)]
+
+
+def _dose_on_planes(planes, descending=False):
+    """An HFS RT Dose with a slice on each plane, its geometry in DS strings.
+
+    Slice k lies at IPP z + offset k (PS3.3 C.7.6.2.1.1, with n = +z). With
+    ``descending``, IPP lies on the highest plane and the offsets decrease.
+    The 11 x 11 voxels per slice are 2 mm apart, from x, y = -10 mm to 10 mm.
+    """
+    slice_planes = planes[::-1] if descending else planes
+    return rtdose(
+        "HFS",
+        position=("-10", "-10", str(slice_planes[0])),
+        shape=(len(planes), 11, 11),
+        pixel_spacing=("2", "2"),
+        slice_offsets=[str(plane - slice_planes[0]) for plane in slice_planes],
+    )
+
+
+def _column_structure(planes):
+    """A structure whose contour on plane m contains only column m.
+
+    Column m lies at x = -10 + 2m mm, and rows 3 to 7 at y = -4 mm to 4 mm.
+    Each rectangle's edges lie halfway between voxel centres. A contour
+    applied to the wrong slice therefore changes the mask.
+    """
+    contours = []
+    for m, z in enumerate(planes):
+        x = -10 + 2 * m
+        corners = ((x - 1, -5), (x + 1, -5), (x + 1, 5), (x - 1, 5))
+        contours.append(
+            {"ContourData": [str(value) for xy in corners for value in (*xy, z)]}
+        )
+    return dicom_dataset_from_dict(
+        {
+            "StructureSetROISequence": [{"ROINumber": 1, "ROIName": "columns"}],
+            "ROIContourSequence": [
+                {"ReferencedROINumber": 1, "ContourSequence": contours}
+            ],
+        }
+    )
+
+
+def _expected_mask(descending=False):
+    """Rows 3 to 7 of column m on the slice that lies on plane m."""
+    mask = np.zeros((10, 11, 11), dtype=bool)
+    for m in range(10):
+        mask[9 - m if descending else m, 3:8, m] = True
+    return mask
+
+
+def _with_shifted_contour(shift):
+    """Move the contour on the slice at -140.3 mm by ``shift`` mm."""
+    planes = _planes("-150.3")
+    dose_dataset = _dose_on_planes(planes)
+    planes[4] += Decimal(shift)
+    return _column_structure(planes), dose_dataset

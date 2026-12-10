@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2025-2026 Matthew Jennings
 # Copyright (C) 2016-2021 Matthew Jennings and Simon Biggs
 
@@ -25,6 +26,7 @@ from . import orientation
 from .compat import ensure_transfer_syntax
 from .coords import (
     _COORDINATE_ACCEPTANCE_TOLERANCE_MM,
+    _NUMERICAL_TOLERANCE_MM,
     _DoseGridGeometry,
     coords_from_xyz_axes,
     coords_in_datasets_are_equal,
@@ -246,6 +248,15 @@ def get_dose_grid_structure_mask(
     undergo a mask when the contours and dose grids do not align
     inter-slice contour interpolation would be required.
 
+    A contour is applied to the dose slice at the same z. Dose slice
+    positions are computed in binary from Image Position (Patient) and Grid
+    Frame Offset Vector, so a slice and a contour written at the same decimal z
+    can differ by round-off. Positions within 1e-9 mm are treated as equal;
+    a contour that matches no dose slice, or more than one, is rejected. The
+    contour planes must match consecutive dose slices, in any order. The
+    structure set and the dose must already share a patient coordinate system:
+    only the numerical positions are compared, not the Frame of Reference UIDs.
+
     For now, having two contours for the same structure name on a single
     slice is also not supported. The contours may be listed in any order.
 
@@ -301,28 +312,39 @@ def get_dose_grid_structure_mask(
     if np.unique(structure_z_values).size != structure_z_values.size:
         raise ValueError("Only one contour per slice is currently supported")
 
-    # The contour slices must be consecutive dose slices.
-    sorted_dose_z = np.sort(z_dose)
-    first_dose_index = int(np.searchsorted(sorted_dose_z, structure_z_values[0]))
-    aligned_dose_z = sorted_dose_z[
-        first_dose_index : first_dose_index + structure_z_values.size
-    ]
-    if not np.array_equal(aligned_dose_z, structure_z_values):
+    # Dose slice positions are sums of two decimal values computed in binary,
+    # so they can miss a contour's decimal z by round-off: -150.3 + 22.5 is
+    # -127.80000000000001, not -127.8. Match positions within that round-off
+    # only. Contour z values may be decimal.Decimal-backed (pydicom's decimal
+    # mode), so compare them as floats.
+    plane_to_slice = np.abs(
+        np.subtract.outer(np.asarray(contour_z_values, dtype=float), z_dose)
+    )
+    matches = plane_to_slice <= _NUMERICAL_TOLERANCE_MM
+    if np.any(matches.sum(axis=1) != 1):
+        raise ValueError(
+            "Only contours where both, there are no gaps in the "
+            "z-axis of the contours, and the contour axis and dose "
+            "axis, are aligned are supported. Each contour must lie on a "
+            "dose slice."
+        )
+    dose_indices = np.argmax(matches, axis=1)
+    contour_slices = np.unique(dose_indices)
+    if np.ptp(contour_slices) != contour_slices.size - 1:
         raise ValueError(
             "Only contours where both, there are no gaps in the "
             "z-axis of the contours, and the contour axis and dose "
             "axis, are aligned are supported."
         )
+    # Distinct contour planes can lie within round-off of one dose slice.
+    if contour_slices.size != dose_indices.size:
+        raise ValueError("Only one contour per slice is currently supported")
 
     mask = np.zeros((len(z_dose), rows, columns), dtype=bool)
 
     # A ContourSequence may list its contours in any order, so apply each
     # contour to the dose slice at its own z.
-    for x_contour, y_contour, z_contour in zip(
-        x_structure, y_structure, contour_z_values
-    ):
-        dose_index = int(np.flatnonzero(z_dose == z_contour)[0])
-
+    for x_contour, y_contour, dose_index in zip(x_structure, y_structure, dose_indices):
         structure_polygon = matplotlib.path.Path(
             np.column_stack((x_contour, y_contour))
         )
