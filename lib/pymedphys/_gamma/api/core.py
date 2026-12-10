@@ -11,7 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from pymedphys._dicom.dose import zyx_and_dose_from_dataset
+from pymedphys._dicom.dose import dose_grid
 
 from ..calculate import gamma
 
@@ -25,18 +25,13 @@ def gamma_dicom(
 ):
     """Gamma between two RT Dose datasets, on the reference dataset's grid.
 
-    The axes are in (z, y, x) order, as
-    :func:`pymedphys.dicom.zyx_and_dose_from_dataset` returns them. The
-    options and the return value are those of :func:`pymedphys.gamma`.
+    The result follows the reference returned by
+    :func:`pymedphys.dicom.dose_grid`. Establish a common physical frame
+    before comparing the datasets.
     """
-    axes_reference, dose_reference = zyx_and_dose_from_dataset(dicom_dataset_ref)
-    axes_evaluation, dose_evaluation = zyx_and_dose_from_dataset(dicom_dataset_eval)
-
     return gamma(
-        axes_reference,
-        dose_reference,
-        axes_evaluation,
-        dose_evaluation,
+        dose_grid(dicom_dataset_ref),
+        dose_grid(dicom_dataset_eval),
         dose_criterion_percent,
         distance_criterion_mm,
         **kwargs,

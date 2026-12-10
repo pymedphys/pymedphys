@@ -23,12 +23,13 @@ from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
 import pymedphys
-from pymedphys import GammaProvenance, GammaResult, GammaSettings
-from pymedphys._gamma.result import build_result, current_provenance
+from pymedphys import GammaProvenance, GammaGrid, GammaSettings
+from pymedphys._gamma.result import current_provenance
 
 
 def _settings(**changes):
     values = {
+        "eligible": 6,
         "dose_criterion_percent": 3.0,
         "distance_criterion_mm": 2.0,
         "normalisation": "global",
@@ -57,19 +58,23 @@ def _result(gamma=None, eligible=None, **settings):
     axes = (np.array([10.0, 20.0]), np.array([1.0, 2.0, 3.0]))
     if eligible is None:
         eligible = int(np.count_nonzero(~np.isnan(gamma)))
-    return build_result(
-        gamma=gamma, axes=axes, eligible=eligible, settings=_settings(**settings)
+    return GammaGrid(
+        gamma,
+        dict(zip(("y", "x"), axes, strict=True)),
+        coordinate_system=None,
+        settings=_settings(eligible=eligible, **settings),
+        provenance=current_provenance(),
     )
 
 
 def test_result_reports_values_coordinates_and_counts():
     result = _result()
 
-    np.testing.assert_array_equal(result.gamma, [[0.2, 1.0, 1.5], [np.nan, 0.7, 2.5]])
-    assert len(result.axes) == 2
-    np.testing.assert_array_equal(result.axes[0], [10.0, 20.0])
-    np.testing.assert_array_equal(result.axes[1], [1.0, 2.0, 3.0])
-    assert (result.passed, result.analysed, result.eligible) == (3, 5, 5)
+    np.testing.assert_array_equal(result.values, [[0.2, 1.0, 1.5], [np.nan, 0.7, 2.5]])
+    assert len(result.dims) == 2
+    np.testing.assert_array_equal(result.coords["y"], [10.0, 20.0])
+    np.testing.assert_array_equal(result.coords["x"], [1.0, 2.0, 3.0])
+    assert (result.passed, result.analysed, result.settings.eligible) == (3, 5, 5)
     assert result.percent_passed == pytest.approx(60)
     assert result.settings.dose_criterion_percent == 3.0
     assert result.provenance.versions["pymedphys"] == pymedphys.__version__
@@ -79,13 +84,13 @@ def test_eligible_points_can_outnumber_analysed_points():
     # A random subset analyses some of the eligible points.
     result = _result(eligible=6, random_subset=5, random_source="seed", random_seed=7)
 
-    assert (result.analysed, result.eligible) == (5, 6)
+    assert (result.analysed, result.settings.eligible) == (5, 6)
 
 
 def test_no_analysed_points_has_counts_but_no_percentage():
     result = _result(gamma=np.full((2, 3), np.nan))
 
-    assert (result.passed, result.analysed, result.eligible) == (0, 0, 0)
+    assert (result.passed, result.analysed, result.settings.eligible) == (0, 0, 0)
     with pytest.raises(ValueError, match="No reference point was analysed"):
         _ = result.percent_passed
     assert "no points analysed" in repr(result)
@@ -101,27 +106,23 @@ def test_repr_names_the_counts_and_what_was_tested():
     assert "array" not in text
 
 
-def test_arrays_are_read_only_and_owned():
+def test_arrays_are_read_only():
     result = _result()
 
-    for array in (result.gamma, *result.axes):
+    for array in (result.values, *result.coords.values()):
         assert not array.flags.writeable
-        assert array.flags.owndata
-        assert array.flags.c_contiguous
     with pytest.raises(ValueError, match="read-only"):
-        result.gamma[0, 0] = 0
-    # The flag cannot be put back through a hidden writeable base.
-    assert result.gamma.base is None
+        result.values[0, 0] = 0
 
 
 def test_an_editable_copy_leaves_the_result_alone():
     result = _result()
 
-    editable = result.gamma.copy()
+    editable = result.values.copy()
     editable[np.isnan(editable)] = 0
 
     assert editable.flags.writeable
-    assert np.isnan(result.gamma[1, 0])
+    assert np.isnan(result.values[1, 0])
     assert result.passed == 3
 
 
@@ -129,15 +130,21 @@ def test_result_does_not_share_memory_with_what_it_was_built_from():
     gamma = np.arange(12.0).reshape(2, 6)[:, ::2]  # a view that is not contiguous
     axes = (np.array([10.0, 20.0]), np.array([1.0, 2.0, 3.0]))
 
-    result = build_result(gamma=gamma, axes=axes, eligible=6, settings=_settings())
+    result = GammaGrid(
+        gamma,
+        dict(zip(("y", "x"), axes, strict=True)),
+        coordinate_system=None,
+        settings=_settings(),
+        provenance=current_provenance(),
+    )
     gamma[0, 0] = 99
     axes[0][0] = -1
 
-    assert result.gamma[0, 0] == 0
-    assert result.axes[0][0] == 10
+    assert result.values[0, 0] == 0
+    assert result.coords["y"][0] == 10
     assert gamma.flags.writeable and axes[0].flags.writeable
-    assert not np.shares_memory(result.gamma, gamma)
-    assert not np.shares_memory(result.axes[0], axes[0])
+    assert not np.shares_memory(result.values, gamma)
+    assert not np.shares_memory(result.coords["y"], axes[0])
 
 
 @pytest.mark.parametrize(
@@ -154,11 +161,11 @@ def test_copies_and_pickles_stay_read_only_snapshots(clone):
 
     cloned = clone(result)
 
-    np.testing.assert_array_equal(cloned.gamma, result.gamma)
-    np.testing.assert_array_equal(cloned.axes[1], result.axes[1])
-    assert not cloned.gamma.flags.writeable
-    assert not cloned.axes[0].flags.writeable
-    assert (cloned.passed, cloned.analysed, cloned.eligible) == (3, 5, 5)
+    np.testing.assert_array_equal(cloned.values, result.values)
+    np.testing.assert_array_equal(cloned.coords["x"], result.coords["x"])
+    assert not cloned.values.flags.writeable
+    assert not cloned.coords["y"].flags.writeable
+    assert (cloned.passed, cloned.analysed, cloned.settings.eligible) == (3, 5, 5)
     assert cloned.settings == result.settings
     assert cloned.provenance == result.provenance
 
@@ -166,7 +173,7 @@ def test_copies_and_pickles_stay_read_only_snapshots(clone):
 def test_attributes_cannot_be_rebound():
     result = _result()
 
-    with pytest.raises(dataclasses.FrozenInstanceError):
+    with pytest.raises(AttributeError):
         result.passed = 5  # type: ignore[misc]
     with pytest.raises(dataclasses.FrozenInstanceError):
         result.settings.gamma_cap = 2.0  # type: ignore[misc]
@@ -184,6 +191,7 @@ def test_results_compare_by_identity():
 @pytest.mark.parametrize(
     "use",
     [
+        np.asarray,
         np.isnan,
         np.nanmax,
         np.sum,
@@ -195,6 +203,7 @@ def test_results_compare_by_identity():
         lambda result: pymedphys.gamma_pass_counts((result, result)),
     ],
     ids=[
+        "asarray",
         "isnan",
         "nanmax",
         "sum",
@@ -207,41 +216,36 @@ def test_results_compare_by_identity():
     ],
 )
 def test_treating_a_result_as_an_array_gives_directions(use):
-    with pytest.raises(TypeError, match=r"result\.gamma"):
+    with pytest.raises(TypeError, match=r"\.values"):
         use(_result())
 
 
 def test_result_is_not_subscriptable():
     # Old code indexes an array, such as gamma[3, 3]. That must not be taken
     # for a lookup by criteria.
-    with pytest.raises(TypeError, match="not subscriptable"):
+    with pytest.raises(TypeError, match=r"\.values"):
         _ = _result()[0, 0]  # type: ignore[index]
 
 
 def test_results_can_be_collected():
     results = (_result(), _result())
 
-    assert np.array(results, dtype=object).shape == (2,)
     holder = np.empty(2, dtype=object)
-    holder[:] = results
+    holder[0], holder[1] = results
     assert holder[1] is results[1]
 
 
-def test_gamma_that_does_not_match_the_axes_is_rejected():
-    with pytest.raises(ValueError, match="shape"):
-        build_result(
-            gamma=np.zeros((3, 2)),
-            axes=(np.array([10.0, 20.0]), np.array([1.0, 2.0, 3.0])),
-            eligible=6,
-            settings=_settings(),
-        )
+def test_transposition_keeps_settings_and_moves_values():
+    result = _result(eligible=6)
+    transposed = result.transpose("x", "y")
 
-
-@pytest.mark.parametrize("eligible", [4, 7])
-def test_inconsistent_counts_are_rejected(eligible):
-    # Five points have a value, and the grid holds six.
-    with pytest.raises(ValueError, match="eligible"):
-        _result(eligible=eligible)
+    assert isinstance(transposed, GammaGrid)
+    np.testing.assert_array_equal(transposed.values, result.values.T)
+    np.testing.assert_array_equal(transposed.coords["y"], result.coords["y"])
+    assert transposed.settings == result.settings
+    assert transposed.provenance == result.provenance
+    assert transposed.passed == result.passed
+    assert transposed.analysed == result.analysed
 
 
 def test_settings_are_plain_values():
@@ -279,8 +283,9 @@ def test_installed_versions_are_read_once_for_the_process():
     assert current_provenance() is current_provenance()
 
     axis = np.arange(3.0)
-    first = pymedphys.gamma(axis, np.ones(3), axis, np.ones(3), 3, 1)
-    second = pymedphys.gamma(axis, np.ones(3), axis, np.ones(3), 2, 1)
+    grid = pymedphys.Grid(np.ones(3), {"x": axis})
+    first = pymedphys.gamma(grid, grid, 3, 1)
+    second = pymedphys.gamma(grid, grid, 2, 1)
 
     assert first.provenance is second.provenance is current_provenance()
 
@@ -309,11 +314,3 @@ def test_provenance_in_another_order_is_the_same_record():
     assert len({provenance, reordered}) == 1
     assert {provenance: "found"}[reordered] == "found"
     assert list(reordered.versions) == ["scipy", "numpy", "pymedphys"]
-
-
-def test_result_is_built_only_by_the_library():
-    # The class takes keywords only, so that attributes can be added later.
-    # pylint: disable = too-many-function-args, missing-kwoa
-    result = _result()
-    with pytest.raises(TypeError):
-        GammaResult(result.gamma, result.axes)  # type: ignore[call-arg,misc]

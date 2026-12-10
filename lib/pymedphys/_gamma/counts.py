@@ -26,10 +26,11 @@ from dataclasses import dataclass
 
 from pymedphys._imports import numpy as np
 
+from pymedphys._grid.grid import Grid
+
 RESULT_IS_NOT_AN_ARRAY = (
-    "pymedphys.gamma returns a result, not an array. Use result.gamma for the "
-    "gamma values, and result.passed, result.analysed and "
-    "result.percent_passed for the summary."
+    "Pass result.values for the gamma values of a grid. A GammaGrid also "
+    "reports its passed and analysed counts and percent_passed."
 )
 
 _NO_ANALYSED_POINTS = (
@@ -37,17 +38,6 @@ _NO_ANALYSED_POINTS = (
     "gamma value is NaN or masked; check the lower dose cutoff, random_subset, "
     "and any mask."
 )
-
-
-class ResultMarker:
-    """Marks an object that holds gamma values without being an array.
-
-    The counting functions accept arrays. Given one of these, they say where
-    the array and the counts are instead of failing inside NumPy.
-    """
-
-    __slots__ = ()
-
 
 @dataclass(frozen=True, slots=True)
 class GammaPassCounts:
@@ -118,7 +108,7 @@ def gamma_pass_counts(gamma) -> GammaPassCounts:
     Parameters
     ----------
     gamma : array_like
-        Gamma values of any shape, such as the ``gamma`` array of a result
+        Gamma values of any shape, such as the ``values`` array of a result
         from :func:`pymedphys.gamma`, or any part of it, such as the points
         within a region of interest.
 
@@ -141,9 +131,9 @@ def gamma_pass_counts(gamma) -> GammaPassCounts:
     --------
     pymedphys.gamma_percent_passed : The percentage alone.
     """
-    if isinstance(gamma, ResultMarker) or (
+    if isinstance(gamma, Grid) or (
         isinstance(gamma, (list, tuple))
-        and any(isinstance(item, ResultMarker) for item in gamma)
+        and any(isinstance(item, Grid) for item in gamma)
     ):
         raise TypeError(RESULT_IS_NOT_AN_ARRAY)
 
@@ -181,7 +171,7 @@ def gamma_percent_passed(gamma) -> float:
     Parameters
     ----------
     gamma : array_like
-        Gamma values of any shape, such as the ``gamma`` array of a result
+        Gamma values of any shape, such as the ``values`` array of a result
         from :func:`pymedphys.gamma`, or any part of it.
 
     Returns

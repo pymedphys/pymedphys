@@ -12,33 +12,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The result of a gamma calculation: values, counts, settings and provenance.
-
-A result is a snapshot. Its arrays are read-only copies that the result owns,
-and its counts and settings are fixed when it is built, so the gamma values,
-the pass counts and the record of how they were calculated cannot drift
-apart.
-"""
+"""A named gamma grid and the settings and provenance of its calculation."""
 
 from __future__ import annotations
 
-import dataclasses
 import functools
 import importlib.metadata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Self
 
 from pymedphys._imports import numpy as np
+from pymedphys._grid.grid import Grid
+from pymedphys._grid.rearrangement import Rearrangement
 from pymedphys._version import __version__
 
-from .counts import (
-    RESULT_IS_NOT_AN_ARRAY,
-    GammaPassCounts,
-    ResultMarker,
-    gamma_pass_counts,
-)
+from .counts import gamma_pass_counts
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -55,6 +45,9 @@ class GammaSettings:
 
     Parameters
     ----------
+    eligible : int
+        Number of eligible reference points in the whole calculation before
+        random sampling.
     dose_criterion_percent : float
         The dose-difference criterion, in percent.
     distance_criterion_mm : float
@@ -98,6 +91,7 @@ class GammaSettings:
         The interpolator that was used. None for a method that has none.
     """
 
+    eligible: int
     dose_criterion_percent: float
     distance_criterion_mm: float
     normalisation: Literal["global", "local"]
@@ -170,179 +164,87 @@ def current_provenance() -> GammaProvenance:
     return GammaProvenance(versions=versions)
 
 
-def _owned_read_only(array, dtype=None) -> npt.NDArray:
-    """An array that owns its data, is C-contiguous, and cannot be written to.
+class GammaGrid(Grid):
+    """Gamma values on the reference grid for one pair of criteria.
 
-    An array that views other data is copied: making a view read-only would
-    leave the data writeable through its base.
-    """
-    array = np.asarray(array, dtype=dtype)
-    if not (array.flags.owndata and array.flags.c_contiguous):
-        array = np.array(array, order="C")
-    array.flags.writeable = False
-
-    return array
-
-
-@dataclass(frozen=True, slots=True, kw_only=True, eq=False, repr=False)
-class GammaResult(ResultMarker):
-    """Gamma for one pair of criteria, with its counts and settings.
-
-    Results are created by :func:`pymedphys.gamma`. Creating one directly is
-    not supported, so that attributes can be added in later versions.
-
-    A result is not an array. Use ``gamma`` for the values. Given the result
-    itself, most NumPy functions, and arithmetic or comparisons with a NumPy
-    array, raise a ``TypeError`` that says so; ``numpy.asarray`` and
-    ``numpy.array`` give an object array that holds it.
-
-    Attributes
-    ----------
-    gamma : numpy.ndarray
-        The gamma values, with the shape and index order of the reference
-        dose. NaN marks reference points that were not analysed. The array
-        is read-only; ``result.gamma.copy()`` gives one that can be edited.
-    axes : tuple of numpy.ndarray
-        The reference axes as they were passed, one read-only 1D array for
-        each dimension of ``gamma``, in the order of its dimensions.
-    passed : int
-        The number of analysed points whose gamma is at most 1.
-    analysed : int
-        The number of reference points that were given a gamma value.
-    eligible : int
-        The number of reference points at or above the lower dose cutoff,
-        before any random subset was drawn. It equals ``analysed`` unless
-        there was a random subset.
-    settings : GammaSettings
-        Every setting the calculation used.
-    provenance : GammaProvenance
-        What produced the result.
+    Created by :func:`pymedphys.gamma`. The values are an independent
+    read-only result. Counts describe the values held by this grid. Settings
+    and provenance describe the full calculation.
     """
 
-    gamma: npt.NDArray[np.float64]
-    axes: tuple[npt.NDArray, ...]
-    passed: int
-    analysed: int
-    eligible: int
-    settings: GammaSettings
-    provenance: GammaProvenance
+    __slots__ = ("_settings", "_provenance")
 
-    def __post_init__(self) -> None:
-        gamma = _owned_read_only(self.gamma, dtype=float)
-        axes = tuple(_owned_read_only(axis) for axis in self.axes)
-        object.__setattr__(self, "gamma", gamma)
-        object.__setattr__(self, "axes", axes)
+    def __init__(
+        self,
+        values: npt.NDArray,
+        coords: Mapping[str, npt.NDArray],
+        *,
+        coordinate_system: str | None,
+        settings: GammaSettings,
+        provenance: GammaProvenance,
+    ) -> None:
+        owned_values = np.array(values, dtype=np.float64, copy=True, order="C")
+        owned_values.flags.writeable = False
+        super().__init__(owned_values, coords, coordinate_system=coordinate_system)
+        self.__setstate__((settings, provenance))
 
-        if any(axis.ndim != 1 for axis in axes) or gamma.shape != tuple(
-            axis.size for axis in axes
-        ):
-            raise ValueError(
-                f"The shape of gamma, {gamma.shape}, does not match the lengths "
-                f"of the axes, {tuple(axis.shape for axis in axes)}."
-            )
-        if not 0 <= self.passed <= self.analysed <= self.eligible <= gamma.size:
-            raise ValueError(
-                "Counts must satisfy 0 <= passed <= analysed <= eligible <= "
-                f"number of points, but passed is {self.passed}, analysed is "
-                f"{self.analysed}, eligible is {self.eligible}, and there are "
-                f"{gamma.size} points."
-            )
+    @property
+    def settings(self) -> GammaSettings:
+        """The settings and eligible point count of the full calculation."""
+        return self._settings
+
+    @property
+    def provenance(self) -> GammaProvenance:
+        """Versions of the packages used to run the calculation."""
+        return self._provenance
+
+    @property
+    def passed(self) -> int:
+        """Number of values on this grid with gamma at most 1."""
+        return gamma_pass_counts(self.values).passed
+
+    @property
+    def analysed(self) -> int:
+        """Number of analysed reference points on this grid."""
+        return gamma_pass_counts(self.values).analysed
 
     @property
     def percent_passed(self) -> float:
-        """The percentage of analysed points that passed, from 0 to 100.
+        """Percentage of analysed points passing, from 0 to 100.
 
         Raises
         ------
         ValueError
-            If no point was analysed, so that there is no percentage.
+            If no point was analysed.
         """
-        return GammaPassCounts(
-            passed=self.passed, analysed=self.analysed
-        ).percent_passed
+        return gamma_pass_counts(self.values).percent_passed
 
-    # Read-only flags do not survive pickling or copying, so rebuild through
-    # the constructor, which sets them again.
+    def _derive(self, rearrangement: Rearrangement) -> Self:
+        derived = super()._derive(rearrangement)
+        derived.__setstate__((self.settings, self.provenance))
+        return derived
+
     def __reduce__(self):
-        return _rebuild_result, (
-            {
-                field.name: getattr(self, field.name)
-                for field in dataclasses.fields(self)
-            },
-        )
+        return (*super().__reduce__(), (self.settings, self.provenance))
 
-    # Code written for the array that pymedphys.gamma used to return fails
-    # with directions, not with an error from inside NumPy.
-    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
-        raise TypeError(RESULT_IS_NOT_AN_ARRAY)
-
-    def __array_function__(self, func, types, args, kwargs):
-        raise TypeError(RESULT_IS_NOT_AN_ARRAY)
+    def __setstate__(self, state: tuple[GammaSettings, GammaProvenance]) -> None:
+        settings, provenance = state
+        object.__setattr__(self, "_settings", settings)
+        object.__setattr__(self, "_provenance", provenance)
 
     def __repr__(self) -> str:
-        settings = self.settings
-        if self.analysed:
+        counts = gamma_pass_counts(self.values)
+        if counts.analysed:
             summary = (
-                f"{self.percent_passed:.1f}% passed "
-                f"({self.passed} of {self.analysed} analysed)"
+                f"{counts.percent_passed:.1f}% passed "
+                f"({counts.passed} of {counts.analysed} analysed)"
             )
         else:
             summary = "no points analysed"
-        if settings.normalisation == "global":
-            normalisation = f"global normalisation {settings.normalisation_dose:g}"
-        else:
-            normalisation = f"{settings.normalisation} normalisation"
 
+        settings = self.settings
         return (
-            f"<GammaResult {summary}; {settings.dose_criterion_percent:g}%/"
-            f"{settings.distance_criterion_mm:g} mm, {normalisation}, "
-            f"{settings.lower_dose_cutoff_percent:g}% cutoff>"
+            f"<GammaGrid {summary}; {settings.dose_criterion_percent:g}%/"
+            f"{settings.distance_criterion_mm:g} mm, {settings.normalisation} "
+            f"normalisation, {settings.lower_dose_cutoff_percent:g}% cutoff>"
         )
-
-
-def _rebuild_result(fields: dict) -> GammaResult:
-    return GammaResult(**fields)
-
-
-def build_result(
-    *,
-    gamma,
-    axes,
-    eligible: int,
-    settings: GammaSettings,
-    provenance: GammaProvenance | None = None,
-) -> GammaResult:
-    """Make the result for one gamma array.
-
-    The array and the axes are copied, so the result shares no memory with
-    the calculation's working arrays or with the caller's inputs. The counts
-    come from :func:`pymedphys.gamma_pass_counts`, the one place that decides
-    which points were analysed and which passed.
-
-    Parameters
-    ----------
-    gamma : array_like
-        Gamma values on the reference grid, with NaN where a point was not
-        analysed.
-    axes : sequence of array_like
-        The reference axes, one for each dimension of ``gamma``.
-    eligible : int
-        The number of reference points at or above the lower dose cutoff,
-        before any random subset.
-    settings : GammaSettings
-        The settings the calculation used.
-    provenance : GammaProvenance, optional
-        What produced the values. Defaults to this environment.
-    """
-    gamma = np.array(gamma, dtype=float, order="C")
-    counts = gamma_pass_counts(gamma)
-
-    return GammaResult(
-        gamma=gamma,
-        axes=tuple(np.array(axis, order="C") for axis in axes),
-        passed=counts.passed,
-        analysed=counts.analysed,
-        eligible=int(eligible),
-        settings=settings,
-        provenance=current_provenance() if provenance is None else provenance,
-    )

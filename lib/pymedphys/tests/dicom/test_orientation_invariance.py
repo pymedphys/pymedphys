@@ -200,14 +200,13 @@ def test_gamma_is_invariant_for_every_orientation_pair(
         evaluation = _encode_grid(
             evaluation_orientation, axes, pixels + difference, reverse_slices=True
         )
+        coords = dict(zip(("z", "y", "x"), axes, strict=True))
         expected = pymedphys.gamma(
-            axes,
-            pixels * DOSE_GRID_SCALING,
-            axes,
-            (pixels + difference) * DOSE_GRID_SCALING,
+            pymedphys.Grid(pixels * DOSE_GRID_SCALING, coords),
+            pymedphys.Grid((pixels + difference) * DOSE_GRID_SCALING, coords),
             **options,
-        ).gamma
-        actual = gamma_dicom(reference, evaluation, **options).gamma
+        ).values
+        actual = gamma_dicom(reference, evaluation, **options).values
         assert np.all(np.isfinite(actual))
         np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-12)
         if difference == 0:
@@ -237,7 +236,7 @@ def test_same_orientation_crop_retains_physical_registration(
     # outside the crop is needed, so the exact gamma is zero everywhere.
     result = gamma_dicom(
         cropped, full, 1, 1, lower_dose_cutoff_percent=0, gamma_cap=2
-    ).gamma
+    ).values
     assert result.shape == pixels[tuple(selection)].shape
     assert np.all(np.isfinite(result))
     np.testing.assert_allclose(result, 0, rtol=0, atol=1e-12)

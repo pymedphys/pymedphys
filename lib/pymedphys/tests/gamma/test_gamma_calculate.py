@@ -21,7 +21,9 @@ from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
 import pymedphys
-from pymedphys import GammaResult, gamma
+from pymedphys import GammaGrid, gamma
+
+from ._fixtures import gamma_from_arrays, grid_from_arrays
 
 
 def _field(shape=(30, 26), shift=2.0, noise=0.04, seed=1):
@@ -47,17 +49,17 @@ def test_doubling_the_normalisation_dose_halves_the_percentages():
     # are the same dose criterion, and 10% and 5% the same cutoff.
     arguments = _field()
 
-    result = gamma(
+    result = gamma_from_arrays(
         *arguments, 3, 2, normalisation_dose=80.0, lower_dose_cutoff_percent=10
     )
-    doubled = gamma(
+    doubled = gamma_from_arrays(
         *arguments, 1.5, 2, normalisation_dose=160.0, lower_dose_cutoff_percent=5
     )
 
     assert doubled.settings.lower_dose_cutoff == result.settings.lower_dose_cutoff
     assert (doubled.passed, doubled.analysed) == (result.passed, result.analysed)
     assert 0 < result.passed < result.analysed
-    np.testing.assert_allclose(doubled.gamma, result.gamma, rtol=1e-12, atol=0)
+    np.testing.assert_allclose(doubled.values, result.values, rtol=1e-12, atol=0)
 
 
 @pytest.mark.parametrize("normalisation", ["global", "local"])
@@ -66,39 +68,39 @@ def test_skipping_once_passed_bounds_gamma_without_changing_what_passes(
 ):
     arguments = _field()
 
-    searched = gamma(*arguments, 2, 2, normalisation=normalisation)
-    skipped = gamma(
+    searched = gamma_from_arrays(*arguments, 2, 2, normalisation=normalisation)
+    skipped = gamma_from_arrays(
         *arguments, 2, 2, normalisation=normalisation, skip_once_passed=True
     )
 
-    analysed = ~np.isnan(searched.gamma)
-    np.testing.assert_array_equal(np.isnan(skipped.gamma), ~analysed)
+    analysed = ~np.isnan(searched.values)
+    np.testing.assert_array_equal(np.isnan(skipped.values), ~analysed)
     assert (skipped.passed, skipped.analysed) == (searched.passed, searched.analysed)
     assert 0 < searched.passed < searched.analysed
     # A search that stops early has seen fewer candidates, so its minimum is
     # an upper bound, and the search for a failing point never stops early.
-    assert np.all(skipped.gamma[analysed] >= searched.gamma[analysed])
-    assert np.any(skipped.gamma[analysed] > searched.gamma[analysed])
-    failing = analysed & (searched.gamma > 1)
-    np.testing.assert_array_equal(skipped.gamma[failing], searched.gamma[failing])
+    assert np.all(skipped.values[analysed] >= searched.values[analysed])
+    assert np.any(skipped.values[analysed] > searched.values[analysed])
+    failing = analysed & (searched.values > 1)
+    np.testing.assert_array_equal(skipped.values[failing], searched.values[failing])
     assert skipped.settings.skip_once_passed is True
 
 
 def test_result_carries_axes_counts_and_resolved_settings():
     axes_reference, reference, axes_evaluation, evaluation = _field()
 
-    result = gamma(axes_reference, reference, axes_evaluation, evaluation, 2, 1.5)
+    result = gamma_from_arrays(axes_reference, reference, axes_evaluation, evaluation, 2, 1.5)
 
-    assert result.gamma.shape == reference.shape
-    for stored, given in zip(result.axes, axes_reference):
+    assert result.values.shape == reference.shape
+    for stored, given in zip(result.coords.values(), axes_reference, strict=True):
         np.testing.assert_array_equal(stored, given)
         assert not np.shares_memory(stored, given)
     assert axes_reference[0].flags.writeable
 
     eligible = int(np.count_nonzero(reference >= 0.2 * reference.max()))
-    assert result.eligible == result.analysed == eligible
-    assert result.analysed == np.count_nonzero(~np.isnan(result.gamma))
-    assert result.passed == np.count_nonzero(result.gamma <= 1)
+    assert result.settings.eligible == result.analysed == eligible
+    assert result.analysed == np.count_nonzero(~np.isnan(result.values))
+    assert result.passed == np.count_nonzero(result.values <= 1)
     assert 0 < result.passed < result.analysed
     assert result.percent_passed == 100 * result.passed / result.analysed
 
@@ -124,7 +126,7 @@ def test_result_carries_axes_counts_and_resolved_settings():
 def test_supplied_normalisation_sets_the_cutoff_for_local_gamma():
     arguments = _field()
 
-    result = gamma(
+    result = gamma_from_arrays(
         *arguments,
         3,
         2,
@@ -137,25 +139,25 @@ def test_supplied_normalisation_sets_the_cutoff_for_local_gamma():
     assert result.settings.normalisation_dose == 50.0
     assert result.settings.normalisation_dose_supplied is True
     assert result.settings.lower_dose_cutoff == 20.0
-    assert result.eligible == np.count_nonzero(arguments[1] >= 20.0)
+    assert result.settings.eligible == np.count_nonzero(arguments[1] >= 20.0)
 
 
 def test_single_numbers_give_one_result_and_lists_give_a_tuple():
     arguments = _field()
 
-    assert isinstance(gamma(*arguments, 3, 2), GammaResult)
-    assert isinstance(gamma(*arguments, np.float64(3), np.int64(2)), GammaResult)
+    assert isinstance(gamma_from_arrays(*arguments, 3, 2), GammaGrid)
+    assert isinstance(gamma_from_arrays(*arguments, np.float64(3), np.int64(2)), GammaGrid)
 
     for dose, distance in [([3], [2]), ([3], 2), (3, np.array([2.0])), ((3,), (2,))]:
-        results = gamma(*arguments, dose, distance)
+        results = gamma_from_arrays(*arguments, dose, distance)
         assert isinstance(results, tuple) and len(results) == 1
-        assert isinstance(results[0], GammaResult)
+        assert isinstance(results[0], GammaGrid)
 
 
 def test_list_results_are_in_order_and_equal_separate_calls():
     arguments = _field()
 
-    results = gamma(*arguments, [3, 2], [3, 1.5, 1], gamma_cap=2)
+    results = gamma_from_arrays(*arguments, [3, 2], [3, 1.5, 1], gamma_cap=2)
 
     pairs = [
         (r.settings.dose_criterion_percent, r.settings.distance_criterion_mm)
@@ -163,20 +165,20 @@ def test_list_results_are_in_order_and_equal_separate_calls():
     ]
     assert pairs == [(3, 3), (3, 1.5), (3, 1), (2, 3), (2, 1.5), (2, 1)]
     for result, (dose, distance) in zip(results, pairs):
-        alone = gamma(*arguments, dose, distance, gamma_cap=2)
-        np.testing.assert_array_equal(result.gamma, alone.gamma)
+        alone = gamma_from_arrays(*arguments, dose, distance, gamma_cap=2)
+        np.testing.assert_array_equal(result.values, alone.values)
         assert (result.passed, result.analysed) == (alone.passed, alone.analysed)
         assert result.settings == alone.settings
     assert len({result.analysed for result in results}) == 1
 
 
-def test_one_dimensional_axes_may_be_bare_arrays():
+def test_one_dimensional_grid_reports_the_named_coordinates():
     axes_reference, reference, axes_evaluation, evaluation = _field((60,))
 
-    result = gamma(axes_reference[0], reference, axes_evaluation[0], evaluation, 3, 2)
+    result = gamma_from_arrays(axes_reference[0], reference, axes_evaluation[0], evaluation, 3, 2)
 
-    assert len(result.axes) == 1
-    np.testing.assert_array_equal(result.axes[0], axes_reference[0])
+    assert len(result.dims) == 1
+    np.testing.assert_array_equal(result.coords["d0"], axes_reference[0])
 
 
 @pytest.mark.parametrize(
@@ -186,10 +188,10 @@ def test_one_dimensional_axes_may_be_bare_arrays():
 def test_random_subset_is_recorded(random_state, source, seed):
     arguments = _field()
 
-    result = gamma(*arguments, 3, 2, random_subset=40, random_state=random_state)
+    result = gamma_from_arrays(*arguments, 3, 2, random_subset=40, random_state=random_state)
 
     assert result.analysed == 40
-    assert result.eligible > 40
+    assert result.settings.eligible > 40
     settings = result.settings
     assert (settings.random_subset, settings.random_source, settings.random_seed) == (
         40,
@@ -202,23 +204,23 @@ def test_random_subset_is_recorded(random_state, source, seed):
 def test_random_subset_from_a_generator_is_recorded():
     arguments = _field()
 
-    result = gamma(
+    result = gamma_from_arrays(
         *arguments, 3, 2, random_subset=40, random_state=np.random.default_rng(3)
     )
-    seeded = gamma(*arguments, 3, 2, random_subset=40, random_state=3)
+    seeded = gamma_from_arrays(*arguments, 3, 2, random_subset=40, random_state=3)
 
     assert result.settings.random_source == "generator"
     assert result.settings.random_seed is None
-    np.testing.assert_array_equal(result.gamma, seeded.gamma)
+    np.testing.assert_array_equal(result.values, seeded.values)
 
 
 def test_random_subset_larger_than_the_eligible_points_analyses_them_all():
     arguments = _field()
 
-    result = gamma(*arguments, 3, 2, random_subset=10**6, random_state=0)
+    result = gamma_from_arrays(*arguments, 3, 2, random_subset=10**6, random_state=0)
 
     assert result.settings.random_subset == 10**6
-    assert result.analysed == result.eligible
+    assert result.analysed == result.settings.eligible
 
 
 def test_excluded_nan_reference_points_are_not_eligible():
@@ -226,7 +228,7 @@ def test_excluded_nan_reference_points_are_not_eligible():
     reference = reference.copy()
     reference[15, 13] = np.nan
 
-    result = gamma(
+    result = gamma_from_arrays(
         axes_reference,
         reference,
         axes_evaluation,
@@ -237,35 +239,35 @@ def test_excluded_nan_reference_points_are_not_eligible():
     )
 
     assert result.settings.exclude_nan_reference is True
-    assert np.isnan(result.gamma[15, 13])
+    assert np.isnan(result.values[15, 13])
     with np.errstate(invalid="ignore"):
         expected = np.count_nonzero(reference >= 0.2 * np.nanmax(reference))
-    assert result.eligible == result.analysed == expected
+    assert result.settings.eligible == result.analysed == expected
 
 
 def test_no_analysed_points_warns_and_reports_zero_counts():
     arguments = _field()
 
     with pytest.warns(UserWarning, match="No reference point was analysed"):
-        result = gamma(*arguments, 3, 2, normalisation_dose=1000.0)
+        result = gamma_from_arrays(*arguments, 3, 2, normalisation_dose=1000.0)
 
-    assert (result.passed, result.analysed, result.eligible) == (0, 0, 0)
-    assert np.all(np.isnan(result.gamma))
+    assert (result.passed, result.analysed, result.settings.eligible) == (0, 0, 0)
+    assert np.all(np.isnan(result.values))
     with pytest.raises(ValueError, match="No reference point was analysed"):
         _ = result.percent_passed
 
 
 def test_warnings_name_the_line_that_called_gamma():
-    arguments = _field()
+    coords, dose, evaluation_coords, evaluation_dose = _field()
+    reference = grid_from_arrays(coords, dose)
+    evaluation = grid_from_arrays(evaluation_coords, evaluation_dose)
 
     with pytest.warns(UserWarning, match="No reference point was analysed") as none:
-        gamma(*arguments, 3, 2, normalisation_dose=1000.0)
+        gamma(reference, evaluation, 3, 2, normalisation_dose=1000.0)
     with pytest.warns(UserWarning, match="outside the evaluation grid") as outside:
         gamma(
-            np.array([0.0, 1.0, 5.0]),
-            np.ones(3),
-            np.array([0.0, 1.0]),
-            np.ones(2),
+            pymedphys.Grid([1.0, 1.0, 1.0], {"x": [0.0, 1.0, 5.0]}),
+            pymedphys.Grid([1.0, 1.0], {"x": [0.0, 1.0]}),
             [3, 2],
             3,
         )
@@ -280,15 +282,15 @@ def test_the_calculation_chooses_an_interpolator_that_suits_the_axes():
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        chosen = gamma(axes_reference, reference, uneven, evaluation, 3, 2)
-        named = gamma(
+        chosen = gamma_from_arrays(axes_reference, reference, uneven, evaluation, 3, 2)
+        named = gamma_from_arrays(
             axes_reference, reference, uneven, evaluation, 3, 2, interpolator="scipy"
         )
 
     assert chosen.settings.interpolator == "scipy"
-    np.testing.assert_array_equal(chosen.gamma, named.gamma)
+    np.testing.assert_array_equal(chosen.values, named.values)
     with pytest.raises(ValueError, match="not evenly spaced"):
-        gamma(
+        gamma_from_arrays(
             axes_reference,
             reference,
             uneven,
@@ -302,31 +304,46 @@ def test_the_calculation_chooses_an_interpolator_that_suits_the_axes():
 def test_memory_budget_is_not_a_setting():
     arguments = _field()
 
-    small = gamma(*arguments, 3, 2, memory_budget_bytes=2**16)
-    default = gamma(*arguments, 3, 2)
+    small = gamma_from_arrays(*arguments, 3, 2, memory_budget_bytes=2**16)
+    default = gamma_from_arrays(*arguments, 3, 2)
 
-    np.testing.assert_array_equal(small.gamma, default.gamma)
+    np.testing.assert_array_equal(small.values, default.values)
     assert small.settings == default.settings
 
 
-def test_options_must_be_passed_by_keyword():
-    arguments = _field()
+def test_public_signature_and_legacy_diagnostic():
+    coords, dose, evaluation_coords, evaluation_dose = _field()
+    reference = grid_from_arrays(coords, dose)
+    evaluation = grid_from_arrays(evaluation_coords, evaluation_dose)
+    result = gamma(
+        reference=reference,
+        evaluation=evaluation,
+        dose_criterion_percent=3,
+        distance_criterion_mm=2,
+    )
+    assert isinstance(result, GammaGrid)
 
-    with pytest.raises(TypeError, match="positional"):
-        gamma(*arguments, 3, 2, 20)  # type: ignore[misc]
+    with pytest.raises(TypeError, match="gamma takes two Grid"):
+        gamma(reference, evaluation, 3, 2, 20)  # type: ignore[misc]
+    with pytest.raises(TypeError, match=r"pymedphys\.gamma\(reference, evaluation"):
+        gamma(coords, dose, evaluation_coords, evaluation_dose, 3, 2)  # type: ignore[misc]
+    with pytest.raises(TypeError, match="gamma takes two Grid"):
+        gamma(  # type: ignore[misc]
+            axes_reference=coords,
+            dose_reference=dose,
+            axes_evaluation=evaluation_coords,
+            dose_evaluation=evaluation_dose,
+            dose_percent_threshold=3,
+            distance_mm_threshold=2,
+        )
 
     parameters = inspect.signature(gamma).parameters
-    assert list(parameters)[:6] == [
-        "axes_reference",
-        "dose_reference",
-        "axes_evaluation",
-        "dose_evaluation",
-        "dose_criterion_percent",
-        "distance_criterion_mm",
+    assert list(parameters)[:4] == [
+        "reference", "evaluation", "dose_criterion_percent", "distance_criterion_mm"
     ]
     assert all(
         parameter.kind is inspect.Parameter.KEYWORD_ONLY
-        for parameter in list(parameters.values())[6:]
+        for parameter in list(parameters.values())[4:]
     )
 
 
@@ -378,4 +395,4 @@ def test_invalid_input_is_rejected_before_the_search(changes, error, match):
     distance = changes.pop("distance", 2)
 
     with pytest.raises(error, match=match):
-        gamma(*arguments, dose, distance, **changes)
+        gamma_from_arrays(*arguments, dose, distance, **changes)

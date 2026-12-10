@@ -29,7 +29,8 @@ import fractions
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
-import pymedphys
+from pymedphys._gamma.implementation import shell
+from pymedphys.tests.gamma._fixtures import gamma_from_arrays
 
 # How far, at most, a point between the first and last shells lies from a
 # point the search samples, in search steps, by the number of evaluation axes
@@ -137,7 +138,7 @@ def test_the_bound_holds_inside_the_grid(
     if dimensions == 1:
         axes_reference, axes_evaluation = axes_reference[0], axes_evaluation[0]
 
-    found = pymedphys.gamma(
+    found = gamma_from_arrays(
         axes_reference,
         dose_reference,
         axes_evaluation,
@@ -148,7 +149,7 @@ def test_the_bound_holds_inside_the_grid(
         normalisation=normalisation,
         normalisation_dose=NORMALISATION_DOSE,
         search_step_fraction=search_step_fraction,
-    ).gamma
+    ).values
 
     bound = _bound(
         dimensions,
@@ -172,7 +173,7 @@ def test_a_bend_near_the_minimum_can_exceed_the_quadratic_ceiling():
     # though not the bound.
     axis = np.array([-1.0, 0.04, 0.06, 1.0])
     dose = np.array([102.0305, 100.9905, 100.9895, 101.9295])
-    found = pymedphys.gamma(
+    found = gamma_from_arrays(
         np.array([0.0]),
         np.array([100.0]),
         axis,
@@ -181,7 +182,7 @@ def test_a_bend_near_the_minimum_can_exceed_the_quadratic_ceiling():
         1,
         normalisation_dose=100,
         interpolator="scipy",
-    ).gamma[0]
+    ).values[0]
 
     # In the central cell the dose difference is 0.9925 - 0.05 x, in dose
     # criteria, so gamma squared is x**2 + (0.9925 - 0.05 x)**2. Its minimum
@@ -205,7 +206,7 @@ def test_an_early_stop_can_exceed_the_bound():
     # a pass, so the search stops there. The exact minimum is
     # 0.9 / sqrt(5), well inside the grid.
     x = np.linspace(-2.0, 2.0, 5)
-    found = pymedphys.gamma(
+    found = gamma_from_arrays(
         np.array([0.0]),
         np.array([100.0]),
         x,
@@ -213,7 +214,7 @@ def test_an_early_stop_can_exceed_the_bound():
         1,
         1,
         skip_once_passed=True,
-    ).gamma[0]
+    ).values[0]
 
     exact = 0.9 / np.sqrt(5)
     np.testing.assert_allclose(
@@ -228,9 +229,9 @@ def test_the_bound_can_fail_at_the_end_of_a_line():
     # reference point's side of it. The best of them is the reference point
     # itself, and the exact minimum, at the end, is missed.
     x = np.linspace(0.0, 5.0, 6)
-    found = pymedphys.gamma(
+    found = gamma_from_arrays(
         np.array([0.099]), np.array([100.0]), x, 99.5 - 20 * x, 1, 1
-    ).gamma
+    ).values
 
     exact = np.hypot(0.099, 0.5)
     bound = _bound(1, 0.1, 20.0)
@@ -247,9 +248,9 @@ def test_the_bound_can_fail_at_a_corner():
     axis = np.linspace(0.0, 5.0, 6)
     dose = 99.5 - 5 * np.sqrt(2) * np.add.outer(axis, axis)
     reference_axes = (np.array([0.0705]), np.array([0.0705]))
-    found = pymedphys.gamma(
+    found = gamma_from_arrays(
         reference_axes, np.array([[100.0]]), (axis, axis), dose, 1, 1
-    ).gamma
+    ).values
 
     exact = np.hypot(0.0705 * np.sqrt(2), 0.5)
     bound = _bound(2, 0.1, 10.0)
@@ -323,7 +324,7 @@ def _narrow_grid_gamma(x, y, dose_xy, first_axis):
         axes, dose = (x, y), dose_xy
     else:
         axes, dose = (y, x), dose_xy.T
-    return pymedphys.gamma(origin, reference, axes, dose, 1, 1).gamma[0, 0]
+    return gamma_from_arrays(origin, reference, axes, dose, 1, 1).values[0, 0]
 
 
 def test_the_same_result_at_two_steps_can_be_wrong():
@@ -332,7 +333,7 @@ def test_the_same_result_at_two_steps_can_be_wrong():
     # agree on a fail.
     x = np.linspace(-2.0, 2.0, 5)
     found = {
-        step: pymedphys.gamma(
+        step: gamma_from_arrays(
             np.array([0.0]),
             np.array([100.0]),
             x,
@@ -340,7 +341,7 @@ def test_the_same_result_at_two_steps_can_be_wrong():
             1,
             1,
             search_step_fraction=step,
-        ).gamma[0]
+        ).values[0]
         for step in (0.5, 0.4, 0.25, 0.2, 0.1)
     }
 
@@ -406,7 +407,7 @@ def test_the_default_interpolator_is_exact_on_nearly_even_coords(grid):
     # The dose criterion is 1% of the normalisation dose of 100, a dose of 1.
     exact = reference_dose - dose[node]
 
-    default = pymedphys.gamma(
+    default = gamma_from_arrays(
         reference_coords,
         np.full((1,) * len(coords), reference_dose),
         coords,
@@ -418,7 +419,7 @@ def test_the_default_interpolator_is_exact_on_nearly_even_coords(grid):
     )
 
     assert default.settings.interpolator == "pymedphys"
-    np.testing.assert_allclose(default.gamma.ravel(), [exact], atol=5e-10)
+    np.testing.assert_allclose(default.values.ravel(), [exact], atol=5e-10)
 
 
 def test_rounding_can_report_a_gamma_just_above_1_as_passing():
@@ -435,7 +436,7 @@ def test_rounding_can_report_a_gamma_just_above_1_as_passing():
     interpolated = pymedphys.interpolate.interp(
         (axis,), dose, points_interp=np.array([[0.41]])
     )
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         np.array([0.41]),
         np.array([reference_dose]),
         axis,
@@ -447,7 +448,7 @@ def test_rounding_can_report_a_gamma_just_above_1_as_passing():
     )
 
     np.testing.assert_array_equal(interpolated, [4.300000000000001])
-    np.testing.assert_array_equal(result.gamma, [1.0])
+    np.testing.assert_array_equal(result.values, [1.0])
 
 
 def test_a_large_dose_keeps_its_share_near_the_other_end_of_its_cell():
@@ -456,7 +457,7 @@ def test_a_large_dose_keeps_its_share_near_the_other_end_of_its_cell():
     # it is at least 0.9 above it, 9 dose criteria at 1% of 10. Gamma is
     # therefore above the cap of 2. Had the lower end's weight been formed as
     # 1 - w, it would have been 0 near 0 mm, the dose there 20, and gamma 0.
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         np.array([0.0]),
         np.array([20.0]),
         np.array([-1e150, 1.0]),
@@ -468,7 +469,7 @@ def test_a_large_dose_keeps_its_share_near_the_other_end_of_its_cell():
     )
 
     assert result.settings.interpolator == "pymedphys"
-    np.testing.assert_array_equal(result.gamma, [2.0])
+    np.testing.assert_array_equal(result.values, [2.0])
 
 
 def test_a_dose_whose_weight_would_underflow_keeps_its_share():
@@ -481,7 +482,7 @@ def test_a_dose_whose_weight_would_underflow_keeps_its_share():
     # criteria away, so gamma is above the cap of 2. Had the weight been
     # rounded to 0, the dose would have been 0 near x, and gamma 0.
     x = 2.0**-576
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         np.array([x]),
         np.array([0.0]),
         np.array([0.0, 2.0**500]),
@@ -494,7 +495,7 @@ def test_a_dose_whose_weight_would_underflow_keeps_its_share():
     )
 
     assert result.settings.interpolator == "pymedphys"
-    np.testing.assert_array_equal(result.gamma, [2.0])
+    np.testing.assert_array_equal(result.values, [2.0])
 
 
 def test_a_tiny_dose_that_fails_is_not_reported_as_passing():
@@ -506,7 +507,7 @@ def test_a_tiny_dose_that_fails_is_not_reported_as_passing():
     # gamma is above 1. Rounding the shares 0.5 and 2.5 each on its own gave
     # 2 at 0.5 mm, and gamma 1, a pass.
     unit = 2.0**-1074
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         np.array([0.5]),
         np.array([unit]),
         np.array([0.0, 1.0]),
@@ -520,7 +521,7 @@ def test_a_tiny_dose_that_fails_is_not_reported_as_passing():
 
     assert result.settings.interpolator == "pymedphys"
     assert result.analysed == 1
-    assert result.gamma[0] > 1
+    assert result.values[0] > 1
 
 
 @pytest.mark.parametrize(
@@ -543,7 +544,7 @@ def test_a_tiny_dose_from_shares_that_cancel_is_not_reported_as_passing(
     # gamma 0, a pass. The shares are of ordinary size in the first case and
     # below 2**-969 in the second.
     g = dose_scale / width
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         (np.array([0.0]), np.array([1.0])),
         np.array([[g / 2]]),
         (np.array([-width / 2, width / 2]), np.array([0.0, width])),
@@ -557,7 +558,21 @@ def test_a_tiny_dose_from_shares_that_cancel_is_not_reported_as_passing(
 
     assert result.settings.interpolator == "pymedphys"
     assert result.analysed == 1
-    assert result.gamma[0, 0] > 1
+    assert result.values[0, 0] > 1
+
+
+def _shell_with_masked_evaluation(position, coords, evaluation):
+    # Public grids require masks to be resolved before construction.
+    options = shell.GammaInternalFixedOptions.from_user_inputs(
+        (np.array([position]),),
+        np.array([10.0]),
+        (coords,),
+        evaluation,
+        [1.0],
+        [0.5],
+        lower_dose_cutoff_percent=0,
+    )
+    return shell.calculate_gamma_arrays(options, (1,), 0)[(1.0, 0.5)]
 
 
 @pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf], ids=str)
@@ -572,18 +587,8 @@ def test_a_masked_non_finite_dose_does_not_reach_a_grid_point_beside_it(bad):
     )
 
     for position in (1.0, 3.0):
-        result = pymedphys.gamma(
-            np.array([position]),
-            np.array([10.0]),
-            coord,
-            evaluation,
-            1,
-            0.5,
-            lower_dose_cutoff_percent=0,
-        )
-
-        assert result.settings.interpolator == "pymedphys"
-        np.testing.assert_array_equal(result.gamma, [0.0])
+        values = _shell_with_masked_evaluation(position, coord, evaluation)
+        np.testing.assert_array_equal(values, [0.0])
 
 
 def test_a_masked_nan_that_the_search_meets_still_stops_gamma():
@@ -595,15 +600,7 @@ def test_a_masked_nan_that_the_search_meets_still_stops_gamma():
     )
 
     with pytest.raises(RuntimeError, match="Gamma was not found"):
-        pymedphys.gamma(
-            np.array([1.5]),
-            np.array([10.0]),
-            coord,
-            evaluation,
-            1,
-            0.5,
-            lower_dose_cutoff_percent=0,
-        )
+        _shell_with_masked_evaluation(1.5, coord, evaluation)
 
 
 def test_the_default_interpolator_keeps_the_bound_on_nearly_even_coords():
@@ -619,7 +616,7 @@ def test_the_default_interpolator_keeps_the_bound_on_nearly_even_coords():
     assert np.allclose(np.diff(coord), coord[1] - coord[0])
 
     def gamma_at_the_third_grid_point(**options):
-        return pymedphys.gamma(
+        return gamma_from_arrays(
             coord[2:3],
             np.array([105.0]),
             coord,
@@ -639,5 +636,5 @@ def test_the_default_interpolator_keeps_the_bound_on_nearly_even_coords():
     bound = _bound(1, 0.1, slope)
     np.testing.assert_allclose([exact, bound], [0.933303, 0.267866], atol=5e-7)
     assert default.settings.interpolator == "pymedphys"
-    np.testing.assert_allclose(default.gamma, with_scipy.gamma, atol=1e-12)
-    assert exact <= default.gamma[0] <= exact + bound
+    np.testing.assert_allclose(default.values, with_scipy.values, atol=1e-12)
+    assert exact <= default.values[0] <= exact + bound
