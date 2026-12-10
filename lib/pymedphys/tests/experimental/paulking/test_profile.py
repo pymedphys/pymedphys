@@ -481,6 +481,46 @@ def test_symmetry_pairs_points_about_field_centre():
     assert np.isclose(profile.get_symmetry(), 0, atol=1e-9)
 
 
+@pytest.mark.parametrize("tilt", [0, 0.1], ids=["symmetric", "tilted"])
+def test_symmetry_is_unchanged_by_scaling_the_dose_in_place(tilt):
+    # Scaling changes the dose but not the shape, so a symmetric field stays
+    # symmetric and a tilted one keeps its symmetry, which is not zero.
+    profile = Profile(x=GRID, y=flat_field(GRID, -2, 2) * (1 + tilt * GRID))
+    before = profile.get_symmetry()
+    profile *= 2
+    assert np.isclose(profile.get_symmetry(), before, rtol=1e-9, atol=1e-9)
+    if tilt:
+        assert before > 0.05
+
+
+def test_symmetry_of_a_profile_kept_after_make_centered():
+    # make_centered moves the original's positions as well as returning a
+    # shifted profile, and the original must still compare mirrored points.
+    profile = Profile(x=GRID, y=flat_field(GRID, -4.5, 5.5))
+    centred = profile.make_centered()
+    assert np.isclose(centred.get_symmetry(), 0, atol=1e-9)
+    assert np.isclose(profile.get_symmetry(), 0, atol=1e-9)
+
+
+@pytest.mark.parametrize(
+    "left, right, step", [(62, 66, 1), (-100, 100, 10)], ids=["narrow", "wide"]
+)
+def test_integer_positions_give_the_same_umbra_and_symmetry_as_floats(
+    left, right, step
+):
+    # The sum 62 + 66 wraps in int8 (128 -> -128), and so does the difference
+    # 100 - (-100) (200 -> -56).
+    x = np.arange(left - 4 * step, right + 4 * step + 1, step)
+    y = flat_field(x.astype(float), left, right)
+    centre, half_width = (left + right) / 2, (right - left) / 2
+
+    expected_x = x[np.abs(x - centre) <= 0.8 * half_width]
+    for dtype in (np.int8, np.int16, np.int64, np.float64):
+        profile = Profile(x=x.astype(dtype), y=y)
+        np.testing.assert_array_equal(profile.slice_umbra().x, expected_x)
+        assert np.isclose(profile.get_symmetry(), 0, atol=1e-9)
+
+
 def test_make_symmetric():
     profiler = Profile().from_tuples(PROFILER)
     assert np.isclose(profiler.make_symmetric().get_symmetry(), 0.0)

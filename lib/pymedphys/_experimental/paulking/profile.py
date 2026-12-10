@@ -591,6 +591,15 @@ class Profile:
 
         return Profile(new_x, self.y, meta=self.meta)
 
+    def _edge_centre_and_half_width(self):
+        """Midpoint and half the distance between the edges, as floats.
+
+        The edge positions are converted before they are added or subtracted,
+        so integer positions cannot wrap around.
+        """
+        lt, rt = (float(edge) for edge in self.get_edges())
+        return (lt + rt) / 2, (rt - lt) / 2
+
     def slice_umbra(self):
         """umbra central 80%
 
@@ -603,8 +612,7 @@ class Profile:
         Profile
 
         """
-        lt, rt = self.get_edges()
-        centre, half_width = (lt + rt) / 2, (rt - lt) / 2
+        centre, half_width = self._edge_centre_and_half_width()
         start, stop = centre - 0.8 * half_width, centre + 0.8 * half_width
         idx = [i for i, d in enumerate(self.x) if d >= start and d <= stop]
         new_x = self.x[idx[0] : idx[-1] + 1]
@@ -715,11 +723,12 @@ class Profile:
         float
 
         """
-        lt, rt = self.get_edges()
-        centre = (lt + rt) / 2
+        centre, _ = self._edge_centre_and_half_width()
         umbra = self.slice_umbra()
         dose = umbra.y
-        mirrored = self.get_y(2 * centre - umbra.x)
+        # A new profile interpolates the current positions and doses, which
+        # an in-place scaling or shift leaves out of step with self.interp.
+        mirrored = Profile(self.x, self.y).get_y(2 * centre - umbra.x)
         return max(np.abs(np.subtract(dose, mirrored) / np.average(dose)))
 
     def make_symmetric(self):
