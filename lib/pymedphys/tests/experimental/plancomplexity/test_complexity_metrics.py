@@ -32,14 +32,20 @@ irregularity AI = AP^2 / (4 pi AA), the beam area BA and beam irregularity BI
 as the MU-weighted means of AA and AI, and the beam modulation
 BM = 1 - BA / (area of the union of the apertures).
 
-The module counts a leaf pair when its centre lies within the Y jaws and its
-leaves are at least 1 mm apart. For the beam area, the beam irregularity and
-the step-and-shoot MCS, it takes each interval's aperture at the interval's
-first control point. It takes the union of the apertures as each leaf pair's
-widest opening in the beam, which equals the union unless a leaf pair opens
-in separate places, as none does here. Every beam is synthetic, on
-the 60 leaf pairs of the Millennium 120 MLC that the module models, and every
-expected value is worked out by hand from these definitions.
+The module counts a leaf pair in the MCS when its centre lies within the Y
+jaws and its leaves are at least 1 mm apart (a convention of the module, not
+of the papers). For the beam area, the beam irregularity and the beam
+modulation it clips each leaf strip to the jaw-defined field, so that a Y jaw
+that crosses a leaf strip counts the part of the strip inside the jaws, and
+it counts a strip when its leaves are at least 1 mm apart before clipping. It
+takes each irradiating interval's aperture at the interval's first control
+point, and skips an interval that adds no meterset. The MCS reference is each
+leaf pair's widest opening over the control points that bound an irradiating
+interval, and the union of the apertures for the beam modulation is the
+union of the irradiating apertures, which differs from that reference when a
+leaf pair opens in separate places. Every beam is synthetic, on the 60 leaf
+pairs of the Millennium 120 MLC that the module models, and every expected
+value is worked out by hand from these definitions.
 """
 
 import math
@@ -101,11 +107,44 @@ def _mlc(rows, first=FIRST_PAIR_IN_FIELD):
     return _device("MLCX", list(a) + list(b))
 
 
-def _plan(control_points, beam_type="DYNAMIC", final_weight=1.0):
+MILLENNIUM_BOUNDARIES = tuple(
+    np.append(
+        LEAF_CENTRES - np.array(data.TrueBeamThick) / 2,
+        LEAF_CENTRES[-1] + data.TrueBeamThick[-1] / 2,
+    )
+)
+
+# The 60 leaf pairs of an HD120: 14 pairs of 5 mm, 32 of 2.5 mm, 14 of 5 mm.
+HD120_BOUNDARIES = (
+    list(np.arange(-110, -40, 5.0))
+    + list(np.arange(-40, 40, 2.5))
+    + list(np.arange(40, 111, 5.0))
+)
+
+DECLARED = ("ASYMX", "ASYMY", "MLCX")
+
+
+def _declared(types=DECLARED, boundaries=MILLENNIUM_BOUNDARIES):
+    """The Beam Limiting Device Sequence of a beam declaring ``types``."""
+    sequence = []
+    for device_type in types:
+        item = {"RTBeamLimitingDeviceType": device_type}
+        if device_type == "MLCX":
+            item["NumberOfLeafJawPairs"] = len(boundaries) - 1
+            if boundaries is not None:
+                item["LeafPositionBoundaries"] = [float(b) for b in boundaries]
+        else:
+            item["NumberOfLeafJawPairs"] = 1
+        sequence.append(item)
+    return sequence
+
+
+def _plan(control_points, beam_type="DYNAMIC", final_weight=1.0, declared=None):
     """A plan with one beam, from (cumulative weight, devices listed) pairs.
 
     A control point that lists no device has no Beam Limiting Device Position
-    Sequence, as DICOM allows when no device moves.
+    Sequence, as DICOM allows when no device moves. The beam declares the
+    devices ``declared``, by default both jaw pairs and the Millennium MLC.
     """
     sequence = []
     for weight, devices in control_points:
@@ -118,24 +157,32 @@ def _plan(control_points, beam_type="DYNAMIC", final_weight=1.0):
         "BeamName": "B",
         "BeamType": beam_type,
         "FinalCumulativeMetersetWeight": float(final_weight),
+        "BeamLimitingDeviceSequence": (_declared() if declared is None else declared),
         "ControlPointSequence": sequence,
     }
     return create.dicom_dataset_from_dict({"BeamSequence": [beam]})
 
 
-def _step_and_shoot(segments, final_weight=1.0):
+def _step_and_shoot(segments, final_weight=1.0, declared=None):
     """A STATIC beam from (meterset weight, devices listed) segments.
 
     Segment k is delivered between control points 2k and 2k + 1, and nothing
-    moves while the beam is on, so the second control point lists no device.
+    moves while the beam is on. The MLC changes between segments, so DICOM
+    requires its positions at every control point (PS3.3 C.8.8.14, Beam
+    Limiting Device Position Sequence); the jaws are listed only where a
+    segment gives them.
     """
     control_points = []
     cumulative = 0.0
+    mlc = None
     for weight, devices in segments:
+        for device in devices:
+            if device["RTBeamLimitingDeviceType"] == "MLCX":
+                mlc = device
         control_points.append((cumulative, devices))
         cumulative += weight
-        control_points.append((cumulative, []))
-    return _plan(control_points, "STATIC", final_weight)
+        control_points.append((cumulative, [mlc]))
+    return _plan(control_points, "STATIC", final_weight, declared)
 
 
 def _mcs(ds):
@@ -153,21 +200,24 @@ STRIP = [(20, -20, 20)]  # 4 x 10 cm
 
 
 @pytest.mark.parametrize(
-    "first_devices, later_jaws",
+    "first_devices, later_jaws, declared",
     [
         pytest.param(
             lambda mlc: _jaws() + [mlc],
             [],
+            DECLARED,
             id="jaws-in-first-control-point-only",
         ),
         pytest.param(
             lambda mlc: _jaws() + [mlc],
             _jaws(),
+            DECLARED,
             id="jaws-repeated-in-every-control-point",
         ),
         pytest.param(
             lambda mlc: [mlc] + _jaws()[::-1],
             [],
+            DECLARED,
             id="mlc-listed-before-the-jaws",
         ),
         pytest.param(
@@ -177,11 +227,14 @@ STRIP = [(20, -20, 20)]  # 4 x 10 cm
                 mlc,
             ],
             [],
+            ("X", "Y", "MLCX"),
             id="symmetric-jaw-types",
         ),
     ],
 )
-def test_devices_are_read_by_type_and_kept_until_they_move(first_devices, later_jaws):
+def test_devices_are_read_by_type_and_kept_until_they_move(
+    first_devices, later_jaws, declared
+):
     # DICOM PS3.3 C.8.8.14: the first control point gives every device, and
     # later ones only the devices that move. The arc opens a 10 x 10 cm square
     # at the first control point and a 4 x 10 cm strip at the next two, and
@@ -191,7 +244,8 @@ def test_devices_are_read_by_type_and_kept_until_they_move(first_devices, later_
             (0.0, first_devices(_mlc(SQUARE))),
             (0.5, later_jaws + [_mlc(STRIP)]),
             (1.0, later_jaws + [_mlc(STRIP)]),
-        ]
+        ],
+        declared=_declared(declared),
     )
 
     leaf_positions = operations.getMLCdata(ds)[0]["B"]
@@ -237,6 +291,67 @@ def test_mlc_with_a_different_number_of_leaf_pairs_raises():
 
     with pytest.raises(ValueError, match="60 leaf pairs"):
         operations.getMLCdata(ds)
+
+
+def test_mlc_with_other_leaf_boundaries_raises():
+    # An HD120 also has 60 leaf pairs and 120 positions, but its central 32
+    # leaf pairs are 2.5 mm wide, so the Millennium leaf widths would double
+    # its aperture area. DICOM PS3.3 C.8.8.14 (Table C.8-50) gives the
+    # boundaries in Leaf Position Boundaries (300A,00BE).
+    ds = _plan(
+        [(0.0, _jaws() + [_mlc(SQUARE)]), (1.0, [])],
+        declared=_declared(boundaries=HD120_BOUNDARIES),
+    )
+
+    with pytest.raises(ValueError, match="leaf boundaries"):
+        operations.getMLCdata(ds)
+
+
+def test_mlc_with_shifted_boundaries_of_the_same_leaf_count_raises():
+    shifted = [boundary + 5 for boundary in MILLENNIUM_BOUNDARIES]
+    ds = _plan(
+        [(0.0, _jaws() + [_mlc(SQUARE)]), (1.0, [])],
+        declared=_declared(boundaries=shifted),
+    )
+
+    with pytest.raises(ValueError, match="leaf boundaries"):
+        operations.getMLCdata(ds)
+
+
+def test_mlc_without_boundaries_raises():
+    declared = _declared()
+    del declared[-1]["LeafPositionBoundaries"]
+    ds = _plan([(0.0, _jaws() + [_mlc(SQUARE)]), (1.0, [])], declared=declared)
+
+    with pytest.raises(ValueError, match="leaf boundaries"):
+        operations.getMLCdata(ds)
+
+
+def test_beam_without_a_declared_mlc_or_device_sequence_raises():
+    no_mlc = _declared(("ASYMX", "ASYMY"))
+    ds = _plan([(0.0, _jaws() + [_mlc(SQUARE)]), (1.0, [])], declared=no_mlc)
+    with pytest.raises(ValueError, match="MLCX"):
+        operations.getMLCdata(ds)
+
+    ds = _plan([(0.0, _jaws() + [_mlc(SQUARE)]), (1.0, [])], declared=[])
+    with pytest.raises(ValueError, match="MLCX"):
+        operations.getMLCdata(ds)
+
+
+def test_a_jaw_the_beam_does_not_declare_is_not_required():
+    # DICOM requires the first control point to give the devices the beam
+    # declares (PS3.3 C.8.8.14). A beam with Y jaws and an MLC but no X jaws
+    # has an aperture within the Y jaws and the leaves; a beam that declares
+    # the X jaws and omits them at its first control point is incomplete.
+    y_only = _declared(("ASYMY", "MLCX"))
+    devices = [_device("ASYMY", (-50, 50)), _mlc(SQUARE)]
+    ds = _step_and_shoot([(1.0, devices)], declared=y_only)
+
+    assert _beam_complexity(ds) == pytest.approx((100, 4 / math.pi, 0))
+
+    omitted = _step_and_shoot([(1.0, [_device("ASYMY", (-50, 50)), _mlc(SQUARE)])])
+    with pytest.raises(ValueError, match="X jaw"):
+        operations.getMLCdata(omitted)
 
 
 # All 60 leaf pairs open, within Y jaws at -200 and +200 mm. Bank A is at -50
@@ -312,6 +427,128 @@ def test_unchanging_field_scores_the_same_wherever_it_sits(beam, shift):
     # Du et al: BA = 60 cm2, AI = 32^2 / (4 pi 60) = 64 / (15 pi), and the
     # union of the apertures is the field itself, so BM = 0.
     assert _beam_complexity(ds) == pytest.approx((60, 64 / (15 * math.pi), 0))
+
+
+def test_a_closed_aperture_between_irradiating_intervals_is_skipped():
+    # DICOM PS3.3 C.8.8.14.5: a configuration that adds no meterset is only a
+    # repositioning. The beam delivers 10 x 10 cm from control point 0 to 1
+    # and again from 3 to 4, and is closed at control point 2 with the beam
+    # off, so Du et al's BA, BI and BM and the MCS are those of the square.
+    closed = _mlc([(20, 0, 0)])
+    square = _mlc(SQUARE)
+    ds = _plan(
+        [
+            (0.0, _jaws() + [square]),
+            (0.5, [square]),
+            (0.5, [closed]),
+            (0.5, [square]),
+            (1.0, [square]),
+        ],
+        "STATIC",
+    )
+
+    assert _beam_complexity(ds) == pytest.approx((100, 4 / math.pi, 0))
+    assert _mcs(ds) == pytest.approx(1)
+
+
+@pytest.mark.parametrize("beam_type", ["STATIC", "DYNAMIC"])
+def test_a_configuration_without_meterset_is_not_a_beam_reference(beam_type):
+    # The beam delivers a 10 x 10 cm square, then opens to 20 x 10 cm with
+    # the beam off (the last interval adds no meterset). The irradiating
+    # aperture and the union of the irradiating apertures are both the
+    # square, so BM = 0, and each leaf pair's widest irradiating opening is
+    # 100 mm, so AAV = 1 and MCS = 1.
+    wide = _mlc([(20, -100, 100)])
+    square = _mlc(SQUARE)
+    ds = _plan(
+        [
+            (0.0, _jaws() + [square]),
+            (1.0, [square]),
+            (1.0, [wide]),
+        ],
+        beam_type,
+    )
+
+    assert _beam_complexity(ds) == pytest.approx((100, 4 / math.pi, 0))
+    assert _mcs(ds) == pytest.approx(1)
+
+
+def test_arc_reference_keeps_both_ends_of_an_irradiating_interval():
+    # The arc goes from a 4 x 10 cm strip to a 10 x 10 cm square over its
+    # one irradiating interval, then to 20 x 10 cm with the beam off.
+    # McNiven and Masi: the interval uses the mean of its two ends, with AAV
+    # 0.4 and 1 against a widest opening of 100 mm, so MCS = (0.4 + 1) / 2.
+    ds = _plan(
+        [
+            (0.0, _jaws() + [_mlc(STRIP)]),
+            (1.0, [_mlc(SQUARE)]),
+            (1.0, [_mlc([(20, -100, 100)])]),
+        ]
+    )
+
+    assert _mcs(ds) == pytest.approx(0.7)
+
+
+def test_beam_modulation_uses_the_union_of_separate_openings():
+    # Two segments of equal weight open the same 20 leaf pairs over
+    # X = -60 to -20 mm and +20 to +60 mm: each 4 x 10 cm = 40 cm2. Du et al
+    # Eq. (4): the union is 80 cm2, so BM = 1 - 40 / 80 = 0.5, and each
+    # aperture has AI = 28^2 / (4 pi 40) = 4.9 / pi. McNiven's AAV reference
+    # is each leaf pair's widest opening, -60 to 60 mm = 120 mm, so
+    # AAV = 40 / 120 and MCS = 1 / 3.
+    left = _mlc([(20, -60, -20)])
+    right = _mlc([(20, 20, 60)])
+    ds = _step_and_shoot([(0.5, _jaws() + [left]), (0.5, [right])])
+
+    assert _beam_complexity(ds) == pytest.approx((40, 4.9 / math.pi, 0.5))
+    assert _mcs(ds) == pytest.approx(1 / 3)
+
+
+def test_beam_modulation_union_of_overlapping_openings():
+    # 10 x 10 cm square and the same square moved 5 cm: 100 cm2 each, union
+    # 150 cm2, so BM = 1 - 100 / 150 = 1 / 3.
+    first = _mlc(SQUARE)
+    second = _mlc(_shifted(SQUARE, 50))
+    ds = _step_and_shoot([(0.5, _jaws(x=(-200, 200)) + [first]), (0.5, [second])])
+
+    assert _beam_complexity(ds)[2] == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize(
+    "jaws, area, perimeter",
+    [
+        # Du et al Sec. 2.A: the aperture is the opening within the jaw
+        # field. 10 x 10 cm opening, X jaws at +-30 mm: 6 x 10 cm.
+        pytest.param(_jaws(x=(-30, 30)), 60, 32, id="x-jaws"),
+        # Y jaws at +-28 mm cross the 5 mm leaf strips: 10 x 5.6 cm.
+        pytest.param(_jaws(y=(-28, 28)), 56, 31.2, id="y-jaws-across-leaves"),
+        pytest.param(_jaws(x=(-30, 30), y=(-28, 28)), 33.6, 23.2, id="both"),
+        # Jaws asymmetric about the opening: X from -50 to 20 mm.
+        pytest.param(_jaws(x=(-50, 20)), 70, 34, id="asymmetric-x-jaws"),
+    ],
+)
+def test_aperture_is_clipped_to_the_jaw_field(jaws, area, perimeter):
+    ds = _step_and_shoot([(1.0, jaws + [_mlc(SQUARE)])])
+
+    irregularity = perimeter**2 / (4 * math.pi * area)
+    assert _beam_complexity(ds)[:2] == pytest.approx((area, irregularity))
+
+
+@pytest.mark.parametrize(
+    "x_jaws, y, area, perimeter",
+    [
+        ((-30, 30), 50, 60, 32),
+        ((-50, 20), 50, 70, 34),
+        ((-200, 200), 28, 56, 31.2),
+    ],
+)
+def test_area_and_perimeter_clip_each_jaw_direction(x_jaws, y, area, perimeter):
+    a, b = _rows(*SQUARE)
+
+    assert _calcApertureArea(LEAF_CENTRES, a, b, y, -y, *x_jaws) == pytest.approx(area)
+    assert _calcAperturePerim(LEAF_CENTRES, a, b, y, -y, *x_jaws) == pytest.approx(
+        perimeter
+    )
 
 
 # An aperture whose banks vary differently. Bank A is at -10 mm for 5 leaf
@@ -393,24 +630,31 @@ def test_aperture_area_and_perimeter(rows, first, y_jaw, area, perimeter):
 
 
 def test_aperture_perimeter_matches_the_aperture_drawn_on_a_grid():
-    # Random apertures drawn on a 1 mm grid: the perimeter is the number of
-    # grid edges between open and closed squares. Leaf positions are whole
-    # millimetres and leaf edges multiples of 5 mm, so the drawing is exact.
+    # Random apertures drawn on a 1 mm grid within the jaw field: the
+    # perimeter is the number of grid edges between open and closed squares.
+    # Leaf positions and X jaws are whole millimetres and the Y jaws and leaf
+    # edges multiples of 5 mm, so the drawing is exact.
     rng = np.random.default_rng(2026)
     thicknesses = np.array(data.TrueBeamThick)
     lower_edges = (LEAF_CENTRES - thicknesses / 2).astype(int)
     for _ in range(50):
         y_lower = -5 * int(rng.integers(0, 40))
         y_upper = 5 * int(rng.integers(0, 40))
+        x_lower = -int(rng.integers(0, 150))
+        x_upper = int(rng.integers(0, 150))
         a = rng.integers(-150, 100, LEAF_PAIRS)
         b = a + rng.integers(0, 100, LEAF_PAIRS)
 
         grid = np.zeros((400, 400), dtype=bool)  # y and x from -200 to 200 mm
         for pair in range(LEAF_PAIRS):
-            in_field = y_lower <= LEAF_CENTRES[pair] <= y_upper
-            if in_field and b[pair] - a[pair] >= 1:
-                y = lower_edges[pair] + 200
-                grid[y : y + thicknesses[pair], a[pair] + 200 : b[pair] + 200] = True
+            if b[pair] - a[pair] < 1:
+                continue
+            bottom = max(lower_edges[pair], y_lower)
+            top = min(lower_edges[pair] + thicknesses[pair], y_upper)
+            left = max(a[pair], x_lower)
+            right = min(b[pair], x_upper)
+            if top > bottom and right > left:
+                grid[bottom + 200 : top + 200, left + 200 : right + 200] = True
         padded = np.pad(grid, 1)
         edges = np.sum(padded[1:] != padded[:-1]) + np.sum(
             padded[:, 1:] != padded[:, :-1]
@@ -418,9 +662,9 @@ def test_aperture_perimeter_matches_the_aperture_drawn_on_a_grid():
 
         a = a.astype(float)
         b = b.astype(float)
-        assert _calcApertureArea(LEAF_CENTRES, a, b, y_upper, y_lower) == pytest.approx(
-            np.sum(grid) / 100
-        )
+        assert _calcApertureArea(
+            LEAF_CENTRES, a, b, y_upper, y_lower, x_lower, x_upper
+        ) == pytest.approx(np.sum(grid) / 100)
         assert _calcAperturePerim(
-            LEAF_CENTRES, a, b, y_upper, y_lower
+            LEAF_CENTRES, a, b, y_upper, y_lower, x_lower, x_upper
         ) == pytest.approx(edges / 10)
