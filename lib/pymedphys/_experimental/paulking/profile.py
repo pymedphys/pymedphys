@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Paul King, Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -590,18 +591,30 @@ class Profile:
 
         return Profile(new_x, self.y, meta=self.meta)
 
+    def _edge_centre_and_half_width(self):
+        """Midpoint and half the distance between the edges, as floats.
+
+        The edge positions are converted before they are added or subtracted,
+        so integer positions cannot wrap around.
+        """
+        lt, rt = (float(edge) for edge in self.get_edges())
+        return (lt + rt) / 2, (rt - lt) / 2
+
     def slice_umbra(self):
         """umbra central 80%
 
         Source dose profile sliced to include only the central region between beam edges.
+        The region covers 80% of the distance between the edges and is centred midway
+        between them.
 
         Returns
         -------
         Profile
 
         """
-        lt, rt = self.get_edges()
-        idx = [i for i, d in enumerate(self.x) if d >= 0.8 * lt and d <= 0.8 * rt]
+        centre, half_width = self._edge_centre_and_half_width()
+        start, stop = centre - 0.8 * half_width, centre + 0.8 * half_width
+        idx = [i for i, d in enumerate(self.x) if d >= start and d <= stop]
         new_x = self.x[idx[0] : idx[-1] + 1]
         new_y = self.y[idx[0] : idx[-1] + 1]
 
@@ -701,15 +714,22 @@ class Profile:
         """max point diff relative to mean
 
         Calculated as the maximum difference between corresponding points
-        on opposite sides of the profile center, relative to mean dose.
+        on opposite sides of the profile centre, relative to mean dose.
+        The centre is midway between the edges, and each point of the umbra
+        is compared with the interpolated dose at its mirror image.
 
         Returns
         -------
         float
 
         """
-        dose = self.slice_umbra().y
-        return max(np.abs(np.subtract(dose, dose[::-1]) / np.average(dose)))
+        centre, _ = self._edge_centre_and_half_width()
+        umbra = self.slice_umbra()
+        dose = umbra.y
+        # A new profile interpolates the current positions and doses, which
+        # an in-place scaling or shift leaves out of step with self.interp.
+        mirrored = Profile(self.x, self.y).get_y(2 * centre - umbra.x)
+        return max(np.abs(np.subtract(dose, mirrored) / np.average(dose)))
 
     def make_symmetric(self):
         """avg of corresponding points
