@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Derek Lane
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -233,3 +234,66 @@ def test_session_offsets_split_within_the_same_minute():
         (1, [1.0, 0.0, 0.0]),
         (2, [2.0, 0.0, 0.0]),
     ]
+
+
+@pytest.mark.parametrize(
+    "offsets, expected",
+    [
+        # an offset of zero is still an offset, so it counts towards the mean
+        ([(2.0, 0.0, 0.0), (0.0, 0.0, 0.0)], [1.0, 0.0, 0.0]),
+        ([(0.0, 0.0, 0.0), (0.0, 0.0, 0.0)], [0.0, 0.0, 0.0]),
+        # sessions without an offset (None) are left out
+        ([(3.0, -1.0, 0.5), None, (0.0, 0.0, 0.0)], [1.5, -0.5, 0.25]),
+        ([None, None], None),
+    ],
+    ids=["some-zero", "all-zero", "zero-and-none", "all-none"],
+)
+def test_mean_session_offset_counts_zero_offsets(monkeypatch, offsets, expected):
+    def fake_session_offsets_for_site(connection, sit_set_id, session_interval=None):  # pylint: disable = unused-argument
+        for number, offset in enumerate(offsets, start=1):
+            yield number, None if offset is None else np.array(offset)
+
+    monkeypatch.setattr(
+        sessions, "session_offsets_for_site", fake_session_offsets_for_site
+    )
+    mean = mean_session_offset_for_site(None, 1)
+    assert (None if mean is None else mean.tolist()) == expected
+
+
+def mean_offset_from_rows(rows):
+    """Mean offset for one session per row, each imaged just before treatment"""
+    tx = [at(10, days=day) for day in range(len(rows))]
+    offsets = [
+        (at(10, days=day) - timedelta(minutes=5), *row) for day, row in enumerate(rows)
+    ]
+    mean = mean_session_offset_for_site(FakeConnection(tx, offsets=offsets), 1)
+    return None if mean is None else mean.tolist()
+
+
+@pytest.mark.parametrize(
+    "rows, expected",
+    [
+        # known zeros count; a row of SQL NULL (None) is left out, as on main
+        (
+            [(2.0, -1.0, 0.5), (None, None, None), (0.0, 0.0, 0.0)],
+            [1.0, -0.5, 0.25],
+        ),
+        ([(None, None, None), (0.0, 0.0, 0.0)], [0.0, 0.0, 0.0]),
+        ([(None, None, None)], None),
+        # a row with some translations missing is left out whole
+        (
+            [(2.0, -1.0, 0.5), (4.0, None, 1.0), (0.0, 0.0, 0.0)],
+            [1.0, -0.5, 0.25],
+        ),
+        ([(3.0, None, None), (None, 0.0, 0.0)], None),
+    ],
+    ids=[
+        "null-row-with-known-rows",
+        "null-row-with-zero",
+        "only-null-row",
+        "partial-row-with-known-rows",
+        "only-partial-rows",
+    ],
+)
+def test_mean_session_offset_leaves_out_missing_translations(rows, expected):
+    assert mean_offset_from_rows(rows) == expected

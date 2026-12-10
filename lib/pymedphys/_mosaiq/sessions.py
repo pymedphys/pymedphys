@@ -334,13 +334,18 @@ def mean_session_offset_for_site(
     -------
     Optional[np.ndarray]
         mean of the session offset translation component for the site,
-        or None if there are no session offsets
+        or None if there are no session offsets. Sessions without an
+        offset are left out, and so is a session whose selected offset
+        record has any of its three translations missing (SQL NULL, which
+        the database driver returns as None), because its vector is
+        incomplete. A translation of zero is a known value and counts like
+        any other.
     """
     offsets: list[np.ndarray] = []
     for _, offset in session_offsets_for_site(
         connection, sit_set_id, session_interval=session_interval
     ):
-        if offset is not None and np.any(offset):
+        if offset is not None and not any(value is None for value in offset):
             offsets.append(offset)
 
     if offsets:
