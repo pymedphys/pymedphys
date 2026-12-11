@@ -18,7 +18,7 @@
 import copy
 from typing import Sequence
 
-from pymedphys._imports import matplotlib, plt, pydicom, scipy
+from pymedphys._imports import matplotlib, plt, pydicom
 from pymedphys._imports import numpy as np
 
 from pymedphys._coordinate_systems.transforms import DICOM_PATIENT
@@ -39,41 +39,8 @@ from .structure import pull_structure
 # pylint: disable=C0103
 
 
-def zyx_and_dose_from_dataset(dataset):
-    """Return a DICOM RT Dose grid with ascending (z, y, x) DICOM axes.
-
-    Parameters
-    ----------
-    dataset : pydicom.dataset.Dataset
-        An RT Dose dataset whose Image Orientation (Patient) is one of the
-        eight supported transverse cardinal orientations (head or feet first; supine,
-        prone, or decubitus left or right).
-
-    Returns
-    -------
-    coords : tuple of numpy.ndarray
-        The (z, y, x) DICOM axes of the dose grid, each strictly ascending.
-    dose : numpy.ndarray
-        The dose, indexed ``dose[i_z, i_y, i_x]`` at ``(z[i_z], y[i_y], x[i_x])``.
-
-    Notes
-    -----
-    The pixel array is reordered to match the axes: an axis the scanner
-    stored in descending order (for example x for head first prone, or z
-    for feet first) is flipped, and for decubitus orientations, whose rows
-    run along x, rows and columns are swapped. For head first supine with
-    increasing slice offsets the dose is the pixel array unchanged. Head
-    first supine grids with decreasing slice offsets are reversed in z.
-
-    Accepted direction cosines within 1e-4 of a supported cardinal orientation
-    are snapped to it for axis extraction; the positional effect grows with
-    grid extent. The rearrangement itself does not resample dose or move voxels. Keep the
-    returned coordinates and dose together when indexing or plotting.
-    Gamma calculated with this pair as its reference has the same shape and
-    index order as the returned dose, which can differ from ``pixel_array``.
-    To recover raw storage order, apply the inverse reversals and dimension
-    permutation to the result.
-    """
+def _patient_dose_arrays(dataset, *, storage_order=False):
+    """Read writable, contiguous dose samples and coordinates in patient order."""
     geometry = _DoseGridGeometry.from_dataset(dataset)
     x, y, z = geometry.dicom_axes()
     dose = dose_from_dataset(dataset)
@@ -81,18 +48,53 @@ def zyx_and_dose_from_dataset(dataset):
     slices = geometry.local_axes[2].size
     dose = dose.reshape(slices, int(dataset.Rows), int(dataset.Columns))
 
+    if storage_order:
+        # The geometry gives the pixel dimension corresponding to each
+        # patient direction. Name the raw dimensions without moving voxels.
+        names = sorted(
+            zip(
+                geometry.xyz_to_pixel_dimensions, ("x", "y", "z"), (x, y, z), strict=True
+            )
+        )
+        return {name: points for _, name, points in names}, dose
+
     # Map pixel dimensions (slice, row, column) onto patient (z, y, x).
     dose = np.transpose(dose, geometry.xyz_to_pixel_dimensions[::-1])
 
-    axes = [z, y, x]
-    for dimension, axis in enumerate(axes):
-        if axis.size > 1 and axis[1] < axis[0]:
-            axes[dimension] = axis[::-1]
+    coords = {"z": z, "y": y, "x": x}
+    for dimension, (name, points) in enumerate(coords.items()):
+        if points[0] > points[-1]:
+            points = points[::-1]
             dose = np.flip(dose, axis=dimension)
-
-    coords = tuple(np.ascontiguousarray(axis) for axis in axes)
+        coords[name] = np.ascontiguousarray(points)
 
     return coords, np.ascontiguousarray(dose)
+
+
+def zyx_and_dose_from_dataset(dataset):
+    """Return writable coordinates and dose arrays from a DICOM RT Dose.
+
+    Parameters
+    ----------
+    dataset : pydicom.dataset.Dataset
+        An RT Dose dataset supported by :func:`pymedphys.dicom.dose_grid`.
+
+    Returns
+    -------
+    coords : tuple of numpy.ndarray
+        Ascending patient coordinates in mm, ordered as ``(z, y, x)``.
+    dose : numpy.ndarray
+        Scaled dose indexed by ``[i_z, i_y, i_x]``. See
+        :func:`pymedphys.dicom.dose_grid` for the mapping from stored pixels.
+
+    Notes
+    -----
+    Use :func:`pymedphys.dicom.dose_grid` to keep these arrays together and
+    access coordinates by name. This tuple interface remains available for
+    code that modifies the arrays in place.
+    """
+    coords, values = _patient_dose_arrays(dataset)
+    return (coords["z"], coords["y"], coords["x"]), values
 
 
 def dose_from_dataset(ds):
@@ -101,65 +103,79 @@ def dose_from_dataset(ds):
     return ds.pixel_array * ds.DoseGridScaling
 
 
-def dose_grid(dataset) -> Grid:
-    """Read a DICOM RT Dose as a grid of patient coordinates.
+def dose_grid(dataset, *, storage_order: bool = False) -> Grid:
+    """Read scaled RT Dose values with named DICOM patient coordinates.
 
     Parameters
     ----------
     dataset : pydicom.dataset.Dataset
-        An RT Dose dataset in one of the supported transverse cardinal
-        orientations.
+        An RT Dose in one of the eight transverse cardinal orientations
+        (head or feet first, supine, prone or decubitus left or right).
+    storage_order : bool, optional
+        Keep slice, row and column order and the original coordinate
+        directions. Defaults to ascending z, y and x. Use this option to
+        align a result with the pixel array before writing it back.
 
     Returns
     -------
     pymedphys.Grid
-        Scaled dose indexed by ``("z", "y", "x")`` in the DICOM patient
-        coordinate system, with ascending coordinates in mm. A single slice
-        has a z dimension of length one.
+        Read-only dose values indexed by ``("z", "y", "x")`` by default with coordinates
+        in mm. A single slice keeps a z dimension of length one.
+        Use ``grid.coords["x"]`` to read a coordinate vector and
+        ``grid.values.copy()`` to obtain an editable dose array.
+
+    Raises
+    ------
+    TypeError
+        If storage_order is not a Boolean.
+    ValueError
+        If the geometry is invalid or the orientation is unsupported.
 
     Notes
     -----
-    The same geometry rules apply as for
-    :func:`pymedphys.dicom.zyx_and_dose_from_dataset`. Before comparing doses,
-    establish that their coordinates are in a common physical frame and apply
-    any required registration.
+    Direction cosines within 1e-4 of a supported cardinal orientation are
+    snapped to it. The positional effect grows with the grid extent.
+    Rows and columns swap for decubitus orientations, and each descending
+    dimension is reversed together with its coordinates. For head first
+    supine, increasing slice offsets preserve the storage layout and
+    decreasing offsets reverse the slices. No dose is resampled.
+
+    A gamma array on this reference has the grid's layout. To recover
+    pixel order use ``stored = dose_grid(dataset, storage_order=True)``
+    and then ``result.conform_to(stored).values``.
+    DoseGridScaling is applied in the dataset's dose units. Before comparing
+    doses, check the units and establish a common physical frame, applying
+    any required registration. The grid records the coordinate system only.
     """
-    coords, values = zyx_and_dose_from_dataset(dataset)
-    return Grid(
-        values,
-        dict(zip(("z", "y", "x"), coords, strict=True)),
-        coordinate_system=DICOM_PATIENT,
-    )
+    if not isinstance(storage_order, (bool, np.bool_)):
+        raise TypeError("storage_order must be a Boolean.")
+    coords, values = _patient_dose_arrays(dataset, storage_order=storage_order)
+    return Grid(values, coords, coordinate_system=DICOM_PATIENT)
 
 
 def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):
-    """Interpolates across a DICOM dose dataset.
+    """Interpolate dose at every combination of three coordinate vectors.
 
     Parameters
     ----------
-    interp_coords : tuple(z, y, x)
-        A tuple of coordinates in DICOM order, z axis first, then y, then x
-        where x, y, and z are DICOM axes.
-    dicom_dose_dataset : pydicom.Dataset
-        An RT DICOM Dose object
+    interp_coords : tuple of array_like
+        One-dimensional patient coordinates in mm, ordered as ``(z, y, x)``.
+    dicom_dose_dataset : pydicom.dataset.Dataset
+        An RT Dose dataset supported by :func:`pymedphys.dicom.dose_grid`.
+
+    Returns
+    -------
+    numpy.ndarray
+        Dose of shape ``(len(z), len(y), len(x))`` in the requested order.
+
+    Raises
+    ------
+    ValueError
+        If a coordinate is outside the dose grid or a vector is invalid.
     """
-
-    interp_z = np.asarray(interp_coords[0])[:, None, None]
-    interp_y = np.asarray(interp_coords[1])[None, :, None]
-    interp_x = np.asarray(interp_coords[2])[None, None, :]
-
-    coords, dicom_dose_dataset = zyx_and_dose_from_dataset(dicom_dose_dataset)
-    interpolation = scipy.interpolate.RegularGridInterpolator(
-        coords, dicom_dose_dataset
-    )
-
-    try:
-        result = interpolation((interp_z, interp_y, interp_x))
-    except ValueError:
-        print(f"coords: {coords}")
-        raise
-
-    return result
+    grid = dose_grid(dicom_dose_dataset)
+    z, y, x = np.ix_(*[np.asarray(vector) for vector in interp_coords])
+    return grid.sample(z=z, y=y, x=x)
 
 
 def depth_dose(depths, dose_dataset, plan_dataset):

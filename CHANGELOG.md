@@ -12,11 +12,26 @@ This project adheres to
 
 ## Unreleased
 
+### Named grid operations
+
+Select points by name with `grid.isel(z=2)`. The selected position stays in
+`grid.fixed_coords` until explicitly removed with `drop_fixed("z")`.
+Use `ascending()` to reverse descending dimensions, `conform_to(other)`
+to align the same samples by name and `with_values(array)` for a derived
+quantity. For linear interpolation use `sample(**positions)`. Supply
+`other.meshgrid()` to sample every point on another grid after checking
+their physical alignment. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+
 ### Labelled DICOM dose grids
 
 `pymedphys.dicom.dose_grid(dataset)` returns scaled RT Dose values as a
 `Grid` with ascending z, y and x coordinates in the DICOM patient system.
-The result keeps a z dimension for a single slice.
+The result keeps a z dimension for a single slice. Use `grid.coords["x"]`
+to obtain x coordinates and `grid.values.copy()` for editable dose values.
+`zyx_and_dose_from_dataset` continues to return writable arrays.
+Use `dose_grid(dataset, storage_order=True)` to recover the stored pixel layout.
+Out-of-bounds dose interpolation now identifies the dimension and its
+limits in the exception and no longer prints the entire coordinate set.
 [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
 
 ### Executed-test coverage evidence
