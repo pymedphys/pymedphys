@@ -29,6 +29,7 @@ import fractions
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
+import pymedphys
 from pymedphys._gamma.implementation import shell
 from pymedphys.tests.gamma._fixtures import gamma_from_arrays
 
