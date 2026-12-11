@@ -38,7 +38,12 @@ DEID_MATRIX_PAGE = DOCS_PATH.joinpath(
     "contrib", "info", "deidentification-requirements.md"
 )
 
-FILES_TO_PRE_DOWNLOAD = ["original_dose_beam_4.dcm", "logfile_dose_beam_4.dcm"]
+FILES_TO_PRE_DOWNLOAD = [
+    "original_dose_beam_4.dcm",
+    "logfile_dose_beam_4.dcm",
+    "dose_film_1D_z0mm.csv",
+    "dose_MC_1D_z0mm.csv",
+]
 
 
 FILE_COPY_MAPPING = [
