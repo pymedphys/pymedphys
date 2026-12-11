@@ -49,8 +49,8 @@ def _rearrange(grid, order, reversed_dims):
     return changed.transpose(*order)
 
 
-@pytest.mark.parametrize("order", itertools.permutations(("z", "y", "x")))
-@pytest.mark.parametrize("flips", itertools.product([False, True], repeat=3))
+@pytest.mark.parametrize("order", tuple(itertools.permutations(("z", "y", "x"))))
+@pytest.mark.parametrize("flips", tuple(itertools.product((False, True), repeat=3)))
 def test_working_arrays_are_independent_of_physical_grid_layout(order, flips):
     reference, evaluation = _case()
     reversed_dims = {
