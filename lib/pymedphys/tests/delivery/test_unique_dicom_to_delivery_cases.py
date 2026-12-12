@@ -22,7 +22,7 @@ import pymedphys
 
 LEAF_PAIR_WIDTHS = (10,) + (5,) * 78 + (10,)
 MAX_LEAF_GAP = 410
-GRID_RESOLUTION = 1
+GRID_SPACING = 1
 
 
 GAMMA_OPTIONS = {
@@ -42,35 +42,26 @@ def test_dicom_trf_comparison(_data_paths):
     details regarding the use case.
     """
 
-    GRID = pymedphys.metersetmap.grid(
-        max_leaf_gap=MAX_LEAF_GAP,
-        grid_resolution=GRID_RESOLUTION,
-        leaf_pair_widths=LEAF_PAIR_WIDTHS,
-    )
-    COORDS = (GRID["jaw"], GRID["mlc"])
-
     dicom_paths, trf_paths = _data_paths
 
     dicom_deliveries = [pymedphys.Delivery.from_dicom(path) for path in dicom_paths]
     trf_deliveries = [pymedphys.Delivery.from_trf(path) for path in trf_paths]
 
     for dicom_delivery, trf_delivery in zip(dicom_deliveries, trf_deliveries):
-        dicom_metersetmap = dicom_delivery.metersetmap(
+        dicom_metersetmap = dicom_delivery.metersetmap_grid(
             max_leaf_gap=MAX_LEAF_GAP,
-            grid_resolution=GRID_RESOLUTION,
+            spacing=GRID_SPACING,
             leaf_pair_widths=LEAF_PAIR_WIDTHS,
         )
-        trf_metersetmap = trf_delivery.metersetmap(
+        trf_metersetmap = trf_delivery.metersetmap_grid(
             max_leaf_gap=MAX_LEAF_GAP,
-            grid_resolution=GRID_RESOLUTION,
+            spacing=GRID_SPACING,
             leaf_pair_widths=LEAF_PAIR_WIDTHS,
         )
 
         result = pymedphys.gamma(
-            COORDS,
-            _to_tuple(dicom_metersetmap),
-            COORDS,
-            _to_tuple(trf_metersetmap),
+            dicom_metersetmap,
+            trf_metersetmap,
             **GAMMA_OPTIONS,
         )
 
@@ -87,7 +78,3 @@ def _data_paths():
         assert path.exists()
 
     return dicom_paths, trf_paths
-
-
-def _to_tuple(array):
-    return tuple(map(tuple, array))

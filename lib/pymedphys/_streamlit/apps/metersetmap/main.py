@@ -45,13 +45,7 @@ DATA_OPTION_LABELS = {
 
 LEAF_PAIR_WIDTHS = (10,) + (5,) * 78 + (10,)
 MAX_LEAF_GAP = 410
-GRID_RESOLUTION = 1
-GRID = pymedphys.metersetmap.grid(
-    max_leaf_gap=MAX_LEAF_GAP,
-    grid_resolution=GRID_RESOLUTION,
-    leaf_pair_widths=LEAF_PAIR_WIDTHS,
-)
-COORDS = (GRID["jaw"], GRID["mlc"])
+GRID_SPACING = 1
 
 
 def sidebar_overview():
@@ -216,40 +210,69 @@ def get_input_data_ui(
     return results
 
 
-@st.cache_data
-def to_tuple(array):
-    return tuple(map(tuple, array))
-
-
 def gamma_description(settings):
-    """What a gamma result tested: its normalisation, criteria and cutoff."""
+    """Identify the MU and distance criteria and the lower MU cutoff."""
     return (
         f"{settings.normalisation.capitalize()} Gamma "
-        f"({settings.dose_criterion_percent:g}%/"
-        f"{settings.distance_criterion_mm:g}mm, "
-        f"{settings.lower_dose_cutoff_percent:g}% dose cutoff)"
+        f"({settings.dose_criterion_percent:g}% MU / "
+        f"{settings.distance_criterion_mm:g} mm, "
+        f"{settings.lower_dose_cutoff_percent:g}% MU cutoff)"
     )
 
 
 def gamma_statistics(gamma_result):
-    """How many analysed points passed, with the mean and largest gamma."""
-    valid_gamma = gamma_result.gamma[~np.isnan(gamma_result.gamma)]
+    """Describe the analysed points, including any limits on reported values."""
+    counts = gamma_result.counts
+    if not counts.analysed:
+        return "No points analysed"
 
-    return (
-        f"Passed: {gamma_result.percent_passed:.2f}% "
-        f"({gamma_result.passed} of {gamma_result.analysed} points) | "
-        f"Mean Gamma: {np.mean(valid_gamma):.2f} | "
-        f"Max Gamma: {np.max(valid_gamma):.2f}"
+    passed = (
+        f"Passed {counts.percent_passed:.2f}% "
+        f"({counts.passed} of {counts.analysed} analysed points)"
     )
+    if gamma_result.settings.skip_once_passed:
+        return passed
+
+    values = gamma_result.values
+    valid_gamma = values[~np.isnan(values)]
+    return (
+        f"{passed}\nReported gamma mean {np.mean(valid_gamma):.2f} | "
+        f"Reported gamma maximum {np.max(valid_gamma):.2f}"
+    )
+
+
+def gamma_summary(gamma_result):
+    """Use the same settings and counts on screen and in the saved reports."""
+    settings = gamma_result.settings
+    cap = (
+        "No gamma cap"
+        if settings.gamma_cap is None
+        else f"Gamma capped at {settings.gamma_cap:g}"
+    )
+    lines = [
+        gamma_description(settings),
+        gamma_statistics(gamma_result),
+        f"Cutoff {settings.lower_dose_cutoff:g} MU "
+        f"({settings.lower_dose_cutoff_percent:g}% of {settings.normalisation_dose:g} MU) "
+        f"| {settings.eligible} eligible points | {cap}",
+    ]
+    if settings.random_subset is not None:
+        sampling = f"Random subset requested {settings.random_subset}"
+        if settings.random_seed is not None:
+            sampling += f" (seed {settings.random_seed})"
+        lines.append(sampling)
+    if settings.skip_once_passed:
+        lines.append("Early stopping gives upper bounds for passing points.")
+    return "\n".join(lines)
 
 
 def plot_gamma_hist(gamma_result):
-    valid_gamma = gamma_result.gamma[~np.isnan(gamma_result.gamma)]
+    values = gamma_result.values
+    valid_gamma = values[~np.isnan(values)]
 
-    plt.hist(valid_gamma, 50, density=True)
-    plt.title(
-        f"{gamma_description(gamma_result.settings)}\n{gamma_statistics(gamma_result)}"
-    )
+    if valid_gamma.size:
+        plt.hist(valid_gamma, 50, density=True)
+    plt.title(gamma_summary(gamma_result), fontsize=10)
 
 
 def plot_and_save_results(
@@ -260,29 +283,30 @@ def plot_and_save_results(
     header_text="",
     footer_text="",
 ):
-    gamma = gamma_result.gamma
+    gamma = gamma_result.values
     reference_filepath = png_record_directory.joinpath("reference.png")
     evaluation_filepath = png_record_directory.joinpath("evaluation.png")
     diff_filepath = png_record_directory.joinpath("diff.png")
     gamma_filepath = png_record_directory.joinpath("gamma.png")
 
-    diff = evaluation_metersetmap - reference_metersetmap
+    reference_values = reference_metersetmap.values
+    evaluation_metersetmap = evaluation_metersetmap.reorder_like(reference_metersetmap)
+    evaluation_values = evaluation_metersetmap.values
+    diff = evaluation_values - reference_values
 
-    largest_metersetmap = np.max(
-        [np.max(evaluation_metersetmap), np.max(reference_metersetmap)]
-    )
+    largest_metersetmap = np.max([np.max(evaluation_values), np.max(reference_values)])
     largest_diff = np.max(np.abs(diff))
 
     imageio.imwrite(
         reference_filepath,
         st_misc.normalize_and_convert_to_uint8(
-            reference_metersetmap, vmin=0, vmax=largest_metersetmap
+            reference_values, vmin=0, vmax=largest_metersetmap
         ),
     )
     imageio.imwrite(
         evaluation_filepath,
         st_misc.normalize_and_convert_to_uint8(
-            evaluation_metersetmap, vmin=0, vmax=largest_metersetmap
+            evaluation_values, vmin=0, vmax=largest_metersetmap
         ),
     )
     imageio.imwrite(
@@ -327,24 +351,25 @@ def plot_and_save_results(
 
     plt.sca(axs[2, 0])
     pymedphys.metersetmap.display(
-        GRID, reference_metersetmap, vmin=0, vmax=largest_metersetmap
+        reference_metersetmap, vmin=0, vmax=largest_metersetmap
     )
     axs[2, 0].set_title("Reference MetersetMap")
 
     plt.sca(axs[2, 1])
     pymedphys.metersetmap.display(
-        GRID, evaluation_metersetmap, vmin=0, vmax=largest_metersetmap
+        evaluation_metersetmap, vmin=0, vmax=largest_metersetmap
     )
     axs[2, 1].set_title("Evaluation MetersetMap")
 
     plt.sca(axs[3, 0])
+    diff_grid = reference_metersetmap.with_values(diff)
     pymedphys.metersetmap.display(
-        GRID, diff, cmap="seismic", vmin=-largest_diff, vmax=largest_diff
+        diff_grid, cmap="seismic", vmin=-largest_diff, vmax=largest_diff
     )
     plt.title("Evaluation - Reference")
 
     plt.sca(axs[3, 1])
-    pymedphys.metersetmap.display(GRID, gamma, cmap="coolwarm", vmin=0, vmax=2)
+    pymedphys.metersetmap.display(gamma_result, cmap="coolwarm", vmin=0, vmax=2)
     plt.title(gamma_description(gamma_result.settings))
 
     plt.sca(ax_hist)
@@ -355,30 +380,29 @@ def plot_and_save_results(
 
 @st.cache_data(hash_funcs={pymedphys.Delivery: hash})
 def calculate_metersetmap(delivery):
-    return delivery.metersetmap(
+    return delivery.metersetmap_grid(
         max_leaf_gap=MAX_LEAF_GAP,
-        grid_resolution=GRID_RESOLUTION,
+        spacing=GRID_SPACING,
         leaf_pair_widths=LEAF_PAIR_WIDTHS,
     )
 
 
 def calculate_batch_metersetmap(deliveries):
-    metersetmap = calculate_metersetmap(deliveries[0])
+    first = calculate_metersetmap(deliveries[0])
+    if len(deliveries) == 1:
+        return first
 
-    for delivery in deliveries[1::]:
-        metersetmap = metersetmap + calculate_metersetmap(delivery)
+    total = first.values.copy()
+    for delivery in deliveries[1:]:
+        total += calculate_metersetmap(delivery).reorder_like(first).values
 
-    return metersetmap
+    return first.with_values(total)
 
 
 @st.cache_data
 def calculate_gamma(reference_metersetmap, evaluation_metersetmap, gamma_options):
     return pymedphys.gamma(
-        COORDS,
-        to_tuple(reference_metersetmap),
-        COORDS,
-        to_tuple(evaluation_metersetmap),
-        **gamma_options,
+        reference_metersetmap, evaluation_metersetmap, **gamma_options
     )
 
 
@@ -465,9 +489,7 @@ def run_calculation(
     gamma_result = calculate_gamma(
         reference_metersetmap, evaluation_metersetmap, gamma_options
     )
-    st.write(
-        f"{gamma_description(gamma_result.settings)} | {gamma_statistics(gamma_result)}"
-    )
+    st.write(gamma_summary(gamma_result).replace("\n", "  \n"))
 
     patient_id = reference_results["patient_id"]
 
@@ -651,7 +673,11 @@ def main():
     )
     advanced_mode = st.sidebar.checkbox("Run in Advanced Mode")
 
-    gamma_options = _config.get_gamma_options(config, advanced_mode)
+    try:
+        gamma_options = _config.get_gamma_options(config, advanced_mode)
+    except ValueError as error:
+        st.error(str(error))
+        gamma_options = None
 
     data_option_functions = {
         "monaco": _monaco.monaco_input_method,
@@ -777,7 +803,7 @@ def main():
         """
     )
 
-    if st.button("Run Calculation"):
+    if st.button("Run Calculation", disabled=gamma_options is None):
         st.write(
             """
             ### MetersetMap usage warning

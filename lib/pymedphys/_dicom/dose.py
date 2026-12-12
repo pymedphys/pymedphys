@@ -22,7 +22,7 @@ from pymedphys._imports import matplotlib, plt, pydicom
 from pymedphys._imports import numpy as np
 
 from pymedphys._coordinate_systems.transforms import DICOM_PATIENT
-from pymedphys._grid.grid import Grid
+from pymedphys._grid.grid import Grid, _real_number
 from pymedphys._grid.operations import _position
 from pymedphys._grid.rearrangement import Rearrangement
 
@@ -30,6 +30,7 @@ from . import orientation
 from .compat import ensure_transfer_syntax
 from .coords import (
     _COORDINATE_ACCEPTANCE_TOLERANCE_MM,
+    _NUMERICAL_TOLERANCE_MM,
     _DoseGridGeometry,
     coords_from_xyz_axes,
     coords_in_datasets_are_equal,
@@ -175,6 +176,9 @@ class _DoseMetadata(NamedTuple):
     type_code: _DoseCode | None
     modifiers: tuple[_DoseCode, ...]
     intent: _DoseCode | None
+    normalisation_dose: float | None = None
+    normalisation_units: str | None = None
+    normalisation_units_code: _DoseCode | None = None
 
 
 def _dose_metadata(dataset) -> _DoseMetadata:
@@ -202,8 +206,8 @@ def _dose_metadata(dataset) -> _DoseMetadata:
 class DoseGrid(Grid):
     """Scaled RT Dose with its interpretation from DICOM PS3.3 C.8.8.3.
 
-    Created by :func:`pymedphys.dicom.dose_grid`. Selections and layout
-    changes preserve these read-only attributes. Missing or empty terms
+    Created by :func:`pymedphys.dicom.dose_grid`. Selections, interpolation
+    and layout changes preserve these read-only attributes. Missing or empty terms
     are None. Replacing the values produces a plain :class:`pymedphys.Grid`.
 
     Attributes
@@ -219,6 +223,13 @@ class DoseGrid(Grid):
         A supplied code with value, scheme, version and meaning.
     dose_type_modifiers : tuple
         Modifier codes in the interpreted type item, in source order.
+    normalisation_dose : float or None
+        Reference mapped to 1.0 by ``relative_to``. None for imported doses,
+        even when their units are RELATIVE.
+    normalisation_units : str or None
+        Units of the reference before normalisation.
+    normalisation_units_code : named tuple or None
+        Original unit code, if provided for the reference.
     """
 
     __slots__ = ("_metadata",)
@@ -268,6 +279,77 @@ class DoseGrid(Grid):
     @property
     def dose_intent_code(self) -> _DoseCode | None:
         return self._metadata.intent
+
+    @property
+    def normalisation_dose(self) -> float | None:
+        return self._metadata.normalisation_dose
+
+    @property
+    def normalisation_units(self) -> str | None:
+        return self._metadata.normalisation_units
+
+    @property
+    def normalisation_units_code(self) -> _DoseCode | None:
+        return self._metadata.normalisation_units_code
+
+    def relative_to(self, reference: float) -> Self:
+        """Express dose as a fraction of an explicit reference dose.
+
+        Parameters
+        ----------
+        reference : float
+            Positive finite dose in the source units. For example, a
+            reference of 70 Gy maps 35 Gy to 0.5 and 70 Gy to 1.0.
+
+        Returns
+        -------
+        DoseGrid
+            A new grid with RELATIVE units, the original dose type and
+            summation type, and the reference and its units recorded.
+            Signed differences retain their sign. Values may exceed one.
+
+        Raises
+        ------
+        TypeError
+            If the reference is not a real number.
+        ValueError
+            If the reference is non-positive or outside the finite float64
+            range, or the input is already relative or lacks known units.
+        """
+        amount = _real_number(reference, "reference")
+        if amount <= 0:
+            raise ValueError("The reference dose must be positive.")
+        if self.dose_units == "RELATIVE":
+            raise ValueError("Cannot normalise dose with DoseUnits RELATIVE again.")
+        if self.dose_units != "GY" and not (
+            self.dose_units == "CODED" and self.dose_units_code is not None
+        ):
+            raise ValueError("Expected DoseUnits GY or CODED with a unit code.")
+        metadata = self._metadata._replace(
+            units="RELATIVE",
+            units_code=None,
+            normalisation_dose=amount,
+            normalisation_units=self.dose_units,
+            normalisation_units_code=self.dose_units_code,
+        )
+        result = self._from_parts(
+            values=np.asarray(self.values / amount),
+            coords=self.coords,
+            fixed_coords=self.fixed_coords,
+            coordinate_system=self.coordinate_system,
+        )
+        result.__setstate__(metadata)
+        return result
+
+    def _interpolated(self, values, coords, fixed) -> Self:
+        derived = self._from_parts(
+            values=values,
+            coords=coords,
+            fixed_coords=fixed,
+            coordinate_system=self.coordinate_system,
+        )
+        derived.__setstate__(self._metadata)
+        return derived
 
     def _derive(self, rearrangement: Rearrangement) -> Self:
         derived = super()._derive(rearrangement)
@@ -322,13 +404,90 @@ def dose_grid(dataset, *, storage_order: bool = False) -> DoseGrid:
 
     A gamma array on this reference has the grid's layout. To recover
     pixel order use ``stored = dose_grid(dataset, storage_order=True)``
-    and then ``result.conform_to(stored).values``.
+    and then ``result.reorder_like(stored).values``.
     DoseGridScaling is applied in the dataset's dose units. Before comparing
     doses, check the units and establish a common physical frame, applying
     any required registration. See DICOM PS3.3 C.8.8.3 for the definitions
     of dose units, dose type and summation type. No normalisation is inferred.
     """
     return DoseGrid(dataset, storage_order=storage_order)
+
+
+def _code_identity(code: _DoseCode | None):
+    # Display text may differ, including translations of the same code.
+    if code is None:
+        return None
+    return code.scheme, code.version, code.value
+
+
+def _reference_quantity(grid: DoseGrid) -> tuple[str | None, object]:
+    """Recognise common scales of gray only after division in each source unit."""
+    code = grid.normalisation_units_code
+    scales = {"Gy", "cGy", "mGy", "uGy"}
+    if code is not None and code.scheme == "UCUM" and code.value in scales:
+        return "GY", None
+    return grid.normalisation_units, _code_identity(code)
+
+
+def check_dose_compatibility(reference: DoseGrid, evaluation: DoseGrid) -> None:
+    """Fail before comparing incompatible RT Dose quantities (PS3.3 C.8.8.3)."""
+    for name, term, other, code, other_code in (
+        (
+            "DoseUnits",
+            reference.dose_units,
+            evaluation.dose_units,
+            reference.dose_units_code,
+            evaluation.dose_units_code,
+        ),
+        (
+            "DoseType",
+            reference.dose_type,
+            evaluation.dose_type,
+            reference.dose_type_code,
+            evaluation.dose_type_code,
+        ),
+    ):
+        if term is None or term != other:
+            raise ValueError(f"Gamma requires matching RT Dose {name} on both grids.")
+        if term == "CODED" and (code is None or other_code is None):
+            raise ValueError(f"Gamma needs a code for each CODED {name}.")
+        if (
+            code is not None
+            and other_code is not None
+            and _code_identity(code) != _code_identity(other_code)
+        ):
+            raise ValueError(f"Gamma requires matching RT Dose {name} codes.")
+    if (reference.normalisation_dose is None) != (
+        evaluation.normalisation_dose is None
+    ):
+        raise ValueError(
+            "Gamma cannot mix imported relative dose of unknown scale with "
+            "dose explicitly normalised to 1.0."
+        )
+    if _reference_quantity(reference) != _reference_quantity(evaluation):
+        raise ValueError("Gamma requires compatible source units for relative dose.")
+    if {_code_identity(c) for c in reference.dose_type_modifiers} != {
+        _code_identity(c) for c in evaluation.dose_type_modifiers
+    }:
+        raise ValueError("Gamma requires matching RT Dose type modifiers.")
+
+
+def _dose_positions(name, vector):
+    """Check a vector before broadcasting or applying a physical offset."""
+    # Slicing a MultiValue can leave DSdecimal entries in a list. Convert
+    # just those entries so masks and Boolean flags remain visible.
+    if isinstance(vector, pydicom.multival.MultiValue) or type(vector) in (list, tuple):
+        vector = [
+            float(item) if isinstance(item, pydicom.valuerep.DSdecimal) else item
+            for item in vector
+        ]
+    elif isinstance(vector, range):
+        vector = list(vector)
+
+    positions = _position(name, vector)
+    if positions.ndim != 1:
+        raise ValueError(f"Supply a one-dimensional vector of {name} positions.")
+    return positions
 
 
 def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):
@@ -354,24 +513,10 @@ def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):
         If a coordinate vector contains Boolean or non-real positions.
     """
     grid = dose_grid(dicom_dose_dataset)
-    vectors = []
-    for name, vector in zip(("z", "y", "x"), interp_coords, strict=True):
-        # Slicing a MultiValue returns a list that still holds DSdecimal
-        # entries. Convert only those entries so masks and Booleans remain
-        # visible to validation before np.ix_.
-        kind = type(vector)
-        if (
-            isinstance(vector, pydicom.multival.MultiValue)
-            or kind is list
-            or kind is tuple
-        ):
-            vector = [
-                float(item) if isinstance(item, pydicom.valuerep.DSdecimal) else item
-                for item in vector
-            ]
-        elif isinstance(vector, range):
-            vector = list(vector)
-        vectors.append(_position(name, vector))
+    vectors = [
+        _dose_positions(name, vector)
+        for name, vector in zip(("z", "y", "x"), interp_coords, strict=True)
+    ]
     z, y, x = np.ix_(*vectors)
     return grid.sample(z=z, y=y, x=x)
 
@@ -386,7 +531,7 @@ def depth_dose(depths, dose_dataset, plan_dataset):
     Currently, `depth_dose()` only supports a `dose_dataset` for which
     the patient orientation is HFS and that any beams in `plan_dataset`
     have gantry angle equal to 0 (head up). Depth is assumed to be
-    purely in the y axis direction in DICOM coordinates.
+    along positive patient y. Supply distances in mm.
 
     Parameters
     ----------
@@ -401,22 +546,26 @@ def depth_dose(depths, dose_dataset, plan_dataset):
     plan_dataset : pydicom.dataset.Dataset
         The RT DICOM plan used to extract surface parameters and verify gantry
         angle 0 beams are used.
+
+    Returns
+    -------
+    numpy.ndarray
+        Scaled dose in the requested order, including repeated positions.
+        A single position gives a zero-dimensional array.
+
+    Raises
+    ------
+    ValueError
+        If the position vector has the wrong rank, a point is outside the
+        grid, or the orientation or gantry angle is unsupported.
+    TypeError
+        If a position is a Boolean, masked, or non-real value.
     """
     orientation.require_dicom_patient_position(dose_dataset, "HFS")
     require_gantries_be_zero(plan_dataset)
-    depths = np.asarray(depths)
-
-    surface_entry_point = get_surface_entry_point_with_fallback(plan_dataset)
-    depth_adjust = surface_entry_point.y
-
-    y = depths + depth_adjust
-    x, z = [surface_entry_point.x], [surface_entry_point.z]
-
-    coords = (z, y, x)
-
-    extracted_dose = np.squeeze(dicom_dose_interpolate(coords, dose_dataset))
-
-    return extracted_dose
+    surface = get_surface_entry_point_with_fallback(plan_dataset)
+    y = surface.y + _dose_positions("depth", depths)
+    return np.squeeze(dose_grid(dose_dataset).sample(x=surface.x, y=y, z=surface.z))
 
 
 def profile(displacements, depth, direction, dose_dataset, plan_dataset):
@@ -430,7 +579,7 @@ def profile(displacements, depth, direction, dose_dataset, plan_dataset):
     Currently, `profile()` only supports a `dose_dataset` for which
     the patient orientation is HFS and that any beams in `plan_dataset`
     have gantry angle equal to 0 (head up). Depth is assumed to be
-    purely in the y axis direction in DICOM coordinates.
+    along positive patient y. Supply distances in mm.
 
     Parameters
     ----------
@@ -454,29 +603,39 @@ def profile(displacements, depth, direction, dose_dataset, plan_dataset):
     plan_dataset : pydicom.dataset.Dataset
         The RT DICOM plan used to extract surface and isocentre
         parameters and verify gantry angle 0 beams are used.
+
+    Returns
+    -------
+    numpy.ndarray
+        Scaled dose in the requested order, including repeated positions.
+        A single position gives a zero-dimensional array.
+
+    Raises
+    ------
+    ValueError
+        If the position vector has the wrong rank, a point is outside the
+        grid, or the orientation or gantry angle is unsupported.
+    TypeError
+        If a position is a Boolean, masked, or non-real value.
     """
 
     orientation.require_dicom_patient_position(dose_dataset, "HFS")
     require_gantries_be_zero(plan_dataset)
-    displacements = np.asarray(displacements)
-
-    surface_entry_point = get_surface_entry_point_with_fallback(plan_dataset)
-    depth_adjust = surface_entry_point.y
-    y = [depth + depth_adjust]
+    surface = get_surface_entry_point_with_fallback(plan_dataset)
+    y = surface.y + _dose_positions("depth", [depth])[0]
+    offsets = _dose_positions("displacement", displacements)
 
     if direction in ("inplane", "inline"):
-        coords = (displacements + surface_entry_point.z, y, [surface_entry_point.x])
+        x, z = surface.x, surface.z + offsets
     elif direction in ("crossplane", "crossline"):
-        coords = ([surface_entry_point.z], y, displacements + surface_entry_point.x)
+        x, z = surface.x + offsets, surface.z
     else:
         raise ValueError(
             "Expected direction to be equal to one of "
             "'inplane', 'inline', 'crossplane', or 'crossline'"
         )
 
-    extracted_dose = np.squeeze(dicom_dose_interpolate(coords, dose_dataset))
-
-    return extracted_dose
+    return np.squeeze(dose_grid(dose_dataset).sample(x=x, y=y, z=z))
 
 
 def get_dose_grid_structure_mask(
@@ -502,8 +661,9 @@ def get_dose_grid_structure_mask(
     structure_name
         The name of the structure for which the mask is to be created
     structure_dataset : pydicom.Dataset
-        An RT Structure DICOM object containing the respective
-        structures.
+        RT Structure Set in the same physical frame as the dose. Conflicting
+        identifiers for the selected ROI and dose are rejected. Check
+        registration independently, including when identifiers are absent.
     dose_dataset : pydicom.Dataset
         An RT Dose DICOM object from which the grid mask coordinates are
         determined.
@@ -522,6 +682,23 @@ def get_dose_grid_structure_mask(
         align with the structure planes.
 
     """
+    # An RT Structure Set may contain ROIs in different frames. Compare
+    # the selected ROI with the dose, even if their numerical positions agree.
+    regions = [
+        roi
+        for roi in structure_dataset.StructureSetROISequence
+        if roi.ROIName == structure_name
+    ]
+    if len(regions) > 1:
+        raise ValueError("The structure name matches more than one ROI.")
+    if regions:
+        roi_frame = regions[0].get("ReferencedFrameOfReferenceUID")
+        dose_frame = dose_dataset.get("FrameOfReferenceUID")
+        if roi_frame and dose_frame and roi_frame != dose_frame:
+            raise ValueError(
+                "The structure and dose have different frames of reference."
+            )
+
     geometry = _DoseGridGeometry.from_dataset(dose_dataset)
     x_dose, y_dose, z_dose = geometry.dicom_axes()
 
@@ -536,6 +713,9 @@ def get_dose_grid_structure_mask(
     x_structure, y_structure, z_structure = pull_structure(
         structure_name, structure_dataset
     )
+
+    if not z_structure:
+        raise ValueError("The structure has no contours.")
 
     contour_z_values = []
     for item in z_structure:
@@ -587,30 +767,55 @@ def get_dose_grid_structure_mask(
 
 
 def find_dose_within_structure(structure_name, structure_dataset, dose_dataset):
+    """Select scaled samples in stored pixel order, retaining decimal values."""
     mask = get_dose_grid_structure_mask(structure_name, structure_dataset, dose_dataset)
-    # pydicom drops the slice dimension of a single-slice pixel array.
-    dose = dose_from_dataset(dose_dataset).reshape(mask.shape)
-
-    return dose[mask]
+    # Keep the original numeric representation for callers using DSdecimal.
+    _, values = _patient_dose_arrays(dose_dataset, storage_order=True)
+    return values[mask]
 
 
 def create_dvh(structure, structure_dataset, dose_dataset):
-    structure_dose_values = find_dose_within_structure(
-        structure, structure_dataset, dose_dataset
-    )
-    hist = np.histogram(structure_dose_values, 100)
-    freq = hist[0]
-    bin_edge = hist[1]
-    bin_mid = (bin_edge[1::] + bin_edge[:-1:]) / 2
+    """Plot a binned relative volume estimate for a uniform dose grid in Gy.
 
-    cumulative = np.cumsum(freq[::-1])
-    cumulative = cumulative[::-1]
-    bin_mid = np.append([0], bin_mid)
+    The structure and dose must be in the same physical frame. Check
+    registration before calling. Each selected sample represents one
+    equal volume. There is no contour interpolation, partial-volume
+    weighting, or correction for the thickness of the end slices.
+    """
+    scaling = dose_dataset.get("DoseGridScaling")
+    if scaling is None or not np.isfinite(float(scaling)) or float(scaling) <= 0:
+        raise ValueError("The DVH needs positive, finite DoseGridScaling.")
+    stored = dose_grid(dose_dataset, storage_order=True)
+    if stored.dose_units != "GY" or stored.dose_type not in ("PHYSICAL", "EFFECTIVE"):
+        raise ValueError("The DVH needs physical or effective dose in Gy.")
 
-    cumulative = np.append(cumulative[0], cumulative)
-    percent_cumulative = cumulative / cumulative[0] * 100
+    # In-plane PixelSpacing is constant. The slice offsets can vary even
+    # when the volume appears to be a regular array.
+    steps = np.abs(np.diff(stored.coords["z"]))
+    if steps.size and not np.allclose(
+        steps, steps[0], rtol=0, atol=_NUMERICAL_TOLERANCE_MM
+    ):
+        raise ValueError("Counting voxels for a DVH requires equal slice spacing.")
 
-    plt.plot(bin_mid, percent_cumulative, label=structure)
+    mask = get_dose_grid_structure_mask(structure, structure_dataset, dose_dataset)
+    structure_dose_values = stored.values[mask]
+    if not structure_dose_values.size:
+        raise ValueError("The structure contains no dose grid centres.")
+    if not np.all(np.isfinite(structure_dose_values)) or np.any(
+        structure_dose_values < 0
+    ):
+        raise ValueError("The DVH needs finite, non-negative dose values.")
+    if np.ptp(structure_dose_values) == 0:
+        # NumPy would expand a constant value by half a Gy on either side,
+        # inventing a range of doses that can even extend below zero.
+        value = structure_dose_values[0]
+        plt.plot([0, value, value], [100, 100, 0], label=structure)
+    else:
+        freq, edges = np.histogram(structure_dose_values, 100)
+        midpoints = (edges[1:] + edges[:-1]) / 2
+        cumulative = np.cumsum(freq[::-1])[::-1]
+        percent = cumulative / cumulative[0] * 100
+        plt.plot(np.append(0, midpoints), np.append(100, percent), label=structure)
     plt.title("DVH")
     plt.xlabel("Dose (Gy)")
     plt.ylabel("Relative Volume (%)")

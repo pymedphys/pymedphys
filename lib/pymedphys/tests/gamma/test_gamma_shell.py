@@ -20,7 +20,7 @@
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
-import pymedphys
+from pymedphys.tests.gamma._fixtures import gamma_from_arrays
 import pymedphys._utilities.createshells
 
 
@@ -37,7 +37,7 @@ def does_gamma_scale_as_expected(
     gamma_results = []
     for dose, distance in zip(dose_criteria_to_test, distance_criteria_to_test):
         gamma_results.append(
-            pymedphys.gamma(
+            gamma_from_arrays(
                 coords,
                 reference,
                 coords,
@@ -45,7 +45,7 @@ def does_gamma_scale_as_expected(
                 dose,
                 distance,
                 lower_dose_cutoff_percent=0,
-            ).gamma
+            ).values
         )
 
     for i, scale in enumerate(scales_to_test):
@@ -67,7 +67,7 @@ def test_a_set_of_gamma_scaling():
 def test_multiple_criteria_inputs():
     coords, reference, evaluation, _ = get_dummy_gamma_set()
 
-    results = pymedphys.gamma(
+    results = gamma_from_arrays(
         coords,
         reference,
         coords,
@@ -78,7 +78,7 @@ def test_multiple_criteria_inputs():
     )
 
     assert [result.settings.distance_criterion_mm for result in results] == [0.3, 0.5]
-    assert all(result.gamma.shape == reference.shape for result in results)
+    assert all(result.values.shape == reference.shape for result in results)
 
 
 @pytest.mark.filterwarnings("ignore:.*outside the evaluation grid:UserWarning")
@@ -90,9 +90,9 @@ def test_lower_dose_cutoff():
     evl = [10] * (len(ref) + 2)
     coords_evl = (np.arange(len(evl)) - 4,)
 
-    result = pymedphys.gamma(coords_ref, ref, coords_evl, evl, 10, 1)
+    result = gamma_from_arrays(coords_ref, ref, coords_evl, evl, 10, 1)
 
-    assert np.array_equal(ref < 0.2 * np.max(ref), np.isnan(result.gamma))
+    assert np.array_equal(ref < 0.2 * np.max(ref), np.isnan(result.values))
 
 
 def get_dummy_gamma_set():
@@ -122,9 +122,9 @@ def test_regression_of_gamma_3d():
     coords, reference, evaluation, expected_gamma = get_dummy_gamma_set()
 
     gamma3d = np.round(
-        pymedphys.gamma(
+        gamma_from_arrays(
             coords, reference, coords, evaluation, 3, 0.3, lower_dose_cutoff_percent=0
-        ).gamma,
+        ).values,
         decimals=1,
     )
 
@@ -136,7 +136,7 @@ def test_regression_of_gamma_2d():
     coords, reference, evaluation, expected_gamma = get_dummy_gamma_set()
 
     gamma2d = np.round(
-        pymedphys.gamma(
+        gamma_from_arrays(
             coords[1::],
             reference[5, :, :],
             coords[1::],
@@ -144,7 +144,7 @@ def test_regression_of_gamma_2d():
             3,
             0.3,
             lower_dose_cutoff_percent=0,
-        ).gamma,
+        ).values,
         decimals=1,
     )
 
@@ -157,7 +157,7 @@ def test_regression_of_gamma_1d():
     coords, reference, evaluation, expected_gamma = get_dummy_gamma_set()
 
     gamma1d = np.round(
-        pymedphys.gamma(
+        gamma_from_arrays(
             coords[2],
             reference[5, 5, :],
             coords[2],
@@ -165,7 +165,7 @@ def test_regression_of_gamma_1d():
             3,
             0.3,
             lower_dose_cutoff_percent=0,
-        ).gamma,
+        ).values,
         decimals=1,
     )
 

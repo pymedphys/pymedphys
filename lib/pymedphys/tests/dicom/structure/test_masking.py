@@ -39,7 +39,7 @@ def test_structure_dose_mask():
     x_grid = np.arange(x0, 2, dx)
     y_grid = np.arange(y0, 4, dy)
 
-    xx, yy = np.meshgrid(x_grid, y_grid)
+    yy, xx = np.meshgrid(y_grid, x_grid, indexing="ij")
 
     contour_x = [0, 0, 1, 1]
     contour_y = [0, 2, 2, 0]

@@ -31,7 +31,7 @@ limitations; this is not a deprecation. Read its limitations in
 
 Dose
 ----
-Read RT Dose into a labelled grid. The dose follows ascending patient z, y
+Read RT Dose into a :class:`pymedphys.dicom.DoseGrid`. The dose follows ascending patient z, y
 and x coordinates, which can differ from the dataset's pixel order.
 
 .. code-block:: python
@@ -50,7 +50,23 @@ For example, a plan can contain physical dose in Gy (``GY``, ``PHYSICAL``,
 before interpreting values as percentages. Check the codes for ``CODED``
 quantities. Absent terms remain ``None``.
 
-Selecting a slice or changing the layout preserves these attributes.
+To express a dose in Gy as a fraction of 70 Gy, use the following.
+
+.. code-block:: python
+
+    relative = grid.relative_to(70)
+    assert relative.dose_units == "RELATIVE"
+    assert relative.normalisation_dose == 70
+    assert relative.normalisation_units == "GY"
+
+The reference always maps to 1.0. A value of 35 Gy becomes 0.5, 105 Gy
+becomes 1.5 and a difference of -7 Gy becomes -0.1. The reference must
+use the input units. A coded unit moves to ``normalisation_units_code``.
+Dose type, modifiers, intent and summation type stay unchanged. An imported
+relative dose keeps its original scale and has no known normalisation dose.
+Calling ``relative_to`` on any already relative grid raises ``ValueError``.
+
+Selection, interpolation and layout changes preserve these attributes.
 ``grid.with_values(mask)`` returns a plain grid, so a mask cannot inherit
 the original dose units.
 
@@ -66,20 +82,56 @@ same dataset for both grids.
 .. code-block:: python
 
     stored = pymedphys.dicom.dose_grid(dataset, storage_order=True)
-    in_pixel_order = grid.conform_to(stored).values
+    in_pixel_order = grid.reorder_like(stored).values
 
 Both grids keep a single slice as a length-one dimension. An application
 writing DICOM pixel data must still account for scaling and pixel encoding.
 
-For pointwise interpolation use ``grid.sample(z=z, y=y, x=x)``. To reproduce
+Choose the operation by the points you need
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Always check the physical frame, registration, dose units, dose type,
+model, and summation context first. Coordinates are in mm. The reader
+applies ``DoseGridScaling`` once. ``grid.values`` is read-only.
+
+.. list-table::
+    :header-rows: 1
+
+    * - Task
+      - Operation
+      - Result
+    * - Sample corresponding points on a line or path
+      - ``grid.sample(z=z, y=y, x=x)``
+      - Array with the broadcast shape. Repeated points are allowed.
+    * - Evaluate every combination of new coordinates
+      - ``grid.interp(z=z, x=x)``
+      - Dose grid with y unchanged. A scalar fixes a position.
+        A vector keeps a dimension and must be strictly monotonic.
+    * - Evaluate the source on another grid within its bounds
+      - ``grid.resample_like(target)``
+      - Source dose interpretation with the target geometry.
+    * - Reorder existing samples for an overlay or subtraction
+      - ``grid.reorder_like(target)``
+      - Same samples in the target order. No interpolation.
+
+Use finite real positions inside the dose grid. Convert DICOM decimal
+positions to numbers first. A masked position or Boolean flag cannot
+identify a physical point. Equal-length vectors passed to ``sample``
+specify corresponding points. To reproduce
 the Cartesian product returned by ``dicom_dose_interpolate``, pass
 ``zz, yy, xx = numpy.ix_(z, y, x)`` and then
 ``grid.sample(z=zz, y=yy, x=xx)``.
 
+For gamma, pass both original grids to the calculation. See the
+:ref:`0.42 migration guide <grid-migration>` for the change from array inputs.
+
+Dose readers and profiles
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
 .. autofunction:: pymedphys.dicom.dose_grid
 
 .. autoclass:: pymedphys.dicom.DoseGrid
-    :no-members:
+    :members: relative_to
 
 .. autofunction:: pymedphys.dicom.zyx_and_dose_from_dataset
 

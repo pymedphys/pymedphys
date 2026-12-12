@@ -24,7 +24,6 @@ from pymedphys._imports import pytest
 
 import pymedphys
 from pymedphys._dicom import collection, create, dose
-from pymedphys._gamma.api import gamma_dicom
 
 from ._synthetic_rtdose import DOSE_GRID_SCALING, rtdose, voxel_positions
 
@@ -149,8 +148,10 @@ def test_all_encodings_recover_the_same_physical_grid(orientation, reverse_slice
     np.testing.assert_array_equal(
         stored.values, dataset.pixel_array * DOSE_GRID_SCALING
     )
-    np.testing.assert_array_equal(labelled.conform_to(stored).values, stored.values)
-    np.testing.assert_array_equal(stored.conform_to(labelled).values, labelled.values)
+    target = stored.with_values(np.zeros_like(stored.values))
+    np.testing.assert_array_equal(labelled.reorder_like(target).values, stored.values)
+    target = labelled.with_values(np.zeros_like(labelled.values))
+    np.testing.assert_array_equal(stored.reorder_like(target).values, labelled.values)
     positions = voxel_positions(dataset)
     for axis, name in enumerate(("x", "y", "z")):
         points = np.broadcast_to(stored.meshgrid()[name], stored.values.shape)
@@ -228,14 +229,17 @@ def test_gamma_is_invariant_for_every_orientation_pair(
         evaluation = _encode_grid(
             evaluation_orientation, axes, pixels + difference, reverse_slices=True
         )
+        coords = dict(zip(("z", "y", "x"), axes, strict=True))
         expected = pymedphys.gamma(
-            axes,
-            pixels * DOSE_GRID_SCALING,
-            axes,
-            (pixels + difference) * DOSE_GRID_SCALING,
+            pymedphys.Grid(pixels * DOSE_GRID_SCALING, coords),
+            pymedphys.Grid((pixels + difference) * DOSE_GRID_SCALING, coords),
             **options,
-        ).gamma
-        actual = gamma_dicom(reference, evaluation, **options).gamma
+        ).values
+        actual = pymedphys.gamma(
+            pymedphys.dicom.dose_grid(reference),
+            pymedphys.dicom.dose_grid(evaluation),
+            **options,
+        ).values
         assert np.all(np.isfinite(actual))
         np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-12)
         if difference == 0:
@@ -263,9 +267,14 @@ def test_same_orientation_crop_retains_physical_registration(
 
     # Every reference voxel is also in the full evaluation grid. No search
     # outside the crop is needed, so the exact gamma is zero everywhere.
-    result = gamma_dicom(
-        cropped, full, 1, 1, lower_dose_cutoff_percent=0, gamma_cap=2
-    ).gamma
+    result = pymedphys.gamma(
+        pymedphys.dicom.dose_grid(cropped),
+        pymedphys.dicom.dose_grid(full),
+        1,
+        1,
+        lower_dose_cutoff_percent=0,
+        gamma_cap=2,
+    ).values
     assert result.shape == pixels[tuple(selection)].shape
     assert np.all(np.isfinite(result))
     np.testing.assert_allclose(result, 0, rtol=0, atol=1e-12)
@@ -478,3 +487,106 @@ def test_collection_coordinates_match_raw_dose(orientation, square, reverse_slic
     actual = collection.DicomDose(dataset).coords
 
     np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("orientation", sorted(STORAGE_ORDER))
+def test_dvh_counts_samples_in_the_stored_layout(orientation, monkeypatch):
+    _skip_without_other_feature("matplotlib")
+    axes, pixels = _physical_grid()
+    dataset = _encode_grid(orientation, axes, pixels, reverse_slices=True)
+    structure = _box_structure(
+        [_box_contour(z, box) for z, (box, _) in zip(axes[0], SLICE_BOXES)]
+    )
+    expected = (
+        np.concatenate(
+            [
+                pixels[k][selection].ravel()
+                for k, (_, selection) in enumerate(SLICE_BOXES)
+            ]
+        )
+        * DOSE_GRID_SCALING
+    )
+
+    # Check which actual samples reach the histogram, independently of its bins.
+    histogram = np.histogram
+    seen = []
+
+    def record(values, bins):
+        seen.append(np.sort(values))
+        return histogram(values, bins)
+
+    monkeypatch.setattr(np, "histogram", record)
+    figure = dose.plt.figure()
+    try:
+        dose.create_dvh("box", structure, dataset)
+        np.testing.assert_allclose(seen[0], np.sort(expected))
+        line = figure.axes[0].lines[0]
+        assert line.get_ydata()[0] == pytest.approx(100)
+        assert np.all(np.diff(line.get_ydata()) <= 0)
+    finally:
+        dose.plt.close(figure)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "attribute, value, message",
+    [
+        ("DoseUnits", "RELATIVE", "in Gy"),
+        ("DoseType", "ERROR", "in Gy"),
+        ("DoseGridScaling", 0, "DoseGridScaling"),
+        ("GridFrameOffsetVector", [0, 2, 5], "equal slice spacing"),
+    ],
+)
+def test_dvh_refuses_an_unjustified_unit_or_volume(attribute, value, message):
+    dataset = rtdose("HFS")
+    setattr(dataset, attribute, value)
+    with pytest.raises(ValueError, match=message):
+        dose.create_dvh("box", None, dataset)
+
+
+@pytest.mark.pydicom
+def test_dvh_rejects_a_contour_with_no_grid_centres():
+    _skip_without_other_feature("matplotlib")
+    dataset = rtdose("HFS")
+    structure = _box_structure([_box_contour(300, (0, 1, 0, 1))])
+    with pytest.raises(ValueError, match="no dose grid centres"):
+        dose.create_dvh("box", structure, dataset)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("sample", [0, 1, 400])
+def test_constant_dvh_drops_at_the_only_dose(sample):
+    _skip_without_other_feature("matplotlib")
+    dataset = rtdose("HFS", pixel_values=np.full((3, 4, 5), sample))
+    structure = _box_structure([_box_contour(300, (99, 120, -201, -190))])
+    figure = dose.plt.figure()
+    try:
+        dose.create_dvh("box", structure, dataset)
+        line = figure.axes[0].lines[0]
+        expected = sample * DOSE_GRID_SCALING
+        np.testing.assert_allclose(line.get_xdata(), [0, expected, expected])
+        np.testing.assert_array_equal(line.get_ydata(), [100, 100, 0])
+    finally:
+        dose.plt.close(figure)
+
+
+@pytest.mark.pydicom
+def test_mask_rejects_conflicting_roi_and_dose_frames():
+    dataset = rtdose("HFS")
+    dataset.FrameOfReferenceUID = "1.2.3"
+    structure = _box_structure([_box_contour(300, (99, 120, -201, -190))])
+    structure.StructureSetROISequence[0].ReferencedFrameOfReferenceUID = "1.2.4"
+    with pytest.raises(ValueError, match="different frames"):
+        dose.find_dose_within_structure("box", structure, dataset)
+
+
+@pytest.mark.pydicom
+def test_mask_rejects_ambiguous_names_and_empty_contours():
+    dataset = rtdose("HFS")
+    structure = _box_structure([])
+    with pytest.raises(ValueError, match="no contours"):
+        dose.find_dose_within_structure("box", structure, dataset)
+    structure.StructureSetROISequence.append(structure.StructureSetROISequence[0])
+    with pytest.raises(ValueError, match="more than one ROI"):
+        dose.find_dose_within_structure("box", structure, dataset)
