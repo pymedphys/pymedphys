@@ -20,8 +20,8 @@
 
 """Values with a name and coordinates for each dimension: `pymedphys.Grid`.
 
-A grid depends on NumPy only. Everything that selects or rearranges a grid's
-points goes through one protected method, ``Grid._derive``, which receives a
+Grid construction and rearrangement depend on NumPy only. Selecting or
+rearranging points goes through one protected method, ``Grid._derive``, which receives a
 :class:`~pymedphys._grid.rearrangement.Rearrangement`. A subclass with state
 of its own overrides that method, and defines ``__reduce__`` if it is to be
 copied or pickled.
@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
 from pymedphys._imports import numpy as np
 
 from .arrays import checked_coordinates, public_view, read_only_copy, read_only_values
+from .operations import matching_order, sample_values, sparse_coordinates
 from .rearrangement import Rearrangement
 
 if TYPE_CHECKING:
@@ -237,9 +238,6 @@ class Grid:
     _dims: tuple[str, ...]
     _coords: Mapping[str, NDArray[np.float64]]
     # Scalar coordinates of dimensions that a selection has dropped, by name.
-    # Always empty until selection by index exists: it is here so that
-    # adding them changes neither the constructor's checks nor the pickled
-    # form.
     _fixed_coords: Mapping[str, float]
     _coordinate_system: str | None
 
@@ -287,7 +285,7 @@ class Grid:
     ) -> None:
         named = _named_coordinates(coords)
         array = read_only_values(_not_a_grid(values, "values", "grid.values"))
-        if array.ndim == 0:
+        if array.ndim == 0 and not fixed_coords:
             raise ValueError("values must have at least one dimension.")
         if array.ndim != len(named):
             raise ValueError(
@@ -415,6 +413,154 @@ class Grid:
             )
         )
 
+    @property
+    def fixed_coords(self) -> Mapping[str, float]:
+        """Read-only positions of dimensions selected by a single index."""
+        return self._fixed_coords
+
+    def isel(self, /, **indexers: int | slice) -> Self:
+        """Select by integer index or slice along named dimensions.
+
+        An integer fixes the coordinate and removes the array dimension.
+        A slice retains it. Unspecified dimensions stay unchanged. Selecting
+        one point leaves a zero-dimensional array and its fixed coordinates.
+
+        Parameters
+        ----------
+        **indexers : int or slice
+            One selection per named dimension, e.g. ``grid.isel(z=2, x=slice(1, 5))``.
+
+        Returns
+        -------
+        Grid
+            A view of the same type. A gamma selection counts its own points.
+
+        Raises
+        ------
+        ValueError
+            For an unknown dimension, empty selection or zero slice step.
+        IndexError
+            For an out-of-bounds index.
+        TypeError
+            For Boolean or non-integer indices.
+        """
+        unknown = indexers.keys() - self._coords.keys()
+        if unknown:
+            raise ValueError(f"Unknown dimensions for isel: {sorted(unknown)}.")
+        selection = tuple(indexers.get(name, slice(None)) for name in self._dims)
+        kept = tuple(i for i, item in enumerate(selection) if isinstance(item, slice))
+        return self._derive(Rearrangement(selection, kept))
+
+    def ascending(self) -> Self:
+        """Return a view with each descending dimension and its values reversed."""
+        reverse = {
+            name: slice(None, None, -1)
+            for name, points in self._coords.items()
+            if points[0] > points[-1]
+        }
+        return self.isel(**reverse)
+
+    def drop_fixed(self, *names: str) -> Self:
+        """Forget named fixed positions, explicitly reducing the physical space.
+
+        For example, ``plane.drop_fixed("z")`` makes gamma ignore the position
+        of that plane along z. The values stay in place. Raises ``ValueError``
+        for missing, repeated or unknown names or if no coordinates remain.
+        """
+        unknown = set(names) - self._fixed_coords.keys()
+        if not names or len(set(names)) != len(names) or unknown:
+            raise ValueError(
+                f"Name each fixed coordinate to drop once: {tuple(self._fixed_coords)}."
+            )
+        remaining = {k: v for k, v in self._fixed_coords.items() if k not in names}
+        if not remaining and not self._dims:
+            raise ValueError("A grid needs at least one physical coordinate.")
+        derived = self.isel()
+        object.__setattr__(derived, "_fixed_coords", MappingProxyType(remaining))
+        return derived
+
+    def with_values(self, values: NDArray[Any] | list[Any] | tuple[Any, ...]) -> Grid:
+        """Return a plain Grid holding new values on this geometry.
+
+        All coordinates, including fixed positions, and the coordinate system
+        are preserved. Replacement values follow the constructor's checks and
+        must have the original shape. Metadata about the original values,
+        such as dose units or gamma settings, is discarded.
+        """
+        return Grid._from_parts(
+            values=values,
+            coords=self._coords,
+            fixed_coords=self._fixed_coords,
+            coordinate_system=self._coordinate_system,
+        )
+
+    def conform_to(self, other: Grid, *, atol: float = 0.0) -> Self:
+        """Rearrange this grid to index the same points in the order of another.
+
+        Parameters
+        ----------
+        other : Grid
+            Target layout with the same coordinate system, dimensions and
+            fixed coordinate names.
+        atol : float, optional
+            Maximum absolute difference per coordinate in coordinate units.
+            Defaults to exact equality. No relative tolerance is applied.
+
+        Returns
+        -------
+        Grid
+            A view in the target order and direction. Original coordinate
+            values are retained even within tolerance. No points are
+            interpolated, added or removed.
+
+        Raises
+        ------
+        ValueError
+            For mismatched systems, names or positions, or invalid tolerance.
+        TypeError
+            For a non-grid target or a non-numeric tolerance.
+        """
+        if not isinstance(cast(object, other), Grid):
+            raise TypeError("conform_to requires a Grid.")
+        order = matching_order(self, other, _real_number(atol, "atol"))
+        return self._derive(order)
+
+    def meshgrid(self) -> dict[str, NDArray[np.float64]]:
+        """Return sparse coordinates by name, broadcastable to the values.
+
+        Each dimension has its own length and singleton lengths elsewhere.
+        Fixed coordinates are scalar arrays. For example, after checking
+        frames and units, ``other.sample(**grid.meshgrid())`` evaluates
+        ``other`` at the points of ``grid``.
+        """
+        return sparse_coordinates(self)
+
+    def sample(self, /, **positions: object) -> NDArray[Any]:
+        """Linearly interpolate at named, broadcastable positions using SciPy.
+
+        Parameters
+        ----------
+        **positions : array_like
+            Give one finite real position or array for each dimension.
+            Fixed coordinates may be omitted or supplied at their fixed
+            value. Two equal-length vectors sample pairs. Use sparse arrays
+            such as ``np.ix_(y, x)`` for every combination.
+
+        Returns
+        -------
+        numpy.ndarray
+            Values at the broadcast positions, including a scalar array
+            for a single point.
+
+        Raises
+        ------
+        ValueError
+            If names or shapes disagree or any point lies outside the grid.
+        TypeError
+            For masked or non-real positions or non-numeric values.
+        """
+        return sample_values(self, positions)
+
     def with_coordinate_system(self, coordinate_system: str) -> Self:
         """The grid, stating the coordinate system its coordinates are in.
 
@@ -520,10 +666,8 @@ class Grid:
         ValueError
             If ``rearrangement`` does not describe this grid's number of
             dimensions.
-        NotImplementedError
-            If ``rearrangement`` selects a single index along a dimension.
-            That arrives with selection by index, which keeps the dropped
-            dimension's coordinate as a fixed coordinate.
+        IndexError
+            If an integer selection is outside its dimension.
         """
         selection = rearrangement.selection
         if len(selection) != len(self._dims):
@@ -531,10 +675,10 @@ class Grid:
                 f"The grid has {len(self._dims)} dimensions, but the "
                 f"rearrangement describes {len(selection)}."
             )
-        if len(rearrangement.order) != len(selection):
-            raise NotImplementedError(
-                "A grid cannot yet select a single index along a dimension."
-            )
+        fixed = dict(self._fixed_coords)
+        for name, index in zip(self._dims, selection, strict=True):
+            if isinstance(index, int):
+                fixed[name] = float(self._coords[name][index])
 
         coords = {
             self._dims[number]: self._coords[self._dims[number]][selection[number]]
@@ -544,7 +688,7 @@ class Grid:
         return self._from_parts(
             values=rearrangement.apply(self._values),
             coords=coords,
-            fixed_coords=self._fixed_coords,
+            fixed_coords=fixed,
             coordinate_system=self._coordinate_system,
         )
 

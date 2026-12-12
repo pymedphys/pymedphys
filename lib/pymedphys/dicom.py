@@ -12,6 +12,7 @@ from ._dicom.anonymise.limitations import (
 )
 from ._dicom.anonymise.limitations import AnonymisationLimitationWarning
 from ._dicom.dose import (
+    DoseGrid,
     depth_dose,
     dicom_dose_interpolate,
     dose_grid,
