@@ -126,7 +126,9 @@ documents the independent evidence and remaining limitations.
 
 ### `pymedphys.gamma` returns a result, and its options are renamed
 
-`pymedphys.gamma` returns a `pymedphys.GammaResult` instead of an array. The result holds the gamma array (`result.gamma`), the reference axes it belongs to (`result.axes`), the numbers of eligible, analysed, and passing reference points (`result.eligible`, `result.analysed`, `result.passed`), the percentage of analysed points that passed (`result.percent_passed`), every setting the calculation used (`result.settings`), and the versions of PyMedPhys, NumPy, SciPy, and Numba (`result.provenance`). A pass rate therefore stays with its counts, its criteria, its normalisation, and its lower dose cutoff.
+`pymedphys.gamma` returns a `pymedphys.GammaResult` instead of an array. The result holds the gamma array (`result.gamma`), the reference axes it belongs to (`result.axes`), the numbers of eligible, analysed, and passing reference points (`result.eligible`, `result.analysed`, `result.passed`), the percentage of analysed points that passed (`result.percent_passed`), the numerical settings recorded for the comparison (`result.settings`), and the versions of PyMedPhys, NumPy, SciPy, and Numba (`result.provenance`). A pass rate therefore stays with its counts, its criteria, its normalisation, and its lower dose cutoff.
+
+For a random subset, the result records an integer seed when supplied. With a generator or NumPy's global state, it records the source only. `np.asarray(result)` and `np.array(result)` give an object array containing the result. Use `result.gamma` to access the values. [PR #2859](https://github.com/pymedphys/pymedphys/pull/2859)
 
 **Every call to `pymedphys.gamma` needs changing when upgrading from v0.41.0:**
 
