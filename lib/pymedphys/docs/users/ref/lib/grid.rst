@@ -277,9 +277,56 @@ the coordinates must already be in the stated system, and two grids that
 both state ``"DICOM patient"`` can still belong to different frames of
 reference, such as two scans of one patient.
 
+Working with named dimensions
+=============================
+
+Use a dimension name to select a plane, line or single point. A slice
+keeps the dimension, even if only one index is selected. An integer
+removes the dimension from the array and records its position in
+``fixed_coords``. Both forms retain the physical location.
+
+.. code-block:: python
+
+    plane = dose.isel(z=2)
+    z_position = plane.fixed_coords["z"]
+    line = plane.isel(y=1).ascending()
+    slab = dose.isel(z=slice(2, 3))
+    point = dose.isel(z=2, y=1, x=0)
+    value = point.values.item()
+
+After checking that both datasets describe the same physical frame and
+quantity, use ``conform_to`` for pointwise arithmetic. It permutes and
+reverses dimensions as required. Coordinates must agree exactly by default.
+An explicit ``atol`` allows an absolute difference per coordinate and keeps
+the original positions. The check uses the grid coordinates alone. DICOM
+operations that combine datasets must still check their encoded geometry.
+
+.. code-block:: python
+
+    aligned = evaluation.conform_to(dose)
+    difference = dose.with_values(aligned.values - dose.values)
+
+If the arrays have different sampling, choose the sample locations explicitly.
+``sample`` uses SciPy and refuses points outside the grid. Two equal-length
+vectors specify pairs. Sparse arrays specify a Cartesian product. For
+example, the following positions must lie within the plane.
+
+.. code-block:: python
+
+    import numpy as np
+
+    pairs = plane.sample(x=[0, 1], y=[2, 3])
+    yy, xx = np.ix_([2, 3], [0, 1])
+    four_values = plane.sample(x=xx, y=yy)
+    at_dose_points = evaluation.sample(**dose.meshgrid())
+
+``meshgrid()`` returns arrays keyed by name, including the positions of fixed
+dimensions. The arrays do not carry a coordinate system. Confirm alignment
+and units before passing them between grids.
+
 ***
 API
 ***
 
 .. autoclass:: pymedphys.Grid
-    :members: values, coords, dims, coordinate_system, transpose, with_coordinate_system
+    :members: values, coords, dims, fixed_coords, coordinate_system, transpose, ascending, isel, drop_fixed, with_values, conform_to, meshgrid, sample, with_coordinate_system

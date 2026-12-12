@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,9 +15,14 @@
 
 # pylint: disable=C0103,C1801
 
+import math
+import numbers
+import sys
+
 from pymedphys._imports import numpy as np
 from pymedphys._imports import plt
 
+from pymedphys._grid.grid import Grid
 from pymedphys._utilities.constants import AGILITY
 from pymedphys._utilities.controlpoints import remove_irrelevant_control_points
 
@@ -186,8 +192,108 @@ def calc_metersetmap(
 
     """
 
-    if grid_resolution is None:
-        grid_resolution = __DEFAULT_GRID_RESOLUTION
+    values, _ = _calculate_metersetmap(
+        mu,
+        mlc,
+        jaw,
+        grid_resolution,
+        max_leaf_gap,
+        leaf_pair_widths,
+        min_step_per_pixel,
+    )
+    return values
+
+
+def calculate_grid(
+    mu,
+    mlc,
+    jaw,
+    *,
+    spacing=None,
+    max_leaf_gap=None,
+    leaf_pair_widths=None,
+    min_step_per_pixel=None,
+) -> Grid:
+    """Calculate a MetersetMap on named jaw and MLC coordinates.
+
+    Parameters use the same geometry and control points as
+    :func:`pymedphys.metersetmap.calculate`. Give the spacing in mm with
+    ``spacing`` (1 mm by default).
+
+    Returns
+    -------
+    pymedphys.Grid
+        Values with dimensions ``("jaw", "mlc")``, with ascending coordinates
+        at the isocentre projection in mm.
+
+    Raises
+    ------
+    TypeError
+        If spacing, gap or widths are not real numbers.
+    ValueError
+        If geometry is non-positive or non-finite, or spacing does not
+        divide half the maximum leaf gap and every leaf pair width, or
+        the number of widths differs from the number of MLC pairs.
+    """
+    values, coords = _calculate_metersetmap(
+        mu, mlc, jaw, spacing, max_leaf_gap, leaf_pair_widths, min_step_per_pixel
+    )
+    return Grid(values, {"jaw": coords["jaw"], "mlc": coords["mlc"]})
+
+
+def _positive_length(value, name):
+    if isinstance(value, (bool, np.timedelta64)) or not isinstance(value, numbers.Real):
+        raise TypeError(f"{name} must be a real number.")
+    try:
+        value = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be finite and positive.") from exc
+    if not np.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be finite and positive.")
+    return value
+
+
+def _whole_cells(divisions):
+    """Allow only the rounding error of a quotient of two lengths."""
+    nearest = np.rint(divisions)
+    return np.all(
+        np.isfinite(divisions)
+        & (nearest >= 1)
+        & np.isclose(divisions, nearest, rtol=4 * sys.float_info.epsilon, atol=0)
+    )
+
+
+def _check_pairs(mlc, widths):
+    if np.ndim(mlc) != 3 or np.shape(mlc)[1:] != (len(widths), 2):
+        raise ValueError(
+            "Provide one width per MLC leaf pair and two positions per pair."
+        )
+
+
+def _check_leaf_widths(widths, spacing):
+    if np.ma.isMaskedArray(widths) or np.ndim(widths) != 1 or len(widths) == 0:
+        raise ValueError("Provide a non-empty vector of leaf pair widths.")
+    widths = np.array([_positive_length(width, "Leaf pair width") for width in widths])
+    divisions = widths / spacing
+    if not _whole_cells(divisions):
+        raise ValueError("Spacing must exactly divide every leaf pair width.")
+    return widths
+
+
+def _geometry(max_leaf_gap, spacing, widths):
+    spacing = _positive_length(spacing, "Spacing")
+    gap = _positive_length(max_leaf_gap, "Maximum leaf gap")
+    divisions = gap / 2 / spacing
+    if not _whole_cells(divisions):
+        raise ValueError("Spacing must exactly divide half the maximum leaf gap.")
+    return gap, spacing, _check_leaf_widths(widths, spacing)
+
+
+def _calculate_metersetmap(
+    mu, mlc, jaw, spacing, max_leaf_gap, leaf_pair_widths, min_step_per_pixel
+):
+    if spacing is None:
+        spacing = __DEFAULT_GRID_RESOLUTION
 
     if max_leaf_gap is None:
         max_leaf_gap = __DEFAULT_MAX_LEAF_GAP
@@ -198,19 +304,11 @@ def calc_metersetmap(
     if min_step_per_pixel is None:
         min_step_per_pixel = __DEFAULT_MIN_STEP_PER_PIXEL
 
-    divisibility_of_max_leaf_gap = np.array(max_leaf_gap / 2 / grid_resolution)
-    max_leaf_gap_is_divisible = (
-        divisibility_of_max_leaf_gap.astype(int) == divisibility_of_max_leaf_gap
+    max_leaf_gap, spacing, leaf_pair_widths = _geometry(
+        max_leaf_gap, spacing, leaf_pair_widths
     )
 
-    if not max_leaf_gap_is_divisible:
-        raise ValueError(
-            "The grid resolution needs to be able to divide the max leaf gap exactly by"
-            " four"
-        )
-
-    leaf_pair_widths = np.array(leaf_pair_widths)
-
+    _check_pairs(mlc, leaf_pair_widths)
     if not np.max(np.abs(mlc)) <= max_leaf_gap / 2:  # pylint: disable = unneeded-not
         first_failing_control_point = np.where(np.abs(mlc) > max_leaf_gap / 2)[0][0]
 
@@ -222,7 +320,7 @@ def calc_metersetmap(
 
     mu, mlc, jaw = remove_irrelevant_control_points(mu, mlc, jaw)
 
-    full_grid = get_grid(max_leaf_gap, grid_resolution, leaf_pair_widths)
+    full_grid = _grid_coordinates(max_leaf_gap, spacing, leaf_pair_widths)
 
     metersetmap = np.zeros((len(full_grid["jaw"]), len(full_grid["mlc"])))
 
@@ -232,12 +330,12 @@ def calc_metersetmap(
         current_jaw = jaw[control_point_slice, :]
         delivered_mu = np.diff(mu[control_point_slice])
 
-        grid, metersetmap_of_slice = calc_single_control_point(
+        grid, metersetmap_of_slice = _control_point_map(
             current_mlc,
             current_jaw,
             delivered_mu,
             leaf_pair_widths=leaf_pair_widths,
-            grid_resolution=grid_resolution,
+            spacing=spacing,
             min_step_per_pixel=min_step_per_pixel,
         )
         full_grid_metersetmap_of_slice = _convert_to_full_grid(
@@ -246,7 +344,7 @@ def calc_metersetmap(
 
         metersetmap += full_grid_metersetmap_of_slice
 
-    return metersetmap
+    return metersetmap, full_grid
 
 
 def calc_single_control_point(
@@ -296,28 +394,39 @@ def calc_single_control_point(
            [0.14, 0.86, 1.  , 1.  , 1.  , 0.86, 0.14],
            [0.03, 0.17, 0.2 , 0.2 , 0.2 , 0.17, 0.03]])
     """
-    mlc = np.asarray(mlc)
-    jaw = np.asarray(jaw)
+    spacing = _positive_length(grid_resolution, "Spacing")
+    widths = _check_leaf_widths(leaf_pair_widths, spacing)
+    _check_pairs(mlc, widths)
+    return _control_point_map(
+        np.asarray(mlc),
+        np.asarray(jaw),
+        delivered_mu,
+        widths,
+        spacing,
+        min_step_per_pixel,
+    )
 
-    leaf_pair_widths = np.array(leaf_pair_widths)
-    leaf_division = leaf_pair_widths / grid_resolution
 
-    if not np.all(leaf_division.astype(int) == leaf_division):
-        raise ValueError(
-            "The grid resolution needs to exactly divide every leaf pair width."
-        )
-
-    if (
-        not np.max(np.abs(jaw))  # pylint: disable = unneeded-not
-        <= np.sum(leaf_pair_widths) / 2
+def _control_point_map(
+    mlc, jaw, delivered_mu, leaf_pair_widths, spacing, min_step_per_pixel
+):
+    limit = np.sum(leaf_pair_widths) / 2
+    travel = np.max(np.abs(jaw))
+    if not (
+        travel <= limit
+        or math.isclose(travel, limit, rel_tol=4 * sys.float_info.epsilon)
     ):
         raise ValueError(
             "The jaw should not travel further out than the maximum leaf limits. "
-            f"Max travel was {np.max(np.abs(jaw))}"
+            f"Max travel was {travel}"
         )
+    if travel > limit:
+        # Decimal widths can sum to just below the specified jaw position.
+        # Use the same outer edge for the grid and the jaw opening.
+        jaw = np.clip(jaw, -limit, limit)
 
     (grid, grid_leaf_map, mlc) = _determine_calc_grid_and_adjustments(
-        mlc, jaw, leaf_pair_widths, grid_resolution
+        mlc, jaw, leaf_pair_widths, spacing
     )
 
     positions = {
@@ -331,10 +440,8 @@ def calc_single_control_point(
         },
     }
 
-    time_steps = _calc_time_steps(positions, grid_resolution, min_step_per_pixel)
-    blocked_by_device = _calc_blocked_by_device(
-        grid, positions, grid_resolution, time_steps
-    )
+    time_steps = _calc_time_steps(positions, spacing, min_step_per_pixel)
+    blocked_by_device = _calc_blocked_by_device(grid, positions, spacing, time_steps)
     device_open = _calc_device_open(blocked_by_device)
     mlc_open, jaw_open = _remap_mlc_and_jaw(device_open, grid_leaf_map)
     open_fraction = _calc_open_fraction(mlc_open, jaw_open)
@@ -435,38 +542,19 @@ def get_grid(
     See :func:`pymedphys.metersetmap.calculate`.
     """
 
-    leaf_pair_widths = np.array(leaf_pair_widths)
-
-    grid = dict()
-
-    grid["mlc"] = np.arange(
-        -max_leaf_gap / 2, max_leaf_gap / 2 + grid_resolution, grid_resolution
-    ).astype("float")
-
-    _, top_of_reference_leaf = _determine_leaf_centres(leaf_pair_widths)
-    grid_reference_position = _determine_reference_grid_position(
-        top_of_reference_leaf, grid_resolution
+    return _grid_coordinates(
+        *_geometry(max_leaf_gap, grid_resolution, leaf_pair_widths)
     )
 
-    # It might be better to use round instead of ceil here.
-    total_leaf_widths = np.sum(leaf_pair_widths)
-    top_grid_pos = (
-        np.ceil((total_leaf_widths / 2 - grid_reference_position) / grid_resolution)
-        * grid_resolution
-        + grid_reference_position
-    )
 
-    bot_grid_pos = (
-        grid_reference_position
-        - np.ceil((total_leaf_widths / 2 + grid_reference_position) / grid_resolution)
-        * grid_resolution
-    )
-
-    grid["jaw"] = np.arange(
-        bot_grid_pos, top_grid_pos + grid_resolution, grid_resolution
-    )
-
-    return grid
+def _grid_coordinates(max_leaf_gap, spacing, leaf_pair_widths):
+    # Count whole cells first. A floating stop can add a spurious endpoint.
+    half_gap = round(max_leaf_gap / 2 / spacing)
+    rows = int(np.rint(leaf_pair_widths / spacing).sum())
+    return {
+        "mlc": np.arange(-half_gap, half_gap + 1) * spacing,
+        "jaw": (np.arange(-1, rows + 1) - (rows - 1) / 2) * spacing,
+    }
 
 
 def display_metersetmap_diff(
@@ -489,15 +577,26 @@ def display_metersetmap_diff(
 
 
 def display_metersetmap(
-    grid, metersetmap, grid_resolution=None, cmap=None, vmin=None, vmax=None
+    grid, metersetmap=None, grid_resolution=None, cmap=None, vmin=None, vmax=None
 ):
-    """Prints a colour plot of the MetersetMap.
+    """Plot a MetersetMap.
+
+    Pass a ``Grid`` with named jaw and MLC dimensions, or pass the
+    coordinate mapping and a separate array in jaw, MLC order.
 
     Examples
     --------
     See :func:`pymedphys.metersetmap.calculate`.
     """
-    if grid_resolution is None:
+    if isinstance(grid, Grid):
+        if metersetmap is not None:
+            raise TypeError("Pass the Grid alone, or pass coordinates and an array.")
+        grid, metersetmap, grid_resolution = _metersetmap_plot_data(
+            grid, grid_resolution
+        )
+    elif metersetmap is None:
+        raise TypeError("Pass a Grid, or pass coordinates and a MetersetMap array.")
+    elif grid_resolution is None:
         grid_resolution = grid["mlc"][1] - grid["mlc"][0]
 
     x, y = pcolormesh_grid(grid["mlc"], grid["jaw"], grid_resolution)
@@ -508,6 +607,33 @@ def display_metersetmap(
     plt.ylabel("Jaw direction (mm)")
     plt.axis("equal")
     plt.gca().invert_yaxis()
+
+
+def _metersetmap_plot_data(grid, spacing):
+    ordered = grid.transpose("jaw", "mlc").ascending()
+    coords = dict(ordered.coords)
+    if spacing is not None:
+        spacing = _positive_length(spacing, "Spacing")
+    spacings = np.concatenate([np.diff(points) for points in coords.values()])
+    if spacing is None and spacings.size:
+        spacing = spacings[0]
+    if (
+        spacing is None
+        or not np.isfinite(spacing)
+        or spacing <= 0
+        or not np.allclose(
+            spacings,
+            spacing,
+            rtol=0,
+            atol=8
+            * sys.float_info.epsilon
+            * max(spacing, *(np.max(np.abs(v)) for v in coords.values())),
+        )
+    ):
+        raise ValueError(
+            "Display requires a common positive spacing along jaw and mlc."
+        )
+    return coords, ordered.values, spacing
 
 
 def _calc_blocked_t(travel_diff, grid_resolution):
@@ -624,7 +750,7 @@ def _determine_calc_grid_and_adjustments(mlc, jaw, leaf_pair_widths, grid_resolu
     min_y = np.min(-jaw[:, 0])
     max_y = np.max(jaw[:, 1])
 
-    leaf_centres, top_of_reference_leaf = _determine_leaf_centres(leaf_pair_widths)
+    _, top_of_reference_leaf = _determine_leaf_centres(leaf_pair_widths)
     grid_reference_position = _determine_reference_grid_position(
         top_of_reference_leaf, grid_resolution
     )
@@ -640,13 +766,13 @@ def _determine_calc_grid_and_adjustments(mlc, jaw, leaf_pair_widths, grid_resolu
     )
 
     grid = dict()
-    grid["jaw"] = np.arange(
-        bot_grid_pos, top_grid_pos + grid_resolution, grid_resolution
-    ).astype("float")
+    rows = round((top_grid_pos - bot_grid_pos) / grid_resolution) + 1
+    grid["jaw"] = bot_grid_pos + np.arange(rows) * grid_resolution
 
-    grid_leaf_map = np.argmin(
-        np.abs(grid["jaw"][:, None] - leaf_centres[None, :]), axis=1
-    )
+    # Nearest centres put a transition between unequal leaves in the
+    # wrong place. Each internal boundary is the top edge of a leaf.
+    edges = np.cumsum(leaf_pair_widths)[:-1] - np.sum(leaf_pair_widths) / 2
+    grid_leaf_map = np.searchsorted(edges, grid["jaw"], side="right")
 
     adjusted_grid_leaf_map = grid_leaf_map - np.min(grid_leaf_map)
 
@@ -656,9 +782,8 @@ def _determine_calc_grid_and_adjustments(mlc, jaw, leaf_pair_widths, grid_resolu
     min_x = np.round(np.min(-adjusted_mlc[:, :, 0]) / grid_resolution) * grid_resolution
     max_x = np.round(np.max(adjusted_mlc[:, :, 1]) / grid_resolution) * grid_resolution
 
-    grid["mlc"] = np.arange(min_x, max_x + grid_resolution, grid_resolution).astype(
-        "float"
-    )
+    columns = round((max_x - min_x) / grid_resolution) + 1
+    grid["mlc"] = min_x + np.arange(columns) * grid_resolution
 
     return grid, adjusted_grid_leaf_map, adjusted_mlc
 

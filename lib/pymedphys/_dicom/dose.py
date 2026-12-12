@@ -16,10 +16,15 @@
 """A DICOM RT Dose toolbox"""
 
 import copy
-from typing import Sequence
+from typing import NamedTuple, Self, Sequence
 
-from pymedphys._imports import matplotlib, plt, pydicom, scipy
+from pymedphys._imports import matplotlib, plt, pydicom
 from pymedphys._imports import numpy as np
+
+from pymedphys._coordinate_systems.transforms import DICOM_PATIENT
+from pymedphys._grid.grid import Grid
+from pymedphys._grid.operations import _position
+from pymedphys._grid.rearrangement import Rearrangement
 
 from . import orientation
 from .compat import ensure_transfer_syntax
@@ -36,41 +41,8 @@ from .structure import pull_structure
 # pylint: disable=C0103
 
 
-def zyx_and_dose_from_dataset(dataset):
-    """Return a DICOM RT Dose grid with ascending (z, y, x) DICOM axes.
-
-    Parameters
-    ----------
-    dataset : pydicom.dataset.Dataset
-        An RT Dose dataset whose Image Orientation (Patient) is one of the
-        eight supported transverse cardinal orientations (head or feet first; supine,
-        prone, or decubitus left or right).
-
-    Returns
-    -------
-    coords : tuple of numpy.ndarray
-        The (z, y, x) DICOM axes of the dose grid, each strictly ascending.
-    dose : numpy.ndarray
-        The dose, indexed ``dose[i_z, i_y, i_x]`` at ``(z[i_z], y[i_y], x[i_x])``.
-
-    Notes
-    -----
-    The pixel array is reordered to match the axes: an axis the scanner
-    stored in descending order (for example x for head first prone, or z
-    for feet first) is flipped, and for decubitus orientations, whose rows
-    run along x, rows and columns are swapped. For head first supine with
-    increasing slice offsets the dose is the pixel array unchanged. Head
-    first supine grids with decreasing slice offsets are reversed in z.
-
-    Accepted direction cosines within 1e-4 of a supported cardinal orientation
-    are snapped to it for axis extraction; the positional effect grows with
-    grid extent. The rearrangement itself does not resample dose or move voxels. Keep the
-    returned coordinates and dose together when indexing or plotting.
-    Gamma calculated with this pair as its reference has the same shape and
-    index order as the returned dose, which can differ from ``pixel_array``.
-    To recover raw storage order, apply the inverse reversals and dimension
-    permutation to the result.
-    """
+def _patient_dose_arrays(dataset, *, storage_order=False):
+    """Read writable, contiguous dose samples and coordinates in patient order."""
     geometry = _DoseGridGeometry.from_dataset(dataset)
     x, y, z = geometry.dicom_axes()
     dose = dose_from_dataset(dataset)
@@ -78,18 +50,56 @@ def zyx_and_dose_from_dataset(dataset):
     slices = geometry.local_axes[2].size
     dose = dose.reshape(slices, int(dataset.Rows), int(dataset.Columns))
 
+    if storage_order:
+        # The geometry gives the pixel dimension corresponding to each
+        # patient direction. Name the raw dimensions without moving voxels.
+        names = sorted(
+            zip(
+                geometry.xyz_to_pixel_dimensions,
+                ("x", "y", "z"),
+                (x, y, z),
+                strict=True,
+            )
+        )
+        return {name: points for _, name, points in names}, dose
+
     # Map pixel dimensions (slice, row, column) onto patient (z, y, x).
     dose = np.transpose(dose, geometry.xyz_to_pixel_dimensions[::-1])
 
-    axes = [z, y, x]
-    for dimension, axis in enumerate(axes):
-        if axis.size > 1 and axis[1] < axis[0]:
-            axes[dimension] = axis[::-1]
+    coords = {"z": z, "y": y, "x": x}
+    for dimension, (name, points) in enumerate(coords.items()):
+        if points[0] > points[-1]:
+            points = points[::-1]
             dose = np.flip(dose, axis=dimension)
-
-    coords = tuple(np.ascontiguousarray(axis) for axis in axes)
+        coords[name] = np.ascontiguousarray(points)
 
     return coords, np.ascontiguousarray(dose)
+
+
+def zyx_and_dose_from_dataset(dataset):
+    """Return writable coordinates and dose arrays from a DICOM RT Dose.
+
+    Parameters
+    ----------
+    dataset : pydicom.dataset.Dataset
+        An RT Dose dataset supported by :func:`pymedphys.dicom.dose_grid`.
+
+    Returns
+    -------
+    coords : tuple of numpy.ndarray
+        Ascending patient coordinates in mm, ordered as ``(z, y, x)``.
+    dose : numpy.ndarray
+        Scaled dose indexed by ``[i_z, i_y, i_x]``. See
+        :func:`pymedphys.dicom.dose_grid` for the mapping from stored pixels.
+
+    Notes
+    -----
+    Use :func:`pymedphys.dicom.dose_grid` to keep these arrays together and
+    access coordinates by name. This tuple interface remains available for
+    code that modifies the arrays in place.
+    """
+    coords, values = _patient_dose_arrays(dataset)
+    return (coords["z"], coords["y"], coords["x"]), values
 
 
 def dose_from_dataset(ds):
@@ -98,34 +108,272 @@ def dose_from_dataset(ds):
     return ds.pixel_array * ds.DoseGridScaling
 
 
-def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):
-    """Interpolates across a DICOM dose dataset.
+class _DoseCode(NamedTuple):
+    """An immutable DICOM code, independent of the source dataset."""
+
+    value: str
+    scheme: str | None
+    version: str | None
+    meaning: str | None
+
+
+def _term(item, keyword: str) -> str | None:
+    value = getattr(item, keyword, None)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"Expected a single text value for {keyword}.")
+    return value.strip() or None
+
+
+def _code(item) -> _DoseCode:
+    values = [
+        value
+        for name in ("CodeValue", "LongCodeValue", "URNCodeValue")
+        if (value := _term(item, name))
+    ]
+    if len(values) != 1:
+        raise ValueError("Expected one code value in an RT Dose code sequence.")
+    return _DoseCode(
+        values[0],
+        _term(item, "CodingSchemeDesignator"),
+        _term(item, "CodingSchemeVersion"),
+        _term(item, "CodeMeaning"),
+    )
+
+
+def _code_sequence(dataset, tag: int, encodings: list[str]):
+    """Decode known SQ tags missing from older dictionaries (PS3.3 C.8.8.3)."""
+    element = dataset.get_item(tag)
+    if element is None:
+        return None
+    # A defined-length implicit sequence may still be raw or may already
+    # have been exposed as UN. Never modify pydicom's global dictionary.
+    if element.VR in (None, "UN") and dataset.original_encoding == (True, True):
+        if isinstance(element.value, bytes):
+            return pydicom.values.convert_SQ(element.value, True, True, encodings)
+    element = dataset[tag]
+    if element.VR != "SQ":
+        raise ValueError("Expected an RT Dose code sequence.")
+    return element.value
+
+
+def _single_item(dataset, tag: int, encodings: list[str]):
+    items = _code_sequence(dataset, tag, encodings)
+    if items is None:
+        return None
+    if len(items) != 1:
+        raise ValueError("Expected one item in the RT Dose code sequence.")
+    return items[0]
+
+
+class _DoseMetadata(NamedTuple):
+    units: str | None
+    kind: str | None
+    summation: str | None
+    units_code: _DoseCode | None
+    type_code: _DoseCode | None
+    modifiers: tuple[_DoseCode, ...]
+    intent: _DoseCode | None
+
+
+def _dose_metadata(dataset) -> _DoseMetadata:
+    encodings = pydicom.charset.convert_encodings(dataset.get("SpecificCharacterSet"))
+    units = _single_item(dataset, 0x30040020, encodings)
+    kind = _single_item(dataset, 0x30040021, encodings)
+    intent = _single_item(dataset, 0x30040024, encodings)
+    modifiers = ()
+    if kind is not None and 0x30040022 in kind:
+        items = _code_sequence(kind, 0x30040022, encodings)
+        if not items:
+            raise ValueError("Expected at least one RT Dose type modifier.")
+        modifiers = tuple(_code(item) for item in items)
+    return _DoseMetadata(
+        _term(dataset, "DoseUnits"),
+        _term(dataset, "DoseType"),
+        _term(dataset, "DoseSummationType"),
+        _code(units) if units is not None else None,
+        _code(kind) if kind is not None else None,
+        modifiers,
+        _code(intent) if intent is not None else None,
+    )
+
+
+class DoseGrid(Grid):
+    """Scaled RT Dose with its interpretation from DICOM PS3.3 C.8.8.3.
+
+    Created by :func:`pymedphys.dicom.dose_grid`. Selections and layout
+    changes preserve these read-only attributes. Missing or empty terms
+    are None. Replacing the values produces a plain :class:`pymedphys.Grid`.
+
+    Attributes
+    ----------
+    dose_units : str or None
+        Dose Units, e.g. GY or RELATIVE. Relative values keep their scale.
+    dose_type : str or None
+        Dose Type, e.g. PHYSICAL, EFFECTIVE or ERROR. ERROR denotes the
+        difference between desired and planned dose.
+    summation_type : str or None
+        Dose Summation Type, e.g. PLAN, FRACTION or BEAM.
+    dose_units_code, dose_type_code, dose_intent_code : named tuple or None
+        A supplied code with value, scheme, version and meaning.
+    dose_type_modifiers : tuple
+        Modifier codes in the interpreted type item, in source order.
+    """
+
+    __slots__ = ("_metadata",)
+    _metadata: _DoseMetadata
+
+    def __init__(self, dataset, *, storage_order: bool = False):
+        if not isinstance(storage_order, (bool, np.bool_)):
+            raise TypeError("storage_order must be a Boolean.")
+        # Slice before copying to avoid copying the cached decoded pixel array.
+        # The slice preserves the original encoding but omits the file meta.
+        snapshot = copy.deepcopy(dataset[:])
+        if hasattr(dataset, "file_meta"):
+            snapshot.file_meta = copy.deepcopy(dataset.file_meta)
+        metadata = _dose_metadata(snapshot)
+        coords, values = _patient_dose_arrays(snapshot, storage_order=storage_order)
+        # DSdecimal scaling produces an object array. Leave the writable
+        # tuple reader unchanged and convert only at the grid boundary.
+        if values.dtype.kind == "O":
+            values = values.astype(np.float64)
+        super().__init__(values, coords, coordinate_system=DICOM_PATIENT)
+        self.__setstate__(metadata)
+
+    @property
+    def dose_units(self) -> str | None:
+        return self._metadata.units
+
+    @property
+    def dose_type(self) -> str | None:
+        return self._metadata.kind
+
+    @property
+    def summation_type(self) -> str | None:
+        return self._metadata.summation
+
+    @property
+    def dose_units_code(self) -> _DoseCode | None:
+        return self._metadata.units_code
+
+    @property
+    def dose_type_code(self) -> _DoseCode | None:
+        return self._metadata.type_code
+
+    @property
+    def dose_type_modifiers(self) -> tuple[_DoseCode, ...]:
+        return self._metadata.modifiers
+
+    @property
+    def dose_intent_code(self) -> _DoseCode | None:
+        return self._metadata.intent
+
+    def _derive(self, rearrangement: Rearrangement) -> Self:
+        derived = super()._derive(rearrangement)
+        derived.__setstate__(self._metadata)
+        return derived
+
+    def __reduce__(self):
+        return (*super().__reduce__(), self._metadata)
+
+    def __setstate__(self, metadata: _DoseMetadata) -> None:
+        object.__setattr__(self, "_metadata", metadata)
+
+
+def dose_grid(dataset, *, storage_order: bool = False) -> DoseGrid:
+    """Read scaled RT Dose values with named DICOM patient coordinates.
 
     Parameters
     ----------
-    interp_coords : tuple(z, y, x)
-        A tuple of coordinates in DICOM order, z axis first, then y, then x
-        where x, y, and z are DICOM axes.
-    dicom_dose_dataset : pydicom.Dataset
-        An RT DICOM Dose object
+    dataset : pydicom.dataset.Dataset
+        An RT Dose in one of the eight transverse cardinal orientations
+        (head or feet first, supine, prone or decubitus left or right).
+    storage_order : bool, optional
+        Keep slice, row and column order and the original coordinate
+        directions. Defaults to ascending z, y and x. Use this option to
+        align a result with the pixel array before writing it back.
+
+    Returns
+    -------
+    pymedphys.dicom.DoseGrid
+        Read-only dose values with dimensions ``("z", "y", "x")`` by default with coordinates
+        in mm. A single slice keeps a z dimension of length one.
+        Use ``grid.coords["x"]`` to read a coordinate vector and
+        ``grid.values.copy()`` to obtain an editable dose array.
+
+    Raises
+    ------
+    TypeError
+        If storage_order is not a Boolean.
+    ValueError
+        If geometry or dose metadata is malformed or the orientation is unsupported.
+
+    Notes
+    -----
+    Keep the dataset stable while its elements are copied. If another
+    thread can modify it, synchronise access during construction.
+    Direction cosines within 1e-4 of a supported cardinal orientation are
+    snapped to it. The positional effect grows with the grid extent.
+    Rows and columns swap for decubitus orientations, and each descending
+    dimension is reversed together with its coordinates. For head first
+    supine, increasing slice offsets preserve the storage layout and
+    decreasing offsets reverse the slices. No dose is resampled.
+
+    A gamma array on this reference has the grid's layout. To recover
+    pixel order use ``stored = dose_grid(dataset, storage_order=True)``
+    and then ``result.conform_to(stored).values``.
+    DoseGridScaling is applied in the dataset's dose units. Before comparing
+    doses, check the units and establish a common physical frame, applying
+    any required registration. See DICOM PS3.3 C.8.8.3 for the definitions
+    of dose units, dose type and summation type. No normalisation is inferred.
     """
+    return DoseGrid(dataset, storage_order=storage_order)
 
-    interp_z = np.asarray(interp_coords[0])[:, None, None]
-    interp_y = np.asarray(interp_coords[1])[None, :, None]
-    interp_x = np.asarray(interp_coords[2])[None, None, :]
 
-    coords, dicom_dose_dataset = zyx_and_dose_from_dataset(dicom_dose_dataset)
-    interpolation = scipy.interpolate.RegularGridInterpolator(
-        coords, dicom_dose_dataset
-    )
+def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):
+    """Interpolate dose at every combination of three coordinate vectors.
 
-    try:
-        result = interpolation((interp_z, interp_y, interp_x))
-    except ValueError:
-        print(f"coords: {coords}")
-        raise
+    Parameters
+    ----------
+    interp_coords : tuple of array_like
+        One-dimensional patient coordinates in mm, ordered as ``(z, y, x)``.
+    dicom_dose_dataset : pydicom.dataset.Dataset
+        An RT Dose dataset supported by :func:`pymedphys.dicom.dose_grid`.
 
-    return result
+    Returns
+    -------
+    numpy.ndarray
+        Dose indexed ``[z, y, x]`` of shape ``(len(z), len(y), len(x))``.
+
+    Raises
+    ------
+    ValueError
+        If a coordinate is outside the dose grid or a vector is invalid.
+    TypeError
+        If a coordinate vector contains Boolean or non-real positions.
+    """
+    grid = dose_grid(dicom_dose_dataset)
+    vectors = []
+    for name, vector in zip(("z", "y", "x"), interp_coords, strict=True):
+        # Slicing a MultiValue returns a list that still holds DSdecimal
+        # entries. Convert only those entries so masks and Booleans remain
+        # visible to validation before np.ix_.
+        kind = type(vector)
+        if (
+            isinstance(vector, pydicom.multival.MultiValue)
+            or kind is list
+            or kind is tuple
+        ):
+            vector = [
+                float(item) if isinstance(item, pydicom.valuerep.DSdecimal) else item
+                for item in vector
+            ]
+        elif isinstance(vector, range):
+            vector = list(vector)
+        vectors.append(_position(name, vector))
+    z, y, x = np.ix_(*vectors)
+    return grid.sample(z=z, y=y, x=x)
 
 
 def depth_dose(depths, dose_dataset, plan_dataset):

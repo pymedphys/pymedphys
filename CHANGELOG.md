@@ -12,6 +12,53 @@ This project adheres to
 
 ## Unreleased
 
+**Recheck MetersetMaps made with mixed leaf widths or gantry-angle groups.**
+`metersetmap.calculate` and `Delivery.metersetmap` could assign rows near a
+width transition to the wrong pair. For an open 10 mm pair beside a closed
+5 mm pair, a 1 mm row can change from 0 to the full 10 MU of a 10 MU field.
+Splitting by angle could also omit the entire MU delivered across a group
+boundary. Recalculate affected maps and any comparisons based on them.
+[PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
+
+### Named grid operations
+
+Select points by name with `grid.isel(z=2)`. The selected position stays in
+`grid.fixed_coords` until explicitly removed with `drop_fixed("z")`.
+Use `ascending()` to reverse descending dimensions, `conform_to(other)`
+to align the same samples by name and `with_values(array)` for a derived
+quantity. For linear interpolation use `sample(**positions)`. A missing sample
+contributes a NaN only when the requested position needs that sample.
+An exact point or plane therefore keeps its finite values even beside
+a missing neighbour. Supply
+`other.meshgrid()` to sample every point on another grid after checking
+their physical alignment. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+
+### Labelled DICOM dose grids
+
+`pymedphys.dicom.dose_grid(dataset)` returns scaled RT Dose values as a
+`DoseGrid` with ascending z, y and x coordinates in the DICOM patient system.
+Read `dose_units`, `dose_type` and `summation_type` separately. For example,
+a dose difference (`ERROR`) can have units of Gy. Relative doses keep their
+original scale.
+The result keeps a z dimension for a single slice. Use `grid.coords["x"]`
+to obtain x coordinates and `grid.values.copy()` for editable dose values.
+`zyx_and_dose_from_dataset` continues to return writable arrays.
+Use `dose_grid(dataset, storage_order=True)` to recover the stored pixel layout.
+Out-of-bounds dose interpolation now identifies the dimension and its
+limits in the exception and no longer prints the entire coordinate set.
+[PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+
+### Labelled MetersetMaps
+
+`pymedphys.metersetmap.calculate_grid` and
+`Delivery.metersetmap_grid` return grids labelled `("jaw", "mlc")`.
+Set grid spacing in mm with `spacing` and pass the grid directly to
+`pymedphys.metersetmap.display`. An explicit sequence of gantry angles
+returns a tuple in the same order. Use finite, positive lengths and a
+spacing that divides each leaf pair width and half the maximum leaf gap.
+The array and grid interfaces check these requirements before calculation.
+[PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
+
 ### Executed-test coverage evidence
 
 Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.
@@ -815,6 +862,12 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
   [PR #2073](https://github.com/pymedphys/pymedphys/pull/2073)
 
 ### (Potentially) breaking changes
+
+- MetersetMaps use physical leaf edges for mixed widths. Each pair requires
+  one width. Splitting a delivery between angles now raises `ValueError`
+  when the intervening interval delivers MU. Calculate the whole delivery
+  or choose groups separated by beam-off intervals.
+  [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
 
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define one ASYMY and one MLCX device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
