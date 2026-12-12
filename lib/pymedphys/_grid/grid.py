@@ -72,7 +72,8 @@ _NOT_INDEXABLE = (
 )
 
 
-class Grid:
+# Geometry properties and named operations share one public grid API.
+class Grid:  # pylint: disable=too-many-public-methods
     """Values with a name and coordinates for each of their dimensions.
 
     A grid holds one value for every combination of one coordinate from

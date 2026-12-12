@@ -14,14 +14,15 @@
 
 """Exercise RT Dose decoding through on-disk DICOM encodings."""
 
-from io import BytesIO
 from decimal import Decimal
+from io import BytesIO
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 import pymedphys
-from pymedphys._dicom import dose
+from pymedphys._dicom.dose import _dose_metadata
+
 from ._synthetic_rtdose import rtdose
 
 pytestmark = pytest.mark.pydicom
@@ -58,14 +59,17 @@ def _encoded(implicit, *, malformed=False):
 
 
 @pytest.mark.parametrize("implicit", [True, False])
-def test_rt_dose_code_sequences(implicit, pydicom_behaviour):
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_rt_dose_code_sequences(implicit):
+    # Future pydicom mode can reject pixel reads. Exercise the code sequences
+    # separately so this check covers both dictionary behaviours.
     ds = pydicom.dcmread(_encoded(implicit))
-    metadata = dose._dose_metadata(ds)
+    metadata = _dose_metadata(ds)
     assert metadata.units_code == ("Gy", "UCUM", None, "Gray")
     assert metadata.type_code.value == "TYPE"
     assert metadata.modifiers[0].meaning == metadata.intent.meaning == "Α"
     with pytest.raises(ValueError, match="one item"):
-        dose._dose_metadata(pydicom.dcmread(_encoded(implicit, malformed=True)))
+        _dose_metadata(pydicom.dcmread(_encoded(implicit, malformed=True)))
 
 
 @pytest.mark.parametrize("implicit", [True, False])
