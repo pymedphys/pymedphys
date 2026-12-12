@@ -65,7 +65,7 @@ def test_dicom_trf_comparison(_data_paths):
             **GAMMA_OPTIONS,
         )
 
-        assert result.percent_passed >= 98
+        assert result.counts.percent_passed >= 98
 
 
 @pytest.fixture()

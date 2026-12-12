@@ -62,7 +62,7 @@ def loaded_dicom_dataset():
 def logfile_delivery_data():
     path = get_file_in_dir(DIR_TO_TEST, "imrt.trf")
 
-    return Delivery.from_logfile(path)
+    return Delivery.from_trf(path)
 
 
 @pytest.fixture
@@ -240,8 +240,13 @@ def test_single_beam_template_keeps_its_weight_scale(
 def test_metersetmap_agreement(loaded_dicom_dataset, logfile_delivery_data):
     dicom_delivery_data = Delivery.from_dicom(loaded_dicom_dataset, FRACTION_GROUP)
 
-    dicom_metersetmap = dicom_delivery_data.metersetmap(grid_resolution=5)
-    logfile_metersetmap = logfile_delivery_data.metersetmap(grid_resolution=5)
+    planned = dicom_delivery_data.metersetmap_grid(spacing=5)
+    measured = logfile_delivery_data.metersetmap_grid(spacing=5)
+    assert planned.dims == measured.dims == ("jaw", "mlc")
+    for dim in planned.dims:
+        np.testing.assert_array_equal(measured.coords[dim], planned.coords[dim])
+    dicom_metersetmap = planned.values
+    logfile_metersetmap = measured.values
 
     diff = logfile_metersetmap - dicom_metersetmap
     max_diff = np.max(np.abs(diff))

@@ -58,7 +58,8 @@ comparison, one bank opens 1 mm further during the second field.
     else:
         print("No points analysed")
 
-For the previous array interface, see the :ref:`0.42 migration guide <grid-migration>`.
+For the previous array interface, see the
+:ref:`0.42 migration guide <grid-migration>`.
 
 Here the gamma criteria are 2% of the maximum reference MU and 1 mm.
 The default cutoff excludes points below 20% of that maximum. Use maps
@@ -68,9 +69,8 @@ aperture and MU agreement. It cannot verify absorbed dose in the patient.
 
 For your own machine, provide one physical width per leaf pair. The
 calculation assigns rows using cumulative leaf edges, including where
-the width changes. Recheck maps from earlier versions near those
-transitions. Use the same spacing for both directions. For a one-cell
-crop, pass its original cell width explicitly.
+the width changes. Use the same spacing for both directions. For a
+one-cell crop, pass its original cell width explicitly.
 
 .. code-block:: python
 
@@ -79,13 +79,48 @@ crop, pass its original cell width explicitly.
     pymedphys.metersetmap.display(cell, spacing=geometry["spacing"])
     plt.show()
 
+Rechecking historical maps
+--------------------------
+
+Recalculate maps and any subsequent gamma or acceptance results from the
+original control points and the machine geometry in these cases.
+
+* **Unequal neighbouring leaf widths.** Earlier versions could assign a
+  row to the wrong leaf pair. Recheck all deliveries with such widths,
+  even if the exposed region lies entirely on one side of a transition.
+  Which leaves are included also affects how many time samples the
+  calculation uses when the leaves move.
+* **Closed or crossed devices.** A non-positive opening of either the
+  jaws or a leaf pair gives zero exposure through that aperture. Previously
+  two negative fractions could multiply to give positive exposure. The
+  calculation clips each opening independently. A crossed reading may
+  also indicate a bank order, sign convention, or calibration problem.
+  Inspect those inputs and the recorded positions before relying on the
+  map. Clipping alone cannot diagnose or correct a recording error.
+* **Integer input.** Motion is calculated in floating point. In an earlier
+  calculation with 8-bit signed positions, a 200 mm leaf sweep over 100 MU
+  could give 100 MU at the centre where 50 MU was expected.
+
+For a delivery with two positions per device pair, inspect the largest
+crossings in mm. Compare them with the source records, the machine's
+permitted travel, and the uncertainty of its position measurements.
+
+.. code-block:: python
+
+    for device in ("mlc", "jaw"):
+        positions = np.asarray(getattr(delivery, device), dtype=float)
+        openings = positions.sum(axis=-1)
+        largest_crossing = max(0.0, -openings.min())
+        print(device, largest_crossing, "mm")
+
 Select fields by gantry angle
 =============================
 
 A sequence of angles returns a tuple of grids in the requested order.
-Include all fields and split them only across intervals with zero MU
-delivered. In this example the cumulative MU stays at 12 while the
-gantry changes angle.
+Distances are circular, so +180 and -180 degrees refer to the same
+field. Include all fields exactly once and split them only across
+intervals with zero MU delivered. In this example the cumulative MU stays
+at 12 while the gantry changes angle.
 
 .. code-block:: python
 

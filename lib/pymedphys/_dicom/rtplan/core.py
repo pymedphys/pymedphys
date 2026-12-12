@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,6 +16,9 @@
 
 from collections import namedtuple
 
+from pymedphys._imports import numpy as np
+
+from pymedphys._base.delivery import GANTRY_ANGLE_ROUND_OFF, gantry_separation
 from pymedphys._utilities.transforms import convert_IEC_angle_to_bipolar
 
 Point = namedtuple("Point", ("x", "y", "z"))
@@ -46,7 +50,7 @@ def get_surface_entry_point_with_fallback(plan) -> Point:
     )
     source_to_axis = get_single_value_from_beams(plan, "SourceAxisDistance")
 
-    new_y_value = iso.y + source_to_surface - source_to_axis
+    new_y_value = iso.y + float(source_to_surface) - float(source_to_axis)
     source_entry_point = Point(iso.x, new_y_value, iso.z)
 
     return source_entry_point
@@ -179,27 +183,37 @@ def get_cp_attribute_leaning_on_prior(control_point_sequence, attribute):
 
 
 def get_gantry_angles_from_dicom(dicom_dataset):
+    return get_gantry_angles_from_beams(dicom_dataset.BeamSequence)
+
+
+def get_gantry_angles_from_beams(beams):
+    """Return the stationary orientation of each beam in traversal order."""
     beam_gantry_angles = []
-
-    for beam_sequence in dicom_dataset.BeamSequence:
-        cp_gantry_angles_IEC = get_cp_attribute_leaning_on_prior(
-            beam_sequence.ControlPointSequence, "GantryAngle"
-        )
-
-        cp_gantry_angles_bipolar = convert_IEC_angle_to_bipolar(cp_gantry_angles_IEC)
-        cp_unique_gantry_angles = set(cp_gantry_angles_bipolar)
-
-        beam_gantry_angles.append(cp_unique_gantry_angles)
-
-    for cp_unique_gantry_angles in beam_gantry_angles:
-        if len(cp_unique_gantry_angles) != 1:
+    for beam in beams:
+        points = beam.ControlPointSequence
+        angles = get_cp_attribute_leaning_on_prior(points, "GantryAngle")
+        # CW or CC with physically coincident endpoints specifies a full
+        # turn, even when only the first point states the direction.
+        if (
+            not angles
+            or not np.all(
+                gantry_separation(angles[0], angles) <= GANTRY_ANGLE_ROUND_OFF
+            )
+            or any(
+                point.get("GantryRotationDirection") not in (None, "NONE")
+                for point in points[:-1]
+            )
+        ):
             raise ValueError(
                 "Only a single gantry angle per beam is currently supported"
             )
 
-    result = tuple(list(item)[0] for item in beam_gantry_angles)
+        initial = float(angles[0])
+        if not -180 <= initial <= 360:
+            initial %= 360
+        beam_gantry_angles.append(convert_IEC_angle_to_bipolar([initial])[0])
 
-    return result
+    return tuple(beam_gantry_angles)
 
 
 def get_leaf_jaw_positions_for_type(
@@ -237,6 +251,10 @@ def get_fraction_group_index(dicom_dataset, fraction_group_number):
         for fraction_group in dicom_dataset.FractionGroupSequence
     ]
 
+    if fraction_group_numbers.count(fraction_group_number) != 1:
+        raise ValueError(
+            "The requested Fraction Group Number must identify exactly one group."
+        )
     return fraction_group_numbers.index(fraction_group_number)
 
 

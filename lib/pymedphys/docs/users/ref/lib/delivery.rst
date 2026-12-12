@@ -1,0 +1,136 @@
+..
+   Copyright (C) 2026 Matthew Jennings
+   Copyright (C) 2026 Marchant Van der Walt
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+########
+Delivery
+########
+
+*******
+Summary
+*******
+
+``pymedphys.Delivery`` records cumulative monitor units (MU), gantry and
+collimator angles, and MLC and jaw positions at each control point. It can
+read RT Plans, Mosaiq records, Monaco TEL files, and linac log files. Use
+these control points to calculate a MetersetMap or write an RT Plan template.
+
+Gantry and collimator angles
+----------------------------
+
+:meth:`pymedphys.Delivery.from_dicom` converts IEC angles above 180 degrees
+to signed angles by subtracting 360 degrees. It first reduces angles outside
+-180 to 360 degrees modulo 360. For example, 270 becomes -90. The Mosaiq
+and Monaco readers also convert IEC angles to signed angles. The TRF and
+iCOM readers keep the recorded angles. The iCOM reader retains extra
+control points during beam holds when the gantry or collimator moves.
+This can change the length of the returned arrays. Use the cumulative MU
+to identify irradiation intervals.
+
+An angle of exactly 180 degrees takes the sign of the nearest control
+point at another angle. It becomes -180 next to a control point at 190
+degrees and stays 180 next to one at 170. It also stays 180 next to
+0 or 360, which provide no sign. For example, the PA beam of an AP/PA pair
+stays at 180 degrees. If equally near neighbours have different signs, as in
+90, 180, 0, the conversion raises ``ValueError``.
+
+MetersetMaps by gantry angle
+----------------------------
+
+For a plan with static fields at 0 and 180 degrees and the default MLC
+geometry of 80 leaf pairs each 5 mm wide, calculate the integrated map or
+one map per requested field. For other geometries, pass the machine's
+``leaf_pair_widths`` and ``max_leaf_gap`` in mm.
+
+.. code-block:: python
+
+    import pymedphys
+
+    delivery = pymedphys.Delivery.from_dicom("ap_pa_plan.dcm")
+    whole = delivery.metersetmap_grid()
+    at_0, at_180 = delivery.metersetmap_grid(gantry_angles=(0, 180))
+
+:meth:`pymedphys.Delivery.metersetmap_grid` and the array interface
+:meth:`pymedphys.Delivery.metersetmap` use shortest circular distance.
+For example, +180 and -180 degrees represent the same position. Both are
+one degree from 179. A calculation without ``gantry_angles`` integrates all
+intervals directly.
+
+For separate maps, every run of increasing cumulative MU must fit one
+requested angle within ``gantry_tolerance`` (3 degrees by default). Only a
+zero-MU interval can separate runs. If several angles cover a whole run,
+one must be strictly closest throughout. Request each field once, including
+all delivered fields. Ambiguous, duplicate, missing, uncovered, or
+non-consecutive assignments raise ``ValueError``. Use the integrated map for
+an arc. Sparse samples near one orientation can conceal a near-complete
+rotation.
+
+Reading and writing RT Plans
+----------------------------
+
+Reading a fraction group skips SETUP beams and beams with zero Beam Meterset.
+Any declared Number of Beams must count all references before those exclusions.
+An unknown treatment meterset cannot be assumed to be zero. When using
+``fraction_group_number="all"``, check which groups the result contains.
+Groups with no delivered beam are omitted.
+
+:meth:`pymedphys.Delivery.to_dicom` matches a delivery to template beams using
+their gantry positions. Give ``fraction_group_number`` explicitly if several
+groups match, a group only matches after omitting beams, or the automatic
+assignment is ambiguous. Each measured field needs a distinct stationary
+template orientation. A stationary zero-MU treatment beam can receive MU.
+A moving zero-MU beam that could also cover the delivered positions makes
+the assignment ambiguous.
+
+The matching window extends half the smallest circular spacing between
+candidate beams less 0.1 degree, up to 3 degrees on either side. The
+minimum beam spacing is 0.2 degrees. For beams at 181 and 180 degrees, the
+window extends 0.4 degree each way. A field at 180.55 degrees is outside
+both windows. Check the template against the original acquisition and
+resolve the beam identity before exporting. A delivery alone carries no
+beam number or energy. After writing, check each beam's number, energy,
+MU, device positions, and directions against the source. A correct total
+MU can conceal a transfer between beams.
+
+Rotation directions
+-------------------
+
+An increasing angle is written ``CW`` for the gantry, viewed from the
+isocentre towards the gantry, and ``CC`` for the collimator, viewed from the
+radiation source (DICOM PS3.3 C.8.8.14). For example, a collimator move
+from 179 to 180 degrees is ``CC``.
+
+A pair of signed endpoints does not always identify the path. A step
+from 179 to -179 degrees could describe a 2 degree crossing or a 358
+degree turn through zero. Export refuses such jumps and irradiating
+collimator half-turns. Supply continuous angles such as 179 and 181
+only when the source establishes the trajectory.
+
+Equivalent endpoints in angle-only data are written as stationary.
+In an RT Plan, those endpoints with ``CW`` or ``CC`` specify a full
+revolution. Reading refuses this case, an explicit long path that
+would become a short step, and declared beam-off paths that would
+change when the writer removes intermediate control points at constant MU.
+For an angle-only recording, the writer rejects a recorded beam-off
+reversal or rewind within one beam if keeping only its endpoints would
+change the path. Retain the original acquisition to resolve these cases.
+
+***
+API
+***
+
+.. automethod:: pymedphys.Delivery.from_dicom
+
+.. automethod:: pymedphys.Delivery.to_dicom

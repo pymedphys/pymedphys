@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,11 +15,18 @@
 # limitations under the License.
 
 
+import math
+
 from pymedphys._imports import numpy as np
+from pymedphys._imports import pydicom
+
+from pymedphys._base.delivery import GANTRY_ANGLE_ROUND_OFF, gantry_separation
+
+MAX_GANTRY_TOLERANCE = 3
 
 
 def jaw_dd2dcm(jaw):
-    jaw = np.array(jaw, copy=True)
+    jaw = np.array(jaw, dtype=float, copy=True)
     jaw[:, 1] = -jaw[:, 1]
 
     converted_jaw = jaw.astype(str)
@@ -29,7 +38,7 @@ def jaw_dd2dcm(jaw):
 
 
 def mlc_dd2dcm(mlc):
-    mlc = np.asarray(mlc)
+    mlc = np.asarray(mlc, dtype=float)
 
     dicom_mlc_format = []
     for control_point in mlc:
@@ -39,29 +48,158 @@ def mlc_dd2dcm(mlc):
     return dicom_mlc_format
 
 
-def angle_dd2dcm(angle):
-    diff = np.append(np.diff(angle), 0)
-    movement = (np.empty_like(angle)).astype(str)  # pylint: disable = no-member
+def equivalent_orientations(start, end):
+    """Compare orientations with allowance for floating-point round-off."""
+    start = np.asarray(start, dtype=float)
+    end = np.asarray(end, dtype=float)
+    distance = np.abs(end - start)
+    remainder = np.remainder(distance, 360)
+    distance_to_turn = np.minimum(remainder, 360 - remainder)
+    roundoff = (
+        np.spacing(np.abs(start)) + np.spacing(np.abs(end)) + np.spacing(distance)
+    )
+    # Apply the round-off allowance around full turns, so a small movement
+    # between distinct nearby angles stays a movement.
+    return (distance == 0) | ((distance >= 180) & (distance_to_turn <= roundoff))
 
-    movement[diff > 0] = "CW"
-    movement[diff < 0] = "CC"
-    movement[diff == 0] = "NONE"
 
+# The direction written for an increasing angle. The gantry angle increases
+# clockwise viewed from the isocentre towards the gantry, which is how DICOM
+# views the gantry (PS3.3 C.8.8.14). The collimator angle increases clockwise
+# viewed from the isocentre towards the radiation source (IEC 61217), and
+# DICOM views the collimator from the radiation source, so it increases
+# counter-clockwise there.
+_INCREASING = {"gantry": ("CW", "CC"), "collimator": ("CC", "CW")}
+
+
+def angle_dd2dcm(angle, device="gantry"):
+    if device not in _INCREASING:
+        raise ValueError(f"The device must be 'gantry' or 'collimator', not {device}.")
+    increasing, decreasing = _INCREASING[device]
+
+    angle = np.asarray(angle)
+    # Differences are taken in floating point, because those of integer
+    # angles can overflow.
+    values = angle.astype(float)
+    if not np.all(np.isfinite(values)):
+        raise ValueError(f"The {device} angles must be finite.")
+    diff = np.diff(values)
     # Copy, so that adding 360 to negative angles leaves the caller's array
     # unchanged.
-    converted_angle = np.array(angle)
+    if angle.dtype.kind in "iu":
+        # Preserve integer spelling for exact angles. A larger value can
+        # round to a different orientation before we determine its direction.
+        if np.any(angle > 2**53) or np.any(angle < -(2**53)):
+            raise ValueError("Integer rotation angles must be exactly representable.")
+        converted_angle = angle.astype(np.int64)
+    else:
+        converted_angle = values.copy()
     converted_angle[converted_angle < 0] = converted_angle[converted_angle < 0] + 360
 
-    converted_angle = converted_angle.astype(str).tolist()
+    encoded_angles = [
+        str(v) if len(str(v)) <= 16 else pydicom.valuerep.format_number_as_ds(float(v))
+        for v in converted_angle
+    ]
 
-    return converted_angle, movement.tolist()
+    bipolar = np.abs(values) <= 180
+    equivalent = equivalent_orientations(encoded_angles[:-1], encoded_angles[1:])
+    # Signed endpoints alone cannot distinguish the short crossing from the
+    # long way through zero. Equal orientations are aliases in angle-only
+    # data. The RT Plan reader separately rejects explicit revolutions.
+    if np.any(bipolar[:-1] & bipolar[1:] & (np.abs(diff) > 180) & ~equivalent):
+        raise ValueError(
+            f"Cannot determine the {device} rotation direction for a step of "
+            "more than 180 degrees between signed angles. Use a continuous "
+            "angle trajectory from a source that establishes the direction."
+        )
+
+    movement = np.full(angle.shape, "NONE", dtype="<U4")
+    movement[:-1] = np.select(
+        [(diff > 0) & ~equivalent, (diff < 0) & ~equivalent],
+        [increasing, decreasing],
+        default="NONE",
+    )
+
+    return encoded_angles, movement.tolist()
 
 
 def gantry_tol_from_gantry_angles(gantry_angles):
     # The tolerance stays below half the spacing of neighbouring beams, so
     # that each control point matches only one beam. A single beam has no
     # neighbour, so it gets the 3 degree maximum.
-    min_diff = np.min(np.diff(sorted(gantry_angles)), initial=np.inf)
-    gantry_tol = np.min([min_diff / 2 - 0.1, 3])
+    angles = np.asarray(gantry_angles, dtype=float)
+    if not np.all(np.isfinite(angles)):
+        raise ValueError("Template beam gantry angles must be finite.")
+    first, second = np.triu_indices(len(angles), k=1)
+    min_diff = np.min(gantry_separation(angles[first], angles[second]), initial=np.inf)
+    if min_diff <= GANTRY_ANGLE_ROUND_OFF:
+        raise ValueError(
+            "Delivery.to_dicom found more than one template beam at "
+            "the same gantry orientation."
+        )
+    # Subtracting decimal angles can leave their spacing slightly below
+    # the inclusive 0.2 degree boundary. Allow only numerical round-off.
+    if math.isclose(min_diff, 0.2, rel_tol=0, abs_tol=GANTRY_ANGLE_ROUND_OFF):
+        return 0.0
+    if min_diff < 0.2:
+        raise ValueError(
+            "Template beam gantry angles must be at least 0.2 degrees apart."
+        )
 
-    return gantry_tol
+    return min(min_diff / 2 - 0.1, MAX_GANTRY_TOLERANCE)
+
+
+def meterset_from_weights(beam, meterset):
+    """Validate and scale one irradiating beam per DICOM PS3.3 C.8.8.14.1."""
+    raw_weights = [
+        point.get("CumulativeMetersetWeight") for point in beam.ControlPointSequence
+    ]
+    if any(weight in (None, "") for weight in raw_weights):
+        raise ValueError(
+            "Cumulative Meterset weight not set within DICOM RT plan file. "
+            "Check that the planning system calculated the dose before export."
+        )
+
+    final = beam.get("FinalCumulativeMetersetWeight")
+    if final in (None, "") or float(final) == 0:
+        raise ValueError(
+            "A beam with a non-zero Beam Meterset (300A,0086) requires a "
+            "positive Final Cumulative Meterset Weight (300A,010E)."
+        )
+    final = float(final)
+    weights = np.asarray(raw_weights, dtype=float)
+    valid_scale = math.isfinite(final) and final > 0
+    if (
+        not valid_scale
+        or not np.all(np.isfinite(weights))
+        or weights[0] != 0
+        or weights[-1] != final
+        or np.any(np.diff(weights) < 0)
+    ):
+        raise ValueError(
+            "Cumulative Meterset Weights must be finite and non-decreasing "
+            "from zero to the positive Final Cumulative Meterset Weight."
+        )
+
+    # Divide first so the intermediate product cannot overflow.
+    return weights / final * float(meterset)
+
+
+def has_motion_during_irradiation(points):
+    """PS3.3 C.8.8.14 permits repositioning between static segments."""
+
+    def device_positions(point):
+        return {
+            item.RTBeamLimitingDeviceType: item.LeafJawPositions
+            for item in point.BeamLimitingDevicePositionSequence
+        }
+
+    return any(
+        first.CumulativeMetersetWeight != last.CumulativeMetersetWeight
+        and (
+            first.GantryRotationDirection != "NONE"
+            or first.BeamLimitingDeviceRotationDirection != "NONE"
+            or device_positions(first) != device_positions(last)
+        )
+        for first, last in zip(points[:-1], points[1:], strict=True)
+    )

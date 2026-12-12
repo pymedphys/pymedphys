@@ -79,6 +79,9 @@ def calculate_grid(
     opposing pair uses the bipolar convention, where a negative distance
     means travel across the central axis. For example, positions ``[4, 3]``
     give edges at -4 and +3 mm, and ``[-2, 3]`` gives +2 and +3 mm.
+    Overlapping tips or jaws close the affected cells. Check the original
+    positions for unexpected crossings, including possible sign errors. A
+    closed interval contributes zero on the full output grid.
 
     Parameters
     ----------
@@ -254,6 +257,17 @@ def _geometry(max_leaf_gap, spacing, widths):
     return gap, spacing, _check_leaf_widths(widths, spacing)
 
 
+def _as_finite_float(values, name):
+    # Promote before abs, negation and subtraction. In particular a 200 mm
+    # change in two valid int8 positions would otherwise wrap to -56 mm.
+    if np.ma.isMaskedArray(values) or np.iscomplexobj(values):
+        raise TypeError(f"{name} must be unmasked real numbers.")
+    result = np.asarray(values, dtype=float)
+    if not np.all(np.isfinite(result)):
+        raise ValueError(f"{name} must be finite.")
+    return result
+
+
 def _calculate_metersetmap(
     mu, mlc, jaw, spacing, max_leaf_gap, leaf_pair_widths, min_step_per_pixel
 ):
@@ -273,14 +287,19 @@ def _calculate_metersetmap(
         max_leaf_gap, spacing, leaf_pair_widths
     )
 
+    mu = _as_finite_float(mu, "Monitor units")
+    mlc = _as_finite_float(mlc, "MLC positions")
+    jaw = _as_finite_float(jaw, "Jaw positions")
     _check_pairs(mlc, leaf_pair_widths)
-    if not np.max(np.abs(mlc)) <= max_leaf_gap / 2:  # pylint: disable = unneeded-not
-        first_failing_control_point = np.where(np.abs(mlc) > max_leaf_gap / 2)[0][0]
-
+    if mu.shape != (len(mlc),) or jaw.shape != (len(mlc), 2):
         raise ValueError(
-            "The mlc should not travel further out than half the maximum leaf gap.\n"
-            "The first failing control point has the following positions:\n"
-            f"{np.array(mlc)[first_failing_control_point, :, :]}"
+            "Provide one MU value and two jaw positions per control point."
+        )
+    if np.any(mu[1:] < mu[:-1]):
+        raise ValueError("Cumulative MU must be non-decreasing.")
+    if np.any(np.abs(mlc) > max_leaf_gap / 2):
+        raise ValueError(
+            "The mlc should not travel further out than half the maximum leaf gap."
         )
 
     mu, mlc, jaw = remove_irrelevant_control_points(mu, mlc, jaw)
@@ -303,6 +322,8 @@ def _calculate_metersetmap(
             spacing=spacing,
             min_step_per_pixel=min_step_per_pixel,
         )
+        if not metersetmap_of_slice.size:
+            continue
         full_grid_metersetmap_of_slice = _convert_to_full_grid(
             grid, full_grid, metersetmap_of_slice
         )
@@ -363,9 +384,9 @@ def calc_single_control_point(
     widths = _check_leaf_widths(leaf_pair_widths, spacing)
     _check_pairs(mlc, widths)
     return _control_point_map(
-        np.asarray(mlc),
-        np.asarray(jaw),
-        delivered_mu,
+        _as_finite_float(mlc, "MLC positions"),
+        _as_finite_float(jaw, "Jaw positions"),
+        _as_finite_float(delivered_mu, "Delivered MU"),
         widths,
         spacing,
         min_step_per_pixel,
@@ -382,8 +403,7 @@ def _control_point_map(
         or math.isclose(travel, limit, rel_tol=4 * sys.float_info.epsilon)
     ):
         raise ValueError(
-            "The jaw should not travel further out than the maximum leaf limits. "
-            f"Max travel was {travel}"
+            "The jaw should not travel further out than the maximum leaf limits."
         )
     if travel > limit:
         # Decimal widths can sum to just below the specified jaw position.
@@ -393,6 +413,9 @@ def _control_point_map(
     (grid, grid_leaf_map, mlc) = _determine_calc_grid_and_adjustments(
         mlc, jaw, leaf_pair_widths, spacing
     )
+
+    if not grid["jaw"].size or not grid["mlc"].size:
+        return grid, np.zeros((grid["jaw"].size, grid["mlc"].size))
 
     positions = {
         "mlc": {
@@ -451,6 +474,8 @@ def single_mlc_pair(
             [grid_resolution / 2, grid_resolution / 2],
         ]
     )
+    left_mlc = _as_finite_float(left_mlc, "Left MLC positions")
+    right_mlc = _as_finite_float(right_mlc, "Right MLC positions")
     mlc = np.array([[[-left_mlc[0], right_mlc[0]]], [[-left_mlc[1], right_mlc[1]]]])
 
     grid, metersetmap = calc_single_control_point(
@@ -708,7 +733,9 @@ def _calc_device_open(blocked_by_device):
             axis=0,
         )
 
-        device_open[device] = 1 - device_sum
+        # Opposing leaves or jaws may overlap. Clip each device before
+        # multiplying so two closed devices cannot give a positive opening.
+        device_open[device] = np.clip(1 - device_sum, 0, 1)
 
     return device_open
 
@@ -778,6 +805,10 @@ def _determine_calc_grid_and_adjustments(mlc, jaw, leaf_pair_widths, grid_resolu
     # wrong place. Each internal boundary is the top edge of a leaf.
     edges = np.cumsum(leaf_pair_widths)[:-1] - np.sum(leaf_pair_widths) / 2
     grid_leaf_map = np.searchsorted(edges, grid["jaw"], side="right")
+
+    if not grid_leaf_map.size:
+        grid["mlc"] = np.empty(0)
+        return grid, grid_leaf_map, mlc[:, grid_leaf_map, :]
 
     adjusted_grid_leaf_map = grid_leaf_map - np.min(grid_leaf_map)
 
