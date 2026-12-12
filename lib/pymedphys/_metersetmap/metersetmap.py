@@ -15,7 +15,9 @@
 
 # pylint: disable=C0103,C1801
 
+import math
 import numbers
+import sys
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import plt
@@ -257,7 +259,7 @@ def _whole_cells(divisions):
     return np.all(
         np.isfinite(divisions)
         & (nearest >= 1)
-        & np.isclose(divisions, nearest, rtol=4 * np.finfo(float).eps, atol=0)
+        & np.isclose(divisions, nearest, rtol=4 * sys.float_info.epsilon, atol=0)
     )
 
 
@@ -408,14 +410,20 @@ def calc_single_control_point(
 def _control_point_map(
     mlc, jaw, delivered_mu, leaf_pair_widths, spacing, min_step_per_pixel
 ):
-    if (
-        not np.max(np.abs(jaw))  # pylint: disable = unneeded-not
-        <= np.sum(leaf_pair_widths) / 2
+    limit = np.sum(leaf_pair_widths) / 2
+    travel = np.max(np.abs(jaw))
+    if not (
+        travel <= limit
+        or math.isclose(travel, limit, rel_tol=4 * sys.float_info.epsilon)
     ):
         raise ValueError(
             "The jaw should not travel further out than the maximum leaf limits. "
-            f"Max travel was {np.max(np.abs(jaw))}"
+            f"Max travel was {travel}"
         )
+    if travel > limit:
+        # Decimal widths can sum to just below the specified jaw position.
+        # Use the same outer edge for the grid and the jaw opening.
+        jaw = np.clip(jaw, -limit, limit)
 
     (grid, grid_leaf_map, mlc) = _determine_calc_grid_and_adjustments(
         mlc, jaw, leaf_pair_widths, spacing
@@ -618,7 +626,7 @@ def _metersetmap_plot_data(grid, spacing):
             spacing,
             rtol=0,
             atol=8
-            * np.finfo(float).eps
+            * sys.float_info.epsilon
             * max(spacing, *(np.max(np.abs(v)) for v in coords.values())),
         )
     ):
