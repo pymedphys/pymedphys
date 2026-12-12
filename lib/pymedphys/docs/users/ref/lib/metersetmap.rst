@@ -11,7 +11,7 @@ Summary
 
 
 Calculate, display, and compare maps
-************************************
+====================================
 
 A MetersetMap weights the monitor units (MU) delivered in each interval
 by the fraction of each cell exposed through the aperture.
@@ -58,6 +58,8 @@ comparison, one bank opens 1 mm further during the second field.
     else:
         print("No points analysed")
 
+For the previous array interface, see the :ref:`0.42 migration guide <grid-migration>`.
+
 Here the gamma criteria are 2% of the maximum reference MU and 1 mm.
 The default cutoff excludes points below 20% of that maximum. Use maps
 with the same physical directions, origin, and MU scale. The grid carries
@@ -78,7 +80,7 @@ crop, pass its original cell width explicitly.
     plt.show()
 
 Select fields by gantry angle
-*****************************
+=============================
 
 A sequence of angles returns a tuple of grids in the requested order.
 Include all fields and split them only across intervals with zero MU

@@ -55,7 +55,7 @@ def test_the_bundled_configuration_uses_the_option_names_of_gamma():
     path = pathlib.Path(_config.HERE, "config.toml")
     table = tomllib.loads(path.read_text(encoding="utf-8"))["gamma"]
 
-    assert _config._GAMMA_OPTIONS == GAMMA_OPTION_NAMES
+    assert _config.GAMMA_OPTIONS == GAMMA_OPTION_NAMES
     options = _config.get_gamma_options({"gamma": table}, advanced_mode=False)
     grid = pymedphys.Grid([[1, 2], [3, 4]], {"jaw": [-1, 0], "mlc": [0, 1]})
     result = pymedphys.gamma(grid, grid, **options)
@@ -113,10 +113,14 @@ def test_advanced_mode_preserves_an_uncapped_comparison_and_validates_edits(
         "normalisation": "local",
         "random_subset": 10,
     }
+
+    def input_value(label, value):
+        return edits[label] if label in edits else value
+
     edits = {}
     sidebar = SimpleNamespace(
         markdown=lambda *_: None,
-        number_input=lambda label, value: edits.get(label, value),
+        number_input=input_value,
         checkbox=lambda _label, value: value,
     )
     monkeypatch.setattr(_config.st, "sidebar", sidebar)
