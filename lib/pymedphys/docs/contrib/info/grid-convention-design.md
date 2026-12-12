@@ -249,11 +249,11 @@ The maintainers made these decisions on 1 December 2026. Decisions 1 to 10 answe
 
 ## How the convention is checked
 
-`pymedphys.Grid` refuses coordinates without names, a name that is empty or repeated, and coordinates whose length does not fit the values along their dimension. Beyond that, the convention is checked in review, against this note. These checks are planned:
+`pymedphys.Grid` refuses coordinates without names, a name that is empty or repeated, and coordinates whose length does not fit the values along their dimension. Beyond that, the convention is checked in review, against this note. The following checks apply to the 0.42 grid interfaces.
 
 - a function that takes a separate argument for each dimension takes each by name, as a keyword, as `Grid.sample(x=..., y=..., z=...)` does;
-- a test of the stable surface's names fails on `axes`, `zyx`, `mesh`, or `resolution` as a word in a name, except in the names listed under "Where the stable surface departs", which it allows until they are removed. It checks words and not meanings, so it backs the vocabulary and does not replace review;
-- a test that library code calls `numpy.meshgrid` with `indexing="ij"`;
-- for the sweep of decision 7, a test that fails if a name it retired is defined again.
+- a test of the grid, DICOM, interpolation, MetersetMap, and delivery interfaces fails on `axes`, `zyx`, `mesh`, or `resolution` as a word in a name, except in the names listed under "Where the stable surface departs", which it allows until they are removed. It checks words and not meanings, so it backs the vocabulary and does not replace review;
+- a test checks that library code calls `numpy.meshgrid` with `indexing="ij"`;
+- when the inventory of decision 7 has been reviewed and applied, add a check for reintroduced private names.
 
 A test of code that could get an order wrong uses grids with a different length along every dimension, and values that no flip or transpose preserves, in every supported orientation. On a square or cubic grid a transpose passes every check of shape and length, and only values that it does not preserve can show it. Square or isotropic test data hid the wrong orders recorded for the MapCHECK reader in [#2133](https://github.com/pymedphys/pymedphys/issues/2133) and for the Pinnacle exporters in [#1653](https://github.com/pymedphys/pymedphys/issues/1653).

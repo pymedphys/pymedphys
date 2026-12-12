@@ -189,10 +189,10 @@ def compute_patient_coordinates(
         raise ValueError(f"Error in scaling IOP with Pixel Spacing: {e}") from e
 
     # Create meshgrid of pixel indices
-    jj, ii = np.meshgrid(
-        np.arange(width, dtype=np.float32),
+    ii, jj = np.meshgrid(
         np.arange(height, dtype=np.float32),
-        indexing="xy",
+        np.arange(width, dtype=np.float32),
+        indexing="ij",
     )
 
     # Stack the pixel indices and compute physical coordinates

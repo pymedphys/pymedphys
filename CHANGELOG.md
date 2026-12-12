@@ -22,6 +22,7 @@ boundary. Recalculate affected maps and any comparisons based on them.
 
 Follow the [0.42 migration guide](https://docs.pymedphys.com/en/latest/users/ref/lib/gamma.html#moving-from-versions-before-0-42-0)
 for DICOM dose, MetersetMap, interpolation, and gamma calls.
+[PR #2871](https://github.com/pymedphys/pymedphys/pull/2871)
 
 ### Interpolation coordinates and input checks
 
@@ -35,6 +36,7 @@ Previously these could give incorrect values or read past an array.
 Use ascending native float64 coordinates with finite positive spacings,
 which can vary. The high-level `interp` requires even spacing and now
 checks array shapes even with `skip_checks=True`.
+[PR #2873](https://github.com/pymedphys/pymedphys/pull/2873)
 
 ### Named grid operations
 
@@ -85,6 +87,7 @@ limits in the exception and no longer prints the entire coordinate set.
 vectors of finite real distances in mm. Masked positions and Boolean flags
 that could previously lose their meaning during conversion now raise an error.
 The samples keep the requested order and a one-point result has shape `()`.
+[PR #2875](https://github.com/pymedphys/pymedphys/pull/2875)
 
 ### Labelled MetersetMaps
 
@@ -97,12 +100,14 @@ keyword still works. An explicit sequence of gantry angles
 returns a tuple in the same order. Use finite, positive lengths and a
 spacing that divides each leaf pair width and half the maximum leaf gap.
 The array and grid interfaces check these requirements before calculation.
-[PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
+[PR #2864](https://github.com/pymedphys/pymedphys/pull/2864),
+[PR #2874](https://github.com/pymedphys/pymedphys/pull/2874)
 
 The MetersetMap app takes one positive number for each gamma criterion.
 Use the Python API for multiple criteria. Reports distinguish eligible and
 analysed points, label capped values, and omit the mean and maximum when
 early stopping can leave upper bounds for passing points.
+[PR #2872](https://github.com/pymedphys/pymedphys/pull/2872)
 
 ### Executed-test coverage evidence
 

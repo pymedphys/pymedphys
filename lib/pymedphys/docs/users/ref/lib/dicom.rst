@@ -88,7 +88,7 @@ Both grids keep a single slice as a length-one dimension. An application
 writing DICOM pixel data must still account for scaling and pixel encoding.
 
 Choose the operation by the points you need
---------------------------------------------
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Always check the physical frame, registration, dose units, dose type,
 model, and summation context first. Coordinates are in mm. The reader
@@ -126,7 +126,7 @@ For gamma, pass both original grids to the calculation. See the
 :ref:`0.42 migration guide <grid-migration>` for the change from array inputs.
 
 Dose readers and profiles
---------------------------
+^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. autofunction:: pymedphys.dicom.dose_grid
 

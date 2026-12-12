@@ -413,6 +413,7 @@ Also:
 - Keep names that a standard or another library owns, in its meaning: DICOM attribute and module names such as Grid Frame Offset Vector and Surface Mesh, NumPy's `axis=`, Matplotlib's `Axes`, and SciPy's parameter names. Leave serialised names alone: renaming a key in a report, an input to a digest, a field of a stored format, or a fixture on disk is a format change, made in a pull request of its own that says so.
 - Test code that could get an order wrong with grids that would show it: a different length along every dimension, and values that no flip or transpose preserves. On a square or cubic grid a transpose passes every check of shape and length.
 - A rename never changes behaviour. A private function whose behaviour breaks rule 1 or 2 is renamed to say what it does, and its behaviour is listed as a follow-up.
+- The grid tests check explicit meshgrid indexing and the public names, including inherited delivery methods. Keep the exceptions for released array interfaces in step with the table in the design note.
 - Change this section and the design note together.
 
 ## Common Development Patterns
