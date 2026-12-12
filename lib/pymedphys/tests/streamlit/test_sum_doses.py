@@ -17,7 +17,7 @@
 from unittest import mock
 
 from pymedphys._imports import numpy as np
-from pymedphys._imports import pytest
+from pymedphys._imports import pydicom, pytest
 
 from pymedphys._dicom.dose import dose_from_dataset
 from pymedphys.tests.dicom._synthetic_rtdose import rtdose
@@ -87,3 +87,28 @@ def test_different_patient_ids_are_rejected_before_dose_summation():
     st.error.assert_not_called()
     assert first.PatientID not in str(error.value)
     assert second.PatientID not in str(error.value)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "attribute, value, message",
+    [
+        ("PatientID", "", "patient ID"),
+        ("FrameOfReferenceUID", "", "frame of reference"),
+        ("ReferencedRTPlanSequence", [], "RT Plan"),
+        ("DoseType", "EFFECTIVE", "Dose Type"),
+    ],
+)
+def test_export_requires_identified_compatible_doses(attribute, value, message):
+    first, second = _datasets(0.0)
+    for dataset in (first, second):
+        dataset.FrameOfReferenceUID = "2.25.123"
+        dataset.ReferencedRTPlanSequence = [pydicom.Dataset()]
+    setattr(second, attribute, value)
+    if attribute == "PatientID":
+        first.PatientID = value
+    with (
+        mock.patch.object(sum_doses, "_load_dicom_file", side_effect=[first, second]),
+        pytest.raises(ValueError, match=message),
+    ):
+        sum_doses._load_and_check_files_valid([object(), object()])

@@ -1,4 +1,4 @@
-# Copyright (C) 2021 Matthew Jennings
+# Copyright (C) 2021, 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -71,7 +71,13 @@ def main():
         st.write("---")
         st.write("Summing doses...")
 
-        ds_summed = _sum_doses_showing_warnings(datasets)
+        try:
+            ds_summed = _sum_doses_showing_warnings(datasets)
+        except ValueError:
+            st.error(
+                "Check the dose types, scaling, frames of reference, plan references, and grid alignment."
+            )
+            return
         _save_dataset_to_downloads_dir(ds_summed)
 
         st.write("Done!")
@@ -109,6 +115,16 @@ def _load_and_check_files_valid(
             raise ValueError("The RT Dose files have different patient identifiers.")
 
         datasets.append(ds)
+
+    # A file offered for export needs identifiers even when an in-memory
+    # calculation on synthetic data can proceed without them.
+    for dataset in datasets:
+        if not dataset.get("PatientID") or not dataset.get("FrameOfReferenceUID"):
+            raise ValueError("Each dose needs a patient ID and frame of reference.")
+        if not dataset.get("ReferencedRTPlanSequence"):
+            raise ValueError("Each dose needs a reference to its RT Plan.")
+        if dataset.get("DoseType") != ds0.get("DoseType"):
+            raise ValueError("Use the same Dose Type for every uploaded file.")
 
     return datasets
 

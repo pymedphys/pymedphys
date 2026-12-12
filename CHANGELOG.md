@@ -12,6 +12,19 @@ This project adheres to
 
 ## Unreleased
 
+### Summed RT Dose files
+
+**Recheck exports made by the experimental Sum Doses app.** A sum could
+name only the first plan, retain its dose-volume histogram, or combine
+coordinates from different frames. Recompute affected sums and histograms
+from the original doses after confirming registration and compatibility.
+
+A zero sum now has a positive scale. The summation helper checks the
+scale of each input, rejects conflicting frames and incomplete or repeated
+plan references, and preserves one reference per plan. A single input
+retains the PLAN summation type. The export app requires identified
+inputs of the same dose type.
+
 ### Executed-test coverage evidence
 
 Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.
