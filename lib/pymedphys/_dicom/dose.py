@@ -30,6 +30,7 @@ from . import orientation
 from .compat import ensure_transfer_syntax
 from .coords import (
     _COORDINATE_ACCEPTANCE_TOLERANCE_MM,
+    _NUMERICAL_TOLERANCE_MM,
     _DoseGridGeometry,
     coords_from_xyz_axes,
     coords_in_datasets_are_equal,
@@ -660,8 +661,9 @@ def get_dose_grid_structure_mask(
     structure_name
         The name of the structure for which the mask is to be created
     structure_dataset : pydicom.Dataset
-        An RT Structure DICOM object containing the respective
-        structures.
+        RT Structure Set in the same physical frame as the dose. Conflicting
+        identifiers for the selected ROI and dose are rejected. Check
+        registration independently, including when identifiers are absent.
     dose_dataset : pydicom.Dataset
         An RT Dose DICOM object from which the grid mask coordinates are
         determined.
@@ -680,6 +682,23 @@ def get_dose_grid_structure_mask(
         align with the structure planes.
 
     """
+    # An RT Structure Set may contain ROIs in different frames. Compare
+    # the selected ROI with the dose, even if their numerical positions agree.
+    regions = [
+        roi
+        for roi in structure_dataset.StructureSetROISequence
+        if roi.ROIName == structure_name
+    ]
+    if len(regions) > 1:
+        raise ValueError("The structure name matches more than one ROI.")
+    if regions:
+        roi_frame = regions[0].get("ReferencedFrameOfReferenceUID")
+        dose_frame = dose_dataset.get("FrameOfReferenceUID")
+        if roi_frame and dose_frame and roi_frame != dose_frame:
+            raise ValueError(
+                "The structure and dose have different frames of reference."
+            )
+
     geometry = _DoseGridGeometry.from_dataset(dose_dataset)
     x_dose, y_dose, z_dose = geometry.dicom_axes()
 
@@ -694,6 +713,9 @@ def get_dose_grid_structure_mask(
     x_structure, y_structure, z_structure = pull_structure(
         structure_name, structure_dataset
     )
+
+    if not z_structure:
+        raise ValueError("The structure has no contours.")
 
     contour_z_values = []
     for item in z_structure:
@@ -745,30 +767,55 @@ def get_dose_grid_structure_mask(
 
 
 def find_dose_within_structure(structure_name, structure_dataset, dose_dataset):
+    """Select scaled samples in stored pixel order, retaining decimal values."""
     mask = get_dose_grid_structure_mask(structure_name, structure_dataset, dose_dataset)
-    # pydicom drops the slice dimension of a single-slice pixel array.
-    dose = dose_from_dataset(dose_dataset).reshape(mask.shape)
-
-    return dose[mask]
+    # Keep the original numeric representation for callers using DSdecimal.
+    _, values = _patient_dose_arrays(dose_dataset, storage_order=True)
+    return values[mask]
 
 
 def create_dvh(structure, structure_dataset, dose_dataset):
-    structure_dose_values = find_dose_within_structure(
-        structure, structure_dataset, dose_dataset
-    )
-    hist = np.histogram(structure_dose_values, 100)
-    freq = hist[0]
-    bin_edge = hist[1]
-    bin_mid = (bin_edge[1::] + bin_edge[:-1:]) / 2
+    """Plot a binned relative volume estimate for a uniform dose grid in Gy.
 
-    cumulative = np.cumsum(freq[::-1])
-    cumulative = cumulative[::-1]
-    bin_mid = np.append([0], bin_mid)
+    The structure and dose must be in the same physical frame. Check
+    registration before calling. Each selected sample represents one
+    equal volume. There is no contour interpolation, partial-volume
+    weighting, or correction for the thickness of the end slices.
+    """
+    scaling = dose_dataset.get("DoseGridScaling")
+    if scaling is None or not np.isfinite(float(scaling)) or float(scaling) <= 0:
+        raise ValueError("The DVH needs positive, finite DoseGridScaling.")
+    stored = dose_grid(dose_dataset, storage_order=True)
+    if stored.dose_units != "GY" or stored.dose_type not in ("PHYSICAL", "EFFECTIVE"):
+        raise ValueError("The DVH needs physical or effective dose in Gy.")
 
-    cumulative = np.append(cumulative[0], cumulative)
-    percent_cumulative = cumulative / cumulative[0] * 100
+    # In-plane PixelSpacing is constant. The slice offsets can vary even
+    # when the volume appears to be a regular array.
+    steps = np.abs(np.diff(stored.coords["z"]))
+    if steps.size and not np.allclose(
+        steps, steps[0], rtol=0, atol=_NUMERICAL_TOLERANCE_MM
+    ):
+        raise ValueError("Counting voxels for a DVH requires equal slice spacing.")
 
-    plt.plot(bin_mid, percent_cumulative, label=structure)
+    mask = get_dose_grid_structure_mask(structure, structure_dataset, dose_dataset)
+    structure_dose_values = stored.values[mask]
+    if not structure_dose_values.size:
+        raise ValueError("The structure contains no dose grid centres.")
+    if not np.all(np.isfinite(structure_dose_values)) or np.any(
+        structure_dose_values < 0
+    ):
+        raise ValueError("The DVH needs finite, non-negative dose values.")
+    if np.ptp(structure_dose_values) == 0:
+        # NumPy would expand a constant value by half a Gy on either side,
+        # inventing a range of doses that can even extend below zero.
+        value = structure_dose_values[0]
+        plt.plot([0, value, value], [100, 100, 0], label=structure)
+    else:
+        freq, edges = np.histogram(structure_dose_values, 100)
+        midpoints = (edges[1:] + edges[:-1]) / 2
+        cumulative = np.cumsum(freq[::-1])[::-1]
+        percent = cumulative / cumulative[0] * 100
+        plt.plot(np.append(0, midpoints), np.append(100, percent), label=structure)
     plt.title("DVH")
     plt.xlabel("Dose (Gy)")
     plt.ylabel("Relative Volume (%)")
