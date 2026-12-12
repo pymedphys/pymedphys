@@ -187,8 +187,10 @@ def test_angle_selection_cannot_drop_a_beam_on_interval(method):
     with pytest.raises(ValueError, match="MU"):
         split([0, 10, 20, 30])
     maps = split([0, 10, 10, 30])
-    values = [item.values if isinstance(item, pymedphys.Grid) else item for item in maps]
-    assert [arr[6, 20] for arr in values] == [10, 20]
+    assert len(maps) == 2
+    for item, expected in zip(maps, (10, 20), strict=True):
+        values = item.values if isinstance(item, pymedphys.Grid) else item
+        assert values[6, 20] == expected
 
 
 @pytest.mark.parametrize(
