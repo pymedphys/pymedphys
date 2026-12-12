@@ -20,6 +20,19 @@ Splitting by angle could also omit the entire MU delivered across a group
 boundary. Recalculate affected maps and any comparisons based on them.
 [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
 
+### Interpolation coordinates and input checks
+
+Use `coords_known`, `coord_known` (one vector), and `coords_interp`
+in `pymedphys.interpolate`. Positional calls and the old keywords still
+work. Supply each argument once. Array order and result shapes are unchanged.
+
+The three `interp_linear_*` functions now reject invalid shapes, unsupported
+dtypes, and invalid known coordinates before the compiled calculation.
+Previously these could give incorrect values or read past an array.
+Use ascending native float64 coordinates with finite positive spacings,
+which can vary. The high-level `interp` requires even spacing and now
+checks array shapes even with `skip_checks=True`.
+
 ### Named grid operations
 
 Select points by name with `grid.isel(z=2)`. The selected position stays in

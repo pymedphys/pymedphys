@@ -16,10 +16,12 @@
 # pylint: disable=invalid-name, redefined-outer-name, too-many-lines
 
 import fractions
+import inspect
 import itertools
 
-from pymedphys._imports import numba as nb, numpy as np, pytest, scipy
+from pymedphys._imports import numpy as np, pytest, scipy
 
+from pymedphys import interpolate
 from pymedphys._interp import interp
 
 INTERP_MULTIPLE_TEST = 5
@@ -42,7 +44,7 @@ def setup_interp(plot=False):
     X, Y, Z = np.meshgrid(x, y, z, indexing="ij")
 
     values = X**2 + Y**2 + Z**2
-    values_interp = interp.interp((x, y, z), values, axes_interp=(xi, yi, zi))
+    values_interp = interp.interp((x, y, z), values, coords_interp=(xi, yi, zi))
 
     if plot:
         interp.plot_interp_comparison_heatmap(values, values_interp, 2, 0, 0)
@@ -58,10 +60,10 @@ def test_3d_minmax(setup_interp):
 
 
 def test_3d_vs_scipy(setup_interp):
-    axes_known, values, axes_interp, values_interp = setup_interp
+    coords_known, values, coords_interp, values_interp = setup_interp
 
     values_interp_linear_scipy = interp.interp_linear_scipy(
-        axes_known, values, axes_interp=axes_interp
+        coords_known, values, coords_interp=coords_interp
     )
 
     np.testing.assert_allclose(
@@ -74,7 +76,7 @@ def test_keepdims(setup_interp):
 
     # 3D
     values_interp_keepdims = interp.interp(
-        (x, y, z), values, axes_interp=(xi, yi, zi), keep_dims=True
+        (x, y, z), values, coords_interp=(xi, yi, zi), keep_dims=True
     )
     shape_expected = (xi.size, yi.size, zi.size)
     values_interp_reshaped_expected = values_interp.reshape(shape_expected)
@@ -83,14 +85,14 @@ def test_keepdims(setup_interp):
 
     # 2D
     values_interp_keepdims = interp.interp(
-        (x, y), values[:, :, 0], axes_interp=(xi, yi), keep_dims=True
+        (x, y), values[:, :, 0], coords_interp=(xi, yi), keep_dims=True
     )
 
     assert np.allclose(values_interp_keepdims, values_interp_reshaped_expected[:, :, 0])
 
     # 1D
     values_interp_keepdims = interp.interp(
-        (x,), values[:, 0, 0], axes_interp=(xi,), keep_dims=True
+        (x,), values[:, 0, 0], coords_interp=(xi,), keep_dims=True
     )
 
     assert np.allclose(values_interp_keepdims, values_interp_reshaped_expected[:, 0, 0])
@@ -102,11 +104,11 @@ def test_extrap(setup_interp):
     # x_start
     xi = np.concatenate([[xi[0] - 1], xi])
     with pytest.raises(ValueError):
-        interp.interp((x, y, z), values, axes_interp=(xi, yi, zi), bounds_error=True)
+        interp.interp((x, y, z), values, coords_interp=(xi, yi, zi), bounds_error=True)
     values_interp = interp.interp(
         (x, y, z),
         values,
-        axes_interp=(xi, yi, zi),
+        coords_interp=(xi, yi, zi),
         keep_dims=True,
         bounds_error=False,
         extrap_fill_value=np.inf,
@@ -116,11 +118,11 @@ def test_extrap(setup_interp):
     # x_end
     xi = np.concatenate([xi, [xi[-1] + 1]])
     with pytest.raises(ValueError):
-        interp.interp((x, y, z), values, axes_interp=(xi, yi, zi), bounds_error=True)
+        interp.interp((x, y, z), values, coords_interp=(xi, yi, zi), bounds_error=True)
     values_interp = interp.interp(
         (x, y, z),
         values,
-        axes_interp=(xi, yi, zi),
+        coords_interp=(xi, yi, zi),
         keep_dims=True,
         bounds_error=False,
         extrap_fill_value=np.inf,
@@ -130,11 +132,11 @@ def test_extrap(setup_interp):
     # y_start
     yi = np.concatenate([[yi[0] - 1], yi])
     with pytest.raises(ValueError):
-        interp.interp((x, y, z), values, axes_interp=(xi, yi, zi), bounds_error=True)
+        interp.interp((x, y, z), values, coords_interp=(xi, yi, zi), bounds_error=True)
     values_interp = interp.interp(
         (x, y, z),
         values,
-        axes_interp=(xi, yi, zi),
+        coords_interp=(xi, yi, zi),
         keep_dims=True,
         bounds_error=False,
         extrap_fill_value=np.inf,
@@ -144,11 +146,11 @@ def test_extrap(setup_interp):
     # y_end
     yi = np.concatenate([yi, [yi[-1] + 1]])
     with pytest.raises(ValueError):
-        interp.interp((x, y, z), values, axes_interp=(xi, yi, zi), bounds_error=True)
+        interp.interp((x, y, z), values, coords_interp=(xi, yi, zi), bounds_error=True)
     values_interp = interp.interp(
         (x, y, z),
         values,
-        axes_interp=(xi, yi, zi),
+        coords_interp=(xi, yi, zi),
         keep_dims=True,
         bounds_error=False,
         extrap_fill_value=np.inf,
@@ -158,11 +160,11 @@ def test_extrap(setup_interp):
     # z_start
     zi = np.concatenate([[zi[0] - 1], zi])
     with pytest.raises(ValueError):
-        interp.interp((x, y, z), values, axes_interp=(xi, yi, zi), bounds_error=True)
+        interp.interp((x, y, z), values, coords_interp=(xi, yi, zi), bounds_error=True)
     values_interp = interp.interp(
         (x, y, z),
         values,
-        axes_interp=(xi, yi, zi),
+        coords_interp=(xi, yi, zi),
         keep_dims=True,
         bounds_error=False,
         extrap_fill_value=np.inf,
@@ -172,11 +174,11 @@ def test_extrap(setup_interp):
     # z_end
     zi = np.concatenate([zi, [zi[-1] + 1]])
     with pytest.raises(ValueError):
-        interp.interp((x, y, z), values, axes_interp=(xi, yi, zi), bounds_error=True)
+        interp.interp((x, y, z), values, coords_interp=(xi, yi, zi), bounds_error=True)
     values_interp = interp.interp(
         (x, y, z),
         values,
-        axes_interp=(xi, yi, zi),
+        coords_interp=(xi, yi, zi),
         keep_dims=True,
         bounds_error=False,
         extrap_fill_value=np.inf,
@@ -187,10 +189,10 @@ def test_extrap(setup_interp):
 def test_2d_vs_scipy(setup_interp):
     (x, y, _), values, (xi, yi, _), _ = setup_interp
 
-    values_interp = interp.interp((x, y), values[:, :, 0], axes_interp=(xi, yi))
+    values_interp = interp.interp((x, y), values[:, :, 0], coords_interp=(xi, yi))
 
     values_interp_linear_scipy = interp.interp_linear_scipy(
-        (x, y), values[:, :, 0], axes_interp=(xi, yi)
+        (x, y), values[:, :, 0], coords_interp=(xi, yi)
     )
 
     np.testing.assert_allclose(
@@ -201,10 +203,10 @@ def test_2d_vs_scipy(setup_interp):
 def test_1d_vs_scipy(setup_interp):
     (x, _, _), values, (xi, _, _), _ = setup_interp
 
-    values_interp = interp.interp((x,), values[:, 0, 0], axes_interp=(xi,))
+    values_interp = interp.interp((x,), values[:, 0, 0], coords_interp=(xi,))
 
     values_interp_linear_scipy = interp.interp_linear_scipy(
-        (x,), values[:, 0, 0], axes_interp=(xi,)
+        (x,), values[:, 0, 0], coords_interp=(xi,)
     )
 
     np.testing.assert_allclose(
@@ -212,9 +214,92 @@ def test_1d_vs_scipy(setup_interp):
     )
 
 
+@pytest.mark.parametrize(
+    "function, current, previous",
+    [
+        (interpolate.interp, "coords_known", "axes_known"),
+        (interpolate.interp_linear_1d, "coord_known", "axis_known"),
+        (interpolate.interp_linear_2d, "coords_known", "axes_known"),
+        (interpolate.interp_linear_3d, "coords_known", "axes_known"),
+    ],
+)
+def test_public_coordinate_signatures_and_binding(function, current, previous):
+    parameters = inspect.signature(function).parameters
+    names = (current, "values", "points_interp", "extrap_fill_value")
+    if function is interpolate.interp:
+        names = (
+            current,
+            "values",
+            "coords_interp",
+            "points_interp",
+            "keep_dims",
+            "bounds_error",
+            "extrap_fill_value",
+            "skip_checks",
+        )
+        assert parameters["coords_interp"].default is None
+    assert tuple(parameters) == names
+    assert parameters[current].default is inspect.Parameter.empty
+    assert current in inspect.getdoc(function)
+
+    with pytest.raises(TypeError, match=current):
+        function(values=None, points_interp=None)
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        function(None, None, points_interp=None, unknown=None)
+    with pytest.raises(TypeError, match=current):
+        function(values=None, points_interp=None, **{current: None, previous: None})
+    with pytest.raises(TypeError, match=current):
+        function(None, None, points_interp=None, **{previous: None})
+
+
+@pytest.mark.parametrize("known_name", ["coords_known", "axes_known"])
+@pytest.mark.parametrize("query_name", ["coords_interp", "axes_interp"])
+def test_coordinate_keyword_combinations(known_name, query_name):
+    y = np.array([-2.0, 2.0])
+    x = np.array([1.0, 3.0, 5.0])
+    values = 10 * y[:, None] + x[None, :]
+    known = {known_name: (y, x)}
+    query = {query_name: (np.array([0.0, 1.0]), np.array([2.0, 3.0, 4.0]))}
+    result = interpolate.interp(values=values, keep_dims=True, **known, **query)
+    np.testing.assert_array_equal(result, [[2.0, 3.0, 4.0], [12.0, 13.0, 14.0]])
+
+    scipy_result = interp.interp_linear_scipy(
+        (y, x), values, query[query_name], keep_dims=True
+    )
+    np.testing.assert_array_equal(result, scipy_result)
+
+    points = np.array([[0.0, 2.0], [1.0, 4.0]])
+    result = interpolate.interp(
+        values=values, points_interp=points, **known, **{query_name: None}
+    )
+    np.testing.assert_array_equal(result, [2.0, 14.0])
+    np.testing.assert_array_equal(
+        interpolate.interp((y, x), values, None, points), result
+    )
+
+
+def test_query_vector_binding_distinguishes_none_from_omission():
+    coord = np.array([1.0, 3.0])
+    points = np.array([[2.0]])
+    args = ((coord,), coord)
+    with pytest.raises(TypeError, match="coords_interp"):
+        interpolate.interp(*args, None, points, axes_interp=None)
+    with pytest.raises(TypeError, match="coords_interp"):
+        interpolate.interp(
+            *args, coords_interp=None, axes_interp=None, points_interp=points
+        )
+    for query in ({}, {"coords_interp": None}, {"axes_interp": None}):
+        with pytest.raises(ValueError, match="Exactly one"):
+            interpolate.interp(*args, **query)
+    with pytest.raises(ValueError, match="Exactly one"):
+        interpolate.interp(*args, axes_interp=(coord,), points_interp=points)
+    with pytest.raises(ValueError, match="keep_dims"):
+        interpolate.interp(*args, None, points, keep_dims=True)
+
+
 @pytest.mark.parametrize("skip_checks", [False, True])
 @pytest.mark.parametrize(
-    "axis, message",
+    "coord, message",
     [
         (np.array([3.0, 2.0, 1.0, 0.0]), "ascending"),
         (np.array([0.0, 1.0, 3.0, 4.0]), "evenly spaced"),
@@ -222,19 +307,16 @@ def test_1d_vs_scipy(setup_interp):
         (np.array([-1e308, 1e308]), "too large for float64"),
     ],
 )
-def test_axis_structure_is_checked_even_when_skipping_checks(
-    axis, message, skip_checks
+def test_coordinate_vectors_are_checked_even_when_skipping_checks(
+    coord, message, skip_checks
 ):
-    # Checking an axis is O(n). The kernels silently return fill values (or
-    # read out of bounds) for an axis that is not ascending or has fewer
-    # than two values, and wrong values for a spacing that overflows
-    # float64, whose width is then infinite. interp also requires even
-    # spacing.
-    values = np.arange(axis.size, dtype=float)
+    # Checking each vector costs O(n). An invalid vector can lead to
+    # out-of-bounds reads or incorrect weights. interp also requires even spacing.
+    values = np.arange(coord.size, dtype=float)
 
     with pytest.raises(ValueError, match=message):
         interp.interp(
-            (axis,),
+            (coord,),
             values,
             points_interp=np.array([[0.5]]),
             bounds_error=False,
@@ -264,7 +346,7 @@ def test_skipping_checks_tests_the_spacing_in_the_coords_dtype():
 
 # Linear interpolation reproduces a linear field exactly, so these expected
 # values do not depend on the implementation.
-_LINEAR_FIELD_AXES = (
+_LINEAR_FIELD_COORDS = (
     np.linspace(0.0, 4.0, 5),
     np.linspace(10.0, 16.0, 4),
     np.linspace(-3.0, 3.0, 7),
@@ -278,10 +360,10 @@ def _linear_field(dimensions, points):
 
 
 def _linear_field_grid(dimensions):
-    axes = _LINEAR_FIELD_AXES[:dimensions]
-    grids = np.meshgrid(*axes, indexing="ij")
+    coords = _LINEAR_FIELD_COORDS[:dimensions]
+    grids = np.meshgrid(*coords, indexing="ij")
     points = np.column_stack([grid.ravel() for grid in grids])
-    return axes, _linear_field(dimensions, points).reshape(grids[0].shape)
+    return coords, _linear_field(dimensions, points).reshape(grids[0].shape)
 
 
 @pytest.mark.parametrize(
@@ -296,24 +378,26 @@ def test_fewer_points_than_dimensions(points):
     # interp read point i as if it were coordinate i, so it raised IndexError
     # whenever a query had fewer points than dimensions, such as one point.
     points = np.array(points)
-    axes, values = _linear_field_grid(points.shape[1])
+    coords, values = _linear_field_grid(points.shape[1])
 
-    values_interp = interp.interp(axes, values, points_interp=points)
+    values_interp = interp.interp(coords, values, points_interp=points)
 
     assert np.allclose(values_interp, _linear_field(points.shape[1], points))
 
 
 @pytest.mark.parametrize("sizes", [(1, 1, 1), (2, 1, 1), (1, 2), (1, 0, 2)])
-def test_short_query_axes_interp(sizes):
-    axes, values = _linear_field_grid(len(sizes))
-    axes_interp = tuple(
+def test_short_query_vectors(sizes):
+    coords, values = _linear_field_grid(len(sizes))
+    coords_interp = tuple(
         np.linspace(1.0, 2.0, size) + offset
         for size, offset in zip(sizes, (0.0, 11.0, -1.0))
     )
 
-    values_interp = interp.interp(axes, values, axes_interp=axes_interp, keep_dims=True)
+    values_interp = interp.interp(
+        coords, values, coords_interp=coords_interp, keep_dims=True
+    )
 
-    grids = np.meshgrid(*axes_interp, indexing="ij")
+    grids = np.meshgrid(*coords_interp, indexing="ij")
     expected = _linear_field(
         len(sizes), np.column_stack([grid.ravel() for grid in grids])
     ).reshape(sizes)
@@ -322,32 +406,36 @@ def test_short_query_axes_interp(sizes):
 
 
 def test_empty_query_returns_no_values():
-    axes, values = _linear_field_grid(3)
-    values_interp = interp.interp(axes, values, points_interp=np.empty((0, 3)))
+    coords, values = _linear_field_grid(3)
+    values_interp = interp.interp(coords, values, points_interp=np.empty((0, 3)))
     assert values_interp.shape == (0,)
 
 
 @pytest.mark.parametrize("outside", [-1.0, 5.0], ids=["below", "above"])
 def test_a_nan_query_does_not_hide_an_out_of_bounds_point(outside):
-    axes, values = _linear_field_grid(3)
+    coords, values = _linear_field_grid(3)
     points = np.array([[np.nan, 12.0, 0.5], [outside, 12.0, 0.5]])
 
     with pytest.raises(ValueError, match=r"points_interp\[:, 0\] must be within"):
         interp.interp(
-            axes, values, points_interp=points, bounds_error=True, extrap_fill_value=-99
+            coords,
+            values,
+            points_interp=points,
+            bounds_error=True,
+            extrap_fill_value=-99,
         )
 
     result = interp.interp(
-        axes, values, points_interp=points, bounds_error=False, extrap_fill_value=-99
+        coords, values, points_interp=points, bounds_error=False, extrap_fill_value=-99
     )
     np.testing.assert_array_equal(result, [-99.0, -99.0])
 
 
 def test_a_nan_query_returns_fill_with_bounds_checks_enabled():
-    axes, values = _linear_field_grid(3)
+    coords, values = _linear_field_grid(3)
 
     result = interp.interp(
-        axes,
+        coords,
         values,
         points_interp=np.array([[np.nan, 12.0, 0.5]]),
         bounds_error=True,
@@ -359,10 +447,10 @@ def test_a_nan_query_returns_fill_with_bounds_checks_enabled():
 
 @pytest.mark.parametrize("points", [0.5, [0.5], [1.5, 12.0, 0.5]])
 def test_points_interp_must_have_one_row_per_point(points):
-    axes, values = _linear_field_grid(3)
+    coords, values = _linear_field_grid(3)
 
     with pytest.raises(ValueError, match=r"shape \(n, d\)"):
-        interp.interp(axes, values, points_interp=np.array(points))
+        interp.interp(coords, values, points_interp=np.array(points))
 
 
 def _read_only(array):
@@ -458,23 +546,24 @@ def _pattern_id(pattern):
     return "-".join("readonly" if read_only else "writable" for read_only in pattern)
 
 
-def _with_read_only(axes, pattern):
+def _with_read_only(coords, pattern):
     return tuple(
-        _read_only(axis) if read_only else axis
-        for axis, read_only in zip(axes, pattern)
+        _read_only(coord) if read_only else coord
+        for coord, read_only in zip(coords, pattern)
     )
 
 
 @pytest.mark.parametrize("pattern", READ_ONLY_PATTERNS, ids=_pattern_id)
-def test_coordinates_may_mix_read_only_and_writable_arrays(pattern):
+@pytest.mark.parametrize("container", [list, tuple])
+def test_coordinates_may_mix_read_only_and_writable_arrays(pattern, container):
     # Numba gives a read-only array a type of its own, so a tuple that mixes
     # read-only and writable coordinates is a tuple of mixed types. Without
     # the checks the arrays reach the compiled kernel as they are, so each
     # pattern is a different input to the compiler.
-    axes, values, points, expected = _multilinear_case(len(pattern))
+    coords, values, points, expected = _multilinear_case(len(pattern))
 
     result = interp.interp(
-        _with_read_only(axes, pattern),
+        container(_with_read_only(coords, pattern)),
         values,
         points_interp=points,
         bounds_error=False,
@@ -487,12 +576,12 @@ def test_coordinates_may_mix_read_only_and_writable_arrays(pattern):
 
 @pytest.mark.parametrize("pattern", MIXED_PATTERNS, ids=_pattern_id)
 def test_checks_copy_mixed_coordinates_before_the_kernel(pattern):
-    # With its checks on, interp copies every axis into a new writable
+    # With its checks on, interp copies every vector into a new writable
     # float64 array, so every pattern reaches the kernel as the same input.
-    axes, values, points, expected = _multilinear_case(len(pattern))
+    coords, values, points, expected = _multilinear_case(len(pattern))
 
     result = interp.interp(
-        _with_read_only(axes, pattern),
+        _with_read_only(coords, pattern),
         values,
         points_interp=points,
         bounds_error=False,
@@ -503,39 +592,131 @@ def test_checks_copy_mixed_coordinates_before_the_kernel(pattern):
 
 
 @pytest.mark.parametrize("pattern", MIXED_PATTERNS, ids=_pattern_id)
-def test_dimension_specific_functions_take_mixed_coordinates(pattern):
-    axes, values, points, expected = _multilinear_case(len(pattern))
-    axes = _with_read_only(axes, pattern)
-    interp_linear = {2: interp.interp_linear_2d, 3: interp.interp_linear_3d}[len(axes)]
+@pytest.mark.parametrize("container", [list, tuple])
+def test_dimension_specific_functions_take_mixed_coordinates(pattern, container):
+    coords, values, points, expected = _multilinear_case(len(pattern))
+    coords = container(_with_read_only(coords, pattern))
+    interp_linear = {2: interp.interp_linear_2d, 3: interp.interp_linear_3d}[
+        len(coords)
+    ]
 
-    result = interp_linear(axes, values, points, extrap_fill_value=np.inf)
+    result = interp_linear(coords, values, points, extrap_fill_value=np.inf)
 
     np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
 
 
-def test_interp_linear_2d_rejects_a_third_axis():
-    # The 2D function must not interpolate on the first two of three axes.
-    # Today Numba raises when it compiles the unpacking of the tuple; a
-    # check written in Python would raise ValueError.
-    axes, values, points, _ = _multilinear_case(2)
-    third_axis = np.arange(4.0)
+@pytest.fixture
+def reject_kernel_call(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("Invalid inputs reached the interpolation kernel")
 
-    with pytest.raises((nb.errors.TypingError, ValueError)):
-        interp.interp_linear_2d((*axes, third_axis), values, points)
+    monkeypatch.setattr(interp, "_interp_validated", unexpected)
+
+
+@pytest.mark.usefixtures("reject_kernel_call")
+@pytest.mark.parametrize(
+    "function, dimensions",
+    [(interpolate.interp_linear_2d, 2), (interpolate.interp_linear_3d, 3)],
+)
+def test_dimension_specific_functions_require_exactly_one_vector_per_dimension(
+    function,
+    dimensions,
+):
+    coords, values, points, _ = _multilinear_case(dimensions)
+    for wrong_count in (coords[:-1], (*coords, coords[0])):
+        with pytest.raises(
+            ValueError, match=f"Expected {dimensions} coordinate vectors"
+        ):
+            function(wrong_count, values, points)
+
+
+@pytest.mark.usefixtures("reject_kernel_call")
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+@pytest.mark.parametrize(
+    "coord, error, message",
+    [
+        ([0.0, 1.0], TypeError, "NumPy array"),
+        (np.array([0, 1]), TypeError, "native float64"),
+        (np.array([0, 1], dtype=np.float32), TypeError, "native float64"),
+        (
+            np.array([0, 1], dtype=np.dtype(np.float64).newbyteorder()),
+            TypeError,
+            "native float64",
+        ),
+        (np.array([[0.0, 1.0]]), ValueError, "1D"),
+        (np.array([]), ValueError, "at least two"),
+        (np.array([0.0]), ValueError, "at least two"),
+        (np.array([0.0, np.nan]), ValueError, "finite"),
+        (np.array([0.0, np.inf]), ValueError, "finite"),
+        (np.array([1.0, 1.0]), ValueError, "strictly ascending"),
+        (np.array([1.0, 0.0]), ValueError, "strictly ascending"),
+        (np.array([-1e308, 1e308]), ValueError, "too large for float64"),
+    ],
+)
+def test_invalid_known_vectors_do_not_reach_the_kernel(
+    dimensions, coord, error, message
+):
+    coords = (np.arange(2.0),) * (dimensions - 1) + (coord,)
+    values = np.ones((2,) * (dimensions - 1) + (np.size(coord),))
+    with pytest.raises(error, match=message):
+        _interp_linear(coords, values, np.zeros((1, dimensions)))
+
+
+@pytest.mark.usefixtures("reject_kernel_call")
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_array_shapes_are_checked_before_compilation(dimensions):
+    coords, values = _linear_field_grid(dimensions)
+    points = np.zeros((1, dimensions))
+    for wrong_values in (values[..., None], values[..., :-1]):
+        with pytest.raises(ValueError, match="values"):
+            _interp_linear(coords, wrong_values, points)
+        for skip in (False, True):
+            with pytest.raises(ValueError, match="values"):
+                interpolate.interp(
+                    coords, wrong_values, points_interp=points, skip_checks=skip
+                )
+    for wrong_points in (points[0], points[:, :-1], np.empty((0, dimensions + 1))):
+        with pytest.raises(ValueError, match="points_interp"):
+            _interp_linear(coords, values, wrong_points)
+        for skip in (False, True):
+            with pytest.raises(ValueError, match="points_interp"):
+                interpolate.interp(
+                    coords, values, points_interp=wrong_points, skip_checks=skip
+                )
+
+
+@pytest.mark.usefixtures("reject_kernel_call")
+@pytest.mark.parametrize("dtype", [np.float16, np.complex128, object])
+def test_dimension_specific_functions_reject_unsupported_dtypes(dtype):
+    coords, values = _linear_field_grid(1)
+    points = np.zeros((1, 1))
+    with pytest.raises(TypeError, match="values"):
+        interpolate.interp_linear_1d(coords[0], values.astype(dtype), points)
+    with pytest.raises(TypeError, match="points_interp"):
+        interpolate.interp_linear_1d(coords[0], values, points.astype(dtype))
+
+
+def test_bounds_are_checked_before_integer_coordinates_are_rounded():
+    origin = 2**53
+    coord = np.array([origin + 4, origin + 8], dtype=np.int64)
+    points = np.array([[origin + 3]], dtype=np.int64)
+    assert float(points[0, 0]) == float(coord[0])
+    with pytest.raises(ValueError, match="must be within"):
+        interpolate.interp((coord,), np.array([1.0, 2.0]), points_interp=points)
 
 
 @pytest.mark.parametrize("dimensions", [2, 3])
 def test_a_strided_coordinate_view_may_sit_beside_contiguous_ones(dimensions):
     # Every other value of a longer array is not contiguous in memory, which
     # also gives it a Numba type of its own.
-    axes, values, points, expected = _multilinear_case(dimensions)
-    padded = np.zeros(2 * axes[0].size)
-    padded[::2] = axes[0]
+    coords, values, points, expected = _multilinear_case(dimensions)
+    padded = np.zeros(2 * coords[0].size)
+    padded[::2] = coords[0]
     strided = padded[::2]
     assert not strided.flags.c_contiguous
 
     result = interp.interp(
-        (strided, *axes[1:]),
+        (strided, *coords[1:]),
         values,
         points_interp=points,
         bounds_error=False,
@@ -578,6 +759,36 @@ UNEVEN_COORDS = (
 )
 
 
+@pytest.mark.parametrize(
+    "dimensions, function, current, previous",
+    [
+        (1, interpolate.interp_linear_1d, "coord_known", "axis_known"),
+        (2, interpolate.interp_linear_2d, "coords_known", "axes_known"),
+        (3, interpolate.interp_linear_3d, "coords_known", "axes_known"),
+    ],
+)
+def test_dimension_specific_keywords_and_positional_order(
+    dimensions,
+    function,
+    current,
+    previous,
+):
+    coords = UNEVEN_COORDS[:dimensions]
+    known = coords[0] if dimensions == 1 else coords
+    values = _multilinear(_grid_points(coords)).reshape([c.size for c in coords])
+    points = np.array([[0.25, 11.0, -18.0], [-4.0, 11.0, -18.0]])[:, :dimensions].copy()
+    expected = [_multilinear(points)[0], -123.0]
+    for name in (current, previous):
+        result = function(
+            values=values,
+            points_interp=points,
+            extrap_fill_value=-123.0,
+            **{name: known},
+        )
+        np.testing.assert_allclose(result, expected)
+    np.testing.assert_allclose(function(known, values, points, -123.0), expected)
+
+
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
 def test_each_cell_is_weighted_by_its_own_width(dimensions):
     # Linear interpolation reproduces a multilinear polynomial exactly
@@ -602,6 +813,7 @@ def test_each_cell_is_weighted_by_its_own_width(dimensions):
 @pytest.mark.parametrize("dimensions", [1, 2, 3])
 def test_the_dimension_specific_functions_agree_with_scipy_on_uneven_coords(
     dimensions,
+    monkeypatch,
 ):
     # test_1d_vs_scipy, test_2d_vs_scipy, and test_3d_vs_scipy compare evenly
     # spaced coords.
@@ -610,10 +822,29 @@ def test_the_dimension_specific_functions_agree_with_scipy_on_uneven_coords(
     values = rng.uniform(90.0, 110.0, [coord.size for coord in coords])
     points = _grid_points([_probe_coordinates(coord, rng) for coord in coords])
 
+    checks = []
+    check_coords = interp._check_coords
+
+    def count_checks(known, *, require_uniform):
+        checks.append(require_uniform)
+        check_coords(known, require_uniform=require_uniform)
+
+    monkeypatch.setattr(interp, "_check_coords", count_checks)
     result = _interp_linear(coords, values, points)
+    assert checks == [False]
 
     expected = scipy.interpolate.RegularGridInterpolator(coords, values)(points)
     np.testing.assert_allclose(result, expected, rtol=1e-12, atol=0)
+
+    # Gamma reuses the known vectors, values, and their validation across shells.
+    repeated = interp._interp_validated(
+        coords_known=coords,
+        values=values,
+        points_interp=points,
+        extrap_fill_value=np.nan,
+    )
+    np.testing.assert_array_equal(repeated, result)
+    assert checks == [False]
 
 
 @pytest.mark.parametrize("spacing", ["even", "uneven"])
@@ -819,7 +1050,7 @@ def test_a_tiny_result_is_rounded_once_where_its_shares_are_subnormal(
     # and 5 along one axis is 3, which float64 holds. Rounded to a multiple
     # of the unit each on its own, the shares 0.5 and 2.5 would be 0 and 2,
     # and the result 2; those of 1 and 1 would give 0, and of 3 and 3, 4.
-    # Along the other axes the values do not change, and the weights are 0.5.
+    # Along the other dimensions the values do not change, and the weights are 0.5.
     unit = SMALLEST_POSITIVE_FLOAT64
     coords = (np.array([0.0, 1.0]),) * dimensions
     shape = [1] * dimensions
@@ -899,7 +1130,7 @@ def test_interp_rounds_a_tiny_result_once():
 def test_a_tiny_result_from_integer_minimum_values_is_rounded_once(dimensions, dtype):
     # Two corners hold the integer type's minimum, whose magnitude the type
     # cannot hold, and the others 0. On cells 2**bits wide, at 5 units of the
-    # smallest positive float64 above the lower ends of the last two axes,
+    # smallest positive float64 above the lower ends of the last two dimensions,
     # each of the two shares is just above -2.5 units, so the exact result
     # rounds to -5 units. Rounded each on its own, the shares gave -4.
     unit = SMALLEST_POSITIVE_FLOAT64
@@ -1018,7 +1249,7 @@ def test_interp_keeps_the_sign_of_a_zero_value_at_a_grid_point(
     assert np.all(np.signbit(result))
 
 
-# The axes along which a point is on a coordinate, in two and three
+# The dimensions along which a point is on a coordinate, in two and three
 # dimensions, leaving out a grid point, which is on one along every axis.
 LINE_AND_PLANE_CASES = [
     pytest.param(
@@ -1199,3 +1430,9 @@ def test_nearly_evenly_spaced_coords_are_interpolated_linearly(
 
     expected = scipy.interpolate.RegularGridInterpolator(coords, values)(points)
     np.testing.assert_allclose(result, expected, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("queries", [(), (np.ones((1, 2)),), (np.ones(1), np.ones(2))])
+def test_cartesian_queries_need_one_vector_per_dimension(queries):
+    with pytest.raises(ValueError, match="1D vector in coords_interp"):
+        interp.interp((np.arange(3.0),), np.ones(3), coords_interp=queries)
