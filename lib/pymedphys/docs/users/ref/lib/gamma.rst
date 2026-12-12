@@ -8,9 +8,8 @@ Summary
 
 :func:`pymedphys.gamma` compares two dose grids with the gamma index. It
 returns a :class:`pymedphys.GammaGrid`, which holds the gamma values
-together with the numbers of analysed and passing points and every setting
-that was used, so that a percentage is never separated from its counts or
-from the criteria behind it.
+together with the numbers of analysed and passing points, the criteria,
+normalisation, and search settings used for the comparison.
 
 .. code-block:: python
 
@@ -22,7 +21,15 @@ from the criteria behind it.
     counts = result.counts
     counts.passed, counts.analysed  # the counts behind the percentage
     counts.percent_passed  # the percentage of analysed points with gamma <= 1
-    result.settings  # every setting the calculation used
+    result.settings  # criteria, normalisation, search, and subset selection
+
+For a random subset, the settings record an integer seed you supply.
+With a generator or NumPy's global random state, they record the source
+only. To repeat a sample, use the same NumPy version, integer seed, subset
+size, and eligible reference points with the same dimension names.
+Gamma orders the coordinates before sampling, so reversing or transposing
+a grid keeps the same physical sample. The memory budget controls how
+the search divides its work and is omitted from the settings.
 
 For other sources, construct each ``Grid`` with the coordinate vectors in
 the order of that array's dimensions. Gamma matches names and searches both
@@ -78,7 +85,7 @@ Results
 =======
 
 .. autoclass:: pymedphys.GammaGrid()
-    :members: passed, analysed, percent_passed, settings, provenance
+    :members: counts, passed, analysed, percent_passed, settings, provenance
 
 .. autoclass:: pymedphys.GammaSettings()
 
@@ -434,7 +441,7 @@ the names above.
 
 Use ``result.values`` for NumPy operations or numeric indexing. A
 ``GammaGrid`` raises ``TypeError`` if passed directly to NumPy, including
-``np.asarray``. Use a tuple or list to hold several results.
+``np.asarray`` and ``np.array``. Use a tuple or list to hold several results.
 
 A list of criteria now gives, for each pair, exactly what a separate call
 with that pair gives. Before version 0.42.0 the pairs of a list were searched

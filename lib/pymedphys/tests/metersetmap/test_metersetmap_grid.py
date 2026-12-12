@@ -38,19 +38,38 @@ def test_metersetmap_grid_uses_the_calculation_coordinates(spacing, max_leaf_gap
     delivery = _delivery(widths)
     inputs = (delivery.monitor_units, delivery.mlc, delivery.jaw)
     options = {"max_leaf_gap": max_leaf_gap, "leaf_pair_widths": widths}
-    expected = pymedphys.metersetmap.calculate(
-        *inputs, grid_resolution=spacing, **options
+
+    # One extra jaw row lies beyond each end of the leaf bank. The MLC
+    # centres include both ends of the specified gap.
+    edge = sum(widths) / 2
+    jaw = np.arange(-edge - spacing / 2, edge + spacing, spacing)
+    mlc = np.arange(-max_leaf_gap / 2, max_leaf_gap / 2 + spacing, spacing)
+
+    def fraction_open(centres, low, high):
+        left = np.maximum(centres - spacing / 2, low)
+        right = np.minimum(centres + spacing / 2, high)
+        return np.maximum(0, right - left) / spacing
+
+    # Both static fields share jaws. Weight the fraction of each cell
+    # inside the rectangular apertures by the MU delivered to each field.
+    expected = np.outer(
+        fraction_open(jaw, -3, 4),
+        12 * fraction_open(mlc, -4, 3) + 20 * fraction_open(mlc, -9, 5),
     )
-    coords = pymedphys.metersetmap.grid(grid_resolution=spacing, **options)
 
     result = pymedphys.metersetmap.calculate_grid(*inputs, spacing=spacing, **options)
 
     assert result.dims == ("jaw", "mlc")
     assert result.coordinate_system is None
-    for name in result.dims:
-        np.testing.assert_array_equal(result.coords[name], coords[name])
+    coords = pymedphys.metersetmap.grid(grid_resolution=spacing, **options)
+    for actual in (result.coords, coords):
+        np.testing.assert_array_equal(actual["jaw"], jaw)
+        np.testing.assert_array_equal(actual["mlc"], mlc)
     np.testing.assert_array_equal(result.values, expected)
-    assert result.values.shape[0] != result.values.shape[1]
+    legacy = pymedphys.metersetmap.calculate(
+        *inputs, grid_resolution=spacing, **options
+    )
+    np.testing.assert_array_equal(legacy, expected)
 
 
 def test_delivery_metersetmap_grid_preserves_requested_angle_order():
