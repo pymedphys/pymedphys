@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from pymedphys._imports import numpy as np
@@ -82,6 +83,7 @@ def _position(name, value):
         isinstance(value, (tuple, list)) and _has_flag(value)
     ):
         raise TypeError(f"Positions along {name!r} must be real numbers.")
+    _check_rounding(raw, position=name)
     with np.errstate(over="ignore"):
         points = np.asarray(raw, dtype=np.float64)
     if not np.all(np.isfinite(points)):
@@ -112,6 +114,13 @@ def _brackets(vector, query):
 
 def _blend(a, b, left, right, query):
     """Blend the two endpoint values, never forming a zero-weight neighbour."""
+    if np.iscomplexobj(a):
+        result = np.array(a, dtype=np.result_type(a, np.complex128), copy=True)
+        result.real[...] = _blend(a.real, b.real, left, right, query)
+        result.imag[...] = _blend(a.imag, b.imag, left, right, query)
+        return result
+
+    coordinates = left, right, query
     # The interval can exceed the range of float64. Halve only those
     # intervals, preserving subnormal spacings elsewhere in the batch.
     wide = (left < 0) & (right > sys.float_info.max + np.minimum(left, 0.0))
@@ -144,24 +153,43 @@ def _blend(a, b, left, right, query):
                 # in range even when the endpoint is near float64 max.
                 term = value[tiny] * (0.5 * factor)
                 shift += 1
-                if np.iscomplexobj(term):
-                    product[tiny] = np.ldexp(term.real, shift) + 1j * np.ldexp(
-                        term.imag, shift
-                    )
-                else:
-                    product[tiny] = np.ldexp(term, shift)
+                product[tiny] = np.ldexp(term, shift)
             return product
 
-        np.add(
-            share(a, wa, right - query),
-            share(b, wb, query - left),
-            out=result,
-            where=different,
-        )
+        first = share(a, wa, right - query)
+        second = share(b, wb, query - left)
+        _add_shares(result, different, first, second, a, b, coordinates)
     return result
 
 
-def _check_rounding(values):
+def _add_shares(result, different, first, second, a, b, coordinates):
+    """Recompute vulnerable float64 sums from the original binary numbers."""
+    if result.dtype != np.float64:
+        np.add(first, second, out=result, where=different)
+        return
+
+    # A convex combination of finite endpoints cannot overflow. Rounded
+    # weights can still make the sum exceed float64 if a term exceeds half
+    # its range. Avoid forming that sum at all.
+    finite = different & np.isfinite(a) & np.isfinite(b)
+    huge = finite & (np.maximum(np.abs(first), np.abs(second)) > sys.float_info.max / 2)
+    np.add(first, second, out=result, where=different & ~huge)
+    # If the residual is smaller than both terms, cancellation can expose
+    # errors in either weight. Even the two distances can round to the same
+    # number. Recompute just these elements, using the unscaled positions.
+    cancellation = np.abs(result) < np.minimum(np.abs(first), np.abs(second))
+    refine = huge | (finite & cancellation)
+    if np.any(refine):
+        positions = [np.broadcast_to(v, result.shape) for v in coordinates]
+        for i in np.flatnonzero(refine):
+            left, right, query = (Fraction(float(v.flat[i])) for v in positions)
+            low, high = Fraction(a.flat[i].item()), Fraction(b.flat[i].item())
+            result.flat[i] = float(
+                (low * (right - query) + high * (query - left)) / (right - left)
+            )
+
+
+def _check_rounding(values, *, position=None):
     if values.dtype.kind not in "iu" or values.dtype.itemsize < 8:
         return
     large = values > 2**53
@@ -170,6 +198,12 @@ def _check_rounding(values):
     # Python compares a float with the exact unbounded integer. A cast
     # back into int64 or uint64 is undefined if rounding crossed the limit.
     if any(int(v) != float(v) for v in values[large]):
+        if position is not None:
+            raise ValueError(
+                f"Positions along {position!r} contain an integer float64 cannot "
+                "represent exactly. Subtract a common integer origin from the "
+                "coordinates and queries before conversion."
+            )
         raise ValueError(
             "Interpolation would round an exact integer sample. "
             "Select exact samples separately with sel."

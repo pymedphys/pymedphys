@@ -15,6 +15,7 @@
 """Grid operations keep physical locations attached to samples."""
 
 import pickle
+import sys
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
@@ -198,3 +199,54 @@ def test_sampling_keeps_near_endpoint_and_extreme_span(reverse):
             source = source.isel(x=slice(None, None, -1))
         assert source.sample(x=query).item() == expected
         assert source.interp(x=query).values.item() == expected
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.uint64])
+def test_query_cannot_round_onto_a_grid_position(dtype):
+    upper = 2**53
+    grid = Grid([1, 2], {"x": [upper - 2, upper]})
+    plane = grid.sel(x=upper)
+    assert grid.sample(x=dtype(upper)).item() == 2
+    for query in (dtype(upper + 1), np.iinfo(dtype).max):
+        for target in (grid, plane):
+            for operation in (target.sel, target.sample, target.interp):
+                with pytest.raises(ValueError, match="represent.*exactly"):
+                    operation(x=dtype(query))
+            with pytest.raises(ValueError, match="represent.*exactly"):
+                target.sample(x=np.array([[upper, query]], dtype=dtype))
+    # A rounded value between samples is equally misleading.
+    larger = Grid([0, 4], {"x": [upper, upper + 4]})
+    assert larger.sample(x=dtype(upper + 2)).item() == 2
+    with pytest.raises(ValueError, match="represent.*exactly"):
+        larger.interp(x=np.array([upper, upper + 3], dtype=dtype))
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("extent,query", [(1.0, 2.0**-55), (1.0e308, 1.0)])
+def test_signed_linear_field_near_zero(reverse, extent, query):
+    coords = np.array([-extent, extent])
+    field = Grid(coords, {"x": coords})
+    if reverse:
+        field = field.isel(x=slice(None, None, -1))
+    # f(x) = x, even where both distances to the neighbours round to extent.
+    points = [-query, 0.0, query]
+    np.testing.assert_array_equal(field.sample(x=points), points)
+    np.testing.assert_array_equal(field.interp(x=points).values, points)
+    assert field.sample(x=query).item() == query
+
+
+def test_finite_interpolation_stays_in_the_closed_interval():
+    high = sys.float_info.max
+    low = np.nextafter(high, 0.0)
+    field = Grid([[high, -high], [low, -low]], {"x": [0, 0.4], "y": [1, 2]})
+    # At one quarter, the nearest representable values are the first pair.
+    with np.errstate(over="raise"):
+        np.testing.assert_array_equal(field.interp(x=0.1).values, [high, -high])
+        np.testing.assert_array_equal(field.sample(x=0.1, y=[1, 2]), [high, -high])
+
+
+def test_complex_interpolation_preserves_both_signed_components():
+    coords = np.array([-1.0e308, 1.0e308])
+    grid = Grid(coords * (1 - 1j), {"x": coords})
+    assert grid.interp(x=1).values.item() == 1 - 1j
+    assert grid.sample(x=-1).item() == -1 + 1j

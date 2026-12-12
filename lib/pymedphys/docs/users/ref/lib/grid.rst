@@ -205,6 +205,16 @@ Pass the resulting plain array to the grid.
 A grid holds coordinates as float64 (see below), whatever their dtype, and
 refuses two that become one value, naming both as given where it can.
 
+For a query with ``sel``, ``sample``, or ``interp``, integer positions must be
+exactly representable in float64. Otherwise a position just outside the
+grid could appear to lie on its last point. For large absolute coordinates,
+subtract the same integer origin from the source and query positions
+**before** constructing the grid. Use Python integers for the subtraction
+to avoid overflow in fixed-width NumPy types. For example, with positions
+``[2**53, 2**53 + 4]`` and query ``2**53 + 1``, subtracting ``2**53`` gives
+``[0, 4]`` and ``1``. Keep the origin so that the original physical positions
+can be recovered.
+
 **Every point needs a known position.** Coordinates are first checked for their
 form, as values are, and then as coordinates: along each dimension, they must be
 one-dimensional, real, finite, and strictly ascending or strictly descending,

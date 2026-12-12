@@ -550,7 +550,8 @@ class Grid:  # pylint: disable=too-many-public-methods
         ------
         ValueError
             For unknown or repeated names, out-of-bounds requests, unmatched
-            positions, an invalid method or an invalid tolerance.
+            positions, an invalid method or an invalid tolerance. Integer
+            positions must be exactly representable in float64.
         TypeError
             For non-numeric or non-scalar positions.
         """
@@ -872,6 +873,7 @@ class Grid:  # pylint: disable=too-many-public-methods
         ------
         ValueError
             For unknown names, invalid vectors or points outside the grid.
+            Integer positions must be exactly representable in float64.
             Also raised if mixing exact and interpolated positions would
             round an exact integer sample.
         TypeError
@@ -957,6 +959,7 @@ class Grid:  # pylint: disable=too-many-public-methods
         ------
         ValueError
             If names or shapes disagree or any point lies outside the grid.
+            Integer positions must be exactly representable in float64.
         TypeError
             For masked or non-real positions or non-numeric values.
         """
