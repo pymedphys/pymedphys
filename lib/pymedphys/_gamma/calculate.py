@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Literal, ParamSpec, TypeVar, overload
 
 from pymedphys._imports import numpy as np
 
+from pymedphys._dicom.dose import DoseGrid, check_dose_compatibility
 from pymedphys._grid.grid import Grid
 
 from .implementation import shell
@@ -36,6 +37,12 @@ if TYPE_CHECKING:
     _Criteria = Sequence[float] | npt.NDArray
 
 _INTERPOLATORS = ("pymedphys", "scipy")
+
+
+def _boolean(value, name: str) -> bool:
+    if not isinstance(value, (bool, np.bool_)):
+        raise TypeError(f"{name} must be a Boolean.")
+    return bool(value)
 
 
 def _real_number(value, name: str) -> float:
@@ -54,6 +61,15 @@ def _whole_number(value, name: str) -> int:
 
 def _criteria(value, name: str) -> tuple[tuple[float, ...], bool]:
     """The criteria as floats, and whether they were given as a list."""
+    # NumPy otherwise discards a mask and can turn a Boolean into 0 or 1.
+    items = value if isinstance(value, (list, tuple)) else (value,)
+    if any(
+        np.ma.isMaskedArray(item)
+        or isinstance(item, (bool, np.bool_))
+        or (isinstance(item, np.ndarray) and item.dtype.kind == "b")
+        for item in items
+    ):
+        raise TypeError(f"{name} needs unmasked numbers without Boolean flags.")
     array = np.asarray(value)
     if array.dtype.kind not in "iuf":
         raise TypeError(f"{name} must be a number or a list of numbers, not {value!r}.")
@@ -139,12 +155,16 @@ def _explain_old_call(
 def _working_dimensions(reference: Grid, evaluation: Grid) -> tuple[str, ...]:
     if not isinstance(reference, Grid) or not isinstance(evaluation, Grid):
         raise TypeError(_GRID_CALL)
-    if not 1 <= len(reference.dims) <= 3:
+    if isinstance(reference, DoseGrid) and isinstance(evaluation, DoseGrid):
+        check_dose_compatibility(reference, evaluation)
+    names = set(reference.dims).union(reference.fixed_coords)
+    other_names = set(evaluation.dims).union(evaluation.fixed_coords)
+    if not 1 <= len(names) <= 3:
         raise ValueError("Gamma requires one, two or three dimensions.")
-    if set(reference.dims) != set(evaluation.dims):
+    if names != other_names:
         raise ValueError(
             "Gamma grids must have the same dimension names. "
-            f"Got {reference.dims!r} and {evaluation.dims!r}."
+            f"Got {sorted(names)} and {sorted(other_names)} including fixed coordinates."
         )
     if reference.coordinate_system != evaluation.coordinate_system:
         raise ValueError(
@@ -154,21 +174,31 @@ def _working_dimensions(reference: Grid, evaluation: Grid) -> tuple[str, ...]:
         )
 
     patient_dims = ("z", "y", "x")
-    named = tuple(name for name in patient_dims if name in reference.dims)
-    return named + tuple(sorted(set(reference.dims).difference(patient_dims)))
+    named = tuple(name for name in patient_dims if name in names)
+    return named + tuple(sorted(names.difference(patient_dims)))
+
+
+def _full_coords(grid: Grid):
+    """Treat a fixed position as a one-point dimension for the search."""
+    return {
+        **grid.coords,
+        **{name: np.array([point]) for name, point in grid.fixed_coords.items()},
+    }
 
 
 def _working_arrays(grid: Grid, dims: tuple[str, ...]):
     """Put coordinate vectors and samples in ascending working order."""
-    coords = grid.coords
+    coords = _full_coords(grid)
     selection = tuple(
         slice(None, None, -1) if coords[name][0] > coords[name][-1] else slice(None)
         for name in dims
     )
-    order = tuple(grid.dims.index(name) for name in dims)
+    layout = tuple(coords)
+    values = grid.values.reshape(tuple(len(points) for points in coords.values()))
+    order = tuple(layout.index(name) for name in dims)
     return (
         tuple(coords[name][index] for name, index in zip(dims, selection, strict=True)),
-        grid.values.transpose(order)[selection],
+        values.transpose(order)[selection],
         selection,
     )
 
@@ -280,6 +310,10 @@ def gamma(
         common physical frame and apply any required registration before
         comparing the grids. Their geometry may have different spacing,
         dimensions in a different order, and different extents.
+        Fixed coordinates retained by ``isel`` count as dimensions of length
+        one. Two DICOM dose grids must have compatible units and dose types.
+        Check that relative doses share a scale and that the summations
+        and biological models are appropriate for the comparison.
 
         Unevenly spaced coordinates need the SciPy interpolator. A
         dimension with one coordinate makes the evaluation grid a plane,
@@ -441,7 +475,7 @@ def gamma(
         If an input is not a grid, an option has the wrong type, or either
         grid holds values that are not real numbers.
     ValueError
-        If the grid dimensions or coordinate systems are incompatible, a
+        If dimensions, coordinate systems or RT Dose quantities disagree, a
         criterion or setting is invalid, coordinates exceed the numeric
         range of the search, or the doses are infinite or contain NaN where
         it is disallowed. Local normalisation requires a non-zero dose at
@@ -472,9 +506,10 @@ def gamma(
     >>> reference = pymedphys.Grid([0.1, 1.0, 1.0, 1.0, 1.0], {"x": position})
     >>> evaluation = pymedphys.Grid([0.1, 1.0, 1.02, 1.05, 1.0], {"x": position})
     >>> result = pymedphys.gamma(reference, evaluation, 3, 0.1)
-    >>> result.passed, result.analysed
+    >>> counts = result.counts
+    >>> counts.passed, counts.analysed
     (3, 4)
-    >>> result.percent_passed
+    >>> counts.percent_passed
     75.0
     >>> np.isnan(result.values)
     array([ True, False, False, False, False])
@@ -488,6 +523,8 @@ def gamma(
     [(3.0, 3), (6.0, 4)]
     """
     dims = _working_dimensions(reference, evaluation)
+    skip_once_passed = _boolean(skip_once_passed, "skip_once_passed")
+    exclude_nan_reference = _boolean(exclude_nan_reference, "exclude_nan_reference")
     reference_coords, reference_dose, reference_selection = _working_arrays(
         reference, dims
     )
@@ -504,7 +541,7 @@ def gamma(
     if not np.isfinite(lower_dose_cutoff_percent):
         raise ValueError("lower_dose_cutoff_percent must be finite.")
 
-    if normalisation not in ("global", "local") or isinstance(normalisation, bool):
+    if not isinstance(normalisation, str) or normalisation not in ("global", "local"):
         raise ValueError(
             f'normalisation must be "global" or "local", not {normalisation!r}.'
         )
@@ -543,7 +580,9 @@ def gamma(
                 "fraction of the distance criterion."
             )
 
-    if interpolator is not None and interpolator not in _INTERPOLATORS:
+    if interpolator is not None and (
+        not isinstance(interpolator, str) or interpolator not in _INTERPOLATORS
+    ):
         raise ValueError(
             f'interpolator must be "pymedphys" or "scipy", not {interpolator!r}.'
         )
@@ -567,12 +606,12 @@ def gamma(
         gamma_cap=gamma_cap,
         normalisation=normalisation,
         normalisation_dose=normalisation_dose,
-        skip_once_passed=bool(skip_once_passed),
+        skip_once_passed=skip_once_passed,
         random_subset=random_subset,
         memory_budget_bytes=memory_budget_bytes,
         interpolator="pymedphys" if interpolator is None else interpolator,
         random_state=random_state,
-        exclude_nan_reference=bool(exclude_nan_reference),
+        exclude_nan_reference=exclude_nan_reference,
         uneven_axes="switch" if interpolator is None else "raise",
     )
 
@@ -594,8 +633,8 @@ def gamma(
             "random_subset."
         )
 
-    reference_order = tuple(dims.index(name) for name in reference.dims)
-    original_coords = reference.coords
+    original_coords = _full_coords(reference)
+    reference_order = tuple(dims.index(name) for name in original_coords)
     provenance = current_provenance()
 
     results = []
@@ -615,9 +654,9 @@ def gamma(
                 normalisation_dose_supplied=normalisation_dose is not None,
                 lower_dose_cutoff_percent=lower_dose_cutoff_percent,
                 lower_dose_cutoff=float(options.lower_dose_cutoff),
-                exclude_nan_reference=bool(exclude_nan_reference),
+                exclude_nan_reference=exclude_nan_reference,
                 gamma_cap=gamma_cap,
-                skip_once_passed=bool(skip_once_passed),
+                skip_once_passed=skip_once_passed,
                 random_subset=random_subset,
                 random_source=random_source,
                 random_seed=random_seed,
@@ -627,6 +666,8 @@ def gamma(
             ),
             provenance=provenance,
         )
+        if reference.fixed_coords:
+            result = result.isel(**dict.fromkeys(reference.fixed_coords, 0))
         results.append(result)
 
     if dose_is_list or distance_is_list:

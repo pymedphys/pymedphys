@@ -19,7 +19,6 @@ from pymedphys._imports import pytest, scipy
 
 import pymedphys
 from pymedphys.tests.gamma._fixtures import gamma_from_arrays
-from pymedphys._gamma.api import gamma_dicom
 from pymedphys._gamma.implementation import shell
 from pymedphys.tests.dicom._synthetic_rtdose import DOSE_GRID_SCALING, rtdose
 
@@ -70,9 +69,16 @@ def test_head_first_prone_dose_matches_a_one_column_crop_of_itself(cropped_colum
         pixel_values=cropped_pixels,
     )
 
-    gamma = gamma_dicom(reference, evaluation, 1, 1, lower_dose_cutoff_percent=10).values
+    reference_grid = pymedphys.dicom.dose_grid(reference)
+    gamma = pymedphys.gamma(
+        reference_grid,
+        pymedphys.dicom.dose_grid(evaluation),
+        1,
+        1,
+        lower_dose_cutoff_percent=10,
+    ).values
 
-    (_, _, x), _ = pymedphys.dicom.zyx_and_dose_from_dataset(reference)
+    x = reference_grid.coords["x"]
     cropped_x = position[0] - PIXEL_SPACING[1] * cropped_index
     outside_crop = ~np.isclose(x, cropped_x)
     compared = gamma[:, :, outside_crop]
@@ -157,7 +163,9 @@ def test_evaluation_coordinates_can_come_from_read_only_and_writable_arrays(read
     evaluation_axes = tuple(
         _read_only(axis) if flag else axis.copy() for axis, flag in zip(axes, read_only)
     )
-    result = gamma_from_arrays(axes, reference, evaluation_axes, evaluation, 2, 1).values
+    result = gamma_from_arrays(
+        axes, reference, evaluation_axes, evaluation, 2, 1
+    ).values
 
     # A grid copies coordinate vectors regardless of their input write flags.
     np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
@@ -245,7 +253,9 @@ def test_non_overlapping_grids_can_pass_gamma(interpolator, gamma_cap):
 def test_scipy_preserves_singleton_spatial_dimensions():
     axes = (np.array([0.0, 1.0]), np.array([2.0]))
     dose = np.ones((2, 1))
-    result = gamma_from_arrays(axes, dose, axes, dose, 3, 3, interpolator="scipy").values
+    result = gamma_from_arrays(
+        axes, dose, axes, dose, 3, 3, interpolator="scipy"
+    ).values
     np.testing.assert_array_equal(result, np.zeros_like(dose))
 
 

@@ -24,7 +24,6 @@ from pymedphys._imports import pytest
 
 import pymedphys
 from pymedphys._dicom import collection, create, dose
-from pymedphys._gamma.api import gamma_dicom
 
 from ._synthetic_rtdose import DOSE_GRID_SCALING, rtdose, voxel_positions
 
@@ -234,7 +233,11 @@ def test_gamma_is_invariant_for_every_orientation_pair(
             pymedphys.Grid((pixels + difference) * DOSE_GRID_SCALING, coords),
             **options,
         ).values
-        actual = gamma_dicom(reference, evaluation, **options).values
+        actual = pymedphys.gamma(
+            pymedphys.dicom.dose_grid(reference),
+            pymedphys.dicom.dose_grid(evaluation),
+            **options,
+        ).values
         assert np.all(np.isfinite(actual))
         np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-12)
         if difference == 0:
@@ -262,8 +265,13 @@ def test_same_orientation_crop_retains_physical_registration(
 
     # Every reference voxel is also in the full evaluation grid. No search
     # outside the crop is needed, so the exact gamma is zero everywhere.
-    result = gamma_dicom(
-        cropped, full, 1, 1, lower_dose_cutoff_percent=0, gamma_cap=2
+    result = pymedphys.gamma(
+        pymedphys.dicom.dose_grid(cropped),
+        pymedphys.dicom.dose_grid(full),
+        1,
+        1,
+        lower_dose_cutoff_percent=0,
+        gamma_cap=2,
     ).values
     assert result.shape == pixels[tuple(selection)].shape
     assert np.all(np.isfinite(result))

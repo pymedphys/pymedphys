@@ -89,7 +89,9 @@ def test_skipping_once_passed_bounds_gamma_without_changing_what_passes(
 def test_result_carries_axes_counts_and_resolved_settings():
     axes_reference, reference, axes_evaluation, evaluation = _field()
 
-    result = gamma_from_arrays(axes_reference, reference, axes_evaluation, evaluation, 2, 1.5)
+    result = gamma_from_arrays(
+        axes_reference, reference, axes_evaluation, evaluation, 2, 1.5
+    )
 
     assert result.values.shape == reference.shape
     for stored, given in zip(result.coords.values(), axes_reference, strict=True):
@@ -146,7 +148,9 @@ def test_single_numbers_give_one_result_and_lists_give_a_tuple():
     arguments = _field()
 
     assert isinstance(gamma_from_arrays(*arguments, 3, 2), GammaGrid)
-    assert isinstance(gamma_from_arrays(*arguments, np.float64(3), np.int64(2)), GammaGrid)
+    assert isinstance(
+        gamma_from_arrays(*arguments, np.float64(3), np.int64(2)), GammaGrid
+    )
 
     for dose, distance in [([3], [2]), ([3], 2), (3, np.array([2.0])), ((3,), (2,))]:
         results = gamma_from_arrays(*arguments, dose, distance)
@@ -175,7 +179,9 @@ def test_list_results_are_in_order_and_equal_separate_calls():
 def test_one_dimensional_grid_reports_the_named_coordinates():
     axes_reference, reference, axes_evaluation, evaluation = _field((60,))
 
-    result = gamma_from_arrays(axes_reference[0], reference, axes_evaluation[0], evaluation, 3, 2)
+    result = gamma_from_arrays(
+        axes_reference[0], reference, axes_evaluation[0], evaluation, 3, 2
+    )
 
     assert len(result.dims) == 1
     np.testing.assert_array_equal(result.coords["d0"], axes_reference[0])
@@ -188,7 +194,9 @@ def test_one_dimensional_grid_reports_the_named_coordinates():
 def test_random_subset_is_recorded(random_state, source, seed):
     arguments = _field()
 
-    result = gamma_from_arrays(*arguments, 3, 2, random_subset=40, random_state=random_state)
+    result = gamma_from_arrays(
+        *arguments, 3, 2, random_subset=40, random_state=random_state
+    )
 
     assert result.analysed == 40
     assert result.settings.eligible > 40
@@ -339,7 +347,10 @@ def test_public_signature_and_legacy_diagnostic():
 
     parameters = inspect.signature(gamma).parameters
     assert list(parameters)[:4] == [
-        "reference", "evaluation", "dose_criterion_percent", "distance_criterion_mm"
+        "reference",
+        "evaluation",
+        "dose_criterion_percent",
+        "distance_criterion_mm",
     ]
     assert all(
         parameter.kind is inspect.Parameter.KEYWORD_ONLY
@@ -354,6 +365,16 @@ def test_the_function_is_presented_under_its_public_name():
 
 
 INVALID_OPTIONS = [
+    ({"dose": [3, True]}, TypeError, "dose_criterion_percent"),
+    ({"distance": [np.bool_(True), 2]}, TypeError, "distance_criterion_mm"),
+    (
+        {"dose": np.ma.array([3, 2], mask=[True, False])},
+        TypeError,
+        "dose_criterion_percent",
+    ),
+    ({"skip_once_passed": "False"}, TypeError, "skip_once_passed"),
+    ({"exclude_nan_reference": 1}, TypeError, "exclude_nan_reference"),
+    ({"interpolator": np.array(["scipy"])}, ValueError, "interpolator"),
     ({"dose": 0}, ValueError, "dose_criterion_percent"),
     ({"dose": -3}, ValueError, "dose_criterion_percent"),
     ({"dose": np.nan}, ValueError, "dose_criterion_percent"),

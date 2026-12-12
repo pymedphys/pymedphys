@@ -28,7 +28,7 @@ from pymedphys._grid.grid import Grid
 from pymedphys._grid.rearrangement import Rearrangement
 from pymedphys._version import __version__
 
-from .counts import gamma_pass_counts
+from .counts import GammaPassCounts, gamma_pass_counts
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -199,14 +199,19 @@ class GammaGrid(Grid):
         return self._provenance
 
     @property
+    def counts(self) -> GammaPassCounts:
+        """Count passing and analysed points on this selection in one pass."""
+        return gamma_pass_counts(self.values)
+
+    @property
     def passed(self) -> int:
         """Number of values on this grid with gamma at most 1."""
-        return gamma_pass_counts(self.values).passed
+        return self.counts.passed
 
     @property
     def analysed(self) -> int:
         """Number of analysed reference points on this grid."""
-        return gamma_pass_counts(self.values).analysed
+        return self.counts.analysed
 
     @property
     def percent_passed(self) -> float:
@@ -217,7 +222,7 @@ class GammaGrid(Grid):
         ValueError
             If no point was analysed.
         """
-        return gamma_pass_counts(self.values).percent_passed
+        return self.counts.percent_passed
 
     def _derive(self, rearrangement: Rearrangement) -> Self:
         derived = super()._derive(rearrangement)
@@ -233,7 +238,7 @@ class GammaGrid(Grid):
         object.__setattr__(self, "_provenance", provenance)
 
     def __repr__(self) -> str:
-        counts = gamma_pass_counts(self.values)
+        counts = self.counts
         if counts.analysed:
             summary = (
                 f"{counts.percent_passed:.1f}% passed "

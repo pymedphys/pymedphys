@@ -319,7 +319,12 @@ def test_fill_excluded_reference_values_before_constructing_grid():
     masked = np.ma.masked_array([1.0, 2.0, 5.0], mask=[False, False, True])
     reference = np.ma.filled(masked, np.nan)
     result = gamma_from_arrays(
-        axis, reference, axis, np.array([1.0, 2.0, 2.0]), 3, 1,
+        axis,
+        reference,
+        axis,
+        np.array([1.0, 2.0, 2.0]),
+        3,
+        1,
         exclude_nan_reference=True,
     )
 

@@ -130,3 +130,47 @@ def test_a_selected_point_without_gamma_is_an_error(monkeypatch):
 
     with pytest.raises(RuntimeError, match="every selected reference point"):
         pymedphys.gamma(grid, grid, 3, 2)
+
+
+@pytest.mark.parametrize("interpolator", ["pymedphys", "scipy"])
+def test_gamma_keeps_the_separation_of_selected_planes(interpolator):
+    volume = pymedphys.Grid(
+        np.full((2, 3, 4), 100.0), {"z": [300, 310], "y": [2, 4, 6], "x": [5, 6, 7, 8]}
+    )
+    first = volume.isel(z=0).transpose("x", "y").isel(x=slice(None, None, -1))
+    second = volume.isel(z=1)
+    with pytest.warns(UserWarning, match="outside the evaluation grid"):
+        result = pymedphys.gamma(first, second, 3, 2, interpolator=interpolator)
+    # Identical dose everywhere. The only contribution is 10 mm / 2 mm.
+    np.testing.assert_allclose(result.values, 5.0)
+    assert result.dims == first.dims
+    assert result.fixed_coords == {"z": 300}
+    assert result.counts.analysed == result.settings.eligible == 12
+    line = result.isel(y=1)
+    assert line.counts.analysed == 4
+    assert line.counts.passed == 0
+    assert line.settings == result.settings
+    assert type(line.with_values(line.values)) is pymedphys.Grid
+    coincident = pymedphys.gamma(
+        first.drop_fixed("z"), second.drop_fixed("z"), 3, 2, interpolator=interpolator
+    )
+    np.testing.assert_array_equal(coincident.values, 0)
+    point = first.isel(x=2, y=1)
+    on_volume = pymedphys.gamma(point, volume, 3, 2, interpolator=interpolator)
+    assert on_volume.values.shape == ()
+    assert on_volume.values.item() == 0
+    assert on_volume.fixed_coords == point.fixed_coords
+
+
+def test_numpy_boolean_options_become_python_booleans():
+    ref, evaluation = _case()
+    result = pymedphys.gamma(
+        ref,
+        evaluation,
+        3,
+        2,
+        skip_once_passed=np.bool_(False),
+        exclude_nan_reference=np.bool_(True),
+    )
+    assert result.settings.skip_once_passed is False
+    assert result.settings.exclude_nan_reference is True

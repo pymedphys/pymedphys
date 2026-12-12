@@ -39,6 +39,7 @@ _NO_ANALYSED_POINTS = (
     "and any mask."
 )
 
+
 @dataclass(frozen=True, slots=True)
 class GammaPassCounts:
     """How many reference points were analysed, and how many of them passed.
