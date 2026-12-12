@@ -124,6 +124,11 @@ weight gives ``DYNAMIC``. Repositioning between static segments at equal
 weight is compatible with ``STATIC``. Use a template with stationary
 patient support, isocentre, wedge geometry, and gantry pitch. The writer
 cannot reconstruct movement of these devices from a ``Delivery``.
+A direction on the last template point can apply to intermediate
+written intervals. Clear it only after verifying that the device was
+stationary. Use constant nominal energy and dose rate within each
+template beam. The recorded positions do not establish when either
+of these settings changed.
 
 Rotation directions
 -------------------

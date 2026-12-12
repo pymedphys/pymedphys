@@ -116,7 +116,10 @@ template could otherwise write 60 minutes. A missing or empty unit is
 assumed to mean MU for compatibility. Recheck any such assumption.
 The writer derives STATIC or DYNAMIC from motion during irradiation
 and rejects unsupported motion of the patient support, isocentre,
-gantry pitch, or wedge. A stationary gap between exposures and movement
+gantry pitch, or wedge. Check the last control point as well. Its
+rotation settings can be copied to intermediate points. Use a template
+with constant nominal energy and dose rate within each beam. The recorded
+delivery cannot reconstruct changes in those settings. A stationary gap between exposures and movement
 during a beam hold do not count as irradiation. Device positions must
 be finite. Decimal strings fit the 16-byte DICOM limit, including when
 the source is single precision.

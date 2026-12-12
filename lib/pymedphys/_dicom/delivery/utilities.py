@@ -245,12 +245,18 @@ def require_stationary_template_geometry(points):
         "GantryPitchRotationDirection",
     )
     for index, point in enumerate(points):
+        for keyword in ("NominalBeamEnergy", "DoseRateSet"):
+            if keyword in point and point.get(keyword) != points[0].get(keyword):
+                raise ValueError(
+                    f"The recorded delivery cannot reproduce a changing {keyword}. "
+                    "Supply a template with a constant setting for this beam."
+                )
         changed = index and any(
             key in point and point.get(key) != points[0].get(key) for key in geometry
         )
-        directed = index < len(points) - 1 and any(
-            point.get(key) not in (None, "", "NONE") for key in directions
-        )
+        # The writer can copy the last template point onto intermediate
+        # points. Its direction would then apply to an irradiation interval.
+        directed = any(point.get(key) not in (None, "", "NONE") for key in directions)
         if changed or directed:
             raise ValueError(
                 "The template contains unsupported motion outside the recorded "

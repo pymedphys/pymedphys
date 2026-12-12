@@ -451,7 +451,10 @@ class DeliveryDicom(DeliveryBase):
         come from the dose calculated for the template, which a delivery
         does not record. Other control point attributes are copied from
         the template's first control point for the first, and from its
-        last control point for the rest. The beam is DYNAMIC if a
+        last control point for the rest. Use constant nominal energy
+        and dose rate within each template beam. Unrecorded motion
+        directions must be absent or NONE, including on the last point.
+        The beam is DYNAMIC if a
         gantry, collimator, jaw, or leaf moves between written points
         with different cumulative weights. Otherwise it is STATIC.
 

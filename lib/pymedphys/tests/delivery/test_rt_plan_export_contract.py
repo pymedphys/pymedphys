@@ -135,6 +135,8 @@ def test_beam_type_matches_written_control_points(
         ("TableTopLateralPosition", 0, 10),
         ("PatientSupportAngle", 0, 20),
         ("PatientSupportRotationDirection", "CW", "NONE"),
+        ("PatientSupportRotationDirection", "NONE", "CW"),
+        ("TableTopPitchRotationDirection", "NONE", "CC"),
         ("IsocenterPosition", [0, 0, 0], [0, 1, 0]),
         ("GantryPitchAngle", 0, 10),
     ],
@@ -210,3 +212,32 @@ def test_nonfinite_positions_are_not_decimal_strings(device, value):
     delivery = pymedphys.Delivery([0, 60], [0, 0], [0, 0], mlc, jaw)
     with pytest.raises(ValueError, match="finite"):
         delivery.to_dicom(_template())
+
+
+@pytest.mark.parametrize(
+    "attribute,first,last", [("DoseRateSet", 300, 600), ("NominalBeamEnergy", 6, 10)]
+)
+def test_changing_beam_settings_cannot_be_replayed_from_endpoints(
+    tmp_path, attribute, first, last
+):
+    template = _template(dynamic=True)
+    points = template.BeamSequence[0].ControlPointSequence
+    setattr(points[0], attribute, first)
+    setattr(points[-1], attribute, last)
+    template = _save_and_read(template, tmp_path / "varying.dcm")
+    measured = pymedphys.Delivery(
+        [0, 20, 40, 60], [0] * 4, [0] * 4, np.full((4, 4, 2), 15), np.full((4, 2), 10)
+    )
+    with pytest.raises(ValueError, match=attribute):
+        measured.to_dicom(template)
+
+    # Omitting a setting after the first point preserves its original value.
+    delattr(template.BeamSequence[0].ControlPointSequence[-1], attribute)
+    output = _save_and_read(measured.to_dicom(template), tmp_path / "fixed.dcm")
+    beam = output.BeamSequence[0]
+    assert beam.BeamType == "STATIC"
+    assert len(beam.ControlPointSequence) == 4
+    assert getattr(beam.ControlPointSequence[0], attribute) == first
+    assert all(
+        point.get(attribute, first) == first for point in beam.ControlPointSequence
+    )
