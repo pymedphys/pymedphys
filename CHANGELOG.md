@@ -12,6 +12,20 @@ This project adheres to
 
 ## Unreleased
 
+### Dose values in the experimental DICOM RT viewer
+
+**Recheck dose values read from the colour wash.** Hover text could show a
+colour fraction labelled as dose. A voxel of 3 Gy halfway across a 2 to
+4 Gy colour scale could appear as 0.5 Gy. The viewer now shows the scaled
+dose and keeps the colour limits separate. A single-frame dose retains
+all its rows.
+
+The overlay needs at least two rows and two columns, explicit dose units,
+and positive finite scaling.
+Conflicting frames of reference and multiple dose planes mapped to one
+CT slice prevent display. A missing frame identifier raises a warning.
+Confirm alignment before interpreting the overlay.
+
 ### Executed-test coverage evidence
 
 Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.

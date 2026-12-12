@@ -1,4 +1,4 @@
-# Copyright (C) 2024 Matthew Jennings
+# Copyright (C) 2024, 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -44,6 +44,7 @@ class CTSlice:
     WindowCenter: float = 0
     WindowWidth: float = 500
     BitsStored: int = 16
+    FrameOfReferenceUID: str | None = None
 
     def __post_init__(self):
         assert self.Rows > 0, "Rows must be positive."
@@ -92,6 +93,7 @@ def preprocess_ct_slice_datasets(
                     getattr(ds, "WindowWidth", [DEFAULT_WINDOW_WIDTH])[0]
                 ),
                 BitsStored=int(getattr(ds, "BitsStored", 16)),
+                FrameOfReferenceUID=getattr(ds, "FrameOfReferenceUID", None),
             )
             preprocessed_data.append(preprocessed_slice)
         except AttributeError as e:
@@ -339,6 +341,7 @@ def load_ct_as_memmap(
                     "ipp": data.ImagePositionPatient,
                     "iop": data.ImageOrientationPatient,
                     "spacing": data.PixelSpacing,
+                    "frame_uid": data.FrameOfReferenceUID,
                 }
             )
         except Exception as e:
@@ -463,6 +466,10 @@ def load_rt_dose(
     """
     Load RTDOSE data and map it to CT slices based on Z-coordinate.
 
+    A single-frame dose supplies one complete plane. Each plane contains
+    scaled values in the file's DoseUnits. The CT and dose must share a
+    frame of reference. A missing identifier prevents that check.
+
     Args:
         fpath (str | os.PathLike): Path to the RTDOSE DICOM file.
         ct_headers (Sequence[Dict[str, Any]]): Sequence of CT slice headers with 'ipp'.
@@ -470,7 +477,7 @@ def load_rt_dose(
     Returns:
         Tuple[Dict[int, np.ndarray], str, Dict[int, np.ndarray], Dict[int, np.ndarray]]:
             - dose_map: Mapping of slice index to dose array.
-            - dose_units: Units of the dose ('GY' or 'CGY').
+            - dose_units: DoseUnits from the file ('GY', 'RELATIVE', or 'CGY').
             - dose_X: Mapping of slice index to X coordinates arrays.
             - dose_Y: Mapping of slice index to Y coordinates arrays.
 
@@ -488,25 +495,56 @@ def load_rt_dose(
     if ds.Modality != "RTDOSE":
         raise ValueError("File is not an RTDOSE DICOM file.")
 
-    dose_grid_scaling = float(getattr(ds, "DoseGridScaling", 1.0))
-    if "DoseGridScaling" not in ds:
-        st.warning("DoseGridScaling missing. Assuming a scaling factor of 1.0.")
+    frame_uids = [header.get("frame_uid") for header in ct_headers]
+    frame_uids.append(getattr(ds, "FrameOfReferenceUID", None))
+    if len({uid for uid in frame_uids if uid}) > 1:
+        raise ValueError("CT and RTDOSE must share a FrameOfReferenceUID.")
+    if not all(frame_uids):
+        st.warning(
+            "FrameOfReferenceUID missing. Check that the CT and RTDOSE "
+            "share a frame of reference before interpreting the overlay."
+        )
 
-    dose_units = getattr(ds, "DoseUnits", "UNKNOWN")  # Typically 'GY' or 'CGY'
+    # Preserve the file's units, including the viewer's legacy CGY support.
+    dose_units = getattr(ds, "DoseUnits", None)
+    if dose_units not in ("GY", "RELATIVE", "CGY"):
+        raise ValueError("The viewer requires DoseUnits of GY, RELATIVE, or CGY.")
 
     try:
-        dose_data = ds.pixel_array.astype(np.float32) * dose_grid_scaling
+        dose_grid_scaling = float(ds.DoseGridScaling)
+    except (AttributeError, TypeError, ValueError, OverflowError) as e:
+        raise ValueError("A numeric DoseGridScaling is required.") from e
+    if not np.isfinite(dose_grid_scaling) or dose_grid_scaling <= 0:
+        raise ValueError("DoseGridScaling must be finite and positive.")
+
+    try:
+        # pydicom drops the frame dimension of single-frame pixel data.
+        pixels = ds.pixel_array
+        if pixels.ndim == 2:
+            pixels = pixels[np.newaxis, :, :]
+        frames = int(getattr(ds, "NumberOfFrames", 1))
     except Exception as e:
-        raise ValueError(f"Error processing dose pixel data: {e}") from e
+        raise ValueError("Cannot read the RTDOSE pixel data or NumberOfFrames.") from e
+    if ds.Rows < 2 or ds.Columns < 2:
+        raise ValueError("The overlay needs at least two rows and two columns.")
+    if pixels.shape != (frames, ds.Rows, ds.Columns):
+        raise ValueError("RTDOSE pixels must match NumberOfFrames, Rows, and Columns.")
+
+    with np.errstate(over="ignore", invalid="ignore"):
+        dose_data = np.multiply(pixels, dose_grid_scaling, dtype=np.float64)
+    if not np.all(np.isfinite(dose_data)):
+        raise ValueError("DoseGridScaling produced non-finite dose values.")
+
+    if not hasattr(ds, "ImageOrientationPatient") or not hasattr(ds, "PixelSpacing"):
+        raise ValueError("The overlay needs ImageOrientationPatient and PixelSpacing.")
 
     # Extract dose grid information
     grid_frame_offset_vector = getattr(
         ds, "GridFrameOffsetVector", None
     )  # Z-offsets for each dose slice
     if grid_frame_offset_vector is None:
-        st.warning(
-            "GridFrameOffsetVector missing. Assuming single dose slice at origin."
-        )
+        if frames != 1:
+            raise ValueError("Multiple dose frames require GridFrameOffsetVector.")
         grid_frame_offset_vector = [0.0]
 
     dose_origin = getattr(ds, "ImagePositionPatient", None)
@@ -524,6 +562,13 @@ def load_rt_dose(
         raise ValueError(f"Error computing dose slice positions: {e}") from e
 
     slice_z_positions = [header["ipp"][2] for header in ct_headers]
+
+    # A single GridFrameOffsetVector value is read as a scalar by pydicom.
+    dose_z_positions = np.atleast_1d(dose_z_positions)
+    if dose_z_positions.shape != (frames,) or not np.all(np.isfinite(dose_z_positions)):
+        raise ValueError(
+            "GridFrameOffsetVector must give one finite position per dose frame."
+        )
 
     dose_map = {}  # slice_idx: dose_array
     dose_X = {}  # slice_idx: X coordinates array
@@ -549,23 +594,10 @@ def load_rt_dose(
             )
             continue
 
-        # Store dose data without resampling
-        if closest_slice_idx not in dose_map:
-            dose_map[closest_slice_idx] = dose_data[idx]
-        else:
-            # If multiple dose slices map to the same CT slice, average them
-            dose_map[closest_slice_idx] = (
-                dose_map[closest_slice_idx] + dose_data[idx]
-            ) / 2
-
-        # Calculate spatial coordinates for the dose slice
-        dose_iop = getattr(ds, "ImageOrientationPatient", None)
-        dose_pixel_spacing = getattr(ds, "PixelSpacing", None)
-        if dose_iop is None or dose_pixel_spacing is None:
-            st.warning(
-                f"Missing ImageOrientationPatient or PixelSpacing for dose slice {idx + 1}. Cannot compute spatial coordinates."
-            )
-            continue
+        # A voxel belongs to one dose plane. Averaging two planes at the
+        # same CT position would display a value from neither plane.
+        if closest_slice_idx in dose_map:
+            raise ValueError("Multiple dose planes match the same CT slice.")
 
         try:
             X_slice, Y_slice = compute_patient_coordinates(
@@ -575,6 +607,7 @@ def load_rt_dose(
                 tuple(ds.ImageOrientationPatient),
                 tuple(ds.PixelSpacing),
             )
+            dose_map[closest_slice_idx] = dose_data[idx]
             dose_X[closest_slice_idx] = X_slice
             dose_Y[closest_slice_idx] = Y_slice
         except Exception as e:
@@ -747,7 +780,7 @@ def update_figure(
         selected_structures (Sequence[str]): Sequence of structures selected by the user for display.
         dose_map (Dict[int, np.ndarray]): Mapping of slice index to dose array.
         show_dose (bool): Flag indicating whether to display dose colorwash.
-        dose_units (str): Units of the dose ('GY' or 'CGY').
+        dose_units (str): DoseUnits from the file ('GY', 'RELATIVE', or 'CGY').
         dose_X (Dict[int, np.ndarray]): Mapping of slice index to X coordinates arrays.
         dose_Y (Dict[int, np.ndarray]): Mapping of slice index to Y coordinates arrays.
 
@@ -846,19 +879,10 @@ def update_figure(
                 dose_X_slice = dose_X_slice.astype(np.float32)
                 dose_Y_slice = dose_Y_slice.astype(np.float32)
 
-                # Normalize dose using Numpy's efficient operations
-                dose_min = float(dose_slice.min())
-                dose_max = float(dose_slice.max())
-                if dose_max > dose_min:
-                    normalized_dose = np.clip(
-                        (dose_slice - dose_min) / (dose_max - dose_min), 0, 1
-                    )
-                else:
-                    normalized_dose = dose_slice
-
-                # Use Numpy's array operations to prepare data for Plotly
+                # Plotly scales the colours per slice. Hover reads the dose
+                # in the file's units directly from z.
                 dose_heatmap = go.Heatmap(
-                    z=normalized_dose,
+                    z=dose_slice,
                     colorscale="Jet",
                     opacity=0.5,
                     showscale=False,
