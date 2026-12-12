@@ -124,7 +124,6 @@ def test_patient_989898_plan_3abut_with_two_icom_records():
     _assert_overview(app_test, "150.0", "PHYSICS, Mock")
 
 
-@pytest.mark.usefixtures("demo_gamma_table")
 def test_advanced_mode_offers_the_configured_gamma_options():
     app_test = _load_demo_metersetmap()
     utl.widget(app_test.sidebar.checkbox, "Run in Advanced Mode").check().run()
@@ -138,7 +137,6 @@ def test_advanced_mode_offers_the_configured_gamma_options():
     assert utl.widget(number_inputs, "Gamma cap").value == 5
 
 
-@pytest.mark.usefixtures("demo_gamma_table")
 def test_running_the_comparison_reports_gamma_with_its_counts():
     app_test = _load_demo_metersetmap()
 
