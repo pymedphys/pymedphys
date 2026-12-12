@@ -11,7 +11,7 @@ Summary
 
 
 Calculate, display, and compare maps
-************************************
+====================================
 
 A MetersetMap weights the monitor units (MU) delivered in each interval
 by the fraction of each cell exposed through the aperture.
@@ -80,7 +80,7 @@ crop, pass its original cell width explicitly.
     plt.show()
 
 Select fields by gantry angle
-*****************************
+=============================
 
 A sequence of angles returns a tuple of grids in the requested order.
 Include all fields and split them only across intervals with zero MU
