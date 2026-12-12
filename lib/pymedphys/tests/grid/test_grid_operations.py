@@ -293,3 +293,20 @@ def test_wide_query_cannot_round_onto_an_endpoint():
     for operation in (frame.sample, frame.interp):
         with pytest.raises(ValueError):
             operation(x=[np.longdouble(0), 2**53 + 1])
+
+
+@pytest.mark.parametrize("transpose", [False, True])
+def test_integer_cancellation_in_a_batch_does_not_depend_on_other_positions(transpose):
+    values = np.array([[2**53 + 1, 7], [-(2**53), 10]], dtype=np.int64)
+    grid = Grid(values, {"x": [-1, 1], "y": [0, 1]})
+    if transpose:
+        grid = grid.transpose("y", "x")
+    x = 2.0**-55
+    # The first column interpolates to 0.25 and the second to 8.5
+    # before rounding. At y = 1/4 these combine to 2.3125.
+    assert grid.sample(x=x, y=0).item() == 0.25
+    expected = [0.25, 2.3125]
+    np.testing.assert_array_equal(grid.sample(x=x, y=[0, 0.25]), expected)
+    np.testing.assert_array_equal(grid.interp(x=x, y=[0, 0.25]).values, expected)
+    target = Grid([[0, 0]], {"x": [x], "y": [0, 0.25]})
+    np.testing.assert_array_equal(grid.resample_like(target).values, [expected])

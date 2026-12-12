@@ -198,15 +198,19 @@ def _add_shares(result, different, first, second, a, b, coordinates, wide):
             )
 
 
-def _check_rounding(values, *, position=None):
+def _integer_rounding(values):
     if values.dtype.kind not in "iu" or values.dtype.itemsize < 8:
-        return
+        return False
     large = values > 2**53
     if values.dtype.kind == "i":
         large |= values < -(2**53)
     # Python compares a float with the exact unbounded integer. A cast
     # back into int64 or uint64 is undefined if rounding crossed the limit.
-    if any(int(v) != float(v) for v in values[large]):
+    return any(int(v) != float(v) for v in values[large])
+
+
+def _check_rounding(values, *, position=None):
+    if _integer_rounding(values):
         if position is not None:
             raise ValueError(
                 f"Positions along {position!r} contain an integer float64 cannot "
@@ -217,6 +221,22 @@ def _check_rounding(values, *, position=None):
             "Interpolation would round an exact integer sample. "
             "Select exact samples separately with sel."
         )
+
+
+def _exact_blend(a, b, left, right, query):
+    """Keep intermediate dimensions exact for integers wider than float64."""
+
+    # Rounding an intermediate plane can change even the sign of a later
+    # interpolation. Use Python integers and fractions only for fields where
+    # promotion would actually lose bits, and round once at the result.
+    def interpolate(low, high, start, end, point):
+        if start == end or low == high:
+            return low
+        origin = Fraction(start)
+        weight = (Fraction(point) - origin) / (Fraction(end) - origin)
+        return low + (high - low) * weight
+
+    return np.frompyfunc(interpolate, 5, 1)(a, b, left, right, query)
 
 
 def sample_values(grid: Grid, positions: Mapping[str, object]) -> NDArray[Any]:
@@ -264,23 +284,25 @@ def sample_values(grid: Grid, positions: Mapping[str, object]) -> NDArray[Any]:
     first = tuple(i for i, _ in brackets)
     if np.all(exact):
         return np.asarray(values[first])
-    if values.dtype.kind in "iu" and values.dtype.itemsize > 4:
+    precise = _integer_rounding(values)
+    if precise:
         _check_rounding(values[first][exact])
+        values = values.astype(object)
+    blend = _exact_blend if precise else _blend
 
     def evaluate(indices):
         axis = len(indices)
         if axis == len(vectors):
-            # Keep the original samples until the first blend. Opposite
-            # integers can cancel to a value determined by their low bits.
-            return np.asarray(values[indices])
+            return np.asarray(values[indices], dtype=values.dtype)
         lower, upper = brackets[axis]
         a = evaluate((*indices, lower))
         if np.array_equal(lower, upper):
             return a
         b = evaluate((*indices, upper))
-        return _blend(a, b, vectors[axis][lower], vectors[axis][upper], points[axis])
+        return blend(a, b, vectors[axis][lower], vectors[axis][upper], points[axis])
 
-    return evaluate(())
+    result = evaluate(())
+    return np.asarray(result, dtype=np.float64) if precise else result
 
 
 def uniform_step(points: NDArray[np.float64]) -> float | None:
@@ -382,17 +404,18 @@ def _linear(values, axis, source, target):
     if np.array_equal(source[indices], target):
         # Subsetting and reversing exact planes requires no floating arithmetic.
         return np.moveaxis(planes[indices], 0, axis)
+    if _integer_rounding(planes):
+        planes = planes.astype(object)
+    blend = _exact_blend if planes.dtype.kind == "O" else _blend
     output = np.empty(
-        (len(target), *planes.shape[1:]), dtype=np.result_type(values.dtype, np.float64)
+        (len(target), *planes.shape[1:]), dtype=np.result_type(planes.dtype, np.float64)
     )
     for i, j in enumerate(indices):
         if source[j] == target[i]:
             # Avoid 0 * NaN contaminating an exact sample.
             output[i] = planes[j]
             continue
-        output[i] = _blend(
-            planes[j - 1], planes[j], source[j - 1], source[j], target[i]
-        )
+        output[i] = blend(planes[j - 1], planes[j], source[j - 1], source[j], target[i])
     return np.moveaxis(output, 0, axis)
 
 
@@ -436,8 +459,9 @@ def resample_values(
     for name in sorted(source, key=lambda n: (len(targets[n]) / len(source[n]), n)):
         values = _linear(values, grid.dims.index(name), source[name], targets[name])
 
-    if values.dtype.kind == "f" and grid.dtype.kind in "iu" and grid.dtype.itemsize > 4:
+    if values.dtype.kind == "O":
         _check_exact_integers(grid.values, source, targets)
+        values = values.astype(np.float64)
 
     # Restore singleton dimensions requested for previously fixed coordinates,
     # then move all the target's fixed dimensions to the end and remove them.

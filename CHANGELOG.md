@@ -53,8 +53,10 @@ scale of individual changes.**
   that would round, such as `2**53 + 1` rounding onto the endpoint `2**53`. Grid construction
   still stores coordinates as float64. Check signed interpolations near
   zero and values close to the float64 limits. The grid methods now
-  recompute sums at risk of cancellation or overflow from the original
-  endpoints.
+  recompute sums at risk of cancellation or overflow from the endpoints
+  along each dimension. For integer fields that would lose precision on
+  conversion, interpolation keeps exact intermediate values at extra
+  computational cost.
 - **Summed dose, overlays, and structures.** Recompute earlier sums
   from the source plans. Verify units, source references, instance
   identity, scaling, and medium. Re-export padded dose grids from the

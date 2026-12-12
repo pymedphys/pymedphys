@@ -215,6 +215,13 @@ to avoid overflow in fixed-width NumPy types. For example, with positions
 ``[0, 4]`` and ``1``. Keep the origin so that the original physical positions
 can be recovered.
 
+Exact subsets of an integer field keep their original dtype. Mixing a
+coincident sample with interpolated points raises an error if the result
+would round that exact sample. When integer values cannot be represented
+exactly as float64, intermediate interpolation uses fractions. This costs
+time and memory but keeps a small signed difference intact through later
+dimensions. The final interpolated values still round to float64.
+
 **Every point needs a known position.** Coordinates are first checked for their
 form, as values are, and then as coordinates: along each dimension, they must be
 one-dimensional, real, finite, and strictly ascending or strictly descending,
