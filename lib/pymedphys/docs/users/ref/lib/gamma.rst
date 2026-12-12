@@ -417,9 +417,22 @@ compare by identity. A pickled result is for use with the version of
 PyMedPhys that made it.
 
 
+.. _grid-migration:
+
 **********************************
 Moving from versions before 0.42.0
 **********************************
+
+For RT Dose, pass two :func:`pymedphys.dicom.dose_grid` results directly.
+Use :doc:`the DICOM reference <dicom>` to check the difference between
+patient coordinates and stored pixel order. For delivery comparisons, use
+:doc:`MetersetMap grids <metersetmap>`. From existing arrays, keep each
+coordinate vector beside its own dimension as shown below.
+
+The tuple dose reader and the array MetersetMap functions remain available.
+The :doc:`interpolation functions <interp>` accept both their original
+coordinate keywords and the new spellings. Supply each argument once.
+The gamma call itself requires the new interface.
 
 Before version 0.42.0, ``pymedphys.gamma`` returned a NumPy array, or a
 dictionary of arrays keyed by ``(dose, distance)`` for multiple distinct
@@ -464,21 +477,24 @@ options had other names.
       - removed
       - It had no effect. Configure :mod:`logging` to see progress messages.
 
-Pass the two grids and criteria, then supply any options by keyword using
-the names above.
+Before 0.42.0, callers passed the two sets of coordinates and values
+separately, then calculated the percentage from the returned array.
 
 .. code-block:: python
 
     arrays = (axes_reference, dose_reference, axes_evaluation, dose_evaluation)
 
-    # Before
     gamma = pymedphys.gamma(
         *arrays, 3, 2, lower_percent_dose_cutoff=10, local_gamma=True, max_gamma=2
     )
     valid = gamma[~np.isnan(gamma)]
-    percent_passed = 100 * np.count_nonzero(valid <= 1) / valid.size
+    percent_passed = 100 * np.count_nonzero(valid <= 1) / valid.size if valid.size else None
 
-    # From 0.42.0, for arrays indexed [z, y, x]
+From 0.42.0, for arrays indexed ``[z, y, x]``, use the same array inputs
+to build two grids.
+
+.. code-block:: python
+
     dims = ("z", "y", "x")
     reference = pymedphys.Grid(dose_reference, dict(zip(dims, axes_reference, strict=True)))
     evaluation = pymedphys.Grid(dose_evaluation, dict(zip(dims, axes_evaluation, strict=True)))
@@ -491,11 +507,17 @@ the names above.
     percent_passed = counts.percent_passed if counts.analysed else None
     print(f"{counts.passed} of {counts.analysed} analysed points passed")
 
-    # Before, with lists of criteria
+Before 0.42.0, lists with several distinct pairs gave a dictionary.
+
+.. code-block:: python
+
     gammas = pymedphys.gamma(*arrays, [3, 2], [2, 1])
     gamma = gammas[(3, 1)]
 
-    # From 0.42.0: a tuple, dose criteria varying slowest
+From 0.42.0, the tuple has dose criteria varying slowest.
+
+.. code-block:: python
+
     results = pymedphys.gamma(reference, evaluation, [3, 2], [2, 1])
     by_criteria = {
         (

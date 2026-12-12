@@ -471,6 +471,24 @@ def check_dose_compatibility(reference: DoseGrid, evaluation: DoseGrid) -> None:
         raise ValueError("Gamma requires matching RT Dose type modifiers.")
 
 
+def _dose_positions(name, vector):
+    """Check a vector before broadcasting or applying a physical offset."""
+    # Slicing a MultiValue can leave DSdecimal entries in a list. Convert
+    # just those entries so masks and Boolean flags remain visible.
+    if isinstance(vector, pydicom.multival.MultiValue) or type(vector) in (list, tuple):
+        vector = [
+            float(item) if isinstance(item, pydicom.valuerep.DSdecimal) else item
+            for item in vector
+        ]
+    elif isinstance(vector, range):
+        vector = list(vector)
+
+    positions = _position(name, vector)
+    if positions.ndim != 1:
+        raise ValueError(f"Supply a one-dimensional vector of {name} positions.")
+    return positions
+
+
 def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):
     """Interpolate dose at every combination of three coordinate vectors.
 
@@ -494,24 +512,10 @@ def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):
         If a coordinate vector contains Boolean or non-real positions.
     """
     grid = dose_grid(dicom_dose_dataset)
-    vectors = []
-    for name, vector in zip(("z", "y", "x"), interp_coords, strict=True):
-        # Slicing a MultiValue returns a list that still holds DSdecimal
-        # entries. Convert only those entries so masks and Booleans remain
-        # visible to validation before np.ix_.
-        kind = type(vector)
-        if (
-            isinstance(vector, pydicom.multival.MultiValue)
-            or kind is list
-            or kind is tuple
-        ):
-            vector = [
-                float(item) if isinstance(item, pydicom.valuerep.DSdecimal) else item
-                for item in vector
-            ]
-        elif isinstance(vector, range):
-            vector = list(vector)
-        vectors.append(_position(name, vector))
+    vectors = [
+        _dose_positions(name, vector)
+        for name, vector in zip(("z", "y", "x"), interp_coords, strict=True)
+    ]
     z, y, x = np.ix_(*vectors)
     return grid.sample(z=z, y=y, x=x)
 
@@ -526,7 +530,7 @@ def depth_dose(depths, dose_dataset, plan_dataset):
     Currently, `depth_dose()` only supports a `dose_dataset` for which
     the patient orientation is HFS and that any beams in `plan_dataset`
     have gantry angle equal to 0 (head up). Depth is assumed to be
-    purely in the y axis direction in DICOM coordinates.
+    along positive patient y. Supply distances in mm.
 
     Parameters
     ----------
@@ -541,22 +545,26 @@ def depth_dose(depths, dose_dataset, plan_dataset):
     plan_dataset : pydicom.dataset.Dataset
         The RT DICOM plan used to extract surface parameters and verify gantry
         angle 0 beams are used.
+
+    Returns
+    -------
+    numpy.ndarray
+        Scaled dose in the requested order, including repeated positions.
+        A single position gives a zero-dimensional array.
+
+    Raises
+    ------
+    ValueError
+        If the position vector has the wrong rank, a point is outside the
+        grid, or the orientation or gantry angle is unsupported.
+    TypeError
+        If a position is a Boolean, masked, or non-real value.
     """
     orientation.require_dicom_patient_position(dose_dataset, "HFS")
     require_gantries_be_zero(plan_dataset)
-    depths = np.asarray(depths)
-
-    surface_entry_point = get_surface_entry_point_with_fallback(plan_dataset)
-    depth_adjust = surface_entry_point.y
-
-    y = depths + depth_adjust
-    x, z = [surface_entry_point.x], [surface_entry_point.z]
-
-    coords = (z, y, x)
-
-    extracted_dose = np.squeeze(dicom_dose_interpolate(coords, dose_dataset))
-
-    return extracted_dose
+    surface = get_surface_entry_point_with_fallback(plan_dataset)
+    y = surface.y + _dose_positions("depth", depths)
+    return np.squeeze(dose_grid(dose_dataset).sample(x=surface.x, y=y, z=surface.z))
 
 
 def profile(displacements, depth, direction, dose_dataset, plan_dataset):
@@ -570,7 +578,7 @@ def profile(displacements, depth, direction, dose_dataset, plan_dataset):
     Currently, `profile()` only supports a `dose_dataset` for which
     the patient orientation is HFS and that any beams in `plan_dataset`
     have gantry angle equal to 0 (head up). Depth is assumed to be
-    purely in the y axis direction in DICOM coordinates.
+    along positive patient y. Supply distances in mm.
 
     Parameters
     ----------
@@ -594,29 +602,39 @@ def profile(displacements, depth, direction, dose_dataset, plan_dataset):
     plan_dataset : pydicom.dataset.Dataset
         The RT DICOM plan used to extract surface and isocentre
         parameters and verify gantry angle 0 beams are used.
+
+    Returns
+    -------
+    numpy.ndarray
+        Scaled dose in the requested order, including repeated positions.
+        A single position gives a zero-dimensional array.
+
+    Raises
+    ------
+    ValueError
+        If the position vector has the wrong rank, a point is outside the
+        grid, or the orientation or gantry angle is unsupported.
+    TypeError
+        If a position is a Boolean, masked, or non-real value.
     """
 
     orientation.require_dicom_patient_position(dose_dataset, "HFS")
     require_gantries_be_zero(plan_dataset)
-    displacements = np.asarray(displacements)
-
-    surface_entry_point = get_surface_entry_point_with_fallback(plan_dataset)
-    depth_adjust = surface_entry_point.y
-    y = [depth + depth_adjust]
+    surface = get_surface_entry_point_with_fallback(plan_dataset)
+    y = surface.y + _dose_positions("depth", [depth])[0]
+    offsets = _dose_positions("displacement", displacements)
 
     if direction in ("inplane", "inline"):
-        coords = (displacements + surface_entry_point.z, y, [surface_entry_point.x])
+        x, z = surface.x, surface.z + offsets
     elif direction in ("crossplane", "crossline"):
-        coords = ([surface_entry_point.z], y, displacements + surface_entry_point.x)
+        x, z = surface.x + offsets, surface.z
     else:
         raise ValueError(
             "Expected direction to be equal to one of "
             "'inplane', 'inline', 'crossplane', or 'crossline'"
         )
 
-    extracted_dose = np.squeeze(dicom_dose_interpolate(coords, dose_dataset))
-
-    return extracted_dose
+    return np.squeeze(dose_grid(dose_dataset).sample(x=x, y=y, z=z))
 
 
 def get_dose_grid_structure_mask(

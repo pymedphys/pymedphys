@@ -31,7 +31,7 @@ limitations; this is not a deprecation. Read its limitations in
 
 Dose
 ----
-Read RT Dose into a labelled grid. The dose follows ascending patient z, y
+Read RT Dose into a :class:`pymedphys.dicom.DoseGrid`. The dose follows ascending patient z, y
 and x coordinates, which can differ from the dataset's pixel order.
 
 .. code-block:: python
@@ -87,10 +87,46 @@ same dataset for both grids.
 Both grids keep a single slice as a length-one dimension. An application
 writing DICOM pixel data must still account for scaling and pixel encoding.
 
-For pointwise interpolation use ``grid.sample(z=z, y=y, x=x)``. To reproduce
+Choose the operation by the points you need
+--------------------------------------------
+
+Always check the physical frame, registration, dose units, dose type,
+model, and summation context first. Coordinates are in mm. The reader
+applies ``DoseGridScaling`` once. ``grid.values`` is read-only.
+
+.. list-table::
+    :header-rows: 1
+
+    * - Task
+      - Operation
+      - Result
+    * - Sample corresponding points on a line or path
+      - ``grid.sample(z=z, y=y, x=x)``
+      - Array with the broadcast shape. Repeated points are allowed.
+    * - Evaluate every combination of new coordinates
+      - ``grid.interp(z=z, x=x)``
+      - Dose grid with y unchanged. A scalar fixes a position.
+        A vector keeps a dimension and must be strictly monotonic.
+    * - Evaluate the source on another grid within its bounds
+      - ``grid.resample_like(target)``
+      - Source dose interpretation with the target geometry.
+    * - Reorder existing samples for an overlay or subtraction
+      - ``grid.reorder_like(target)``
+      - Same samples in the target order. No interpolation.
+
+Use finite real positions inside the dose grid. Convert DICOM decimal
+positions to numbers first. A masked position or Boolean flag cannot
+identify a physical point. Equal-length vectors passed to ``sample``
+specify corresponding points. To reproduce
 the Cartesian product returned by ``dicom_dose_interpolate``, pass
 ``zz, yy, xx = numpy.ix_(z, y, x)`` and then
 ``grid.sample(z=zz, y=yy, x=xx)``.
+
+For gamma, pass both original grids to the calculation. See the
+:ref:`0.42 migration guide <grid-migration>` for the change from array inputs.
+
+Dose readers and profiles
+--------------------------
 
 .. autofunction:: pymedphys.dicom.dose_grid
 
