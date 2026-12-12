@@ -66,15 +66,16 @@ def test_resample_like_takes_geometry_only_and_can_restore_singleton_axes():
 
 
 def test_multilinear_interpolation_on_a_permuted_irregular_grid():
+    def field(*, x, y, z):
+        return x * y * z + y * z + 2 * x
+
     source = _field().transpose("x", "z", "y")
-    x, z, y = source.meshgrid().values()
-    grid = source.with_values(x * y * z + y * z + 2 * x)
+    grid = source.with_values(field(**source.meshgrid()))
     result = grid.interp(x=[-1, 0, 1, 2, 3, 4, 8, 9], z=[0, 1], y=[4, -1])
-    x, z, y = result.meshgrid().values()
-    np.testing.assert_allclose(result.values, x * y * z + y * z + 2 * x, atol=1e-12)
-    np.testing.assert_allclose(
-        grid.sample(**result.meshgrid()), result.values, atol=1e-12
-    )
+    assert result.dims == ("x", "z", "y")
+    positions = result.meshgrid()
+    np.testing.assert_allclose(result.values, field(**positions), atol=1e-12)
+    np.testing.assert_allclose(grid.sample(**positions), result.values, atol=1e-12)
 
 
 def test_only_contributing_nan_samples_propagate():
