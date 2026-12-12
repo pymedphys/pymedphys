@@ -25,25 +25,41 @@ from pymedphys._base.delivery import GANTRY_ANGLE_ROUND_OFF, gantry_separation
 MAX_GANTRY_TOLERANCE = 3
 
 
+def decimal_string(value):
+    """Encode a finite value in the 16 bytes allowed by PS3.5 Table 6.2-1."""
+    if not math.isfinite(value):
+        raise ValueError("DICOM delivery values must be finite.")
+    text = str(value)
+    if len(text) > 16:
+        text = pydicom.valuerep.format_number_as_ds(float(value))
+        if len(text) > 16 or not math.isfinite(float(text)):
+            raise ValueError(
+                "The value cannot be written as a finite DICOM Decimal String."
+            )
+    return text
+
+
+def _device_positions(values):
+    # Preserve the shortest round-trip spelling of float32. Promote integers
+    # before negation so that unsigned and minimum signed positions cannot wrap.
+    values = np.asarray(values)
+    if values.dtype.kind != "f":
+        values = np.asarray(values, dtype=float)
+    return values
+
+
 def jaw_dd2dcm(jaw):
-    jaw = np.array(jaw, dtype=float, copy=True)
-    jaw[:, 1] = -jaw[:, 1]
-
-    converted_jaw = jaw.astype(str)
-    converted_jaw[:, 1] = jaw.astype(str)[:, 0]
-    converted_jaw[:, 0] = jaw.astype(str)[:, 1]
-    converted_jaw = converted_jaw.tolist()
-
-    return converted_jaw
+    return [
+        [decimal_string(-second), decimal_string(first)]
+        for first, second in _device_positions(jaw)
+    ]
 
 
 def mlc_dd2dcm(mlc):
-    mlc = np.asarray(mlc, dtype=float)
-
     dicom_mlc_format = []
-    for control_point in mlc:
-        concatenated = np.hstack([-control_point[-1::-1, 1], control_point[-1::-1, 0]])
-        dicom_mlc_format.append(concatenated.astype(str).tolist())
+    for control_point in _device_positions(mlc):
+        banks = np.hstack([-control_point[::-1, 1], control_point[::-1, 0]])
+        dicom_mlc_format.append([decimal_string(value) for value in banks])
 
     return dicom_mlc_format
 
@@ -96,10 +112,7 @@ def angle_dd2dcm(angle, device="gantry"):
         converted_angle = values.copy()
     converted_angle[converted_angle < 0] = converted_angle[converted_angle < 0] + 360
 
-    encoded_angles = [
-        str(v) if len(str(v)) <= 16 else pydicom.valuerep.format_number_as_ds(float(v))
-        for v in converted_angle
-    ]
+    encoded_angles = [decimal_string(value) for value in converted_angle]
 
     bipolar = np.abs(values) <= 180
     equivalent = equivalent_orientations(encoded_angles[:-1], encoded_angles[1:])
@@ -203,3 +216,43 @@ def has_motion_during_irradiation(points):
         )
         for first, last in zip(points[:-1], points[1:], strict=True)
     )
+
+
+def require_stationary_template_geometry(points):
+    """Refuse motion that copying the initial and final points cannot retain.
+
+    These attributes have no corresponding trajectory in Delivery.
+    Omitted attributes inherit their previous value (PS3.3 C.8.8.14).
+    """
+    geometry = (
+        "PatientSupportAngle",
+        "TableTopEccentricAngle",
+        "TableTopEccentricAxisDistance",
+        "TableTopVerticalPosition",
+        "TableTopLongitudinalPosition",
+        "TableTopLateralPosition",
+        "TableTopPitchAngle",
+        "TableTopRollAngle",
+        "IsocenterPosition",
+        "GantryPitchAngle",
+        "WedgePositionSequence",
+    )
+    directions = (
+        "PatientSupportRotationDirection",
+        "TableTopEccentricRotationDirection",
+        "TableTopPitchRotationDirection",
+        "TableTopRollRotationDirection",
+        "GantryPitchRotationDirection",
+    )
+    for index, point in enumerate(points):
+        changed = index and any(
+            key in point and point.get(key) != points[0].get(key) for key in geometry
+        )
+        directed = index < len(points) - 1 and any(
+            point.get(key) not in (None, "", "NONE") for key in directions
+        )
+        if changed or directed:
+            raise ValueError(
+                "The template contains unsupported motion outside the recorded "
+                "gantry, collimator, jaw, or leaf positions."
+            )

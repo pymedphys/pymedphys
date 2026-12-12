@@ -86,6 +86,20 @@ An unknown treatment meterset cannot be assumed to be zero. When using
 ``fraction_group_number="all"``, check which groups the result contains.
 Groups with no delivered beam are omitted.
 
+Check the Primary Dosimeter Unit (300A,00B3) of each treatment beam.
+``Delivery`` assumes MU when this optional attribute is absent or empty.
+The reader refuses a participating beam in minutes. The writer also
+refuses an explicit non-MU unit on any beam receiving measured MU, even
+if the template gives that beam zero meterset. If an earlier export
+assigned 60 MU to a template in minutes, the plan specified 60 minutes.
+Obtain a verified MU template and re-export from the original recording.
+A change of unit label cannot establish the physical conversion.
+
+Only one ASYMY jaw pair and one MLCX device are supported. An additional
+jaw pair can clip the aperture. Check the beam definitions and every
+control point before using an older export. Recalculate any dose based
+on a plan with the wrong units or aperture.
+
 :meth:`pymedphys.Delivery.to_dicom` matches a delivery to template beams using
 their gantry positions. Give ``fraction_group_number`` explicitly if several
 groups match, a group only matches after omitting beams, or the automatic
@@ -103,6 +117,13 @@ resolve the beam identity before exporting. A delivery alone carries no
 beam number or energy. After writing, check each beam's number, energy,
 MU, device positions, and directions against the source. A correct total
 MU can conceal a transfer between beams.
+
+The writer derives Beam Type from the saved control points. A gantry,
+collimator, jaw, or leaf movement between points of different cumulative
+weight gives ``DYNAMIC``. Repositioning between static segments at equal
+weight is compatible with ``STATIC``. Use a template with stationary
+patient support, isocentre, wedge geometry, and gantry pitch. The writer
+cannot reconstruct movement of these devices from a ``Delivery``.
 
 Rotation directions
 -------------------

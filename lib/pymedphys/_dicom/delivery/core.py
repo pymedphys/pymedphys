@@ -40,33 +40,25 @@ def _load_dicom_file(filepath: os.PathLike) -> "pydicom.Dataset":
     return dicom_dataset
 
 
-def _check_for_supported_collimation_device(
-    beam_limiting_device_sequence: "pydicom.Sequence",
-):
-    """Validate whether or not the beam limiting devices in use are
-    supported for use by ``pymedphys.Delivery.from_dicom``.
+def _require_mu(beam):
+    """PS3.3 C.8.8.14.1 measures Beam Meterset in Primary Dosimeter Unit."""
+    unit = beam.get("PrimaryDosimeterUnit")
+    if not _is_absent_or_empty(unit) and unit != "MU":
+        raise ValueError(
+            "Delivery requires a Primary Dosimeter Unit (300A,00B3) of MU. "
+            "Use an RT Plan with verified monitor units."
+        )
 
-    Parameters
-    ----------
-    beam_limiting_device_sequence
-        The ``BeamLimitingDeviceSequence`` from within a single item
-        within the ``BeamSequence`` of an RT Plan DICOM dataset.
 
-    Raises
-    ------
-    ValueError
-        If the device types are not contained within the supported
-        configurations.
-
-    """
-    rt_beam_limiting_device_types = {
-        item.RTBeamLimitingDeviceType for item in beam_limiting_device_sequence
-    }
-
-    if rt_beam_limiting_device_types != {"MLCX", "ASYMY"}:
+def _check_for_supported_collimation_device(beam_limiting_device_sequence):
+    """Only the two devices represented in Delivery can shape the beam."""
+    devices = [
+        item.get("RTBeamLimitingDeviceType") for item in beam_limiting_device_sequence
+    ]
+    if len(devices) != 2 or set(devices) != {"MLCX", "ASYMY"}:
         raise ValueError(
             "This combination of beam limiting devices is not yet supported. "
-            "Delivery.from_dicom requires MLCX leaves and ASYMY jaws."
+            "Delivery requires exactly one ASYMY and one MLCX beam limiting device."
         )
 
 
@@ -79,8 +71,8 @@ def _check_control_points_that_leave_out_a_device(
     whose positions change during the beam (PS3.3 C.8.8.14), so
     ``pymedphys.Delivery.from_dicom`` gives a device that is left out
     the positions it was last given. That reading holds only for a list
-    of devices that the beam defines. A control point that lists every
-    device of the beam is read as it always was.
+    of devices that the beam defines. An extra device could change the
+    aperture even when both supported devices are present.
 
     Parameters
     ----------
@@ -105,8 +97,14 @@ def _check_control_points_that_leave_out_a_device(
     for index, sequence in enumerate(beam_limiting_device_position_sequences):
         listed_types = {item.RTBeamLimitingDeviceType for item in sequence}
 
-        if defined_types <= listed_types:
+        if len(listed_types) != len(sequence):
+            raise ValueError("Duplicate beam limiting device positions.")
+        if defined_types == listed_types:
             continue
+        if defined_types < listed_types:
+            raise ValueError(
+                "An undeclared beam limiting device could change the aperture."
+            )
 
         if not listed_types:
             raise ValueError(
@@ -265,9 +263,10 @@ class DeliveryDicom(DeliveryBase):
         times its Cumulative Meterset Weight (300A,0134) divided by the
         Final Cumulative Meterset Weight (300A,010E), following DICOM
         PS3.3 C.8.8.14.1. The delivery accumulates these values in
-        referenced beam order. Values are interpreted as monitor units
-        without machine rounding or conversion from minutes. Check the
-        plan's Primary Dosimeter Unit (300A,00B3) before use.
+        referenced beam order without machine rounding. Participating
+        beams must use monitor units. A missing or empty Primary Dosimeter
+        Unit (300A,00B3) is assumed to mean MU. Check the original record
+        when the unit is unspecified. An explicit non-MU unit is refused.
         SETUP beams and zero-meterset beams are omitted.
 
         Parameters
@@ -395,8 +394,10 @@ class DeliveryDicom(DeliveryBase):
             the template. A beam-local MU counter may restart at zero
             between template beams. Control points with no change in
             monitor units on either side are left out. Each beam that receives
-            delivery control points must define one ASYMY jaw pair and
-            one MLCX beam limiting device.
+            delivery control points must define exactly one ASYMY jaw pair
+            and one MLCX beam limiting device. This also applies to a
+            zero-meterset treatment beam that receives measured MU.
+            Primary Dosimeter Unit must be MU if specified.
         fraction_group_number : int, optional
             The fraction group to write. By default, the template's only
             fraction group, or the one whose Beam Metersets and gantry
@@ -425,8 +426,10 @@ class DeliveryDicom(DeliveryBase):
             unambiguously or deliver MU between template beams, or if
             a beam other than a SETUP beam has an absent, empty, negative,
             or non-finite Beam Meterset. The template and delivery must
-            agree on the number of jaw and leaf pairs. An irradiating collimator half-turn or a
-            step over 180 degrees between distinct signed angles cannot
+            agree on the number of jaw and leaf pairs. Additional
+            limiting devices, other dosimeter units, and unsupported
+            template motion are refused. An irradiating collimator
+            half-turn or a step over 180 degrees between signed angles cannot
             establish an unambiguous rotation direction.
 
         Notes
@@ -448,7 +451,9 @@ class DeliveryDicom(DeliveryBase):
         come from the dose calculated for the template, which a delivery
         does not record. Other control point attributes are copied from
         the template's first control point for the first, and from its
-        last control point for the rest.
+        last control point for the rest. The beam is DYNAMIC if a
+        gantry, collimator, jaw, or leaf moves between written points
+        with different cumulative weights. Otherwise it is STATIC.
 
         Positions are compared by shortest circular distance. A rotation
         direction is a separate property. For example, 179 and -179
@@ -530,6 +535,7 @@ class DeliveryDicom(DeliveryBase):
         if meterset is None:
             raise ValueError("Meterset should never be None")
 
+        _require_mu(beam)
         beam_limiting_device_sequence = beam.BeamLimitingDeviceSequence
         _check_for_supported_collimation_device(beam_limiting_device_sequence)
 
@@ -538,9 +544,6 @@ class DeliveryDicom(DeliveryBase):
             for item in beam_limiting_device_sequence
             if item.RTBeamLimitingDeviceType == "MLCX"
         ]
-
-        if len(mlc_sequence) != 1:
-            raise ValueError("Expected there to be only one device labelled as MLCX")
 
         mlc_limiting_device = mlc_sequence[0]
 
@@ -613,21 +616,20 @@ class DeliveryDicom(DeliveryBase):
 
         beam = created_dicom.BeamSequence[beam_index]
 
-        device_types = [
-            device.get("RTBeamLimitingDeviceType")
-            for device in beam.get("BeamLimitingDeviceSequence", [])
-        ]
-        if device_types.count("ASYMY") != 1 or device_types.count("MLCX") != 1:
-            raise ValueError(
-                "Delivery.to_dicom needs each template beam to define one "
-                "ASYMY and one MLCX beam limiting device, the jaws and MLC "
-                "whose positions it writes."
-            )
+        devices = beam.get("BeamLimitingDeviceSequence", [])
+        _check_for_supported_collimation_device(devices)
+        _check_control_points_that_leave_out_a_device(
+            [
+                point.BeamLimitingDevicePositionSequence
+                for point in beam.ControlPointSequence
+                if "BeamLimitingDevicePositionSequence" in point
+            ],
+            devices,
+        )
+        utilities.require_stationary_template_geometry(beam.ControlPointSequence)
 
-        for device in beam.BeamLimitingDeviceSequence:
+        for device in devices:
             key = device.RTBeamLimitingDeviceType
-            if key not in {"ASYMY", "MLCX"}:
-                continue
             pairs = len(self.mlc[0]) if key == "MLCX" else 1
             if device.get("NumberOfLeafJawPairs") != pairs:
                 raise ValueError(
@@ -666,14 +668,14 @@ class DeliveryDicom(DeliveryBase):
 
         if utilities.has_motion_during_irradiation(all_control_points):
             beam.BeamType = "DYNAMIC"
-        elif "BeamType" not in beam:
+        else:
             beam.BeamType = "STATIC"
 
         total = float(data_converted["monitor_units"][-1])
         beam_meterset = f"{total:.6f}"
         # Preserve the traditional spelling when the Decimal String carries
         # the same value, including after rebasing cumulative floating MU.
-        precise = pydicom.valuerep.format_number_as_ds(total)
+        precise = utilities.decimal_string(total)
         if len(beam_meterset) > 16 or float(beam_meterset) != float(precise):
             beam_meterset = precise
         _pmp_rtplan.replace_fraction_group(
@@ -809,6 +811,11 @@ class DeliveryDicom(DeliveryBase):
                 "to every template beam with a non-zero Beam Meterset.",
             )
 
+        # Validate before comparing planned and delivered metersets. A
+        # selected treatment beam can have a zero meterset in the template.
+        for index in assignments:
+            _require_mu(beams[index])
+
         if len(recorded.mu) != len(self.mu):
             try:
                 rotation.refuse_lost_waypoints(recorded, beam_by_control_point)
@@ -877,11 +884,12 @@ class DeliveryDicom(DeliveryBase):
                 # A candidate still has to fit the total MU, even when its
                 # field assignments cannot be determined. Allow each beam's
                 # matching tolerance.
-                planned = [
-                    float(meterset)
-                    for beam, meterset in zip(beams, metersets, strict=True)
-                    if beam.get("TreatmentDeliveryType") != "SETUP"
-                ]
+                planned = []
+                for beam, meterset in zip(beams, metersets, strict=True):
+                    if beam.get("TreatmentDeliveryType") != "SETUP":
+                        if float(meterset) != 0:
+                            _require_mu(beam)
+                        planned.append(float(meterset))
                 total_tolerance = meterset_tol * len(planned)
                 if abs(sum(planned) - delivered_total) <= total_tolerance:
                     groups_with_ambiguous_beams.append(position)

@@ -118,9 +118,8 @@ def test_control_point_that_does_not_list_the_beams_devices_raises(
         pymedphys.Delivery.from_dicom(plan)
 
 
-def test_other_device_beside_both_of_the_beams_devices_is_ignored():
-    # A control point that lists both of the beam's devices is read as it
-    # always was, whatever else it lists.
+def test_extra_device_beside_both_declared_devices_could_clip_the_field():
+    # ASYMX can restrict MLC travel even if both supported devices are present.
     every_device = [
         {device: positions[index] for device, positions in POSITIONS.items()}
         for index in range(3)
@@ -130,9 +129,8 @@ def test_other_device_beside_both_of_the_beams_devices_is_ignored():
         for positions_by_device in every_device
     ]
 
-    assert pymedphys.Delivery.from_dicom(
-        _plan(with_another_device)
-    ) == pymedphys.Delivery.from_dicom(_plan(every_device))
+    with pytest.raises(ValueError, match="undeclared beam limiting device"):
+        pymedphys.Delivery.from_dicom(_plan(with_another_device))
 
 
 def _plan(positions_by_control_point):

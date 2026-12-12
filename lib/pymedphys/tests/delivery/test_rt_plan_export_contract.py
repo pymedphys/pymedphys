@@ -1,0 +1,212 @@
+# Copyright (C) 2026 Matthew Jennings
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Saved RT Plan units, geometry, angles, and device coordinates."""
+
+from pymedphys._imports import numpy as np
+from pymedphys._imports import pydicom, pytest
+
+import pymedphys
+
+from .test_from_dicom import _field, _plan_referencing
+from .test_to_dicom import _item, _two_control_point_plan
+from .test_to_dicom_gantry_assignment import _write_synthetic_rt_plan
+
+
+def _template(meterset=20, unit="MU", dynamic=False):
+    plan = _two_control_point_plan((0, 0), (0, 0))
+    plan.FractionGroupSequence[0].ReferencedBeamSequence[0].BeamMeterset = meterset
+    beam = plan.BeamSequence[0]
+    if unit is not None:
+        beam.PrimaryDosimeterUnit = unit
+    beam.BeamType = "DYNAMIC" if dynamic else "STATIC"
+    for index, point in enumerate(beam.ControlPointSequence):
+        width = 15 - 5 * index if dynamic else 15
+        jaws, leaves = point.BeamLimitingDevicePositionSequence
+        jaws.LeafJawPositions = [-10, 10]
+        leaves.LeafJawPositions = [-width] * 4 + [width] * 4
+    return plan
+
+
+def _save_and_read(plan, filepath):
+    _write_synthetic_rt_plan(plan, filepath)
+    return pydicom.dcmread(filepath)
+
+
+@pytest.mark.parametrize("unit", ["MINUTE", "UNKNOWN"])
+def test_cannot_read_explicit_non_mu_as_monitor_units(tmp_path, unit):
+    source = _save_and_read(_template(60, unit), tmp_path / "source.dcm")
+    with pytest.raises(ValueError, match="Primary Dosimeter Unit"):
+        pymedphys.Delivery.from_dicom(source)
+
+
+@pytest.mark.parametrize("meterset", [0, 20])
+def test_cannot_write_60_mu_as_60_minutes(tmp_path, meterset):
+    delivery = pymedphys.Delivery.from_dicom(_template(60))
+    template = _save_and_read(_template(meterset, "MINUTE"), tmp_path / "minutes.dcm")
+    with pytest.raises(ValueError, match="Primary Dosimeter Unit"):
+        delivery.to_dicom(template)
+    assert (
+        template.FractionGroupSequence[0].ReferencedBeamSequence[0].BeamMeterset
+        == meterset
+    )
+
+
+@pytest.mark.parametrize("setup", [True, False])
+def test_unused_beam_keeps_its_original_unit(tmp_path, setup):
+    active = _field(1, 90, 6, 15)
+    other = _field(2, 0, 6, 15)
+    other.PrimaryDosimeterUnit = "MINUTE"
+    if setup:
+        other.TreatmentDeliveryType = "SETUP"
+    original = _plan_referencing((active, 60), (other, 10 if setup else 0))
+    template = _save_and_read(original, tmp_path / "template.dcm")
+    delivery = pymedphys.Delivery.from_dicom(template)
+    np.testing.assert_array_equal(delivery.mu, [0, 60])
+    reread = _save_and_read(delivery.to_dicom(template), tmp_path / "written.dcm")
+    assert reread.BeamSequence[1] == template.BeamSequence[1]
+
+
+@pytest.mark.parametrize("declare", [False, True])
+@pytest.mark.parametrize("meterset", [0, 20])
+def test_template_must_not_clip_a_30_mm_leaf_opening_to_4_mm(
+    tmp_path, declare, meterset
+):
+    delivery = pymedphys.Delivery.from_dicom(_template(60))
+    template = _template(meterset)
+    beam = template.BeamSequence[0]
+    if declare:
+        beam.BeamLimitingDeviceSequence.append(
+            _item(RTBeamLimitingDeviceType="ASYMX", NumberOfLeafJawPairs=1)
+        )
+    for point in beam.ControlPointSequence:
+        point.BeamLimitingDevicePositionSequence.append(
+            _item(RTBeamLimitingDeviceType="ASYMX", LeafJawPositions=[-2, 2])
+        )
+    template = _save_and_read(template, tmp_path / "clipped.dcm")
+    with pytest.raises(ValueError, match="beam limiting device"):
+        delivery.to_dicom(template)
+
+
+@pytest.mark.parametrize("unit", ["MU", None])
+@pytest.mark.parametrize("source_moves", [True, False])
+@pytest.mark.parametrize("template_moves", [True, False])
+def test_beam_type_matches_written_control_points(
+    tmp_path, unit, source_moves, template_moves
+):
+    source = _save_and_read(_template(60, unit, source_moves), tmp_path / "source.dcm")
+    template = _save_and_read(
+        _template(20, unit, template_moves), tmp_path / "template.dcm"
+    )
+    written = pymedphys.Delivery.from_dicom(source).to_dicom(template)
+    reread = _save_and_read(written, tmp_path / "written.dcm")
+    beam = reread.BeamSequence[0]
+    assert beam.get("PrimaryDosimeterUnit") == unit
+    assert beam.BeamType == ("DYNAMIC" if source_moves else "STATIC")
+    assert reread.FractionGroupSequence[0].ReferencedBeamSequence[0].BeamMeterset == 60
+    first, last = beam.ControlPointSequence
+    assert [first.CumulativeMetersetWeight, last.CumulativeMetersetWeight] == [0, 1]
+    assert (
+        first.BeamLimitingDevicePositionSequence[1].LeafJawPositions
+        == [-15] * 4 + [15] * 4
+    )
+    width = 10 if source_moves else 15
+    assert (
+        last.BeamLimitingDevicePositionSequence[1].LeafJawPositions
+        == [-width] * 4 + [width] * 4
+    )
+    np.testing.assert_array_equal(pymedphys.Delivery.from_dicom(reread).mu, [0, 60])
+
+
+@pytest.mark.parametrize(
+    "keyword, start, end",
+    [
+        ("TableTopLateralPosition", 0, 10),
+        ("PatientSupportAngle", 0, 20),
+        ("PatientSupportRotationDirection", "CW", "NONE"),
+        ("IsocenterPosition", [0, 0, 0], [0, 1, 0]),
+        ("GantryPitchAngle", 0, 10),
+    ],
+)
+def test_refuse_unmodelled_template_motion(tmp_path, keyword, start, end):
+    template = _template(20)
+    first, last = template.BeamSequence[0].ControlPointSequence
+    setattr(first, keyword, start)
+    setattr(last, keyword, end)
+    template = _save_and_read(template, tmp_path / "template.dcm")
+    delivery = pymedphys.Delivery.from_dicom(_template(60))
+    with pytest.raises(ValueError, match="unsupported motion"):
+        delivery.to_dicom(template)
+
+
+@pytest.mark.parametrize("decimal", [False, True])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_decimal_strings_are_finite_and_fit_in_16_bytes(
+    tmp_path, monkeypatch, dtype, decimal
+):
+    template_path = tmp_path / "template.dcm"
+    _write_synthetic_rt_plan(_template(), template_path)
+    mlc = np.full((2, 4, 2), 1.2, dtype=dtype)
+    jaw = np.full((2, 2), 2.4, dtype=dtype)
+    if dtype == np.float64:
+        mlc[1, 0] = [np.pi, np.sqrt(2)]
+        jaw[1, 1] = 1 / 3
+    delivery = pymedphys.Delivery([0, 60], [0, 0], [0, 0], mlc, jaw)
+    previous = pydicom.config.use_DS_decimal
+    try:
+        monkeypatch.setattr(
+            pydicom.config.settings, "writing_validation_mode", pydicom.config.RAISE
+        )
+        pydicom.config.DS_decimal(decimal)
+        with pydicom.config.strict_reading():
+            written = delivery.to_dicom(pydicom.dcmread(template_path))
+            reread = _save_and_read(written, tmp_path / "written.dcm")
+            for element in reread.iterall():
+                if element.VR != "DS" or element.is_empty:
+                    continue
+                values = element.value if element.VM > 1 else [element.value]
+                for value in values:
+                    assert len(value.original_string.encode("ascii")) <= 16
+                    assert np.isfinite(float(value))
+            restored = pymedphys.Delivery.from_dicom(reread)
+            if dtype == np.float32:
+                np.testing.assert_array_equal(
+                    np.asarray(restored.jaw, dtype=dtype), jaw
+                )
+                np.testing.assert_array_equal(
+                    np.asarray(restored.mlc, dtype=dtype), mlc
+                )
+            else:
+                # A signed value between 1 and 10 has room for 13 decimal
+                # places. Each stored position is within one rounding unit.
+                np.testing.assert_allclose(
+                    np.asarray(restored.jaw, dtype=float), jaw, rtol=0, atol=5e-14
+                )
+                np.testing.assert_allclose(
+                    np.asarray(restored.mlc, dtype=float), mlc, rtol=0, atol=5e-14
+                )
+    finally:
+        pydicom.config.DS_decimal(previous)
+
+
+@pytest.mark.parametrize("device", ["mlc", "jaw"])
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_nonfinite_positions_are_not_decimal_strings(device, value):
+    mlc = np.full((2, 4, 2), 1.2)
+    jaw = np.full((2, 2), 2.4)
+    positions = mlc if device == "mlc" else jaw
+    positions.flat[0] = value
+    delivery = pymedphys.Delivery([0, 60], [0, 0], [0, 0], mlc, jaw)
+    with pytest.raises(ValueError, match="finite"):
+        delivery.to_dicom(_template())
