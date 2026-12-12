@@ -48,7 +48,16 @@ For example, a plan can contain physical dose in Gy (``GY``, ``PHYSICAL``,
 ``PLAN``) or signed dose differences in Gy (``GY``, ``ERROR``, ``PLAN``).
 ``RELATIVE`` has an implicit reference. Establish the reference and scale
 before interpreting values as percentages. Check the codes for ``CODED``
-quantities. Absent terms remain ``None``.
+quantities. Absent terms remain ``None``. A ``GY`` declaration may include
+a unit code only for ``Gy`` in UCUM. A centigray file needs ``CODED`` and
+the UCUM code ``cGy``. Re-export a file that declares both ``GY`` and
+``cGy`` after verifying its actual scale in the source system. A coded
+dose type requires both an interpreted type code and an intent code.
+
+The dose readers reject Big Endian pixel data before decoding. For
+32-bit samples stored as pairs of 16-bit words, the wrong word order
+can turn 65,536 into 1. Re-export in Little Endian and compare a known
+physical dose with the source before repeating analyses.
 
 To express a dose in Gy as a fraction of 70 Gy, use the following.
 
@@ -65,6 +74,9 @@ use the input units. A coded unit moves to ``normalisation_units_code``.
 Dose type, modifiers, intent and summation type stay unchanged. An imported
 relative dose keeps its original scale and has no known normalisation dose.
 Calling ``relative_to`` on any already relative grid raises ``ValueError``.
+A 70 Gy prescription corresponds to 7,000 cGy. Divide each by the
+reference expressed in its own units. Normalising each field to its own
+peak can hide a real discrepancy in absolute dose.
 
 Selection, interpolation and layout changes preserve these attributes.
 ``grid.with_values(mask)`` returns a plain grid, so a mask cannot inherit
@@ -134,6 +146,14 @@ Dose readers and profiles
     :members: relative_to
 
 .. autofunction:: pymedphys.dicom.zyx_and_dose_from_dataset
+
+Before sampling a profile or depth dose, verify that the RT Plan and
+RT Dose share a physical frame. The queries reject conflicting patient
+or frame identifiers. Matching or missing identifiers alone cannot
+establish registration. For head-first supine data with the
+gantry at zero, depth runs along positive patient y. When the plan
+omits the surface point, the surface y position is isocentre y plus
+source-to-surface distance minus source-to-axis distance, all in mm.
 
 .. autofunction:: pymedphys.dicom.depth_dose
 

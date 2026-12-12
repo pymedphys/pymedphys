@@ -315,3 +315,83 @@ def test_normalisation_does_not_override_incompatible_source_units(scheme, code)
     for pair in ((first, second), (second, first)):
         with pytest.raises(ValueError, match="source units"):
             pymedphys.gamma(*pair, 3, 2)
+
+
+@pytest.mark.parametrize("scheme,code", [("UCUM", "cGy"), ("99TEST", "Gy")])
+def test_reject_conflicting_gray_declarations(scheme, code):
+    ds = _known_dose()
+    reference = pymedphys.dicom.dose_grid(ds)
+    item = _item(code)
+    item.CodingSchemeDesignator = scheme
+    ds.add_new(0x30040020, "SQ", [item])
+    with pytest.raises(ValueError, match="DoseUnits"):
+        pymedphys.gamma(reference, pymedphys.dicom.dose_grid(ds), 3, 2)
+    with pytest.raises(ValueError, match="DoseUnits"):
+        pymedphys.dicom.dose_grid(ds).relative_to(70)
+
+
+def test_optional_gy_code_and_uncoded_gray_agree():
+    ds = _known_dose()
+    reference = pymedphys.dicom.dose_grid(ds)
+    unit = _item("Gy")
+    unit.CodingSchemeDesignator = "UCUM"
+    ds.add_new(0x30040020, "SQ", [unit])
+    result = pymedphys.gamma(
+        reference, pymedphys.dicom.dose_grid(ds), 3, 2, interpolator="scipy"
+    )
+    assert result.counts.analysed == result.counts.passed == 45
+
+
+@pytest.mark.parametrize(
+    "missing", ["CodingSchemeDesignator", "CodeMeaning", "CodeValue"]
+)
+def test_dose_codes_require_complete_basic_code_macro(missing):
+    ds = _known_dose()
+    ds.DoseUnits = "CODED"
+    unit = _item("UNIT")
+    delattr(unit, missing)
+    ds.add_new(0x30040020, "SQ", [unit])
+    with pytest.raises(ValueError, match="code"):
+        pymedphys.dicom.dose_grid(ds)
+
+
+def test_unknown_enumerated_units_do_not_define_a_quantity():
+    ds = _known_dose()
+    ds.DoseUnits = "CGY"
+    with pytest.raises(ValueError, match="DoseUnits"):
+        grid = pymedphys.dicom.dose_grid(ds)
+        pymedphys.gamma(grid, grid, 3, 2)
+
+
+def test_coded_interpretation_needs_type_and_intent():
+    ds = _known_dose()
+    ds.DoseType = "CODED"
+    with pytest.raises(ValueError, match="DoseType"):
+        pymedphys.dicom.dose_grid(ds)
+    ds.add_new(0x30040021, "SQ", [_item("TYPE")])
+    with pytest.raises(ValueError, match="intent"):
+        pymedphys.dicom.dose_grid(ds)
+
+
+def test_gray_dose_cannot_describe_a_dose_rate():
+    ds = _known_dose()
+    kind = _item("131401")
+    kind.CodingSchemeDesignator = "DCM"
+    kind.CodeMeaning = "Dose Rate"
+    ds.add_new(0x30040021, "SQ", [kind])
+    with pytest.raises(ValueError, match="DoseType"):
+        pymedphys.dicom.dose_grid(ds)
+
+
+def test_one_relative_scale_in_percent_and_another_unspecified():
+    ds = _known_dose()
+    ds.DoseUnits = "RELATIVE"
+    implicit = pymedphys.dicom.dose_grid(ds)
+    unit = _item("%")
+    unit.CodingSchemeDesignator = "UCUM"
+    unit.CodeMeaning = "Percent"
+    ds.add_new(0x30040020, "SQ", [unit])
+    percent = pymedphys.dicom.dose_grid(ds)
+    for pair in ((implicit, percent), (percent, implicit)):
+        with pytest.raises(ValueError, match="DoseUnits"):
+            pymedphys.gamma(*pair, 3, 2)

@@ -105,7 +105,11 @@ def _encode_grid(orientation, axes, pixels, reverse_slices=False):
 def _box_contour(z, box):
     x_min, x_max, y_min, y_max = box
     corners = ((x_min, y_min), (x_max, y_min), (x_max, y_max), (x_min, y_max))
-    return {"ContourData": [value for x, y in corners for value in (x, y, z)]}
+    return {
+        "ContourData": [value for x, y in corners for value in (x, y, z)],
+        "ContourGeometricType": "CLOSED_PLANAR",
+        "NumberOfContourPoints": len(corners),
+    }
 
 
 def _box_structure(contours):
@@ -345,10 +349,7 @@ def test_structure_mask_matches_raw_dose(orientation, square, reverse_slices):
         axes = (*axes[:2], axes[2][:-1])
         pixels = pixels[..., :-1]
     dataset = _encode_grid(orientation, axes, pixels, reverse_slices)
-    contours = [
-        {"ContourData": [99, -212, z, 105, -212, z, 105, -210, z, 99, -210, z]}
-        for z in axes[0]
-    ]
+    contours = [_box_contour(z, (99, 105, -212, -210)) for z in axes[0]]
     structure = create.dicom_dataset_from_dict(
         {
             "StructureSetROISequence": [{"ROINumber": 1, "ROIName": "box"}],
@@ -491,7 +492,7 @@ def test_collection_coordinates_match_raw_dose(orientation, square, reverse_slic
 
 @pytest.mark.pydicom
 @pytest.mark.parametrize("orientation", sorted(STORAGE_ORDER))
-def test_dvh_counts_samples_in_the_stored_layout(orientation, monkeypatch):
+def test_dvh_counts_samples_in_the_stored_layout(orientation):
     _skip_without_other_feature("matplotlib")
     axes, pixels = _physical_grid()
     dataset = _encode_grid(orientation, axes, pixels, reverse_slices=True)
@@ -508,20 +509,22 @@ def test_dvh_counts_samples_in_the_stored_layout(orientation, monkeypatch):
         * DOSE_GRID_SCALING
     )
 
-    # Check which actual samples reach the histogram, independently of its bins.
-    histogram = np.histogram
-    seen = []
-
-    def record(values, bins):
-        seen.append(np.sort(values))
-        return histogram(values, bins)
-
-    monkeypatch.setattr(np, "histogram", record)
+    # Check the plotted value at every distinct physical dose directly.
     figure = dose.plt.figure()
     try:
         dose.create_dvh("box", structure, dataset)
-        np.testing.assert_allclose(seen[0], np.sort(expected))
         line = figure.axes[0].lines[0]
+        thresholds = np.unique(expected)
+        np.testing.assert_array_equal(line.get_xdata()[1::2], thresholds)
+        np.testing.assert_array_equal(line.get_xdata()[2::2], thresholds)
+        np.testing.assert_allclose(
+            line.get_ydata()[1::2],
+            [100 * np.mean(expected >= value) for value in thresholds],
+        )
+        np.testing.assert_allclose(
+            line.get_ydata()[2::2],
+            [100 * np.mean(expected > value) for value in thresholds],
+        )
         assert line.get_ydata()[0] == pytest.approx(100)
         assert np.all(np.diff(line.get_ydata()) <= 0)
     finally:
@@ -590,3 +593,116 @@ def test_mask_rejects_ambiguous_names_and_empty_contours():
     structure.StructureSetROISequence.append(structure.StructureSetROISequence[0])
     with pytest.raises(ValueError, match="more than one ROI"):
         dose.find_dose_within_structure("box", structure, dataset)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "geometric_type",
+    ["OPEN_PLANAR", "OPEN_NONPLANAR", "POINT", "CLOSEDPLANAR_XOR", None],
+)
+@pytest.mark.parametrize("mixed", [False, True])
+def test_non_polygon_contours_cannot_select_volume(geometric_type, mixed):
+    _skip_without_other_feature("matplotlib")
+    ds = rtdose("HFS")
+    box = (99, 120, -201, -190)
+    item = _box_contour(300, box)
+    if geometric_type is None:
+        del item["ContourGeometricType"]
+    else:
+        item["ContourGeometricType"] = geometric_type
+    contours = [item]
+    if mixed:
+        contours.insert(0, _box_contour(302.5, box))
+    structure = _box_structure(contours)
+    for operation in (
+        dose.get_dose_grid_structure_mask,
+        dose.find_dose_within_structure,
+        dose.create_dvh,
+    ):
+        with pytest.raises(ValueError, match="CLOSED_PLANAR"):
+            operation("box", structure, ds)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("count", [None, 0, 3, 5])
+def test_polygon_point_count_must_match_triplets(count):
+    contour = _box_contour(300, (99, 120, -201, -190))
+    contour["NumberOfContourPoints"] = count
+    with pytest.raises(ValueError, match="NumberOfContourPoints"):
+        dose.get_dose_grid_structure_mask(
+            "box", _box_structure([contour]), rtdose("HFS")
+        )
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "samples,thresholds,volumes",
+    [
+        ([0] * 99 + [10], [0, 0, 0, 10, 10], [100, 100, 1, 1, 0]),
+        (
+            [0] * 25 + [2] * 50 + [5] * 25,
+            [0, 0, 0, 2, 2, 5, 5],
+            [100, 100, 75, 75, 25, 25, 0],
+        ),
+    ],
+)
+def test_dvh_is_inclusive_at_ties_and_drops_after_each_dose(
+    samples, thresholds, volumes
+):
+    _skip_without_other_feature("matplotlib")
+    ds = rtdose("HFS", shape=(1, 10, 10), pixel_values=samples)
+    ds.DoseGridScaling = 1
+    structure = _box_structure([_box_contour(300, (99, 129, -201, -181))])
+    figure = dose.plt.figure()
+    try:
+        dose.create_dvh("box", structure, ds)
+        line = figure.axes[0].lines[0]
+        x, y = line.get_data()
+        np.testing.assert_array_equal(x, thresholds)
+        np.testing.assert_array_equal(y, volumes)
+        # Evaluate the left-continuous step at and between the thresholds.
+        for threshold in [0.0, 0.05, 2.0, 5.0, 10.0]:
+            expected = sum(sample >= threshold for sample in samples)
+            assert y[min(np.searchsorted(x, threshold), len(y) - 1)] == expected
+    finally:
+        dose.plt.close(figure)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("orientation", sorted(STORAGE_ORDER))
+@pytest.mark.parametrize("shape", [(4, 4, 4), (4, 3, 5)])
+def test_irregular_reversed_voxel_values_by_physical_position(orientation, shape):
+    # Address each stored voxel at its PS3.3 position, independently of
+    # any assumption about which dimension maps to which patient axis.
+    pixels = np.arange(np.prod(shape)).reshape(shape)
+    ds = rtdose(
+        orientation, shape=shape, slice_offsets=[0, -2, -3, -7], pixel_values=pixels
+    )
+    positions = voxel_positions(ds)
+    for stored in [False, True]:
+        grid = pymedphys.dicom.dose_grid(ds, storage_order=stored)
+        samples = grid.sample(
+            x=positions[..., 0], y=positions[..., 1], z=positions[..., 2]
+        )
+        np.testing.assert_array_equal(samples, pixels * DOSE_GRID_SCALING)
+
+
+@pytest.mark.pydicom
+def test_absolute_positions_preserve_every_sample_on_irregular_slices():
+    ds = rtdose("HFS", slice_offsets=[300, 296, 295])
+    positions = voxel_positions(ds)
+    grid = pymedphys.dicom.dose_grid(ds)
+    np.testing.assert_array_equal(grid.coords["z"], [295, 296, 300])
+    sampled = grid.sample(x=positions[..., 0], y=positions[..., 1], z=positions[..., 2])
+    np.testing.assert_array_equal(
+        sampled, np.arange(60).reshape(3, 4, 5) * DOSE_GRID_SCALING
+    )
+
+
+@pytest.mark.pydicom
+def test_zero_area_closed_contour_cannot_enclose_dose():
+    contour = _box_contour(300, (105, 105, -201, -190))
+    with pytest.raises(ValueError, match="non-zero area"):
+        dose.get_dose_grid_structure_mask(
+            "box", _box_structure([contour]), rtdose("HFS")
+        )

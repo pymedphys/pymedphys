@@ -46,9 +46,12 @@ def _encoded(implicit, *, malformed=False):
     unit.CodeMeaning = "Gray"
     modifier = pydicom.Dataset()
     modifier.CodeValue = "A"
+    modifier.CodingSchemeDesignator = "99TEST"
     modifier.CodeMeaning = "Α"
     kind = pydicom.Dataset()
-    kind.CodeValue = "TYPE"
+    kind.CodeValue = "131400"
+    kind.CodingSchemeDesignator = "DCM"
+    kind.CodeMeaning = "Radiation Dose"
     kind.add_new(0x30040022, "SQ", [modifier])
     ds.add_new(0x30040020, "SQ", [unit, unit] if malformed else [unit])
     ds.add_new(0x30040021, "SQ", [kind])
@@ -67,7 +70,7 @@ def test_rt_dose_code_sequences(implicit):
     ds = pydicom.dcmread(_encoded(implicit))
     metadata = _dose_metadata(ds)
     assert metadata.units_code == ("Gy", "UCUM", None, "Gray")
-    assert metadata.type_code.value == "TYPE"
+    assert metadata.type_code.value == "131400"
     assert metadata.modifiers[0].meaning == metadata.intent.meaning == "Α"
     with pytest.raises(ValueError, match="one item"):
         _dose_metadata(pydicom.dcmread(_encoded(implicit, malformed=True)))
@@ -195,3 +198,64 @@ def test_dose_queries_keep_geometry_restrictions():
         pymedphys.dicom.depth_dose([0], rtdose("HFP"), _surface_plan())
     with pytest.raises(ValueError, match="Gantry"):
         pymedphys.dicom.profile([0], 3, "inline", rtdose("HFS"), _surface_plan(90))
+
+
+@pytest.mark.parametrize("decimal", [False, True])
+def test_plan_distances_and_explicit_surface_give_same_queries(decimal):
+    # HFS with the gantry at zero gives y = -100 + 900 - 1000 = -200 mm.
+    ds = rtdose("HFS")
+    plan = _surface_plan()
+    beam = plan.BeamSequence[0]
+    point = beam.ControlPointSequence[0]
+    del point.SurfaceEntryPoint
+    point.IsocenterPosition = [106, -100, 302.5]
+    point.SourceToSurfaceDistance = 900
+    beam.SourceAxisDistance = 1000
+    plan.SOPClassUID = pydicom.uid.RTPlanStorage
+    plan.SOPInstanceUID = "2.25.1"
+    plan.file_meta = pydicom.dataset.FileMetaDataset()
+    plan.file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+    buf = BytesIO()
+    plan.save_as(buf, enforce_file_format=True)
+    buf.seek(0)
+    previous = pydicom.config.use_DS_decimal
+    try:
+        pydicom.config.DS_decimal(decimal)
+        saved = pydicom.dcmread(buf)
+        depths = pymedphys.dicom.depth_dose([0, 1], ds, saved)
+        profile = pymedphys.dicom.profile([-3, 0, 3], 2, "crossline", ds, saved)
+        saved.BeamSequence[0].ControlPointSequence[0].SurfaceEntryPoint = [
+            "106",
+            "-200",
+            "302.5",
+        ]
+        np.testing.assert_array_equal(
+            depths, pymedphys.dicom.depth_dose([0, 1], ds, saved)
+        )
+        np.testing.assert_array_equal(
+            profile, pymedphys.dicom.profile([-3, 0, 3], 2, "crossline", ds, saved)
+        )
+    finally:
+        pydicom.config.DS_decimal(previous)
+
+    # 20 * slice + 5 * row + column, scaled by 1e-4 Gy.
+    np.testing.assert_allclose(depths, [0.0022, 0.00245])
+    np.testing.assert_allclose(profile, [0.0026, 0.0027, 0.0028])
+
+
+@pytest.mark.parametrize(
+    "keyword", ["FrameOfReferenceUID", "PatientID", "IssuerOfPatientID"]
+)
+def test_conflicting_patient_or_frame_identifiers_prevent_sampling(keyword):
+    dose = rtdose("HFS")
+    plan = _surface_plan()
+    setattr(dose, keyword, "2.25.10")
+    setattr(plan, keyword, "2.25.11")
+
+    with pytest.raises(ValueError, match=keyword):
+        pymedphys.dicom.depth_dose([0], dose, plan)
+    with pytest.raises(ValueError, match=keyword):
+        pymedphys.dicom.profile([0], 0, "inline", dose, plan)
+
+    setattr(plan, keyword, "2.25.10")
+    assert pymedphys.dicom.depth_dose([0], dose, plan).item() == pytest.approx(0.0022)

@@ -1,4 +1,5 @@
 # Copyright (C) 2025-2026 Matthew Jennings
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2016-2021 Matthew Jennings and Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,7 +17,7 @@
 """A DICOM RT Dose toolbox"""
 
 import copy
-from typing import NamedTuple, Self, Sequence
+from typing import Self
 
 from pymedphys._imports import matplotlib, plt, pydicom
 from pymedphys._imports import numpy as np
@@ -26,20 +27,24 @@ from pymedphys._grid.grid import Grid, _real_number
 from pymedphys._grid.operations import _position
 from pymedphys._grid.rearrangement import Rearrangement
 
-from . import orientation
-from .compat import ensure_transfer_syntax
+from . import dose_sum, orientation
 from .coords import (
-    _COORDINATE_ACCEPTANCE_TOLERANCE_MM,
     _NUMERICAL_TOLERANCE_MM,
     _DoseGridGeometry,
     coords_from_xyz_axes,
-    coords_in_datasets_are_equal,
 )
-from .header import patient_ids_in_datasets_are_equal
+from .dose_io import (
+    _code_identity,
+    _dose_metadata,
+    _DoseCode,
+    _DoseMetadata,
+    dose_from_dataset,
+)
 from .rtplan import get_surface_entry_point_with_fallback, require_gantries_be_zero
-from .structure import pull_structure
+from .structure.contours import get_contour_data
 
-# pylint: disable=C0103
+# Existing callers import the summation helper from this module.
+sum_doses_in_datasets = dose_sum.sum_doses_in_datasets
 
 
 def _patient_dose_arrays(dataset, *, storage_order=False):
@@ -101,106 +106,6 @@ def zyx_and_dose_from_dataset(dataset):
     """
     coords, values = _patient_dose_arrays(dataset)
     return (coords["z"], coords["y"], coords["x"]), values
-
-
-def dose_from_dataset(ds):
-    r"""Extract the dose grid from a DICOM RT Dose file."""
-    ensure_transfer_syntax(ds)
-    return ds.pixel_array * ds.DoseGridScaling
-
-
-class _DoseCode(NamedTuple):
-    """An immutable DICOM code, independent of the source dataset."""
-
-    value: str
-    scheme: str | None
-    version: str | None
-    meaning: str | None
-
-
-def _term(item, keyword: str) -> str | None:
-    value = getattr(item, keyword, None)
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise ValueError(f"Expected a single text value for {keyword}.")
-    return value.strip() or None
-
-
-def _code(item) -> _DoseCode:
-    values = [
-        value
-        for name in ("CodeValue", "LongCodeValue", "URNCodeValue")
-        if (value := _term(item, name))
-    ]
-    if len(values) != 1:
-        raise ValueError("Expected one code value in an RT Dose code sequence.")
-    return _DoseCode(
-        values[0],
-        _term(item, "CodingSchemeDesignator"),
-        _term(item, "CodingSchemeVersion"),
-        _term(item, "CodeMeaning"),
-    )
-
-
-def _code_sequence(dataset, tag: int, encodings: list[str]):
-    """Decode known SQ tags missing from older dictionaries (PS3.3 C.8.8.3)."""
-    element = dataset.get_item(tag)
-    if element is None:
-        return None
-    # A defined-length implicit sequence may still be raw or may already
-    # have been exposed as UN. Never modify pydicom's global dictionary.
-    if element.VR in (None, "UN") and dataset.original_encoding == (True, True):
-        if isinstance(element.value, bytes):
-            return pydicom.values.convert_SQ(element.value, True, True, encodings)
-    element = dataset[tag]
-    if element.VR != "SQ":
-        raise ValueError("Expected an RT Dose code sequence.")
-    return element.value
-
-
-def _single_item(dataset, tag: int, encodings: list[str]):
-    items = _code_sequence(dataset, tag, encodings)
-    if items is None:
-        return None
-    if len(items) != 1:
-        raise ValueError("Expected one item in the RT Dose code sequence.")
-    return items[0]
-
-
-class _DoseMetadata(NamedTuple):
-    units: str | None
-    kind: str | None
-    summation: str | None
-    units_code: _DoseCode | None
-    type_code: _DoseCode | None
-    modifiers: tuple[_DoseCode, ...]
-    intent: _DoseCode | None
-    normalisation_dose: float | None = None
-    normalisation_units: str | None = None
-    normalisation_units_code: _DoseCode | None = None
-
-
-def _dose_metadata(dataset) -> _DoseMetadata:
-    encodings = pydicom.charset.convert_encodings(dataset.get("SpecificCharacterSet"))
-    units = _single_item(dataset, 0x30040020, encodings)
-    kind = _single_item(dataset, 0x30040021, encodings)
-    intent = _single_item(dataset, 0x30040024, encodings)
-    modifiers = ()
-    if kind is not None and 0x30040022 in kind:
-        items = _code_sequence(kind, 0x30040022, encodings)
-        if not items:
-            raise ValueError("Expected at least one RT Dose type modifier.")
-        modifiers = tuple(_code(item) for item in items)
-    return _DoseMetadata(
-        _term(dataset, "DoseUnits"),
-        _term(dataset, "DoseType"),
-        _term(dataset, "DoseSummationType"),
-        _code(units) if units is not None else None,
-        _code(kind) if kind is not None else None,
-        modifiers,
-        _code(intent) if intent is not None else None,
-    )
 
 
 class DoseGrid(Grid):
@@ -389,7 +294,8 @@ def dose_grid(dataset, *, storage_order: bool = False) -> DoseGrid:
     TypeError
         If storage_order is not a Boolean.
     ValueError
-        If geometry or dose metadata is malformed or the orientation is unsupported.
+        If geometry or dose metadata is malformed, the orientation is
+        unsupported, or the transfer syntax is Big Endian.
 
     Notes
     -----
@@ -411,13 +317,6 @@ def dose_grid(dataset, *, storage_order: bool = False) -> DoseGrid:
     of dose units, dose type and summation type. No normalisation is inferred.
     """
     return DoseGrid(dataset, storage_order=storage_order)
-
-
-def _code_identity(code: _DoseCode | None):
-    # Display text may differ, including translations of the same code.
-    if code is None:
-        return None
-    return code.scheme, code.version, code.value
 
 
 def _reference_quantity(grid: DoseGrid) -> tuple[str | None, object]:
@@ -449,14 +348,21 @@ def check_dose_compatibility(reference: DoseGrid, evaluation: DoseGrid) -> None:
     ):
         if term is None or term != other:
             raise ValueError(f"Gamma requires matching RT Dose {name} on both grids.")
-        if term == "CODED" and (code is None or other_code is None):
-            raise ValueError(f"Gamma needs a code for each CODED {name}.")
-        if (
-            code is not None
-            and other_code is not None
-            and _code_identity(code) != _code_identity(other_code)
-        ):
-            raise ValueError(f"Gamma requires matching RT Dose {name} codes.")
+        if _code_identity(code) == _code_identity(other_code):
+            continue
+        # An omitted optional code need not obscure the unit or quantity
+        # already declared by an ordinary dose. A coded relative scale,
+        # such as percent, has no such equivalence to an unknown scale.
+        supplied = code or other_code
+        if supplied and (code is None or other_code is None):
+            if term == "GY":
+                continue  # The reader has verified the UCUM Gy declaration.
+            if term in ("PHYSICAL", "EFFECTIVE", "ERROR") and (
+                supplied.scheme,
+                supplied.value,
+            ) == ("DCM", "131400"):
+                continue
+        raise ValueError(f"Gamma requires matching RT Dose {name} codes.")
     if (reference.normalisation_dose is None) != (
         evaluation.normalisation_dose is None
     ):
@@ -521,6 +427,18 @@ def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):
     return grid.sample(z=z, y=y, x=x)
 
 
+def _sampling_surface(dose_dataset, plan_dataset):
+    """Require consistent identifiers before using the plan's coordinates."""
+    for key in ("FrameOfReferenceUID", "PatientID", "IssuerOfPatientID"):
+        dose_id, plan_id = dose_dataset.get(key), plan_dataset.get(key)
+        if dose_id and plan_id and dose_id != plan_id:
+            raise ValueError(f"The RT Dose and RT Plan have conflicting {key} values.")
+
+    orientation.require_dicom_patient_position(dose_dataset, "HFS")
+    require_gantries_be_zero(plan_dataset)
+    return get_surface_entry_point_with_fallback(plan_dataset)
+
+
 def depth_dose(depths, dose_dataset, plan_dataset):
     """Interpolates dose for defined depths within a DICOM dose dataset.
 
@@ -531,7 +449,8 @@ def depth_dose(depths, dose_dataset, plan_dataset):
     Currently, `depth_dose()` only supports a `dose_dataset` for which
     the patient orientation is HFS and that any beams in `plan_dataset`
     have gantry angle equal to 0 (head up). Depth is assumed to be
-    along positive patient y. Supply distances in mm.
+    along positive patient y. Supply distances in mm. Establish that
+    the plan and dose share a physical frame before sampling.
 
     Parameters
     ----------
@@ -557,13 +476,12 @@ def depth_dose(depths, dose_dataset, plan_dataset):
     ------
     ValueError
         If the position vector has the wrong rank, a point is outside the
-        grid, or the orientation or gantry angle is unsupported.
+        grid, the patient or frame identifiers conflict, or the orientation
+        or gantry angle is unsupported.
     TypeError
         If a position is a Boolean, masked, or non-real value.
     """
-    orientation.require_dicom_patient_position(dose_dataset, "HFS")
-    require_gantries_be_zero(plan_dataset)
-    surface = get_surface_entry_point_with_fallback(plan_dataset)
+    surface = _sampling_surface(dose_dataset, plan_dataset)
     y = surface.y + _dose_positions("depth", depths)
     return np.squeeze(dose_grid(dose_dataset).sample(x=surface.x, y=y, z=surface.z))
 
@@ -579,7 +497,8 @@ def profile(displacements, depth, direction, dose_dataset, plan_dataset):
     Currently, `profile()` only supports a `dose_dataset` for which
     the patient orientation is HFS and that any beams in `plan_dataset`
     have gantry angle equal to 0 (head up). Depth is assumed to be
-    along positive patient y. Supply distances in mm.
+    along positive patient y. Supply distances in mm. Establish that
+    the plan and dose share a physical frame before sampling.
 
     Parameters
     ----------
@@ -614,14 +533,13 @@ def profile(displacements, depth, direction, dose_dataset, plan_dataset):
     ------
     ValueError
         If the position vector has the wrong rank, a point is outside the
-        grid, or the orientation or gantry angle is unsupported.
+        grid, the patient or frame identifiers conflict, or the orientation
+        or gantry angle is unsupported.
     TypeError
         If a position is a Boolean, masked, or non-real value.
     """
 
-    orientation.require_dicom_patient_position(dose_dataset, "HFS")
-    require_gantries_be_zero(plan_dataset)
-    surface = get_surface_entry_point_with_fallback(plan_dataset)
+    surface = _sampling_surface(dose_dataset, plan_dataset)
     y = surface.y + _dose_positions("depth", [depth])[0]
     offsets = _dose_positions("displacement", displacements)
 
@@ -638,6 +556,99 @@ def profile(displacements, depth, direction, dose_dataset, plan_dataset):
     return np.squeeze(dose_grid(dose_dataset).sample(x=x, y=y, z=z))
 
 
+def _closed_contours(structure_name, structure_dataset, dose_dataset):
+    """Select one ROI and validate the contour metadata before rasterising."""
+    regions = [
+        roi
+        for roi in structure_dataset.StructureSetROISequence
+        if roi.ROIName == structure_name
+    ]
+    if not regions:
+        raise ValueError("Structure name not found (case sensitive).")
+    if len(regions) > 1:
+        raise ValueError("The structure name matches more than one ROI.")
+    region = regions[0]
+    if (
+        sum(
+            roi.ROINumber == region.ROINumber
+            for roi in structure_dataset.StructureSetROISequence
+        )
+        != 1
+    ):
+        raise ValueError("The selected ROI number is ambiguous.")
+    # An RT Structure Set can contain ROIs in different frames.
+    roi_frame = region.get("ReferencedFrameOfReferenceUID")
+    dose_frame = dose_dataset.get("FrameOfReferenceUID")
+    if roi_frame and dose_frame and roi_frame != dose_frame:
+        raise ValueError("The structure and dose have different frames of reference.")
+
+    items = [
+        item
+        for item in structure_dataset.get("ROIContourSequence", [])
+        if item.ReferencedROINumber == region.ROINumber
+    ]
+    if len(items) > 1:
+        raise ValueError("More than one contour sequence references the ROI.")
+    if not items or not items[0].get("ContourSequence"):
+        raise ValueError("The structure has no contours.")
+
+    polygons = []
+    for contour in items[0].ContourSequence:
+        # PS3.3 C.8.8.6.1. Matplotlib implicitly closes an open path,
+        # so checking only the vertex positions would invent a volume.
+        if contour.get("ContourGeometricType") != "CLOSED_PLANAR":
+            raise ValueError(
+                "Only explicitly declared CLOSED_PLANAR contours are supported."
+            )
+        count = contour.get("NumberOfContourPoints")
+        if "ContourData" not in contour:
+            raise ValueError("The contour has no ContourData.")
+        data = np.asarray(get_contour_data(contour), dtype=float)
+        if count is None or count < 3 or data.size != 3 * count:
+            raise ValueError(
+                "NumberOfContourPoints must match at least three triplets."
+            )
+        vertices = data.reshape(-1, 3)
+        if not np.isfinite(vertices).all():
+            raise ValueError("Expected finite contour coordinates.")
+        if not np.all(vertices[:, 2] == vertices[0, 2]):
+            raise ValueError("Only one z value per contour supported")
+        # An exactly flat path has no interior. Subtract one vertex before
+        # taking the signed area so a distant origin cannot dominate it.
+        x, y = (vertices[:, :2] - vertices[0, :2]).T
+        if np.sum(x[:-1] * y[1:] - y[:-1] * x[1:]) == 0:
+            raise ValueError("The contour must enclose a non-zero area.")
+        polygons.append(vertices)
+    return polygons
+
+
+def _contour_slices(polygons, z_dose):
+    """Map polygons in any order to unique, consecutive stored slices."""
+    # IPP + offset and the DS of the same position can round differently.
+    # For example -150.3 + 22.5 gives -127.80000000000001 mm.
+    order = np.argsort(z_dose)
+    sorted_z = z_dose[order]
+    indices = []
+    for polygon in polygons:
+        plane = polygon[0, 2]
+        i = int(np.searchsorted(sorted_z, plane))
+        # Check two neighbours on each side. If even one more slice
+        # qualifies on either side the match is ambiguous. This avoids
+        # allocating a distance matrix of all contours by all slices.
+        nearby = order[max(i - 2, 0) : i + 2]
+        matches = nearby[np.abs(z_dose[nearby] - plane) <= _NUMERICAL_TOLERANCE_MM]
+        if matches.size != 1:
+            raise ValueError(
+                "Each contour must match exactly one dose slice with no gaps."
+            )
+        indices.append(int(matches[0]))
+    if len(set(indices)) != len(indices):
+        raise ValueError("Only one contour per slice is currently supported.")
+    if max(indices) - min(indices) != len(indices) - 1:
+        raise ValueError("The contour slices must be consecutive with no gaps.")
+    return indices
+
+
 def get_dose_grid_structure_mask(
     structure_name: str,
     structure_dataset: "pydicom.Dataset",
@@ -646,15 +657,11 @@ def get_dose_grid_structure_mask(
     """Determines the 3D boolean mask defining whether or not a grid
     point is inside or outside of a defined structure.
 
-    In its current implementation the dose grid and the planes upon
-    which the structures are defined need to be aligned. This is due to
-    the implementation only stepping through each structure plane and
-    undergoing a 2D mask on the respective dose grid. In order to
-    undergo a mask when the contours and dose grids do not align
-    inter-slice contour interpolation would be required.
-
-    For now, having two contours for the same structure name on a single
-    slice is also not supported. The contours may be listed in any order.
+    Each contour must be an explicitly declared CLOSED_PLANAR polygon on
+    exactly one transverse dose slice. Positions within 1e-9 mm agree for
+    round-off. Matching must give one contour per consecutive slice, in any
+    order. There is no interpolation between contours. Points, open paths,
+    XOR contours and mixtures are unsupported.
 
     Parameters
     ----------
@@ -682,25 +689,10 @@ def get_dose_grid_structure_mask(
         align with the structure planes.
 
     """
-    # An RT Structure Set may contain ROIs in different frames. Compare
-    # the selected ROI with the dose, even if their numerical positions agree.
-    regions = [
-        roi
-        for roi in structure_dataset.StructureSetROISequence
-        if roi.ROIName == structure_name
-    ]
-    if len(regions) > 1:
-        raise ValueError("The structure name matches more than one ROI.")
-    if regions:
-        roi_frame = regions[0].get("ReferencedFrameOfReferenceUID")
-        dose_frame = dose_dataset.get("FrameOfReferenceUID")
-        if roi_frame and dose_frame and roi_frame != dose_frame:
-            raise ValueError(
-                "The structure and dose have different frames of reference."
-            )
-
+    polygons = _closed_contours(structure_name, structure_dataset, dose_dataset)
     geometry = _DoseGridGeometry.from_dataset(dose_dataset)
     x_dose, y_dose, z_dose = geometry.dicom_axes()
+    indices = _contour_slices(polygons, z_dose)
 
     # Supported orientations are transverse, so x and y vary only within a
     # slice. The first slice gives the patient x and y of each (row, column).
@@ -710,58 +702,10 @@ def get_dose_grid_structure_mask(
     rows, columns = xx.shape
     points = np.column_stack((xx.ravel(), yy.ravel()))
 
-    x_structure, y_structure, z_structure = pull_structure(
-        structure_name, structure_dataset
-    )
-
-    if not z_structure:
-        raise ValueError("The structure has no contours.")
-
-    contour_z_values = []
-    for item in z_structure:
-        unique_item = np.unique(item)
-        if len(unique_item) != 1:
-            raise ValueError("Only one z value per contour supported")
-        contour_z_values.append(unique_item[0])
-
-    structure_z_values = np.sort(contour_z_values)
-
-    if np.unique(structure_z_values).size != structure_z_values.size:
-        raise ValueError("Only one contour per slice is currently supported")
-
-    # The contour slices must be consecutive dose slices.
-    sorted_dose_z = np.sort(z_dose)
-    first_dose_index = int(np.searchsorted(sorted_dose_z, structure_z_values[0]))
-    aligned_dose_z = sorted_dose_z[
-        first_dose_index : first_dose_index + structure_z_values.size
-    ]
-    if not np.array_equal(aligned_dose_z, structure_z_values):
-        raise ValueError(
-            "Only contours where both, there are no gaps in the "
-            "z-axis of the contours, and the contour axis and dose "
-            "axis, are aligned are supported."
-        )
-
     mask = np.zeros((len(z_dose), rows, columns), dtype=bool)
-
-    # A ContourSequence may list its contours in any order, so apply each
-    # contour to the dose slice at its own z.
-    for x_contour, y_contour, z_contour in zip(
-        x_structure, y_structure, contour_z_values
-    ):
-        dose_index = int(np.flatnonzero(z_dose == z_contour)[0])
-
-        structure_polygon = matplotlib.path.Path(
-            np.column_stack((x_contour, y_contour))
-        )
-
-        # This logical "or" here is actually in place for the case where
-        # there may be multiple contours on the one slice. That's not
-        # going to be used at the moment however, as that case is not
-        # yet supported in the logic above.
-        mask[dose_index] = mask[dose_index] | (
-            structure_polygon.contains_points(points).reshape(rows, columns)
-        )
+    for polygon, index in zip(polygons, indices, strict=True):
+        path = matplotlib.path.Path(polygon[:, :2])
+        mask[index] = path.contains_points(points).reshape(rows, columns)
 
     return mask
 
@@ -775,7 +719,10 @@ def find_dose_within_structure(structure_name, structure_dataset, dose_dataset):
 
 
 def create_dvh(structure, structure_dataset, dose_dataset):
-    """Plot a binned relative volume estimate for a uniform dose grid in Gy.
+    """Plot the relative volume receiving at least each dose on a uniform grid.
+
+    The upper end of each drop includes all samples at that dose in Gy.
+    The lower end counts only samples strictly above it.
 
     The structure and dose must be in the same physical frame. Check
     registration before calling. Each selected sample represents one
@@ -805,89 +752,13 @@ def create_dvh(structure, structure_dataset, dose_dataset):
         structure_dose_values < 0
     ):
         raise ValueError("The DVH needs finite, non-negative dose values.")
-    if np.ptp(structure_dose_values) == 0:
-        # NumPy would expand a constant value by half a Gy on either side,
-        # inventing a range of doses that can even extend below zero.
-        value = structure_dose_values[0]
-        plt.plot([0, value, value], [100, 100, 0], label=structure)
-    else:
-        freq, edges = np.histogram(structure_dose_values, 100)
-        midpoints = (edges[1:] + edges[:-1]) / 2
-        cumulative = np.cumsum(freq[::-1])[::-1]
-        percent = cumulative / cumulative[0] * 100
-        plt.plot(np.append(0, midpoints), np.append(100, percent), label=structure)
+    thresholds, counts = np.unique(structure_dose_values, return_counts=True)
+    # Relative volume is proportional to the number of equal-volume cells.
+    # Plot both ends of each vertical step, including the final drop to zero.
+    inclusive = counts[::-1].cumsum()[::-1] / structure_dose_values.size * 100
+    x = np.append(0, np.repeat(thresholds, 2))
+    y = np.append(np.repeat(inclusive, 2), 0)
+    plt.plot(x, y, label=structure)
     plt.title("DVH")
     plt.xlabel("Dose (Gy)")
     plt.ylabel("Relative Volume (%)")
-
-
-def sum_doses_in_datasets(
-    datasets: Sequence["pydicom.dataset.Dataset"],
-) -> "pydicom.dataset.Dataset":
-    """Sum two or more DICOM dose grids and save to new DICOM RT
-    Dose dataset"
-
-    Parameters
-    ----------
-    datasets : sequence of pydicom.dataset.Dataset
-        A sequence of DICOM RT Dose datasets whose doses are to be
-        summed.
-
-    Returns
-    -------
-    pydicom.dataset.Dataset
-        A new DICOM RT Dose dataset whose dose is the sum of all doses
-        within `datasets`
-    """
-    for ds in datasets:
-        ensure_transfer_syntax(ds)
-
-    if not all(ds.Modality == "RTDOSE" for ds in datasets):
-        raise ValueError("`datasets` must only contain DICOM RT Dose datasets.")
-
-    if not patient_ids_in_datasets_are_equal(datasets):
-        raise ValueError("Patient ID must match for all datasets")
-
-    if not all(ds.DoseSummationType == "PLAN" for ds in datasets):
-        raise ValueError(
-            "Only DICOM RT Doses whose DoseSummationTypes are 'PLAN' are supported"
-        )
-
-    if not all(ds.DoseUnits == datasets[0].DoseUnits for ds in datasets):
-        raise ValueError(
-            "All DICOM RT Doses must have the same units ('GY or 'RELATIVE')"
-        )
-
-    if not coords_in_datasets_are_equal(datasets):
-        raise ValueError(
-            "All dose grids must have coincident coordinates: corresponding voxel "
-            f"centres must agree within {_COORDINATE_ACCEPTANCE_TOLERANCE_MM} mm"
-        )
-
-    ds_summed = copy.deepcopy(datasets[0])
-
-    ds_summed.BitsAllocated = 32
-    ds_summed.BitsStored = 32
-    ds_summed.HighBit = 31
-    ds_summed.DoseSummationType = "MULTI_PLAN"
-    ds_summed.DoseComment = "Summed Dose"
-
-    if not all(ds.DoseType in ("PHYSICAL", "EFFECTIVE") for ds in datasets):
-        raise ValueError(
-            "Only DICOM RT Doses whose DoseTypes are 'PHYSICAL' or "
-            "'EFFECTIVE' are supported"
-        )
-    if any(ds.DoseType == "EFFECTIVE" for ds in datasets):
-        ds_summed.DoseType = "EFFECTIVE"
-    else:
-        ds_summed.DoseType = "PHYSICAL"
-
-    doses = np.array([dose_from_dataset(ds) for ds in datasets])
-    doses_summed = np.sum(doses, axis=0, dtype=np.float32)
-
-    ds_summed.DoseGridScaling = np.max(doses_summed) / (2 ** int(ds_summed.HighBit))
-
-    pixel_array_summed = (doses_summed / ds_summed.DoseGridScaling).astype(np.uint32)
-    ds_summed.PixelData = pixel_array_summed.tobytes()
-
-    return ds_summed

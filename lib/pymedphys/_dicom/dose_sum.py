@@ -1,0 +1,308 @@
+# Copyright (C) 2025-2026 Matthew Jennings
+# Copyright (C) 2026 Marchant Van der Walt
+# Copyright (C) 2016-2021 Matthew Jennings and Simon Biggs
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Validate and compose DICOM PLAN doses without resampling."""
+
+import copy
+from typing import Sequence
+
+from pymedphys._imports import numpy as np
+from pymedphys._imports import pydicom
+
+from .coords import _COORDINATE_ACCEPTANCE_TOLERANCE_MM, coords_in_datasets_are_equal
+from .dose_io import (
+    _check_dose_encoding,
+    _code_identity,
+    _code_sequence,
+    _dose_metadata,
+    dose_from_dataset,
+)
+from .header import patient_ids_in_datasets_are_equal
+from .uid import generate_uid
+
+
+def _plan_references(datasets):
+    """Identify every source plan, or none for legacy in-memory arithmetic."""
+    if all("ReferencedRTPlanSequence" not in ds for ds in datasets):
+        return []
+
+    references = []
+    seen = set()
+    for ds in datasets:
+        items = ds.get("ReferencedRTPlanSequence")
+        if not items or len(items) != 1:
+            raise ValueError(
+                "Each PLAN dose must have one item in ReferencedRTPlanSequence."
+            )
+        source = items[0]
+        uid = source.get("ReferencedSOPInstanceUID")
+        sop_class = source.get("ReferencedSOPClassUID")
+        if (
+            not isinstance(uid, pydicom.uid.UID)
+            or not uid.is_valid
+            or sop_class
+            not in (
+                pydicom.uid.RTPlanStorage,
+                pydicom.uid.RTIonPlanStorage,
+            )
+        ):
+            raise ValueError("Each PLAN dose must identify an RT Plan or RT Ion Plan.")
+        if uid in seen:
+            raise ValueError("The PLAN doses must refer to distinct plans.")
+        seen.add(uid)
+        # The optional plan overviews and their indices belong together.
+        # Rebuild only the required references (PS3.3 C.8.8.3).
+        reference = pydicom.Dataset()
+        reference.ReferencedSOPClassUID = sop_class
+        reference.ReferencedSOPInstanceUID = uid
+        references.append(reference)
+
+    return references
+
+
+def _dose_medium(ds):
+    # Older pydicom dictionaries lack (3004,0084). Implicit VR stores
+    # this CS as raw bytes, possibly with one trailing space.
+    element = ds.get_item(0x30040084)
+    if element is None:
+        return None
+    if element.VR != "CS" and not (
+        element.VR in (None, "UN") and ds.original_encoding == (True, True)
+    ):
+        raise ValueError("Invalid dose calculation medium.")
+    medium = element.value
+    if isinstance(medium, bytes):
+        try:
+            medium = medium.decode("ascii").strip()
+        except UnicodeDecodeError:
+            raise ValueError("Invalid dose calculation medium.") from None
+    if medium not in ("DOSE_TO_WATER", "DOSE_TO_MEDIUM"):
+        raise ValueError("Unknown dose calculation medium.")
+    return medium
+
+
+def _calculation_context(ds):
+    """Require matching declarations before retaining any of them on a sum."""
+    info = _dose_metadata(ds)
+    encodings = pydicom.charset.convert_encodings(ds.get("SpecificCharacterSet"))
+    return {
+        "dose calculation medium": _dose_medium(ds),
+        "dose calculation model": _code_sequence(ds, 0x30040080, encodings),
+        "radiobiological interpretation": _code_sequence(ds, 0x30040023, encodings),
+        "tissue heterogeneity correction": ds.get("TissueHeterogeneityCorrection"),
+        "spatial transform": ds.get("SpatialTransformOfDose"),
+        "spatial registration": ds.get("ReferencedSpatialRegistrationSequence"),
+        "relative units": _code_identity(info.units_code)
+        if info.units == "RELATIVE"
+        else None,
+        "interpreted type": _code_identity(info.type_code),
+        "modifiers": {_code_identity(code) for code in info.modifiers},
+        "intent": _code_identity(info.intent),
+    }
+
+
+def _validate_doses(datasets):
+    if not datasets:
+        raise ValueError("Supply at least one PLAN dose.")
+
+    for ds in datasets:
+        # The coordinate check also decodes pixels to verify the stored shape.
+        _check_dose_encoding(ds)
+        if (
+            ds.get("Modality") != "RTDOSE"
+            or ds.get("SOPClassUID", pydicom.uid.RTDoseStorage)
+            != pydicom.uid.RTDoseStorage
+        ):
+            raise ValueError("Supply only DICOM RT Dose datasets.")
+        if ds.get("DoseSummationType") != "PLAN":
+            raise ValueError("Only PLAN doses are supported.")
+        if ds.get("DoseUnits") not in ("GY", "RELATIVE"):
+            raise ValueError("Summation requires GY or RELATIVE dose units.")
+        if ds.get("DoseType") not in ("PHYSICAL", "EFFECTIVE"):
+            raise ValueError("Only PHYSICAL and EFFECTIVE DoseTypes are supported.")
+        scaling = ds.get("DoseGridScaling")
+        if scaling is None or not np.isfinite(float(scaling)) or float(scaling) <= 0:
+            raise ValueError("Each DoseGridScaling must be positive and finite.")
+
+    if not all(
+        ds.get("PatientID") for ds in datasets
+    ) or not patient_ids_in_datasets_are_equal(datasets):
+        raise ValueError("Patient ID must match for all datasets.")
+    first = datasets[0]
+    for key in ("IssuerOfPatientID", "FrameOfReferenceUID"):
+        if any(ds.get(key) != first.get(key) for ds in datasets):
+            raise ValueError(f"{key} must match for all datasets.")
+    if any(ds.DoseUnits != first.DoseUnits for ds in datasets):
+        raise ValueError("All doses must have the same units.")
+
+    plans = _plan_references(datasets)
+    if any(ds.DoseType != first.DoseType for ds in datasets):
+        raise ValueError("Summation requires matching DoseTypes.")
+
+    # Distinct plans cannot make two copies of the same RT Dose instance
+    # independent sources. Datasets for arithmetic may lack instance UIDs.
+    identifiers = [ds.SOPInstanceUID for ds in datasets if ds.get("SOPInstanceUID")]
+    if len(identifiers) != len(set(identifiers)):
+        raise ValueError("The source RT Dose instances must be distinct.")
+    expected = _calculation_context(first)
+    for ds in datasets[1:]:
+        for key, value in _calculation_context(ds).items():
+            if expected[key] != value:
+                raise ValueError(f"All doses must have matching {key} declarations.")
+
+    if not coords_in_datasets_are_equal(datasets):
+        raise ValueError(
+            "All dose grids must have coincident coordinates. Corresponding voxel "
+            f"centres must agree within {_COORDINATE_ACCEPTANCE_TOLERANCE_MM} mm."
+        )
+    return plans
+
+
+def _dcm_code(value, meaning):
+    code = pydicom.Dataset()
+    code.CodingSchemeDesignator = "DCM"
+    code.CodeValue = value
+    code.CodeMeaning = meaning
+    return code
+
+
+def _derived_dose(datasets, plans):
+    """Keep patient geometry, replace source-only identity and derived data."""
+    result = copy.deepcopy(datasets[0])
+    result.SOPClassUID = pydicom.uid.RTDoseStorage
+    result.SOPInstanceUID = generate_uid()
+    result.file_meta.MediaStorageSOPClassUID = result.SOPClassUID
+    result.file_meta.MediaStorageSOPInstanceUID = result.SOPInstanceUID
+    result.DoseSummationType = "PLAN" if len(datasets) == 1 else "MULTI_PLAN"
+    result.DoseComment = "Summed Dose"
+
+    # The new distribution has its own source references. Histograms,
+    # isodose levels, point doses, and normalisations require recalculation.
+    for key in (
+        "InstanceCreationDate",
+        "InstanceCreationTime",
+        "InstanceCreatorUID",
+        "InstanceCoercionDateTime",
+        "ContentDate",
+        "ContentTime",
+        "DVHSequence",
+        "DVHNormalizationPoint",
+        "DVHNormalizationDoseValue",
+        "NormalizationPoint",
+        "RTDoseROISequence",
+        "ROIContourSequence",
+        "PlanOverviewSequence",
+        "ReferencedInstanceSequence",
+        "DerivationDescription",
+        "SourceImageSequence",
+        "EntityLongLabel",
+        "SmallestImagePixelValue",
+        "LargestImagePixelValue",
+    ):
+        if key in result:
+            delattr(result, key)
+    if 0x30040016 in result:
+        del result[0x30040016]  # Recommended Isodose Level Sequence
+    if plans:
+        result.ReferencedRTPlanSequence = plans
+
+    # PS3.16 CIDs 7220 and 7221. Never attribute a sum to just its first dose.
+    result.DerivationCodeSequence = [_dcm_code("121370", "Composed from prior doses")]
+    if all(ds.get("SOPInstanceUID") for ds in datasets):
+        sources = []
+        for ds in datasets:
+            source = pydicom.Dataset()
+            source.ReferencedSOPClassUID = pydicom.uid.RTDoseStorage
+            source.ReferencedSOPInstanceUID = ds.SOPInstanceUID
+            source.PurposeOfReferenceCodeSequence = [
+                _dcm_code("121372", "Source dose for composing current dose")
+            ]
+            sources.append(source)
+        result.ReferencedInstanceSequence = sources
+    return result
+
+
+def _write_pixels(result, values):
+    """Quantise against the exact DS that will be written (PS3.5 6.2)."""
+    if not np.isfinite(values).all():
+        raise ValueError("The summed dose must be finite.")
+    if np.min(values) < 0:
+        raise ValueError("Unsigned pixel data cannot store a negative summed dose.")
+    peak = float(np.max(values))
+    # Preserve the established 2**31 target with room for DS rounding.
+    # Zero has an exact representation with any positive scale.
+    scale = peak / 2**31 if peak else 1.0
+    if scale == 0:
+        raise ValueError("The summed dose is too small to encode with DoseGridScaling.")
+    result.DoseGridScaling = pydicom.valuerep.format_number_as_ds(scale)
+    pixels = np.rint(values / float(result.DoseGridScaling)).astype("<u4")
+
+    result.BitsAllocated = 32
+    result.BitsStored = 32
+    result.HighBit = 31
+    result.PixelRepresentation = 0
+    # PS3.5 8.2. The new native pixels replace any encapsulated stream.
+    if result.file_meta.TransferSyntaxUID.is_encapsulated:
+        result.file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+    for tag in (0x7FE00001, 0x7FE00002, 0x7FE00003):
+        if tag in result:
+            del result[tag]
+    result.PixelData = pixels.tobytes()
+    result["PixelData"].VR = "OW"
+    result["PixelData"].is_undefined_length = False
+
+
+def sum_doses_in_datasets(
+    datasets: Sequence["pydicom.dataset.Dataset"],
+) -> "pydicom.dataset.Dataset":
+    """Sum PLAN doses at corresponding voxel centres without resampling.
+
+    Parameters
+    ----------
+    datasets : sequence of pydicom.dataset.Dataset
+        PLAN doses for one patient in a common frame. Each dose must reference
+        a distinct plan. Check registration, fractionation, relative scales,
+        and biological additivity independently before summation.
+
+        For legacy arithmetic, frame or plan references may be omitted
+        throughout. Such incomplete results are unsuitable for export.
+        PHYSICAL and EFFECTIVE doses cannot be combined, even for
+        in-memory calculations.
+
+    Returns
+    -------
+    pydicom.dataset.Dataset
+        A new instance with unsigned 32-bit native pixels. One input retains
+        PLAN. Multiple inputs produce MULTI_PLAN in the source plan order.
+        Encapsulated input becomes Explicit VR Little Endian.
+
+    Raises
+    ------
+    ValueError
+        If doses have incompatible quantities, calculation metadata or
+        coordinates, use Big Endian, or yield a negative or non-finite sum.
+    """
+    plans = _validate_doses(datasets)
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            values = dose_from_dataset(datasets[0], as_float=True)
+            for ds in datasets[1:]:
+                values += dose_from_dataset(ds, as_float=True)
+    except FloatingPointError:
+        raise ValueError("The summed dose must be finite.") from None
+    result = _derived_dose(datasets, plans)
+    _write_pixels(result, values)
+    return result
