@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Marchant Van der Walt
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -38,52 +40,118 @@
 # SOFTWARE.
 
 
+import math
 import os
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
+from ._geometry import _ds, _first_pixel_mm
 from .constants import GImplementationClassUID, GTransferSyntaxUID
 
-# This function will create dicom image files for each slice using the
-# condensed pixel data from file ImageSet_%s.img
+
+def check_square_image(x_dim: int, y_dim: int) -> None:
+    """Refuse an image set whose X and Y dimensions differ.
+
+    No test data yet shows how Pinnacle orders the pixel values of such an
+    image set, so the Rows and Columns of the CT files created from it
+    cannot be checked.
+
+    Parameters
+    ----------
+    x_dim, y_dim : int
+        Numbers of columns and rows in the raw image set.
+    """
+    if x_dim != y_dim:
+        raise ValueError(
+            "Images where the X and Y dimensions are not equal are not "
+            "currently supported. Use the original DICOM CT series or an "
+            "independently verified replacement."
+        )
+
+
+def _raw_geometry(header, image_info):
+    """Validate the entire series before writing any raw CT slice."""
+    try:
+        columns, rows, slices = (int(header[f"{axis}_dim"]) for axis in "xyz")
+        spacing = [float(header[f"{axis}_pixdim"]) for axis in "xyz"]
+        # These native centres can be far from a centred field of view.
+        # x_start and y_start can include unrelated shifts in the same file.
+        x, y = (float(header[f"{axis}_start_dicom"]) for axis in "xy")
+        if (
+            min(columns, rows, slices) < 1
+            or len(image_info) != slices
+            or not np.isfinite(spacing).all()
+            or min(spacing) <= 0
+        ):
+            raise ValueError
+        if (
+            header.get("modality", "CT") != "CT"
+            or int(header["byte_order"]) != 0
+            or int(header.get("bytes_pix", 2)) != 2
+        ):
+            raise ValueError
+        planes = [
+            _first_pixel_mm(
+                header["patient_position"],
+                x,
+                y,
+                float(info["TablePosition"]),
+                rows,
+                spacing[1],
+            )
+            for info in image_info
+        ]
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        raise ValueError(
+            "Cannot locate or decode the raw CT. Check x_start_dicom, "
+            "y_start_dicom, TablePosition, dimensions, spacing, little-endian "
+            "16-bit pixels, and HFS, HFP, FFS, or FFP orientation. "
+            "Use the original DICOM CT series if available."
+        ) from error
+    return (slices, rows, columns), spacing, planes
+
+
+def _validated_raw_ct(image):
+    """Check the geometry and raw file length before any slice is written."""
+    image_header = image.image_header
+    if not image_header:
+        raise ValueError("Missing image header. Use the original DICOM CT series.")
+    shape, spacing, planes = _raw_geometry(image_header, image.image_info)
+    check_square_image(shape[2], shape[1])
+    img_file = os.path.join(image.path, f"ImageSet_{image.image['ImageSetID']}.img")
+    if not os.path.isfile(img_file) or os.path.getsize(img_file) != 2 * math.prod(
+        shape
+    ):
+        raise ValueError(
+            "Raw CT file missing or size differs from the declared dimensions. "
+            "Use the original DICOM CT series."
+        )
+    return img_file, shape, spacing, planes
+
+
+def _dicom_directory(image):
+    return os.path.join(image.path, f"ImageSet_{image.image['ImageSetID']}.DICOM")
+
+
+def _preflight_image(image):
+    """Native DICOM files already contain their own geometry."""
+    if not os.path.isdir(_dicom_directory(image)):
+        _validated_raw_ct(image)
 
 
 def create_image_files(image, export_path):
-    # TODO: Fix this function, output not working
-    image.logger.warn("Creating image files: The output of these are not correct!")
-
+    """Reconstruct native Pinnacle CT slices when DICOM files are missing."""
     patient_info = image.pinnacle.patient_info
     image_header = image.image_header
     image_info = image.image_info
     image_set = image.image_set
-    currentpatientposition = image_header["patient_position"]
-
+    img_file, shape, spacing, planes = _validated_raw_ct(image)
+    pixels = np.memmap(img_file, mode="r", dtype="<i2", shape=shape)
     modality = "CT"
-    try:
-        # Also should come from header file, but not always present
-        modality = image_header["modality"]
-    except KeyError:
-        pass  # Incase it is not present in header
-
-    img_file = os.path.join(image.path, f"ImageSet_{image.image['ImageSetID']}.img")
-    if os.path.isfile(img_file):
-        allframeslist = []
-        pixel_array = np.fromfile(img_file, dtype=np.short)
-        # will loop over every frame
-        for i in range(0, int(image_header["z_dim"])):
-            frame_array = pixel_array[
-                i * int(image_header["x_dim"]) * int(image_header["y_dim"]) : (i + 1)
-                * int(image_header["x_dim"])
-                * int(image_header["y_dim"])
-            ]
-            allframeslist.append(frame_array)
-    image.logger.debug("Length of frames list: %s", len(allframeslist))
-    image.logger.debug(image_info[0])
-
-    curframe = 0
-    for info in image_info:
-        sliceloc = -info["TablePosition"] * 10
+    for info, frame, (orientation, position) in zip(
+        image_info, pixels, planes, strict=True
+    ):
         instuid = info["InstanceUID"]
         classuid = info["ClassUID"]
         slicenum = info["SliceNumber"]
@@ -119,9 +187,9 @@ def create_image_files(image, export_path):
         # patients it isn't set??
         ds.Manufacturer = ""
         ds.StationName = modality
-        ds.PatientsName = patient_info["FullName"]
+        ds.PatientName = patient_info["FullName"]
         ds.PatientID = patient_info["MedicalRecordNumber"]
-        ds.PatientsBirthDate = patient_info["DOB"]
+        ds.PatientBirthDate = patient_info["DOB"]
         ds.BitsAllocated = 16
         ds.BitsStored = 16
         ds.HighBit = 15
@@ -130,58 +198,31 @@ def create_image_files(image, export_path):
         ds.RescaleSlope = 1.0
         # ds.kvp = ?? This should be peak kilovoltage output of x ray
         # generator used
-        ds.PatientPosition = currentpatientposition
-        # this is probably x_pixdim * xdim = y_pixdim * ydim
-        ds.DataCollectionDiameter = (
-            float(image_header["x_pixdim"]) * 10 * float(image_header["x_dim"])
-        )
-        # ds.SpatialResolution = 0.35  # ???????
-        # # ds.DistanceSourceToDetector = #???
-        # # ds.DistanceSourceToPatient = #????
-        # ds.GantryDetectorTilt = 0.0  # ??
-        # ds.TableHeight = -158.0  # ??
-        # ds.RotationDirection = "CW"  # ???
-        # ds.ExposureTime = 1000  # ??
-        # ds.XRayTubeCurrent = 398  # ??
-        # ds.GeneratorPower = 48  # ??
-        # ds.FocalSpots = 1.2  # ??
-        # ds.ConvolutionKernel = "STND"  # ????
-        ds.SliceThickness = float(image_header["z_pixdim"]) * 10
-        ds.NumberOfSlices = int(image_header["z_dim"])
-        # ds.StudyInstanceUID = studyinstuid
-        # ds.SeriesInstanceUID = seriesuid
+        ds.PatientPosition = image_header["patient_position"]
+        ds.SliceThickness = _ds(spacing[2] * 10)
+        ds.NumberOfSlices = shape[0]
         ds.FrameOfReferenceUID = info["FrameUID"]
         ds.StudyInstanceUID = info["StudyInstanceUID"]
         ds.SeriesInstanceUID = info["SeriesUID"]
-        # problem, some of these are repeated in image file so not sure
-        # what to do with that
         ds.InstanceNumber = slicenum
-        ds.ImagePositionPatient = [
-            -float(image_header["x_pixdim"]) * 10 * float(image_header["x_dim"]) / 2,
-            -float(image_header["y_pixdim"]) * 10 * float(image_header["y_dim"]) / 2,
-            sliceloc,
-        ]
-        if "HFS" in currentpatientposition or "FFS" in currentpatientposition:
-            ds.ImageOrientationPatient = [1.0, 0.0, 0.0, 0.0, 1.0, -0.0]
-        elif "HFP" in currentpatientposition or "FFP" in currentpatientposition:
-            ds.ImageOrientationPatient = [-1.0, 0.0, 0.0, 0.0, -1.0, -0.0]
-        ds.PositionReferenceIndicator = "LM"  # ???
-        ds.SliceLocation = sliceloc
+        ds.ImagePositionPatient = position
+        ds.ImageOrientationPatient = orientation
+        ds.PositionReferenceIndicator = ""
+        ds.SliceLocation = position[2]
         ds.SamplesPerPixel = 1
         ds.PhotometricInterpretation = "MONOCHROME2"
-        ds.Rows = int(image_header["x_dim"])
-        ds.Columns = int(image_header["y_dim"])
-        ds.PixelSpacing = [
-            float(image_header["x_pixdim"]) * 10,
-            float(image_header["y_pixdim"]) * 10,
-        ]
-
-        ds.PixelData = allframeslist[curframe].tobytes()
+        # Image Orientation (Patient) puts each row along x, so Columns is
+        # the number of X pixels in a row and Rows the number of Y pixels, as
+        # in the RT Dose export. Pixel Spacing is the spacing between
+        # adjacent rows (Y) and then between adjacent columns (X) (DICOM
+        # PS3.3 C.7.6.2.1.1 and 10.7.1.3).
+        ds.Rows, ds.Columns = shape[1:]
+        ds.PixelSpacing = [_ds(spacing[1] * 10), _ds(spacing[0] * 10)]
+        ds.PixelData = frame.tobytes()
 
         output_file = os.path.join(export_path, image_file_name)
-        image.logger.info("Creating image: %s", output_file)
+        image.logger.info("Creating CT slice.")
         ds.save_as(output_file)
-        curframe = curframe + 1
 
 
 def convert_image(image, export_path):
@@ -189,20 +230,13 @@ def convert_image(image, export_path):
         "Converting image patient name, birthdate and id to match pinnacle"
     )
 
-    dicom_directory = os.path.join(
-        image.path, f"ImageSet_{image.image['ImageSetID']}.DICOM"
-    )
-
-    if not os.path.exists(dicom_directory):
-        # Image set folder not found, need to ignore patient
-        # Will want to call a function to be written that will create image set
-        # files from the condensed pixel data file
+    dicom_directory = _dicom_directory(image)
+    if not os.path.isdir(dicom_directory):
         image.logger.info("Dicom Image files do not exist. Creating image files")
         create_image_files(image, export_path)
         return
 
     for file in os.listdir(dicom_directory):
-        # try:
         imageds = pydicom.dcmread(os.path.join(dicom_directory, file), force=True)
 
         imageds.PatientName = image.pinnacle.patient_info["FullName"]
@@ -210,16 +244,12 @@ def convert_image(image, export_path):
         imageds.PatientBirthDate = image.pinnacle.patient_info["DOB"]
 
         if "SOPInstanceUID" not in imageds:
-            image.logger.warn("Unable to process image: %s", file)
+            image.logger.warning("Unable to process image without a SOP Instance UID.")
             continue
-
-        preamble = getattr(imageds, "preamble", None)
-        if not preamble:
-            preamble = b"\x00" * 128
 
         output_file = os.path.join(
             export_path, f"{image.image['Modality']}.{imageds.SOPInstanceUID}.dcm"
         )
 
         imageds.save_as(output_file, enforce_file_format=True)
-        image.logger.info("Exported: %s to %s", file, output_file)
+        image.logger.info("Exported original DICOM image.")

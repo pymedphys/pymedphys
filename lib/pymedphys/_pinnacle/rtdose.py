@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2025-2026 Matthew Ward
 # Copyright (C) 2019 South Western Sydney Local Health District,
@@ -43,8 +44,8 @@
 import math
 import os
 import re
-import struct
 import time
+from fractions import Fraction
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
@@ -54,8 +55,7 @@ from pymedphys._pinnacle.pinnacle_exceptions import (
     MissingTrialBeamsError,
 )
 
-from pymedphys._dicom.orientation import IMAGE_ORIENTATION_MAP
-
+from ._geometry import _ds, _first_pixel_mm
 from .constants import (
     GImplementationClassUID,
     GTransferSyntaxUID,
@@ -67,18 +67,15 @@ from .constants import (
 
 
 def construct_dose_from_binary(binary_data, array):
+    """Decode the big-endian file into an array indexed [x, y, z].
+
+    In the file, x changes fastest, then y in descending order, then z
+    in ascending order. This helper returns descending y and z.
     """
-    Read binary data into empty dose array
-    """
-    X, Y, Z = array.shape
-    idx = 0
-    for z in range(Z - 1, -1, -1):
-        for y in range(Y):
-            for x in range(X):
-                data_element = binary_data[idx : idx + 4]
-                value = struct.unpack(">f", data_element)[0]
-                array[x, y, z] = value
-                idx += 4
+    if len(binary_data) != 4 * array.size:
+        raise ValueError("Binary dose size differs from the declared dose dimensions.")
+    stored = np.frombuffer(binary_data, dtype=">f4").reshape(array.shape[::-1])
+    array[...] = stored[::-1].transpose(2, 1, 0)
     return array
 
 
@@ -108,16 +105,28 @@ def read_binary_data(binary_file):
 def trilinear_interpolation(idx, grid):
     """
     Return trilinear interpolated value for a voxel with index idx within the grid
+
+    Voxel centres, including those of the first and last voxel along each axis,
+    return the stored value. An index outside the grid on any axis raises a
+    ValueError, rather than reading across to the opposite side of the grid.
     """
 
+    if any(not 0 <= f <= size - 1 for f, size in zip(idx, grid.shape, strict=True)):
+        raise ValueError("Prescription point is outside the dose grid.")
+
     int_idx = [math.floor(f) for f in idx]
-    frac_idx = [f % 1 for f in idx]
+    frac_idx = [float(f - i) for f, i in zip(idx, int_idx, strict=True)]
 
     l1 = [[[0 for x in range(2)] for x in range(2)] for x in range(2)]
     for x in range(0, 2):
         for y in range(0, 2):
             for z in range(0, 2):
-                l1[x][y][z] = grid[int_idx[0] + x, int_idx[1] + y, int_idx[2] + z]
+                # The neighbour past the last voxel has zero weight
+                l1[x][y][z] = grid[
+                    min(int_idx[0] + x, grid.shape[0] - 1),
+                    min(int_idx[1] + y, grid.shape[1] - 1),
+                    min(int_idx[2] + z, grid.shape[2] - 1),
+                ]
 
     l2 = [[0 for x in range(2)] for x in range(2)]
     for y in range(0, 2):
@@ -129,6 +138,24 @@ def trilinear_interpolation(idx, grid):
         l3[z] = l2[0][z] * (1 - frac_idx[1]) + l2[1][z] * frac_idx[1]
 
     return l3[0] * (1 - frac_idx[2]) + l3[1] * frac_idx[2]
+
+
+def _prescription_index(trial, point):
+    """Map the native point in cm to the array from construct_dose_from_binary.
+
+    The point and grid use the same Pinnacle coordinate system. Retain their
+    decimal precision through the bounds check. Rounding either to a DICOM
+    point first can shift an exact boundary point outside, or the reverse.
+    """
+    indices = []
+    for axis in "XYZ":
+        size = trial[f"DoseGrid .Dimension .{axis}"]
+        spacing = Fraction(str(trial[f"DoseGrid .VoxelSize .{axis}"]))
+        origin = Fraction(str(trial[f"DoseGrid .Origin .{axis}"]))
+        coordinate = Fraction(str(point[f"{axis}Coord"]))
+        index = (coordinate - origin) / spacing
+        indices.append(index if axis == "X" else size - 1 - index)
+    return indices
 
 
 def convert_dose(plan, export_path):
@@ -195,7 +222,10 @@ def convert_dose(plan, export_path):
     ds.PatientID = patient_info["MedicalRecordNumber"]
     ds.PatientSex = patient_info["Gender"][0]
 
-    ds.SliceThickness = trial_info["DoseGrid .VoxelSize .Z"] * 10
+    spacing = [float(trial_info[f"DoseGrid .VoxelSize .{axis}"]) for axis in "XYZ"]
+    if not all(math.isfinite(value) and value > 0 for value in spacing):
+        raise ValueError("Each dose grid spacing must be finite and positive.")
+    ds.SliceThickness = _ds(spacing[2] * 10)
     ds.SeriesInstanceUID = doseInstanceUID
     ds.InstanceNumber = "1"
 
@@ -203,77 +233,21 @@ def convert_dose(plan, export_path):
     ds.FrameOfReferenceUID = image_info["FrameUID"]
     ds.StudyID = plan.primary_image.image["StudyID"]
 
-    # Assume zero struct shift for now (may not the case for versions below Pinnacle 9)
-    if patient_position in ("HFP", "FFS"):
-        dose_origin_x = -trial_info["DoseGrid .Origin .X"] * 10
-    elif patient_position in ("HFS", "FFP"):
-        dose_origin_x = trial_info["DoseGrid .Origin .X"] * 10
-
-    if patient_position in ("HFS", "FFS"):
-        dose_origin_y = -trial_info["DoseGrid .Origin .Y"] * 10
-    elif patient_position in ("HFP", "FFP"):
-        dose_origin_y = trial_info["DoseGrid .Origin .Y"] * 10
-
+    ds.Columns, ds.Rows, ds.NumberOfFrames = (
+        int(trial_info[f"DoseGrid .Dimension .{axis}"]) for axis in "XYZ"
+    )
+    ds.PixelSpacing = [_ds(spacing[1] * 10), _ds(spacing[0] * 10)]
+    x, y, z = [float(trial_info[f"DoseGrid .Origin .{axis}"]) for axis in "XYZ"]
+    # DICOM frames run from inferior to superior for all four orientations.
+    # The most inferior plane is the highest native z for head first only.
     if patient_position in ("HFS", "HFP"):
-        dose_origin_z = -trial_info["DoseGrid .Origin .Z"] * 10
-    elif patient_position in ("FFS", "FFP"):
-        dose_origin_z = trial_info["DoseGrid .Origin .Z"] * 10
-
-    # Image Position (Patient) seems off, so going to calculate shift assuming
-    # dose origin in center and I want outer edge
-    ydoseshift = (
-        trial_info["DoseGrid .VoxelSize .Y"] * 10 * trial_info["DoseGrid .Dimension .Y"]
-        - trial_info["DoseGrid .VoxelSize .Y"] * 10
+        z += (ds.NumberOfFrames - 1) * spacing[2]
+    ds.ImageOrientationPatient, ds.ImagePositionPatient = _first_pixel_mm(
+        patient_position, x, y, z, ds.Rows, spacing[1]
     )
-    zdoseshift = (
-        trial_info["DoseGrid .VoxelSize .Z"] * 10 * trial_info["DoseGrid .Dimension .Z"]
-        - trial_info["DoseGrid .VoxelSize .Z"] * 10
-    )
-
-    if patient_position == "HFS":
-        ds.ImagePositionPatient = [
-            dose_origin_x,
-            dose_origin_y - ydoseshift,
-            dose_origin_z - zdoseshift,
-        ]
-    elif patient_position == "HFP":
-        ds.ImagePositionPatient = [
-            dose_origin_x,
-            dose_origin_y + ydoseshift,
-            dose_origin_z - zdoseshift,
-        ]
-    elif patient_position == "FFS":
-        ds.ImagePositionPatient = [
-            dose_origin_x,
-            dose_origin_y - ydoseshift,
-            dose_origin_z + zdoseshift,
-        ]
-    elif patient_position == "FFP":
-        ds.ImagePositionPatient = [
-            dose_origin_x,
-            dose_origin_y + ydoseshift,
-            dose_origin_z + zdoseshift,
-        ]
-
-    # Read this from CT DCM if available?
-    ds.ImageOrientationPatient = IMAGE_ORIENTATION_MAP[patient_position]
-
-    # Read this from CT DCM if available
     ds.PositionReferenceIndicator = ""
     ds.SamplesPerPixel = 1
     ds.PhotometricInterpretation = "MONOCHROME2"
-
-    ds.NumberOfFrames = int(
-        trial_info["DoseGrid .Dimension .Z"]
-    )  # is this Z dimension???
-    # Using y for Rows because that's what's in the exported dicom file for
-    # test patient
-    ds.Rows = int(trial_info["DoseGrid .Dimension .Y"])
-    ds.Columns = int(trial_info["DoseGrid .Dimension .X"])
-    ds.PixelSpacing = [
-        trial_info["DoseGrid .VoxelSize .X"] * 10,
-        trial_info["DoseGrid .VoxelSize .Y"] * 10,
-    ]
     ds.BitsAllocated = 16
     ds.BitsStored = 16
     ds.HighBit = 15
@@ -291,15 +265,16 @@ def convert_dose(plan, export_path):
 
     ds.TissueHeterogeneityCorrection = "IMAGE"
 
-    grid_frame_offset_vector = []
-    for p in range(0, int(trial_info["DoseGrid .Dimension .Z"])):
-        grid_frame_offset_vector.append(
-            p * float(trial_info["DoseGrid .VoxelSize .X"] * 10)
-        )
-    ds.GridFrameOffsetVector = grid_frame_offset_vector
+    # Offsets are positive along row x column (DICOM PS3.3 C.8.8.3.2). That
+    # points inferiorly for feet first orientations, so their offsets decrease.
+    slice_direction = -1 if patient_position in ("FFS", "FFP") else 1
+    ds.GridFrameOffsetVector = [
+        _ds(slice_direction * frame * spacing[2] * 10)
+        for frame in range(ds.NumberOfFrames)
+    ]
+    ds.FrameIncrementPointer = ds.data_element("GridFrameOffsetVector").tag
 
-    # Array in which to sum the dose values of all beams
-    summed_pixel_values = []
+    summed_pixel_values = np.zeros((ds.NumberOfFrames, ds.Rows, ds.Columns))
 
     # For each beam in the trial, convert the dose from the Pinnacle binary
     # file and sum together
@@ -310,7 +285,7 @@ def convert_dose(plan, export_path):
 
     empty_beams = 0
     for beam in beam_list:
-        plan.logger.info("Exporting Dose for beam: %s", beam["Name"])
+        plan.logger.info("Exporting beam dose.")
 
         # Get the binary file for this beam
         binary_id = re.findall("\\d+", beam["DoseVolume"])[0]
@@ -320,14 +295,12 @@ def convert_dose(plan, export_path):
         # check whether the binary file is non-empty
         binary_data = read_binary_data(binary_file)
         if binary_data is None:
-            plan.logger.warning("Dose file not found: %s", binary_file)
+            plan.logger.warning("Dose file not found: a beam file is missing.")
             plan.logger.error("Skipping generating RTDOSE")
             return
 
         if binary_data is False:
-            plan.logger.warning(
-                "No Dose found for beam: %s. Skipping beam.", beam["Name"]
-            )
+            plan.logger.warning("Skipping beam with empty or zero dose.")
             empty_beams += 1
             if empty_beams == len(beam_list):
                 plan.logger.error(
@@ -336,156 +309,47 @@ def convert_dose(plan, export_path):
                 raise MissingBeamDoseError("All beams in plan are missing dose.")
             continue
 
-        # Get the prescription for this beam (need this for number of fractions)
-        prescription = [
+        # Missing or ambiguous normalisation data must never silently drop
+        # an irradiating beam from a PLAN dose.
+        prescriptions = [
             p
             for p in trial_info["PrescriptionList"]
             if p["Name"] == beam["PrescriptionName"]
-        ][0]
-
-        # Get the prescription point
-        plan.logger.debug("PrescriptionPointName: %s", beam["PrescriptionPointName"])
-        points = plan.points
-        prescription_point = []
-        for p in points:
-            if p["Name"] == beam["PrescriptionPointName"]:
-                plan.logger.debug(
-                    "Presc Point: %s %s %s %s",
-                    p["Name"],
-                    p["XCoord"],
-                    p["YCoord"],
-                    p["ZCoord"],
-                )
-                prescription_point = plan.convert_point(p)
-                break
-
-        if len(prescription_point) < 3:
-            plan.logger.warning(
-                "No valid prescription point found for beam! Beam will be ignored for "
-                "Dose conversion. Dose will most likely be incorrect"
-            )
-            continue
-
-        plan.logger.debug("Presc Point Dicom: %s, %s", p["Name"], prescription_point)
-        total_prescription = (
-            beam["MonitorUnitInfo"]["PrescriptionDose"]
-            * prescription["NumberOfFractions"]
-        )
-        plan.logger.debug("Total Prescription %s", total_prescription)
-
-        # Read the dose into a grid, so that we can interpolate for the prescription
-        # point and determine the MU for the grid
-        dose_grid = np.zeros(
-            (
-                trial_info["DoseGrid .Dimension .X"],
-                trial_info["DoseGrid .Dimension .Y"],
-                trial_info["DoseGrid .Dimension .Z"],
-            )
-        )
-        spacing = [
-            trial_info["DoseGrid .VoxelSize .X"] * 10,
-            trial_info["DoseGrid .VoxelSize .Y"] * 10,
-            trial_info["DoseGrid .VoxelSize .Z"] * 10,
         ]
-        origin = [
-            ds.ImagePositionPatient[0],
-            ds.ImagePositionPatient[1],
-            ds.ImagePositionPatient[2],
-        ]
-        dose_grid = construct_dose_from_binary(binary_data, dose_grid)
+        points = [p for p in plan.points if p["Name"] == beam["PrescriptionPointName"]]
+        if len(prescriptions) != 1 or len(points) != 1:
+            raise ValueError(
+                "Expected one prescription and one prescription point per beam."
+            )
 
-        # Get the index within that grid of the dose reference point
-        idx = [0.0, 0.0, 0.0]
-        orientation_matrix = np.zeros((3, 3))
-        orientation_matrix[0, :] = IMAGE_ORIENTATION_MAP[patient_position][:3]
-        orientation_matrix[1, :] = IMAGE_ORIENTATION_MAP[patient_position][3:]
-        orientation_matrix[2, :] = np.cross(
-            orientation_matrix[0, :], orientation_matrix[1, :]
+        dose_grid = construct_dose_from_binary(
+            binary_data, np.empty((ds.Columns, ds.Rows, ds.NumberOfFrames))
         )
-
-        for i in range(3):
-            idx[i] = -(origin[i] - prescription_point[i]) / spacing[i]
-            idx[i] *= orientation_matrix[i, i]
-
-        plan.logger.debug("Index of prescription point within grid: %s", idx)
-
-        # Trilinear interpolation of that point within the dose grid
+        if not np.isfinite(dose_grid).all() or np.any(dose_grid < 0):
+            raise ValueError("Beam dose must be finite and non-negative.")
+        idx = _prescription_index(trial_info, points[0])
         cgy_mu = trilinear_interpolation(idx, dose_grid)
-        plan.logger.debug("cgy_mu: %s", cgy_mu)
+        if cgy_mu <= 0:
+            raise ValueError("Dose per MU at the prescription point must be positive.")
+        beam_mu = beam["MonitorUnitInfo"]["PrescriptionDose"] / cgy_mu
+        fractions = prescriptions[0]["NumberOfFractions"]
+        if fractions <= 0 or not math.isfinite(beam_mu) or beam_mu < 0:
+            raise ValueError("Invalid fraction count or monitor units.")
 
-        # Now that we have the cgy/mu value of the dose reference point, we can
-        # extract an accurate value for MU
-        beam_mu = (total_prescription / cgy_mu) / prescription["NumberOfFractions"]
-        plan.logger.debug("Beam MU: %s", beam_mu)
+        # Convert to DICOM storage order, indexed [slice, row, column].
+        frames = dose_grid.transpose(2, 1, 0)
+        if patient_position in ("FFS", "FFP"):
+            frames = frames[::-1]
+        summed_pixel_values += fractions * frames * beam_mu / 100
 
-        pixel_data_list = []
-        for z in range(trial_info["DoseGrid .Dimension .Z"] - 1, -1, -1):
-            for y in range(0, trial_info["DoseGrid .Dimension .Y"]):
-                for x in range(0, trial_info["DoseGrid .Dimension .X"]):
-                    value = (
-                        float(prescription["NumberOfFractions"])
-                        * dose_grid[x, y, z]
-                        * beam_mu
-                        / 100
-                    )
-                    pixel_data_list.append(value)
-
-        ds.FrameIncrementPointer = ds.data_element("GridFrameOffsetVector").tag
-
-        main_pix_array = []
-        for h in range(0, trial_info["DoseGrid .Dimension .Z"]):
-            pixelsforframe = []
-            for k in range(
-                0,
-                trial_info["DoseGrid .Dimension .X"]
-                * trial_info["DoseGrid .Dimension .Y"],
-            ):
-                pixelsforframe.append(
-                    float(
-                        pixel_data_list[
-                            h
-                            * trial_info["DoseGrid .Dimension .Y"]
-                            * trial_info["DoseGrid .Dimension .X"]
-                            + k
-                        ]
-                    )
-                )
-
-            main_pix_array = main_pix_array + list(reversed(pixelsforframe))
-
-        main_pix_array = list(reversed(main_pix_array))
-
-        # Add the values from this beam to the summed values
-        if len(summed_pixel_values) == 0:
-            summed_pixel_values = main_pix_array
-        else:
-            for i, values in enumerate(summed_pixel_values):
-                summed_pixel_values[i] = values + main_pix_array[i]
-
-    # Compute the scaling factor
-    scale = max(summed_pixel_values) / 16384
-    ds.DoseGridScaling = scale
-    plan.logger.debug("Dose Grid Scaling: %s", ds.DoseGridScaling)
-
-    # Scale by the scaling factor
-    pixelvaluelist = []
-    for _, element in enumerate(summed_pixel_values, 0):
-        if scale != 0:
-            element = round(element / scale)
-        else:
-            element = 0
-        pixelvaluelist.append(int(element))
-
-    # Set the PixelData
-    pixel_binary_block = struct.pack("%sh" % len(pixelvaluelist), *pixelvaluelist)
-    ds.PixelData = pixel_binary_block
-
-    # If Feet first, flip the dose grid
-    if patient_position in ("FFS", "FFP"):
-        arr = ds.pixel_array
-        ds.PixelData = np.flip(arr, axis=0).tobytes()
+    # Keep the existing peak count. Quantise with the actual DS written,
+    # which may differ from the computed scale after the 16-character limit.
+    peak = float(summed_pixel_values.max())
+    ds.DoseGridScaling = _ds(peak / 16384 if peak else 1)
+    counts = np.rint(summed_pixel_values / float(ds.DoseGridScaling))
+    ds.PixelData = counts.astype("<u2").tobytes()
 
     # Save the RTDose Dicom File
     output_file = os.path.join(export_path, RDfilename)
-    plan.logger.info("Creating Dose file: %s", output_file)
+    plan.logger.info("Creating RT Dose file.")
     ds.save_as(output_file)

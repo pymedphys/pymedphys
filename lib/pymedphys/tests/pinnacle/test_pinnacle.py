@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2025-2026 Matthew Ward
 # Copyright (C) 2019 South Western Sydney Local Health District,
@@ -41,17 +42,27 @@
 
 # pylint: disable = redefined-outer-name
 
+import logging
 import os
 import struct
 import tempfile
+from pathlib import Path
+from types import SimpleNamespace
 from zipfile import ZipFile
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 from pymedphys._data import download
+from pymedphys._pinnacle.image import convert_image, create_image_files
+from pymedphys._pinnacle.pinnacle_cli import export_cli
 from pymedphys._pinnacle.rtdose import construct_dose_from_binary, read_binary_data
 from pymedphys.pinnacle import PinnacleExport
+from pymedphys.tests.dicom._synthetic_rtdose import voxel_positions
+from pymedphys.tests.pinnacle.test_export_edge_cases import (
+    _field_with_curvature,
+    _make_oriented_plan,
+)
 
 working_path = tempfile.mkdtemp()
 data_path = os.path.join(working_path, "data")
@@ -157,11 +168,9 @@ def test_struct(pinn):
 
         p.export_struct(export_plan, export_path=export_path)
 
-        # Get the exported struct file
-        for f in os.listdir(export_path):
-            if f.startswith("RS"):
-                exported_struct = pydicom.dcmread(os.path.join(export_path, f))
-                assert exported_struct.Modality == "RTSTRUCT"
+        (path,) = Path(export_path).glob("RS.*.dcm")
+        exported_struct = pydicom.dcmread(path)
+        assert exported_struct.Modality == "RTSTRUCT"
 
         # Get the ground truth RTSTRUCT file
         pinn_struct = find_corresponding_dicom(exported_struct)
@@ -184,11 +193,15 @@ def assert_same_dose(dose_a, dose_b):
     assert dose_a.ImageOrientationPatient == dose_b.ImageOrientationPatient
 
     # Get the dose volumes
-    exported_vol = dose_a.pixel_array.astype(np.int16)
-    pinn_vol = dose_b.pixel_array.astype(np.int16)
+    exported_vol = dose_a.pixel_array.astype(float)
+    pinn_vol = dose_b.pixel_array.astype(float)
 
     # Ensure dose volumes are the same size
     assert exported_vol.shape == pinn_vol.shape
+
+    # Check the same voxel positions, which equal pixel data cannot show
+    for attribute in ("ImagePositionPatient", "PixelSpacing", "GridFrameOffsetVector"):
+        assert np.allclose(getattr(dose_a, attribute), getattr(dose_b, attribute))
 
     # Apply dose grid scaling
     exported_vol = exported_vol * dose_a.DoseGridScaling
@@ -214,12 +227,9 @@ def test_dose(pinn):
 
         p.export_dose(export_plan, export_path)
 
-        # Get the exported RTDOSE file
-        for f in os.listdir(export_path):
-            if f.startswith("RD"):
-                exported_dose = pydicom.dcmread(os.path.join(export_path, f))
-                assert exported_dose.Modality == "RTDOSE"
-                break
+        (path,) = Path(export_path).glob("RD.*.dcm")
+        exported_dose = pydicom.dcmread(path)
+        assert exported_dose.Modality == "RTDOSE"
 
         # Get the ground truth RTDOSE file
         pinn_dose = find_corresponding_dicom(exported_dose)
@@ -241,12 +251,9 @@ def test_plan(pinn):
 
         p.export_plan(export_plan, export_path)
 
-        # Get the exported RTPLAN file
-        for f in os.listdir(export_path):
-            if f.startswith("RP"):
-                exported_plan = pydicom.dcmread(os.path.join(export_path, f))
-                assert exported_plan.Modality == "RTPLAN"
-                break
+        (path,) = Path(export_path).glob("RP.*.dcm")
+        exported_plan = pydicom.dcmread(path)
+        assert exported_plan.Modality == "RTPLAN"
 
         # Get the ground truth RTDOSE file
         pinn_plan = find_corresponding_dicom(exported_plan)
@@ -294,122 +301,59 @@ def orientation_pinn(orientation_data):
 
 @pytest.mark.slow
 @pytest.mark.pydicom
-def test_dose_hfs(orientation_pinn):
-    # Test exporting dose for patients in HFS position
+@pytest.mark.parametrize(
+    "plan_index, position, filename",
+    [
+        (0, "HFS", "1.3.46.670589.13.997910418.20200707132626.548267.dcm"),
+        (1, "HFP", "1.3.46.670589.13.997910418.20200707132247.647011.dcm"),
+        (2, "FFS", "1.3.46.670589.13.997910418.20200707132449.572508.dcm"),
+        (3, "FFP", "1.3.46.670589.13.997910418.20200707132737.923688.dcm"),
+    ],
+    ids=["HFS", "HFP", "FFS", "FFP"],
+)
+def test_native_dose_and_ct_landmarks(
+    orientation_pinn, tmp_path, plan_index, position, filename
+):
+    """Compare each native dose with Pinnacle, including its location relative to CT."""
+    plan = orientation_pinn.plans[plan_index]
+    assert plan.patient_position == position
+    image = plan.primary_image
+    orientation_pinn.export_dose(plan, tmp_path)
+    orientation_pinn.export_image(image, export_path=tmp_path)
 
-    export_path = os.path.join(
-        working_path, "output", "pinn_orientations", "RTDOSE", "HFS"
-    )
-    os.makedirs(export_path)
-
-    export_plan = orientation_pinn.plans[0]
-
-    orientation_pinn.export_dose(export_plan, export_path)
-
-    # Get the exported RTDOSE file
-    for f in os.listdir(export_path):
-        if f.startswith("RD"):
-            exported_dose = pydicom.dcmread(os.path.join(export_path, f))
-            assert exported_dose.Modality == "RTDOSE"
-            break
-
-    # Get the ground truth RTDOSE file
-    gt_dose_file = "1.3.46.670589.13.997910418.20200707132626.548267.dcm"
-    gt_dose_path = os.path.join(data_path, "dicom", "HFS", gt_dose_file)
-    pinn_dose = pydicom.dcmread(gt_dose_path)
-    assert pinn_dose is not None
-
+    (dose_path,) = tmp_path.glob("RD.*.dcm")
+    exported_dose = pydicom.dcmread(dose_path)
+    assert exported_dose.Modality == "RTDOSE"
+    pinn_dose = pydicom.dcmread(Path(data_path) / "dicom" / position / filename)
     assert_same_dose(exported_dose, pinn_dose)
 
-
-@pytest.mark.slow
-@pytest.mark.pydicom
-def test_dose_hfp(orientation_pinn):
-    # Test exporting dose for patients in HFP position
-
-    export_path = os.path.join(
-        working_path, "output", "pinn_orientations", "RTDOSE", "HFP"
+    # The archive includes the original first CT plane per orientation.
+    (ct_path,) = tmp_path.glob("CT.*.dcm")
+    ct = pydicom.dcmread(ct_path)
+    stem = f"ImageSet_{image.image['ImageSetID']}.DICOM"
+    (original_path,) = (Path(image.path) / stem).glob("*.dcm")
+    original = pydicom.dcmread(original_path)
+    assert ct.FrameOfReferenceUID == exported_dose.FrameOfReferenceUID
+    assert (
+        ct.FrameOfReferenceUID
+        == original.FrameOfReferenceUID
+        == pinn_dose.FrameOfReferenceUID
     )
-    os.makedirs(export_path)
 
-    export_plan = orientation_pinn.plans[1]
+    # Compare two landmarks at the common precision of the native files.
+    # Pinnacle rounds some dose coordinates to 0.001 mm.
+    def displacement(dose, scan, frame):
+        x, y = np.asarray(dose.ImageOrientationPatient, dtype=float).reshape(2, 3)
+        point = _pixel_centre(dose, 7, 12) + float(
+            dose.GridFrameOffsetVector[frame]
+        ) * np.cross(x, y)
+        return point - _pixel_centre(scan, 0, 0)
 
-    orientation_pinn.export_dose(export_plan, export_path)
-
-    # Get the exported RTDOSE file
-    for f in os.listdir(export_path):
-        if f.startswith("RD"):
-            exported_dose = pydicom.dcmread(os.path.join(export_path, f))
-            assert exported_dose.Modality == "RTDOSE"
-            break
-
-    # Get the ground truth RTDOSE file
-    gt_dose_file = "1.3.46.670589.13.997910418.20200707132247.647011.dcm"
-    gt_dose_path = os.path.join(data_path, "dicom", "HFP", gt_dose_file)
-    pinn_dose = pydicom.dcmread(gt_dose_path)
-    assert pinn_dose is not None
-
-    assert_same_dose(exported_dose, pinn_dose)
-
-
-@pytest.mark.slow
-@pytest.mark.pydicom
-def test_dose_ffs(orientation_pinn):
-    # Test exporting dose for patients in FFS position
-
-    export_path = os.path.join(
-        working_path, "output", "pinn_orientations", "RTDOSE", "FFS"
-    )
-    os.makedirs(export_path)
-
-    export_plan = orientation_pinn.plans[2]
-
-    orientation_pinn.export_dose(export_plan, export_path)
-
-    # Get the exported RTDOSE file
-    for f in os.listdir(export_path):
-        if f.startswith("RD"):
-            exported_dose = pydicom.dcmread(os.path.join(export_path, f))
-            assert exported_dose.Modality == "RTDOSE"
-            break
-
-    # Get the ground truth RTDOSE file
-    gt_dose_file = "1.3.46.670589.13.997910418.20200707132449.572508.dcm"
-    gt_dose_path = os.path.join(data_path, "dicom", "FFS", gt_dose_file)
-    pinn_dose = pydicom.dcmread(gt_dose_path)
-    assert pinn_dose is not None
-
-    assert_same_dose(exported_dose, pinn_dose)
-
-
-@pytest.mark.slow
-@pytest.mark.pydicom
-def test_dose_ffp(orientation_pinn):
-    # Test exporting dose for patients in FFP position
-
-    export_path = os.path.join(
-        working_path, "output", "pinn_orientations", "RTDOSE", "FFP"
-    )
-    os.makedirs(export_path)
-
-    export_plan = orientation_pinn.plans[3]
-
-    orientation_pinn.export_dose(export_plan, export_path)
-
-    # Get the exported RTDOSE file
-    for f in os.listdir(export_path):
-        if f.startswith("RD"):
-            exported_dose = pydicom.dcmread(os.path.join(export_path, f))
-            assert exported_dose.Modality == "RTDOSE"
-            break
-
-    # Get the ground truth RTDOSE file
-    gt_dose_file = "1.3.46.670589.13.997910418.20200707132737.923688.dcm"
-    gt_dose_path = os.path.join(data_path, "dicom", "FFP", gt_dose_file)
-    pinn_dose = pydicom.dcmread(gt_dose_path)
-    assert pinn_dose is not None
-
-    assert_same_dose(exported_dose, pinn_dose)
+    for frame in (0, -1):
+        np.testing.assert_array_equal(
+            np.round(displacement(exported_dose, ct, frame), 3),
+            np.round(displacement(pinn_dose, original, frame), 3),
+        )
 
 
 @pytest.fixture
@@ -615,3 +559,399 @@ def test_file_size_check(temp_binary_file):
 
     assert result is not None
     assert len(result) == 400  # 100 floats * 4 bytes
+
+
+# Tests for converting image sets that have no DICOM files
+def _make_image_set(path, x_dim, y_dim, pixel_size_cm, patient_position="HFS"):
+    """Supply a two-slice Pinnacle image set that has no DICOM files.
+
+    ``ImageSet_0.img`` holds int16 pixel values, one slice after another,
+    and there is no ``ImageSet_0.DICOM`` directory, so ``convert_image``
+    creates CT files from the pixel values. Header values are strings, as
+    ``PinnacleImage.image_header`` reads them from ``ImageSet_0.header``.
+    """
+    number_of_slices = 2
+    pixels = np.arange(number_of_slices * y_dim * x_dim, dtype="<i2")
+    pixels.tofile(path / "ImageSet_0.img")
+    x_pixdim, y_pixdim = pixel_size_cm
+
+    return SimpleNamespace(
+        logger=logging.getLogger(__name__),
+        path=str(path),
+        image={"ImageSetID": 0},
+        pinnacle=SimpleNamespace(
+            patient_info={
+                "FullName": "Synthetic^Test",
+                "MedicalRecordNumber": "synthetic",
+                "DOB": "20000101",
+            }
+        ),
+        image_header={
+            "patient_position": patient_position,
+            "x_dim": str(x_dim),
+            "y_dim": str(y_dim),
+            "z_dim": str(number_of_slices),
+            "x_pixdim": str(x_pixdim),
+            "y_pixdim": str(y_pixdim),
+            "z_pixdim": "0.3",
+            "x_start_dicom": "-1.5",
+            "y_start_dicom": "2.5",
+            "byte_order": "0",
+            "bytes_pix": "2",
+        },
+        image_info=[
+            {
+                "TablePosition": -0.3 * index,
+                "InstanceUID": f"1.2.3.{10 + index}",
+                "ClassUID": "1.2.840.10008.5.1.4.1.1.2",
+                "SliceNumber": index + 1,
+                "FrameUID": "1.2.3.5",
+                "StudyInstanceUID": "1.2.3.4",
+                "SeriesUID": "1.2.3.6",
+            }
+            for index in range(number_of_slices)
+        ],
+        image_set={"scan_date": "20260101", "scan_time": "120000"},
+    )
+
+
+def _convert(image, export_path):
+    export_path.mkdir()
+    convert_image(image, str(export_path))
+    return [pydicom.dcmread(path) for path in sorted(export_path.glob("CT.*.dcm"))]
+
+
+def _pixel_centre(dataset, row, column):
+    """Patient position (mm) of a pixel centre, by DICOM PS3.3 C.7.6.2.1.1.
+
+    Pixel Spacing is the spacing between adjacent rows, then between
+    adjacent columns (PS3.3 10.7.1.3). Moving one column moves along the
+    row direction, and moving one row moves along the column direction.
+    """
+    position = np.array(dataset.ImagePositionPatient, dtype=float)
+    row_direction = np.array(dataset.ImageOrientationPatient[:3], dtype=float)
+    column_direction = np.array(dataset.ImageOrientationPatient[3:], dtype=float)
+    row_spacing, column_spacing = (float(value) for value in dataset.PixelSpacing)
+
+    return (
+        position
+        + column * column_spacing * row_direction
+        + row * row_spacing * column_direction
+    )
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("patient_position", ["HFS", "HFP", "FFS", "FFP"])
+def test_image_conversion_spaces_pixels_by_their_x_and_y_size(
+    tmp_path, patient_position
+):
+    """Space pixel centres 1 mm apart along x and 2.5 mm apart along y.
+
+    The image set has 0.1 cm X pixels and 0.25 cm Y pixels. Each row of
+    the converted CT runs along the patient's x axis, so adjacent columns
+    must be one X pixel apart and adjacent rows one Y pixel apart.
+    """
+    image = _make_image_set(
+        tmp_path, 3, 3, pixel_size_cm=(0.1, 0.25), patient_position=patient_position
+    )
+
+    datasets = _convert(image, tmp_path / "export")
+
+    assert len(datasets) == 2
+    for dataset in datasets:
+        assert (dataset.Rows, dataset.Columns) == (3, 3)
+        first_pixel = _pixel_centre(dataset, 0, 0)
+        np.testing.assert_allclose(
+            np.abs(_pixel_centre(dataset, 0, 1) - first_pixel), [1.0, 0.0, 0.0]
+        )
+        np.testing.assert_allclose(
+            np.abs(_pixel_centre(dataset, 1, 0) - first_pixel), [0.0, 2.5, 0.0]
+        )
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("x_dim, y_dim", [(4, 2), (2, 4)])
+def test_image_conversion_refuses_unequal_x_and_y_dimensions(tmp_path, x_dim, y_dim):
+    """Write nothing for an image set whose X and Y dimensions differ.
+
+    No test data yet shows how Pinnacle orders the pixel values of such an
+    image set, so its Rows and Columns cannot be checked (issue #1653).
+    """
+    image = _make_image_set(tmp_path, x_dim, y_dim, pixel_size_cm=(0.1, 0.1))
+    export_path = tmp_path / "export"
+    export_path.mkdir()
+
+    with pytest.raises(ValueError, match="X and Y dimensions are not equal"):
+        convert_image(image, str(export_path))
+
+    assert not list(export_path.iterdir())
+
+
+@pytest.mark.pydicom
+def test_image_conversion_writes_patient_name_and_birth_date(tmp_path):
+    image = _make_image_set(tmp_path, 2, 2, pixel_size_cm=(0.1, 0.1))
+
+    datasets = _convert(image, tmp_path / "export")
+
+    assert len(datasets) == 2
+    for dataset in datasets:
+        assert dataset.PatientName == "Synthetic^Test"
+        assert dataset.PatientID == "synthetic"
+        assert dataset.PatientBirthDate == "20000101"
+
+
+class _StubPinnacleExport:
+    """Two image sets without DICOM files, and RT exporters that record calls."""
+
+    def __init__(self, images):
+        self.images = images
+        self.logger = logging.getLogger(__name__)
+        self.calls = []
+        primary = images[0]
+        self.plans = [
+            SimpleNamespace(
+                plan_info={"PlanName": "Plan"},
+                primary_image=primary,
+                uid_prefix=None,
+            )
+        ]
+
+    def export_image(self, image=None, series_uid="", export_path="."):
+        return PinnacleExport.export_image(self, image, series_uid, export_path)
+
+    def export_struct(self, **_):
+        self.calls.append("RTSTRUCT")
+
+    def export_plan(self, **_):
+        self.calls.append("RTPLAN")
+
+    def export_dose(self, **_):
+        self.calls.append("RTDOSE")
+
+
+def _two_image_sets(tmp_path, second_dims):
+    images = []
+    for index, (x_dim, y_dim) in enumerate([(2, 2), second_dims]):
+        folder = tmp_path / f"image_{index}"
+        folder.mkdir()
+        image = _make_image_set(folder, x_dim, y_dim, pixel_size_cm=(0.1, 0.1))
+        image.image_header["series_UID"] = f"1.2.3.{index}"
+        for info in image.image_info:
+            info["SeriesUID"] = f"1.2.3.{index}"
+            info["InstanceUID"] = f"1.2.3.{index}.{info['SliceNumber']}"
+        images.append(image)
+    return images
+
+
+def _cli_args(output_directory, image, modality):
+    return SimpleNamespace(
+        output_directory=str(output_directory),
+        verbose=False,
+        modality=modality,
+        plan=None,
+        trial=None,
+        list=False,
+        image=image,
+        uid_prefix=None,
+        roiskip=None,
+        input_path=str(output_directory),
+        mrn=False,
+    )
+
+
+@pytest.mark.pydicom
+def test_cli_checks_all_raw_images_before_export_and_allows_rt_only_rerun(
+    tmp_path, monkeypatch
+):
+    """``--image all`` checks later series before saving any earlier CT.
+
+    The second image set has 4 X and 2 Y pixels. Running again without
+    ``--image`` and with ``-m RTSTRUCT -m RTPLAN -m RTDOSE`` exports the RT
+    objects and no CT.
+    """
+    images = _two_image_sets(tmp_path, (4, 2))
+    stub = _StubPinnacleExport(images)
+    monkeypatch.setattr(
+        "pymedphys._pinnacle.pinnacle_cli.PinnacleExport", lambda *_: stub
+    )
+    output = tmp_path / "out"
+
+    with pytest.raises(ValueError, match="X and Y dimensions are not equal"):
+        export_cli(_cli_args(output, "all", ["RTSTRUCT", "RTPLAN", "RTDOSE"]))
+
+    assert not list(output.iterdir())
+    assert not stub.calls
+
+    export_cli(_cli_args(output, None, ["RTSTRUCT", "RTPLAN", "RTDOSE"]))
+
+    assert stub.calls == ["RTSTRUCT", "RTPLAN", "RTDOSE"]
+    assert not list(output.iterdir())
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("patient_position", ["HFS", "HFP", "FFS", "FFP"])
+def test_ct_and_dose_share_the_same_landmarks(tmp_path, patient_position):
+    """Four CT rows coincide with the first four rows of a five-row dose.
+
+    Native x starts at -1.5 cm in both files. The highest native y centre
+    is 4 cm in both files. The CT planes have native z indices 1 and 2 in
+    the dose. The prescription is at column 1, row 1 on the first CT.
+    """
+    spacing = (0.25, 0.5, 0.375)
+    plan = _make_oriented_plan(
+        tmp_path, patient_position, spacing, _field_with_curvature()
+    )
+    image = _make_image_set(tmp_path, 4, 4, spacing[:2], patient_position)
+    image.image_header["z_pixdim"] = "0.375"
+    image.image["StudyID"] = "1"
+    for index, info in enumerate(image.image_info):
+        info["TablePosition"] = -3 + (index + 1) * spacing[2]
+    plan.primary_image = image
+    output = tmp_path / "export"
+    ct_slices = _convert(image, output)
+    PinnacleExport.export_dose(plan, export_path=output)
+    dose = pydicom.dcmread(next(output.glob("RD.*.dcm")))
+    positions = voxel_positions(dose)
+    for index, ct in enumerate(ct_slices):
+        assert ct.FrameOfReferenceUID == dose.FrameOfReferenceUID
+        frame = index + 1 if patient_position.startswith("FF") else 4 - index
+        np.testing.assert_array_equal(
+            ct.pixel_array, index * 16 + np.arange(16).reshape(4, 4)
+        )
+        for row, column in np.ndindex((4, 4)):
+            np.testing.assert_array_equal(
+                _pixel_centre(ct, row, column), positions[frame, row, column]
+            )
+        if index == 0:
+            np.testing.assert_array_equal(
+                _pixel_centre(ct, 1, 1), plan.convert_point(dict(plan.points[0]))
+            )
+            step = float(dose.DoseGridScaling)
+            assert abs(dose.pixel_array[frame, 1, 1] * step - 1) <= step / 2
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("x_start_dicom", None),
+        ("y_start_dicom", None),
+        ("patient_position", "FFDR"),
+        ("byte_order", None),
+        ("byte_order", "1"),
+        ("bytes_pix", "4"),
+        ("x_pixdim", "0"),
+        ("y_pixdim", "nan"),
+        ("z_dim", "3"),
+    ],
+)
+def test_raw_ct_without_verified_geometry_writes_nothing(tmp_path, key, value):
+    image = _make_image_set(tmp_path, 4, 4, (0.25, 0.5))
+    if value is None:
+        del image.image_header[key]
+    else:
+        image.image_header[key] = value
+    with pytest.raises(ValueError, match="original DICOM"):
+        convert_image(image, tmp_path)
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.slow
+@pytest.mark.pydicom
+@pytest.mark.parametrize("plan_index", range(4))
+def test_native_raw_ct_against_original_ct(orientation_pinn, tmp_path, plan_index):
+    """Compare the first available native plane with its original DICOM CT.
+
+    The archive contains one original slice per orientation. Compare the
+    corresponding raw plane without writing a second full volume.
+    """
+    image = orientation_pinn.plans[plan_index].primary_image
+    stem = f"ImageSet_{image.image['ImageSetID']}"
+    (path,) = (Path(image.path) / f"{stem}.DICOM").glob("*.dcm")
+    original = pydicom.dcmread(path)
+    info = image.image_info[0]
+    assert original.SOPInstanceUID == info["InstanceUID"]
+    with (Path(image.path) / f"{stem}.img").open("rb") as stream:
+        first = stream.read(original.Rows * original.Columns * 2)
+    (tmp_path / f"{stem}.img").write_bytes(first)
+    plane = SimpleNamespace(
+        logger=image.logger,
+        pinnacle=image.pinnacle,
+        path=tmp_path,
+        image=image.image,
+        image_header={**image.image_header, "z_dim": "1"},
+        image_info=[info],
+        image_set=image.image_set,
+    )
+    create_image_files(plane, tmp_path)
+    raw = pydicom.dcmread(next(tmp_path.glob("CT.*.dcm")))
+    assert raw.FrameOfReferenceUID == original.FrameOfReferenceUID
+
+    # Native CT intensities differ slightly from the original DICOM. Identify
+    # the reflection by the least residual variance across the entire plane.
+    feet_first = original.PatientPosition.startswith("FF")
+    reference = original.pixel_array.astype(float)
+    expected = reference[:, ::-1] if feet_first else reference
+    pixels = raw.pixel_array
+    error = np.var(pixels - expected)
+    for reflected in (expected[::-1], expected[:, ::-1], expected[::-1, ::-1]):
+        assert error < np.var(pixels - reflected)
+
+    # The six-place native header matches single-precision conversion of
+    # the original mm coordinates to cm, including the y shift to the last
+    # row. In the prone data, computing that shift in double precision
+    # instead would give -40.8928125 cm in place of -40.892815 cm.
+    start_column = original.Columns - 1 if feet_first else 0
+    start = _pixel_centre(original, 0, start_column)
+    row_step = np.float32(original.PixelSpacing[0]) / np.float32(10)
+    column_step = np.float32(original.PixelSpacing[1]) / np.float32(10)
+    row_direction = original.ImageOrientationPatient[4]
+    bottom_y = (
+        np.float32(start[1]) / np.float32(10)
+        + np.float32((original.Rows - 1) * row_direction) * row_step
+    )
+    first_x = np.float32(start[0]) / np.float32(10)
+    header = plane.image_header
+    assert abs(float(header["x_start_dicom"])) == abs(float(f"{first_x:.6f}"))
+    assert abs(float(header["y_start_dicom"])) == abs(float(f"{bottom_y:.6f}"))
+    assert float(header["x_pixdim"]) == float(f"{column_step:.6f}")
+    assert float(header["y_pixdim"]) == float(f"{row_step:.6f}")
+
+    # The input differs from the original by conversion to native centres
+    # and by the header's half-unit rounding of each term. Bound both
+    # separately. Include binary64 arithmetic of the patient positions.
+    conversion = abs(
+        np.array([first_x, bottom_y], dtype=float) * 10
+        - _pixel_centre(original, original.Rows - 1, start_column)[:2]
+    )
+    half_unit_mm = 0.5e-6 * 10
+    extent = np.array([original.Columns, original.Rows]) * original.PixelSpacing[::-1]
+    for row, column in [(0, 0), (47, 139), (raw.Rows - 1, raw.Columns - 1)]:
+        original_column = raw.Columns - 1 - column if feet_first else column
+        difference = abs(
+            _pixel_centre(raw, row, column)
+            - _pixel_centre(original, row, original_column)
+        )
+        terms = np.array([column + 1, raw.Rows - row])
+        # One multiplication and one addition per coordinate per dataset.
+        bound = conversion + terms * half_unit_mm + 4 * np.spacing(extent)
+        assert np.all(difference[:2] <= bound)
+        assert difference[2] == 0
+
+
+@pytest.mark.pydicom
+def test_cli_all_writes_each_valid_image_set_then_the_rt_objects(tmp_path, monkeypatch):
+    images = _two_image_sets(tmp_path, (4, 4))
+    stub = _StubPinnacleExport(images)
+    monkeypatch.setattr(
+        "pymedphys._pinnacle.pinnacle_cli.PinnacleExport", lambda *_: stub
+    )
+    output = tmp_path / "out"
+    export_cli(_cli_args(output, "all", []))
+    assert sorted(path.name for path in output.glob("CT.*.dcm")) == [
+        "CT.1.2.3.0.1.dcm",
+        "CT.1.2.3.0.2.dcm",
+        "CT.1.2.3.1.1.dcm",
+        "CT.1.2.3.1.2.dcm",
+    ]
+    assert stub.calls == ["RTSTRUCT", "RTPLAN", "RTDOSE"]

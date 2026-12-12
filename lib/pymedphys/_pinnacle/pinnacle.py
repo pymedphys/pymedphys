@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -258,6 +259,14 @@ class PinnacleExport:
             export_path : str, optional
                 The file system path where the DICOM objects should be
                 exported to.
+
+        Raises
+        ------
+            ValueError
+                If a series without original DICOM data has unequal X and
+                Y dimensions, missing DICOM origins, unsupported raw pixel
+                encoding or orientation, or inconsistent size or spacing.
+                Supply the original DICOM CT series when possible.
         """
 
         if not image and not series_uid:
