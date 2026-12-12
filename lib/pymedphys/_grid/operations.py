@@ -123,7 +123,10 @@ def _blend(a, b, left, right, query):
     coordinates = left, right, query
     # The interval can exceed the range of float64. Halve only those
     # intervals, preserving subnormal spacings elsewhere in the batch.
-    wide = (left < 0) & (right > sys.float_info.max + np.minimum(left, 0.0))
+    # Include ties since the limit itself can round to the right endpoint.
+    wide = (
+        (left < 0) & (right > 0) & (right >= sys.float_info.max + np.minimum(left, 0.0))
+    )
     if np.any(wide):
         scale = np.where(wide, 0.5, 1.0)
         left, right, query = left * scale, right * scale, query * scale
@@ -158,11 +161,11 @@ def _blend(a, b, left, right, query):
 
         first = share(a, wa, right - query)
         second = share(b, wb, query - left)
-        _add_shares(result, different, first, second, a, b, coordinates)
+        _add_shares(result, different, first, second, a, b, coordinates, wide)
     return result
 
 
-def _add_shares(result, different, first, second, a, b, coordinates):
+def _add_shares(result, different, first, second, a, b, coordinates, wide):
     """Recompute vulnerable float64 sums from the original binary numbers."""
     if result.dtype != np.float64:
         np.add(first, second, out=result, where=different)
@@ -178,7 +181,7 @@ def _add_shares(result, different, first, second, a, b, coordinates):
     # errors in either weight. Even the two distances can round to the same
     # number. Recompute just these elements, using the unscaled positions.
     cancellation = np.abs(result) < np.minimum(np.abs(first), np.abs(second))
-    refine = huge | (finite & cancellation)
+    refine = huge | (finite & (cancellation | wide))
     if np.any(refine):
         positions = [np.broadcast_to(v, result.shape) for v in coordinates]
         for i in np.flatnonzero(refine):
@@ -261,7 +264,9 @@ def sample_values(grid: Grid, positions: Mapping[str, object]) -> NDArray[Any]:
     def evaluate(indices):
         axis = len(indices)
         if axis == len(vectors):
-            return np.asarray(values[indices], dtype=np.result_type(values, np.float64))
+            # Keep the original samples until the first blend. Opposite
+            # integers can cancel to a value determined by their low bits.
+            return np.asarray(values[indices])
         lower, upper = brackets[axis]
         a = evaluate((*indices, lower))
         if np.array_equal(lower, upper):

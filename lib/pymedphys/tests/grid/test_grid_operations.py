@@ -14,6 +14,7 @@
 
 """Grid operations keep physical locations attached to samples."""
 
+import math
 import pickle
 import sys
 
@@ -250,3 +251,28 @@ def test_complex_interpolation_preserves_both_signed_components():
     grid = Grid(coords * (1 - 1j), {"x": coords})
     assert grid.interp(x=1).values.item() == 1 - 1j
     assert grid.sample(x=-1).item() == -1 + 1j
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_opposite_integer_samples_retain_their_low_bit(reverse):
+    grid = Grid(np.array([2**53 + 1, -(2**53)], dtype=np.int64), {"x": [-1, 1]})
+    if reverse:
+        grid = grid.isel(x=slice(None, None, -1))
+    # f(x) = 1/2 - (2**53 + 1/2) * x. The outer results at
+    # plus or minus 2**-55 round to 1/4 and 3/4, respectively.
+    points = [-(2.0**-55), 0.0, 2.0**-55]
+    expected = [0.75, 0.5, 0.25]
+    np.testing.assert_array_equal(grid.sample(x=points), expected)
+    np.testing.assert_array_equal(grid.interp(x=points).values, expected)
+
+
+def test_span_that_ties_the_rounded_overflow_limit():
+    maximum = sys.float_info.max
+    step = math.ulp(maximum)
+    # The width is exactly halfway between max and 2**1024. Adding
+    # the negative endpoint to max rounds onto the positive endpoint.
+    grid = Grid([1.0, 3.0], {"x": [-1.5 * step, maximum - step]})
+    with np.errstate(over="raise"):
+        expected = np.nextafter(2.0, 3.0)
+        assert grid.sample(x=maximum / 2).item() == expected
+        assert grid.interp(x=maximum / 2).values.item() == expected
