@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020 Cancer Care Associates
 
@@ -378,12 +379,16 @@ def plot_and_save_results(
     return fig
 
 
-@st.cache_data(hash_funcs={pymedphys.Delivery: hash})
 def calculate_metersetmap(delivery):
+    return _cached_metersetmap(delivery, MAX_LEAF_GAP, GRID_SPACING, LEAF_PAIR_WIDTHS)
+
+
+@st.cache_data
+def _cached_metersetmap(delivery, max_leaf_gap, spacing, leaf_pair_widths):
+    # Let Streamlit walk the entire delivery tuple. Python's hash alone
+    # can be identical for fields that differ by a millimetre.
     return delivery.metersetmap_grid(
-        max_leaf_gap=MAX_LEAF_GAP,
-        spacing=GRID_SPACING,
-        leaf_pair_widths=LEAF_PAIR_WIDTHS,
+        max_leaf_gap=max_leaf_gap, spacing=spacing, leaf_pair_widths=leaf_pair_widths
     )
 
 
@@ -399,7 +404,18 @@ def calculate_batch_metersetmap(deliveries):
     return first.with_values(total)
 
 
-@st.cache_data
+def _grid_key(grid):
+    # Streamlit samples large arrays. A single changed pixel can matter.
+    return (
+        grid.coordinate_system,
+        tuple((name, coord.tobytes()) for name, coord in grid.coords.items()),
+        tuple(grid.fixed_coords.items()),
+        grid.dtype.str,
+        grid.values.tobytes(),
+    )
+
+
+@st.cache_data(hash_funcs={pymedphys.Grid: _grid_key})
 def calculate_gamma(reference_metersetmap, evaluation_metersetmap, gamma_options):
     return pymedphys.gamma(
         reference_metersetmap, evaluation_metersetmap, **gamma_options
@@ -468,6 +484,32 @@ def advanced_debugging(config):
 
             agree = np.allclose(baseline_image, evaluation_image)
             st.write(f"Images Agree: `{agree}`")
+
+
+def stop_unless_deliveries_loaded(reference_results, evaluation_results):
+    """Stop the script, with a message, unless both sides have deliveries.
+
+    The input methods return no deliveries until data has been selected and
+    loaded without error.
+    """
+    missing = [
+        side
+        for side, results in (
+            ("reference", reference_results),
+            ("evaluation", evaluation_results),
+        )
+        if not results.get("deliveries")
+    ]
+
+    if missing:
+        st.write(
+            _exceptions.InputRequired(
+                f"There are no {' or '.join(missing)} deliveries to compare. "
+                "Load them under 'Selection of data to compare', then press "
+                "'Run Calculation' again."
+            )
+        )
+        st.stop()
 
 
 def run_calculation(
@@ -804,6 +846,8 @@ def main():
     )
 
     if st.button("Run Calculation", disabled=gamma_options is None):
+        stop_unless_deliveries_loaded(reference_results, evaluation_results)
+
         st.write(
             """
             ### MetersetMap usage warning

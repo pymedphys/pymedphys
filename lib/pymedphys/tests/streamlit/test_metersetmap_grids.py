@@ -36,13 +36,14 @@ def _fixed_field(mu):
 def test_named_grid_batch_arithmetic_and_gamma_cache(monkeypatch):
     pytest.importorskip("streamlit")
     from pymedphys._streamlit.apps.metersetmap.main import (
+        _cached_metersetmap,
         calculate_batch_metersetmap,
         calculate_gamma,
         calculate_metersetmap,
     )
 
     first, second = _fixed_field(10.0), _fixed_field(20.0)
-    calculate_metersetmap.clear()
+    _cached_metersetmap.clear()
     calculate_gamma.clear()
     try:
         reference = calculate_batch_metersetmap([first, second])
@@ -81,7 +82,7 @@ def test_named_grid_batch_arithmetic_and_gamma_cache(monkeypatch):
         assert len(calls) == 2
     finally:
         calculate_gamma.clear()
-        calculate_metersetmap.clear()
+        _cached_metersetmap.clear()
 
 
 def test_batch_aligns_reversed_grids_and_refuses_shifted_grids(monkeypatch):
@@ -159,3 +160,56 @@ def test_early_stopping_reports_counts_without_mean_or_maximum():
     assert "upper bounds" in summary
     assert "mean" not in summary
     assert "maximum" not in summary
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_equal_python_hashes_do_not_substitute_an_aperture(reverse):
+    pytest.importorskip("streamlit")
+    app = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+    # A 10 mm jaw by 4 or 3 mm opening, exposed to 10 MU.
+    fields = [
+        pymedphys.Delivery(
+            (0.0, 10.0), (0.0, 0.0), (0.0, 0.0), [[(a, 5.0)] * 80] * 2, [(5.0, 5.0)] * 2
+        )
+        for a in (-1.0, -2.0)
+    ]
+    assert hash(fields[0]) == hash(fields[1])
+    if reverse:
+        fields.reverse()
+    from pymedphys._streamlit.apps.metersetmap.main import _cached_metersetmap
+
+    _cached_metersetmap.clear()
+    direct = [
+        d.metersetmap_grid(
+            max_leaf_gap=410, spacing=1, leaf_pair_widths=app.LEAF_PAIR_WIDTHS
+        )
+        for d in fields
+    ]
+    expected = [300, 400] if reverse else [400, 300]
+    assert [g.values.sum() for g in direct] == expected
+    for _ in range(2):
+        cached = [app.calculate_metersetmap(d) for d in fields]
+        for grid, original in zip(cached, direct, strict=True):
+            np.testing.assert_array_equal(grid.values, original.values)
+        result = pymedphys.gamma(*cached, 3, 0.5, gamma_cap=2)
+        assert (result.passed, result.analysed) == ((32, 40) if reverse else (30, 50))
+
+
+def test_cache_includes_geometry_and_every_grid_value(monkeypatch):
+    pytest.importorskip("streamlit")
+    app = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+    field = _fixed_field(5.0)
+    first = app.calculate_metersetmap(field)
+    monkeypatch.setattr(app, "MAX_LEAF_GAP", 400)
+    assert app.calculate_metersetmap(field).shape != first.shape
+
+    from pymedphys._streamlit.apps.metersetmap.main import _grid_key
+
+    coords = {"x": np.arange(200_000.0)}
+    a = pymedphys.Grid(np.ones(200_000), coords)
+    b = a.with_values(a.values.copy())
+    changed = a.values.copy()
+    changed[427] = 0
+    c = a.with_values(changed)
+    assert _grid_key(a) == _grid_key(b)
+    assert _grid_key(a) != _grid_key(c)

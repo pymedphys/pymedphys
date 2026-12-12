@@ -280,7 +280,6 @@ def trf_input_method(config, patient_id="", key_namespace="", **_):
     }
 
 
-@st.cache_data()
 def _read_trf(path_or_binary):
     try:
         path_or_binary.seek(0)

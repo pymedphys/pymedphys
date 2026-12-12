@@ -24,7 +24,6 @@ from pymedphys._streamlit.utilities import exceptions as _exceptions
 from pymedphys._utilities import patient as utl_patient
 
 
-@st.cache_data
 def load_icom_stream(icom_path):
     with lzma.open(icom_path, "r") as f:
         contents = f.read()
@@ -47,7 +46,7 @@ def icom_input_method(
     config, patient_id="", key_namespace="", advanced_mode=False, **_
 ):
     """Streamlit GUI method to facilitate iCOM data provision to the
-    mudensity GUI.
+    MetersetMap comparison app.
 
     Notes
     -----
