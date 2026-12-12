@@ -16,16 +16,20 @@
 
 from __future__ import annotations
 
+import functools
 import itertools
 import numbers
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Literal, overload
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Literal, ParamSpec, TypeVar, overload
 
 from pymedphys._imports import numpy as np
 
+from pymedphys._dicom.dose import DoseGrid, check_dose_compatibility
+from pymedphys._grid.grid import Grid
+
 from .implementation import shell
-from .result import GammaResult, GammaSettings, build_result, current_provenance
-from .utilities import run_input_checks, warn_caller
+from .result import GammaGrid, GammaSettings, current_provenance
+from .utilities import warn_caller
 
 if TYPE_CHECKING:
     import numpy.typing as npt
@@ -33,6 +37,12 @@ if TYPE_CHECKING:
     _Criteria = Sequence[float] | npt.NDArray
 
 _INTERPOLATORS = ("pymedphys", "scipy")
+
+
+def _boolean(value, name: str) -> bool:
+    if not isinstance(value, (bool, np.bool_)):
+        raise TypeError(f"{name} must be a Boolean.")
+    return bool(value)
 
 
 def _real_number(value, name: str) -> float:
@@ -51,6 +61,15 @@ def _whole_number(value, name: str) -> int:
 
 def _criteria(value, name: str) -> tuple[tuple[float, ...], bool]:
     """The criteria as floats, and whether they were given as a list."""
+    # NumPy otherwise discards a mask and can turn a Boolean into 0 or 1.
+    items = value if isinstance(value, (list, tuple)) else (value,)
+    if any(
+        np.ma.isMaskedArray(item)
+        or isinstance(item, (bool, np.bool_))
+        or (isinstance(item, np.ndarray) and item.dtype.kind == "b")
+        for item in items
+    ):
+        raise TypeError(f"{name} needs unmasked numbers without Boolean flags.")
     array = np.asarray(value)
     if array.dtype.kind not in "iuf":
         raise TypeError(f"{name} must be a number or a list of numbers, not {value!r}.")
@@ -104,12 +123,90 @@ def _random_record(random_subset, random_state):
     return random_subset, "seed", seed
 
 
+_GRID_CALL = (
+    "gamma takes two Grid objects. Use "
+    "pymedphys.gamma(reference, evaluation, dose_criterion_percent, "
+    "distance_criterion_mm)."
+)
+_LEGACY_ARGUMENTS = {
+    "axes_reference",
+    "dose_reference",
+    "axes_evaluation",
+    "dose_evaluation",
+    "dose_percent_threshold",
+    "distance_mm_threshold",
+}
+_Parameters = ParamSpec("_Parameters")
+_Result = TypeVar("_Result")
+
+
+def _explain_old_call(
+    function: Callable[_Parameters, _Result],
+) -> Callable[_Parameters, _Result]:
+    @functools.wraps(function)
+    def wrapped(*args: _Parameters.args, **kwargs: _Parameters.kwargs) -> _Result:
+        if len(args) > 4 or _LEGACY_ARGUMENTS.intersection(kwargs):
+            raise TypeError(_GRID_CALL)
+        return function(*args, **kwargs)
+
+    return wrapped
+
+
+def _working_dimensions(reference: Grid, evaluation: Grid) -> tuple[str, ...]:
+    if not isinstance(reference, Grid) or not isinstance(evaluation, Grid):
+        raise TypeError(_GRID_CALL)
+    if isinstance(reference, DoseGrid) and isinstance(evaluation, DoseGrid):
+        check_dose_compatibility(reference, evaluation)
+    names = set(reference.dims).union(reference.fixed_coords)
+    other_names = set(evaluation.dims).union(evaluation.fixed_coords)
+    if not 1 <= len(names) <= 3:
+        raise ValueError("Gamma requires one, two or three dimensions.")
+    if names != other_names:
+        raise ValueError(
+            "Gamma grids must have the same dimension names. "
+            f"Got {sorted(names)} and {sorted(other_names)} including fixed coordinates."
+        )
+    if reference.coordinate_system != evaluation.coordinate_system:
+        raise ValueError(
+            "Gamma grids must state the same coordinate system or both leave it "
+            f"unset. Got {reference.coordinate_system!r} and "
+            f"{evaluation.coordinate_system!r}."
+        )
+
+    patient_dims = ("z", "y", "x")
+    named = tuple(name for name in patient_dims if name in names)
+    return named + tuple(sorted(names.difference(patient_dims)))
+
+
+def _full_coords(grid: Grid):
+    """Treat a fixed position as a one-point dimension for the search."""
+    return {
+        **grid.coords,
+        **{name: np.array([point]) for name, point in grid.fixed_coords.items()},
+    }
+
+
+def _working_arrays(grid: Grid, dims: tuple[str, ...]):
+    """Put coordinate vectors and samples in ascending working order."""
+    coords = _full_coords(grid)
+    selection = tuple(
+        slice(None, None, -1) if coords[name][0] > coords[name][-1] else slice(None)
+        for name in dims
+    )
+    layout = tuple(coords)
+    values = grid.values.reshape(tuple(len(points) for points in coords.values()))
+    order = tuple(layout.index(name) for name in dims)
+    return (
+        tuple(coords[name][index] for name, index in zip(dims, selection, strict=True)),
+        values.transpose(order)[selection],
+        selection,
+    )
+
+
 @overload
 def gamma(
-    axes_reference,
-    dose_reference,
-    axes_evaluation,
-    dose_evaluation,
+    reference: Grid,
+    evaluation: Grid,
     dose_criterion_percent: float,
     distance_criterion_mm: float,
     *,
@@ -124,15 +221,13 @@ def gamma(
     search_step_fraction: float | None = None,
     interpolator: Literal["pymedphys", "scipy"] | None = None,
     memory_budget_bytes: int | None = None,
-) -> GammaResult: ...
+) -> GammaGrid: ...
 
 
 @overload
 def gamma(
-    axes_reference,
-    dose_reference,
-    axes_evaluation,
-    dose_evaluation,
+    reference: Grid,
+    evaluation: Grid,
     dose_criterion_percent: _Criteria,
     distance_criterion_mm: float | _Criteria,
     *,
@@ -147,15 +242,13 @@ def gamma(
     search_step_fraction: float | None = None,
     interpolator: Literal["pymedphys", "scipy"] | None = None,
     memory_budget_bytes: int | None = None,
-) -> tuple[GammaResult, ...]: ...
+) -> tuple[GammaGrid, ...]: ...
 
 
 @overload
 def gamma(
-    axes_reference,
-    dose_reference,
-    axes_evaluation,
-    dose_evaluation,
+    reference: Grid,
+    evaluation: Grid,
     dose_criterion_percent: float,
     distance_criterion_mm: _Criteria,
     *,
@@ -170,14 +263,13 @@ def gamma(
     search_step_fraction: float | None = None,
     interpolator: Literal["pymedphys", "scipy"] | None = None,
     memory_budget_bytes: int | None = None,
-) -> tuple[GammaResult, ...]: ...
+) -> tuple[GammaGrid, ...]: ...
 
 
+@_explain_old_call
 def gamma(
-    axes_reference,
-    dose_reference,
-    axes_evaluation,
-    dose_evaluation,
+    reference: Grid,
+    evaluation: Grid,
     dose_criterion_percent,
     distance_criterion_mm,
     *,
@@ -202,53 +294,38 @@ def gamma(
 
     Parameters
     ----------
-    axes_reference : tuple of array_like
-        The reference coordinates: one 1D array for each dimension of
-        ``dose_reference``, in the order of its dimensions. Ascending and
-        descending axes are both accepted and keep their order in the
-        result. A single 1D NumPy array is accepted for one-dimensional
-        doses.
-    dose_reference : array_like
-        The reference dose grid, of bool, integer, or real floating-point
-        values. Gamma is found for each point of this grid and returned on
-        it. Both doses are calculated in float64 whatever their dtype, so a
-        result is the one for the same values cast to float64. That cast is
-        exact for bool, float16, float32, and integers up to ``2**53`` in
-        magnitude. It rounds extended precision, and a value too large to
-        round to a finite float64 becomes infinite, which raises
-        ``ValueError`` as an infinite dose does.
+    reference : pymedphys.Grid
+        The reference dose and its coordinates in mm. The result follows
+        its dimension order and direction. Both doses may contain bool,
+        integer or real floating-point values in the same dose units. The
+        calculation uses float64, which can round extended precision and
+        integers beyond ``2**53`` in magnitude.
 
-        A masked array's mask is honoured only by the default
-        ``normalisation_dose``, which ignores masked values, and by the
-        checks for NaN and infinite doses, which skip masked values apart
-        from positive infinity. The cutoff and the search read the values
-        under the mask, so a masked point is eligible for analysis as an
-        unmasked one is. To leave reference points out of the analysis, set
-        them to NaN and pass ``exclude_nan_reference=True``, for example
-        with ``np.ma.filled(dose_reference.astype(float), np.nan)``.
-    axes_evaluation : tuple of array_like
-        The evaluation coordinates, in the same form. Unevenly spaced axes
-        need the SciPy interpolator. An axis with a single value makes the
-        evaluation grid a plane, line or point with no thickness, such as a
-        single-frame RT Dose. Gamma then searches within that plane, line or
-        point only, and adds each reference point's distance from it, so
-        results do not depend on the coordinate origin.
-    dose_evaluation : array_like
-        The evaluation dose grid, of bool, integer, or real floating-point
-        values, which is interpolated and searched around each reference
-        point. It is calculated in float64, as ``dose_reference`` is. A
-        masked array's mask is honoured only by the check for NaN and
-        infinite doses, which skips masked values. The search interpolates
-        the values under the mask, so a masked NaN or infinity that it
-        reaches can change gamma, or raise ``RuntimeError`` if gamma cannot
-        then be found for an analysed reference point. Where evaluation dose
-        is missing, crop the evaluation grid to the region with valid dose.
+        To exclude reference samples, fill them with NaN before making the
+        grid and set ``exclude_nan_reference=True``.
+    evaluation : pymedphys.Grid
+        The evaluation dose and its coordinates in mm. Dimension names
+        must match the reference by name. Both grids must state the same
+        coordinate system or leave it unset. Bring the coordinates into a
+        common physical frame and apply any required registration before
+        comparing the grids. Their geometry may have different spacing,
+        dimensions in a different order, and different extents.
+        Fixed coordinates retained by ``isel`` count as dimensions of length
+        one. Two DICOM dose grids must have compatible units and dose types.
+        Check that relative doses share a scale and that the summations
+        and biological models are appropriate for the comparison.
+
+        Unevenly spaced coordinates need the SciPy interpolator. A
+        dimension with one coordinate makes the evaluation grid a plane,
+        line or point with no thickness. Gamma searches that extent and
+        includes each reference point's distance from it. Crop to valid
+        evaluation values when samples are missing.
     dose_criterion_percent : float or list of float
         The dose-difference criterion, in percent of ``normalisation_dose``
         for global normalisation, or of each reference point's dose for
         local normalisation.
     distance_criterion_mm : float or list of float
-        The distance-to-agreement criterion, in the units of the axes.
+        The distance-to-agreement criterion, in mm.
     lower_dose_cutoff_percent : float, optional
         Reference points whose dose is below this percentage of
         ``normalisation_dose`` are not analysed. Defaults to 20.
@@ -282,18 +359,16 @@ def gamma(
     random_state : int or numpy.random.Generator, optional
         A seed or generator that selects the ``random_subset``. Defaults to
         NumPy's global random state, so :func:`numpy.random.seed` applies.
-        The result identifies the analysed points exactly. A seed selects
-        the same points again only with the same version of NumPy.
+        To repeat a sample, use the same NumPy version, integer seed,
+        subset size, and eligible reference points with the same dimension
+        names. For a generator or the global state, the result records
+        the source only.
     exclude_nan_reference : bool, optional
-        Leave reference points whose dose is NaN out of the analysis, for
-        example unmeasured detector positions or points outside a region of
-        interest. They are not analysed, and the default
-        ``normalisation_dose`` ignores them. Defaults to False, which raises
-        ``ValueError`` if ``dose_reference`` holds NaN where it is not
-        masked, so that NaN from an upstream error is not silently dropped.
-        Infinite reference doses, and NaN or infinite evaluation doses, raise
-        ``ValueError`` where they are not masked, and positive infinity in
-        ``dose_reference`` raises it even where masked.
+        If True, exclude NaNs in ``reference.values`` from the analysis
+        and from the default normalisation dose. The default, False,
+        raises ``ValueError`` for these NaNs. Infinite reference doses
+        and any non-finite values in ``evaluation.values`` always raise
+        ``ValueError``. A grid refuses masked arrays.
     search_step_fraction : float, optional
         The step between search shells, and between the points sampled on
         each shell, as a fraction of the distance criterion. It must be
@@ -344,16 +419,9 @@ def gamma(
         percentage passed can be the same at two steps and still be wrong.
     interpolator : {"pymedphys", "scipy"}, optional
         The implementation that interpolates the evaluation dose. Both
-        interpolate linearly on the evaluation coordinates after conversion
-        to float64. NumPy's type promotion when combining reference
-        coordinates and shell offsets determines the dtype of the query
-        array passed to the interpolator. SciPy converts that array to
-        float64. For the "pymedphys" interpolator, supply float64 reference
-        arrays if their dtype is unsupported by Numba, such as a wider
-        ``numpy.longdouble``. Float64 conversion can round wider floating-point
-        coordinates and integers beyond ``2**53`` in magnitude. Follow the
-        common-origin advice under ``search_step_fraction`` before casting
-        when the offsets are small relative to the coordinates.
+        interpolate linearly in float64. Where positions have a large
+        common offset, apply the common-origin advice under
+        ``search_step_fraction`` before making the grids.
 
         By default the calculation uses "pymedphys", or "scipy" where the
         evaluation coordinates are unevenly spaced, without a warning, and
@@ -370,20 +438,24 @@ def gamma(
 
     Returns
     -------
-    GammaResult or tuple of GammaResult
+    GammaGrid or tuple of GammaGrid
         One result when both criteria are single numbers. When either is a
         list, a tuple with one result for each combination, in the order
         given with the dose criteria varying slowest. Each is what a call
         with that pair alone returns: a list shares work between the dose
         criteria and never changes a result.
 
-        A result holds the gamma values on the reference grid, the reference
-        axes, the numbers of eligible, analysed and passing points, and every
-        setting used. ``result.gamma`` has the shape and index order of
-        ``dose_reference``, and ``result.axes`` are its coordinates; use them
-        when plotting. If the reference came from
-        :func:`pymedphys.dicom.zyx_and_dose_from_dataset`, that order can
-        differ from the DICOM dataset's raw ``pixel_array``.
+        The values and named coordinates follow the reference grid's layout.
+        Use ``result.values`` for the gamma array and ``result.coords`` for
+        its coordinates. The result keeps the settings described by
+        :class:`pymedphys.GammaSettings`, package versions, and analysed
+        and passing counts. ``result.settings.eligible`` counts
+        the eligible points in the whole calculation before sampling.
+
+        Both grids are searched in ascending working order, with any of
+        ``z``, ``y``, ``x`` first in that order and the other names in
+        alphabetical order. A fixed seed selects the same physical points
+        regardless of the input layouts.
 
         A reference point is analysed when its dose is at or above the lower
         dose cutoff and, if ``random_subset`` is set, it was selected. Every
@@ -399,24 +471,16 @@ def gamma(
     Raises
     ------
     TypeError
-        If an option has the wrong type, or either dose grid holds values
-        that are not real numbers, such as complex, object, or text values.
-        A complex dose is refused even when its imaginary parts are zero.
+        If an input is not a grid, an option has the wrong type, or either
+        grid holds values that are not real numbers.
     ValueError
-        If a criterion is not finite and greater than zero, a list of
-        criteria is empty or repeats a value, the axes do not match the
-        doses, an evaluation axis has a spacing too large for float64, which
-        needs a coordinate beyond about 9e307 in magnitude, either dose grid
-        holds an unmasked value that is infinite or becomes infinite in
-        float64, ``dose_reference`` holds positive infinity, or a value that
-        becomes it, under its mask, ``dose_evaluation`` holds an unmasked
-        NaN or is wholly masked, ``dose_reference`` holds an unmasked NaN
-        (unless ``exclude_nan_reference=True``) or every value outside its
-        mask is NaN, local normalisation meets an analysed reference point
-        of zero dose, or another option is outside its documented range.
+        If dimensions, coordinate systems or RT Dose quantities disagree, a
+        criterion or setting is invalid, coordinates exceed the numeric
+        range of the search, or the doses are infinite or contain NaN where
+        it is disallowed. Local normalisation requires a non-zero dose at
+        every selected reference point.
     RuntimeError
-        If gamma cannot be found for an analysed reference point because the
-        search reached NaN or infinity under the mask of ``dose_evaluation``.
+        If gamma cannot be calculated for a selected reference point.
 
     Warns
     -----
@@ -438,26 +502,33 @@ def gamma(
     >>> import numpy as np
     >>> import pymedphys
     >>> position = np.arange(5.0)
-    >>> reference = np.array([0.1, 1.0, 1.0, 1.0, 1.0])
-    >>> evaluation = np.array([0.1, 1.0, 1.02, 1.05, 1.0])
-    >>> result = pymedphys.gamma(position, reference, position, evaluation, 3, 0.1)
-    >>> result.passed, result.analysed
+    >>> reference = pymedphys.Grid([0.1, 1.0, 1.0, 1.0, 1.0], {"x": position})
+    >>> evaluation = pymedphys.Grid([0.1, 1.0, 1.02, 1.05, 1.0], {"x": position})
+    >>> result = pymedphys.gamma(reference, evaluation, 3, 0.1)
+    >>> counts = result.counts
+    >>> counts.passed, counts.analysed
     (3, 4)
-    >>> result.percent_passed
+    >>> counts.percent_passed
     75.0
-    >>> np.isnan(result.gamma)
+    >>> np.isnan(result.values)
     array([ True, False, False, False, False])
     >>> result.settings.lower_dose_cutoff_percent
     20.0
 
     A list of criteria gives one result for each combination.
 
-    >>> results = pymedphys.gamma(
-    ...     position, reference, position, evaluation, [3, 6], 0.1
-    ... )
+    >>> results = pymedphys.gamma(reference, evaluation, [3, 6], 0.1)
     >>> [(r.settings.dose_criterion_percent, r.passed) for r in results]
     [(3.0, 3), (6.0, 4)]
     """
+    dims = _working_dimensions(reference, evaluation)
+    skip_once_passed = _boolean(skip_once_passed, "skip_once_passed")
+    exclude_nan_reference = _boolean(exclude_nan_reference, "exclude_nan_reference")
+    reference_coords, reference_dose, reference_selection = _working_arrays(
+        reference, dims
+    )
+    evaluation_coords, evaluation_dose, _ = _working_arrays(evaluation, dims)
+
     doses, dose_is_list = _criteria(dose_criterion_percent, "dose_criterion_percent")
     distances, distance_is_list = _criteria(
         distance_criterion_mm, "distance_criterion_mm"
@@ -469,7 +540,7 @@ def gamma(
     if not np.isfinite(lower_dose_cutoff_percent):
         raise ValueError("lower_dose_cutoff_percent must be finite.")
 
-    if normalisation not in ("global", "local") or isinstance(normalisation, bool):
+    if not isinstance(normalisation, str) or normalisation not in ("global", "local"):
         raise ValueError(
             f'normalisation must be "global" or "local", not {normalisation!r}.'
         )
@@ -508,7 +579,9 @@ def gamma(
                 "fraction of the distance criterion."
             )
 
-    if interpolator is not None and interpolator not in _INTERPOLATORS:
+    if interpolator is not None and (
+        not isinstance(interpolator, str) or interpolator not in _INTERPOLATORS
+    ):
         raise ValueError(
             f'interpolator must be "pymedphys" or "scipy", not {interpolator!r}.'
         )
@@ -521,10 +594,10 @@ def gamma(
             raise ValueError("memory_budget_bytes must be greater than zero.")
 
     options = shell.GammaInternalFixedOptions.from_user_inputs(
-        axes_reference,
-        dose_reference,
-        axes_evaluation,
-        dose_evaluation,
+        reference_coords,
+        reference_dose,
+        evaluation_coords,
+        evaluation_dose,
         list(doses),
         list(distances),
         lower_dose_cutoff_percent=lower_dose_cutoff_percent,
@@ -532,17 +605,17 @@ def gamma(
         gamma_cap=gamma_cap,
         normalisation=normalisation,
         normalisation_dose=normalisation_dose,
-        skip_once_passed=bool(skip_once_passed),
+        skip_once_passed=skip_once_passed,
         random_subset=random_subset,
         memory_budget_bytes=memory_budget_bytes,
         interpolator="pymedphys" if interpolator is None else interpolator,
         random_state=random_state,
-        exclude_nan_reference=bool(exclude_nan_reference),
+        exclude_nan_reference=exclude_nan_reference,
         uneven_axes="switch" if interpolator is None else "raise",
     )
 
     arrays = shell.calculate_gamma_arrays(
-        options, np.shape(dose_reference), lower_dose_cutoff_percent
+        options, reference_dose.shape, lower_dose_cutoff_percent
     )
 
     # Counted from the float64 reference that was compared with the cutoff,
@@ -559,20 +632,20 @@ def gamma(
             "random_subset."
         )
 
-    reference_axes, _ = run_input_checks(
-        axes_reference, dose_reference, axes_evaluation, dose_evaluation
-    )
+    original_coords = _full_coords(reference)
+    reference_order = tuple(dims.index(name) for name in original_coords)
     provenance = current_provenance()
 
     results = []
     for (dose, distance), values in zip(
         itertools.product(doses, distances), arrays.values(), strict=True
     ):
-        result = build_result(
-            gamma=values,
-            axes=reference_axes,
-            eligible=eligible,
+        result = GammaGrid(
+            values[reference_selection].transpose(reference_order),
+            original_coords,
+            coordinate_system=reference.coordinate_system,
             settings=GammaSettings(
+                eligible=eligible,
                 dose_criterion_percent=dose,
                 distance_criterion_mm=distance,
                 normalisation=normalisation,
@@ -580,9 +653,9 @@ def gamma(
                 normalisation_dose_supplied=normalisation_dose is not None,
                 lower_dose_cutoff_percent=lower_dose_cutoff_percent,
                 lower_dose_cutoff=float(options.lower_dose_cutoff),
-                exclude_nan_reference=bool(exclude_nan_reference),
+                exclude_nan_reference=exclude_nan_reference,
                 gamma_cap=gamma_cap,
-                skip_once_passed=bool(skip_once_passed),
+                skip_once_passed=skip_once_passed,
                 random_subset=random_subset,
                 random_source=random_source,
                 random_seed=random_seed,
@@ -592,11 +665,8 @@ def gamma(
             ),
             provenance=provenance,
         )
-        if result.analysed != selected:
-            raise RuntimeError(
-                f"{result.analysed} reference points have a gamma value, but "
-                f"{selected} were selected for analysis."
-            )
+        if reference.fixed_coords:
+            result = result.isel(**dict.fromkeys(reference.fixed_coords, 0))
         results.append(result)
 
     if dose_is_list or distance_is_list:

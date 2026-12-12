@@ -24,7 +24,7 @@ import itertools
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
-import pymedphys
+from pymedphys.tests.gamma._fixtures import gamma_from_arrays
 
 OUTSIDE = "outside the evaluation grid"
 
@@ -73,7 +73,7 @@ def _assert_list_equals_separate_calls(
     **kwargs,
 ):
     arguments = (axes_reference, dose_reference, axes_evaluation, dose_evaluation)
-    together = pymedphys.gamma(*arguments, dose_criteria, distance_criteria, **kwargs)
+    together = gamma_from_arrays(*arguments, dose_criteria, distance_criteria, **kwargs)
 
     # One result for each pair, with the dose criteria varying slowest.
     pairs = list(itertools.product(dose_criteria, distance_criteria))
@@ -85,16 +85,16 @@ def _assert_list_equals_separate_calls(
         for result in together
     ] == pairs
     for listed, (dose_criterion, distance_criterion) in zip(together, pairs):
-        alone = pymedphys.gamma(
+        alone = gamma_from_arrays(
             *arguments, dose_criterion, distance_criterion, **kwargs
         )
         description = f"{dose_criterion}%/{distance_criterion} mm with {kwargs}"
-        np.testing.assert_array_equal(listed.gamma, alone.gamma, err_msg=description)
+        np.testing.assert_array_equal(listed.values, alone.values, err_msg=description)
         assert listed.settings == alone.settings, description
-        assert (listed.passed, listed.analysed, listed.eligible) == (
+        assert (listed.passed, listed.analysed, listed.settings.eligible) == (
             alone.passed,
             alone.analysed,
-            alone.eligible,
+            alone.settings.eligible,
         ), description
 
 
@@ -103,12 +103,12 @@ def test_pair_is_unaffected_by_a_smaller_distance_criterion_in_the_same_call():
     # criterion's step and passed 963 points here, against 941 on its own.
     axes, reference, evaluation = _shifted_noisy_field((60, 50))
 
-    alone = pymedphys.gamma(axes, reference, axes, evaluation, 2, 2)
-    together, _ = pymedphys.gamma(axes, reference, axes, evaluation, 2, [2, 1])
+    alone = gamma_from_arrays(axes, reference, axes, evaluation, 2, 2)
+    together, _ = gamma_from_arrays(axes, reference, axes, evaluation, 2, [2, 1])
 
     assert (alone.passed, alone.analysed) == (941, 1005)
     assert (together.passed, together.analysed) == (941, 1005)
-    np.testing.assert_array_equal(together.gamma, alone.gamma)
+    np.testing.assert_array_equal(together.values, alone.values)
 
 
 @pytest.mark.parametrize("kwargs", CONFIGURATIONS, ids=str)
@@ -175,7 +175,7 @@ def test_each_listed_pair_matches_the_analytic_minimum_at_its_own_step():
     reference_dose = np.array([0.98, 1.01, 1.02, 0.99, 1.03])
 
     with pytest.warns(UserWarning, match=OUTSIDE):
-        results = pymedphys.gamma(
+        results = gamma_from_arrays(
             reference_x,
             reference_dose,
             evaluation_x,
@@ -201,7 +201,7 @@ def test_each_listed_pair_matches_the_analytic_minimum_at_its_own_step():
         # step times the objective's Lipschitz bound.
         step = dta * search_step_fraction
         lipschitz = np.sqrt((b / dose_criterion) ** 2 + 1 / dta**2)
-        found = result.gamma
+        found = result.values
         assert np.all(found >= exact - 1e-12), (dose_percent, dta, found, exact)
         assert np.all(found - exact <= step * lipschitz), (
             dose_percent,

@@ -27,8 +27,31 @@ import pymedphys
 
 from gamma_bench import pymedphys_api as api
 
-# The signature of this checkout's gamma. No test here calls the function.
-_GAMMA_SIGNATURE = inspect.signature(pymedphys.gamma)
+
+def _four_array_gamma(
+    axes_reference,
+    dose_reference,
+    axes_evaluation,
+    dose_evaluation,
+    dose_criterion_percent,
+    distance_criterion_mm,
+    *,
+    lower_dose_cutoff_percent=20.0,
+    normalisation="global",
+    normalisation_dose=None,
+    gamma_cap=None,
+    skip_once_passed=False,
+    random_subset=None,
+    random_state=None,
+    exclude_nan_reference=False,
+    search_step_fraction=None,
+    interpolator=None,
+    memory_budget_bytes=None,
+):
+    """The four-array signature used before the redesign adopted Grid."""
+
+
+_FOUR_ARRAY_SIGNATURE = inspect.signature(_four_array_gamma)
 
 
 @pytest.fixture
@@ -84,18 +107,18 @@ def test_multiple_criteria_remain_identifiable(inputs, mock_version):
 
 
 def _renamed_gamma(observed, returned):
-    """A stand-in with the signature of this checkout's ``pymedphys.gamma``.
+    """A stand-in for four-array gamma with the renamed options.
 
     Each call is bound to that signature, so an option the function does not
     take raises a TypeError, as it would from the function itself.
     """
 
     def gamma(*args, **options):
-        _GAMMA_SIGNATURE.bind(*args, **options)
+        _FOUR_ARRAY_SIGNATURE.bind(*args, **options)
         observed.update(criteria=args[4:], options=options)
         return returned
 
-    gamma.__signature__ = _GAMMA_SIGNATURE
+    gamma.__signature__ = _FOUR_ARRAY_SIGNATURE
     return gamma
 
 
@@ -104,6 +127,40 @@ def _result(dose, distance, values):
         dose_criterion_percent=dose, distance_criterion_mm=distance
     )
     return types.SimpleNamespace(gamma=values, settings=settings)
+
+
+def test_grid_api_receives_named_grids(inputs, mock_version):
+    spec, module = mock_version
+    spec["interp_algo"] = "scipy"
+    module.Grid = pymedphys.Grid
+    expected = np.full((2, 2), 0.25)
+
+    def gamma(
+        reference,
+        evaluation,
+        dose_criterion_percent,
+        distance_criterion_mm,
+        *,
+        interpolator,
+    ):
+        assert interpolator == "scipy"
+        for grid, coords, values in zip(
+            (reference, evaluation), inputs[::2], inputs[1::2], strict=True
+        ):
+            assert isinstance(grid, pymedphys.Grid)
+            assert grid.dims == ("d0", "d1")
+            for name, points in zip(grid.dims, coords, strict=True):
+                np.testing.assert_array_equal(grid.coords[name], points)
+            np.testing.assert_array_equal(grid.values, values)
+        settings = types.SimpleNamespace(
+            dose_criterion_percent=dose_criterion_percent,
+            distance_criterion_mm=distance_criterion_mm,
+        )
+        return types.SimpleNamespace(values=expected, settings=settings)
+
+    module.gamma = gamma
+    outputs, _ = api.invoke(spec, inputs + (3, 2), {})
+    np.testing.assert_array_equal(outputs[api.criterion_key(3, 2)], expected)
 
 
 def test_options_are_translated_for_a_version_that_renamed_them(inputs, mock_version):
