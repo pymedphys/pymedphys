@@ -88,6 +88,12 @@ def _position(name, value):
         points = np.asarray(raw, dtype=np.float64)
     if not np.all(np.isfinite(points)):
         raise ValueError(f"Positions along {name!r} must be finite.")
+    if raw.dtype.kind == "f" and raw.dtype.itemsize > 8 and np.any(raw != points):
+        raise ValueError(
+            f"Positions along {name!r} contain a coordinate float64 cannot "
+            "represent exactly. Rescale or translate the coordinates and queries "
+            "before conversion."
+        )
     return points
 
 

@@ -205,7 +205,7 @@ Pass the resulting plain array to the grid.
 A grid holds coordinates as float64 (see below), whatever their dtype, and
 refuses two that become one value, naming both as given where it can.
 
-For a query with ``sel``, ``sample``, or ``interp``, integer positions must be
+For a query with ``sel``, ``sample``, or ``interp``, positions must be
 exactly representable in float64. Otherwise a position just outside the
 grid could appear to lie on its last point. For large absolute coordinates,
 subtract the same integer origin from the source and query positions

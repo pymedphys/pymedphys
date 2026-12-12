@@ -49,8 +49,8 @@ scale of individual changes.**
   instead of all 661. Convert detector coordinates from cm to mm.
 - **Grid queries.** Subtract a common integer origin before building a
   grid or querying it when positions exceed the exact range of float64.
-  `sel`, `sample`, and `interp` reject integer queries that would round,
-  such as `2**53 + 1` rounding onto the endpoint `2**53`. Grid construction
+  `sel`, `sample`, and `interp` reject integer or extended-precision queries
+  that would round, such as `2**53 + 1` rounding onto the endpoint `2**53`. Grid construction
   still stores coordinates as float64. Check signed interpolations near
   zero and values close to the float64 limits. The grid methods now
   recompute sums at risk of cancellation or overflow from the original

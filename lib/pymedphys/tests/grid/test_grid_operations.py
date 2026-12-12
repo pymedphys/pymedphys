@@ -276,3 +276,20 @@ def test_span_that_ties_the_rounded_overflow_limit():
         expected = np.nextafter(2.0, 3.0)
         assert grid.sample(x=maximum / 2).item() == expected
         assert grid.interp(x=maximum / 2).values.item() == expected
+
+
+def test_wide_query_cannot_round_onto_an_endpoint():
+    grid = Grid([1, 4], {"x": [0, 1]})
+    one = np.longdouble(1)
+    beyond = np.nextafter(one, np.longdouble(2))
+    assert grid.sample(x=one).item() == 4
+    for operation in (grid.sel, grid.sample, grid.interp):
+        with pytest.raises(ValueError):
+            operation(x=beyond)
+
+    # On systems with a wider long double this list can stack losslessly,
+    # then lose the last integer when converted to float64 for lookup.
+    frame = Grid([2, 4], {"x": [0, 2**53]})
+    for operation in (frame.sample, frame.interp):
+        with pytest.raises(ValueError):
+            operation(x=[np.longdouble(0), 2**53 + 1])
