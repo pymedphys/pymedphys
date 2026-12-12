@@ -405,10 +405,18 @@ def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):
         If a coordinate vector contains Boolean or non-real positions.
     """
     grid = dose_grid(dicom_dose_dataset)
-    vectors = [
-        _position(name, vector)
-        for name, vector in zip(("z", "y", "x"), interp_coords, strict=True)
-    ]
+    vectors = []
+    for name, vector in zip(("z", "y", "x"), interp_coords, strict=True):
+        # Preserve Booleans and masks for validation before np.ix_ can
+        # interpret them as indices or discard them.
+        if isinstance(vector, pydicom.multival.MultiValue):
+            vector = [
+                float(item) if isinstance(item, pydicom.valuerep.DSdecimal) else item
+                for item in vector
+            ]
+        elif isinstance(vector, range):
+            vector = list(vector)
+        vectors.append(_position(name, vector))
     z, y, x = np.ix_(*vectors)
     return grid.sample(z=z, y=y, x=x)
 

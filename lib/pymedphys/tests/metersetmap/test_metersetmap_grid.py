@@ -149,8 +149,11 @@ def test_grid_and_array_interfaces_reject_invalid_geometry(option, value, error)
         pymedphys.metersetmap.calculate_grid(*args, **options)
     with pytest.raises(error):
         delivery.metersetmap_grid(**options)
-    legacy = dict(options)
-    legacy["grid_resolution"] = legacy.pop("spacing")
+    legacy = dict(
+        grid_resolution=options["spacing"],
+        max_leaf_gap=options["max_leaf_gap"],
+        leaf_pair_widths=options["leaf_pair_widths"],
+    )
     with pytest.raises(error):
         pymedphys.metersetmap.calculate(*args, **legacy)
     with pytest.raises(error):
@@ -185,6 +188,29 @@ def test_decimal_spacing_includes_both_endpoints_once():
             pymedphys.metersetmap.grid(
                 max_leaf_gap=gap, grid_resolution=0.1, leaf_pair_widths=(width,)
             )
+
+
+def test_decimal_jaw_at_outer_leaf_edge():
+    # A 0.4 mm by 0.9 mm aperture covers nine rows and four cell widths.
+    # The two columns centred on the MLC edges are half open.
+    mlc = np.full((2, 3, 2), 0.2)
+    jaw = np.full((2, 2), 0.45)
+    options = dict(max_leaf_gap=0.6, leaf_pair_widths=(0.3,) * 3)
+    expected = np.zeros((11, 7))
+    expected[1:-1] = [0, 5, 10, 10, 10, 5, 0]
+    grid = pymedphys.metersetmap.calculate_grid(
+        [0, 10], mlc, jaw, spacing=0.1, **options
+    )
+    array = pymedphys.metersetmap.calculate(
+        [0, 10], mlc, jaw, grid_resolution=0.1, **options
+    )
+    np.testing.assert_allclose(grid.values, expected, rtol=0, atol=3e-14)
+    np.testing.assert_allclose(array, expected, rtol=0, atol=3e-14)
+    np.testing.assert_array_equal(jaw, 0.45)
+
+    jaw[1, 0] = 0.451
+    with pytest.raises(ValueError, match="jaw"):
+        pymedphys.metersetmap.calculate_grid([0, 10], mlc, jaw, spacing=0.1, **options)
 
 
 def test_display_rejects_unequal_spacing():
