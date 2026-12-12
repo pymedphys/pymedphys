@@ -1,3 +1,17 @@
+# Copyright (C) 2026 Matthew Jennings
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Prepare the 0.42.0 MetersetMap demo from Zenodo record 4579973.
 
 Download pymedphys-gui-demo.zip from https://zenodo.org/records/4579973.
@@ -7,6 +21,8 @@ The output must be a new file. Only the configuration's gamma table changes.
 
 import argparse
 import hashlib
+import io
+import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -22,11 +38,13 @@ lower_dose_cutoff_percent = 20""".replace(b"\n", b"\r\n")
 
 def prepare(source: Path, output: Path) -> None:
     """Preserve member paths, order, timestamps, and original line endings."""
-    with source.open("rb") as stream:
-        if hashlib.sha256(stream.read()).hexdigest() != SOURCE_SHA256:
-            raise ValueError("Expected the original archive from Zenodo record 4579973")
+    data = source.read_bytes()
+    if hashlib.sha256(data).hexdigest() != SOURCE_SHA256:
+        raise ValueError("Expected the original archive from Zenodo record 4579973")
 
-        with ZipFile(stream) as original, ZipFile(output, "x") as candidate:
+    with tempfile.TemporaryDirectory(dir=output.parent) as directory:
+        staged = Path(directory) / "candidate.zip"
+        with ZipFile(io.BytesIO(data)) as original, ZipFile(staged, "x") as candidate:
             candidate.comment = original.comment
             for member in original.infolist():
                 content = original.read(member)
@@ -35,6 +53,9 @@ def prepare(source: Path, output: Path) -> None:
                     _, after = table.split(b"\r\n\r\n", 1)
                     content = before + GAMMA_TABLE + b"\r\n\r\n" + after
                 candidate.writestr(member, content)
+
+        # Publish the closed ZIP in one step, refusing to replace an existing file.
+        output.hardlink_to(staged)
 
 
 if __name__ == "__main__":
