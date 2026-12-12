@@ -43,6 +43,12 @@ def calc_metersetmap(
     point. A negative value indicates travel over the isocentre. All positional
     arguments are defined at the isocentre projection with the units of mm.
 
+    Opposing leaves, or opposing jaws, may overlap, as measured positions can.
+    Every point behind either of them is then blocked. An interval with no
+    open pixels contributes zero on the full output grid. Inspect the original
+    positions when checking for unexpected crossings, since a closed region in
+    the map can also come from incorrect input positions.
+
     Parameters
     ----------
     mu : numpy.ndarray
@@ -240,6 +246,9 @@ def calc_metersetmap(
             grid_resolution=grid_resolution,
             min_step_per_pixel=min_step_per_pixel,
         )
+        if metersetmap_of_slice.size == 0:
+            continue
+
         full_grid_metersetmap_of_slice = _convert_to_full_grid(
             grid, full_grid, metersetmap_of_slice
         )
@@ -319,6 +328,8 @@ def calc_single_control_point(
     (grid, grid_leaf_map, mlc) = _determine_calc_grid_and_adjustments(
         mlc, jaw, leaf_pair_widths, grid_resolution
     )
+    if not grid["jaw"].size or not grid["mlc"].size:
+        return grid, np.zeros((grid["jaw"].size, grid["mlc"].size))
 
     positions = {
         "mlc": {
@@ -577,7 +588,10 @@ def _calc_device_open(blocked_by_device):
             axis=0,
         )
 
-        device_open[device] = 1 - device_sum
+        # Where opposing leaves or jaws overlap, the blocked fraction of each
+        # includes the overlap, so their sum can exceed one. Every point is
+        # then behind one or the other, so the open fraction is zero.
+        device_open[device] = np.clip(1 - device_sum, 0, 1)
 
     return device_open
 
@@ -647,6 +661,9 @@ def _determine_calc_grid_and_adjustments(mlc, jaw, leaf_pair_widths, grid_resolu
     grid_leaf_map = np.argmin(
         np.abs(grid["jaw"][:, None] - leaf_centres[None, :]), axis=1
     )
+    if grid_leaf_map.size == 0:
+        grid["mlc"] = np.empty(0)
+        return grid, grid_leaf_map, mlc[:, grid_leaf_map, :]
 
     adjusted_grid_leaf_map = grid_leaf_map - np.min(grid_leaf_map)
 
