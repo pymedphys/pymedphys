@@ -644,8 +644,12 @@ def _determine_calc_grid_and_adjustments(mlc, jaw, leaf_pair_widths, grid_resolu
         bot_grid_pos, top_grid_pos + grid_resolution, grid_resolution
     ).astype("float")
 
-    grid_leaf_map = np.argmin(
-        np.abs(grid["jaw"][:, None] - leaf_centres[None, :]), axis=1
+    # Each row takes the leaf pair that contains it, and rows beyond the leaf
+    # bank take the outermost pair. Beside a change in leaf width, the
+    # nearest leaf centre can be the neighbouring pair's.
+    leaf_upper_edges = leaf_centres + leaf_pair_widths / 2
+    grid_leaf_map = np.minimum(
+        np.searchsorted(leaf_upper_edges, grid["jaw"]), len(leaf_pair_widths) - 1
     )
 
     adjusted_grid_leaf_map = grid_leaf_map - np.min(grid_leaf_map)
