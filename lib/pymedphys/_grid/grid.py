@@ -872,6 +872,8 @@ class Grid:  # pylint: disable=too-many-public-methods
         ------
         ValueError
             For unknown names, invalid vectors or points outside the grid.
+            Also raised if mixing exact and interpolated positions would
+            round an exact integer sample.
         TypeError
             For masked or non-real positions or non-numeric grid values.
         """
@@ -898,6 +900,8 @@ class Grid:  # pylint: disable=too-many-public-methods
         ------
         ValueError
             For incompatible geometry or points outside the source extent.
+            Also raised if mixing exact and interpolated positions would
+            round an exact integer sample.
         TypeError
             For a non-grid target or non-numeric source values.
         """

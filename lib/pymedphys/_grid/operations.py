@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from itertools import product
 from typing import TYPE_CHECKING, Any
 
 from pymedphys._imports import numpy as np
@@ -96,6 +97,25 @@ def _has_flag(value):
     return isinstance(value, (bool, np.bool_))
 
 
+def _needs_missing_corner(missing, vectors, points):
+    """Check the bracketing samples without rounding tiny weights to zero."""
+    neighbours = []
+    for vector, query in zip(vectors, points, strict=True):
+        descending = vector[0] > vector[-1]
+        ordered = vector[::-1] if descending else vector
+        # At an exact sample both indices coincide, excluding adjacent NaNs.
+        lower = np.searchsorted(ordered, query, side="right") - 1
+        upper = np.searchsorted(ordered, query, side="left")
+        if descending:
+            lower, upper = len(vector) - 1 - lower, len(vector) - 1 - upper
+        neighbours.append((lower,) if np.array_equal(lower, upper) else (lower, upper))
+
+    needed = np.zeros(points[0].shape, dtype=bool)
+    for corner in product(*neighbours):
+        needed |= missing[corner]
+    return needed
+
+
 def sample_values(grid: Grid, positions: Mapping[str, object]) -> NDArray[Any]:
     coords = grid.coords
     fixed = grid.fixed_coords
@@ -145,10 +165,9 @@ def sample_values(grid: Grid, positions: Mapping[str, object]) -> NDArray[Any]:
     missing = np.isnan(values) if values.dtype.kind in "fc" else None
     if missing is not None and missing.any():
         # A zero-weight NaN contaminates SciPy's sum even at an exact node.
-        # Interpolate its weight separately, including on exact planes.
-        weight = linear(vectors, missing.astype(float))(points)
+        needed = _needs_missing_corner(missing, vectors, points)
         sampled = linear(vectors, np.where(missing, 0, values))(points)
-        result = np.where(weight > 0, np.nan, sampled)
+        result = np.where(needed, np.nan, sampled)
     else:
         result = linear(vectors, values)(points)
     return np.asarray(result).reshape(broadcast[0].shape)
@@ -272,6 +291,27 @@ def _linear(values, axis, source, target):
     return np.moveaxis(output, 0, axis)
 
 
+def _check_exact_integers(values, source, targets):
+    """Check only points that are exact along every source dimension."""
+    indices = []
+    for name, vector in source.items():
+        common = np.flatnonzero(np.isin(vector, targets[name], assume_unique=True))
+        if not common.size:
+            return
+        indices.append(common)
+
+    exact = values[np.ix_(*indices)]
+    # Comparing floats to integers directly can round both operands. Convert
+    # back instead, including when an integer rounds just beyond its range.
+    with np.errstate(invalid="ignore"):
+        restored = exact.astype(np.float64).astype(values.dtype)
+    if not np.array_equal(exact, restored):
+        raise ValueError(
+            "Interpolation would round an exact integer sample. "
+            "Select exact samples separately with sel."
+        )
+
+
 def resample_values(
     grid: Grid,
     coords: Mapping[str, NDArray[np.float64]],
@@ -299,6 +339,9 @@ def resample_values(
     # of the input and output sample counts. Break ties by name.
     for name in sorted(source, key=lambda n: (len(targets[n]) / len(source[n]), n)):
         values = _linear(values, grid.dims.index(name), source[name], targets[name])
+
+    if values.dtype.kind == "f" and grid.dtype.kind in "iu" and grid.dtype.itemsize > 4:
+        _check_exact_integers(grid.values, source, targets)
 
     # Restore singleton dimensions requested for previously fixed coordinates,
     # then move all the target's fixed dimensions to the end and remove them.

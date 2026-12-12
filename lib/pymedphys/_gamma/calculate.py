@@ -358,8 +358,10 @@ def gamma(
     random_state : int or numpy.random.Generator, optional
         A seed or generator that selects the ``random_subset``. Defaults to
         NumPy's global random state, so :func:`numpy.random.seed` applies.
-        The result identifies the analysed points exactly. A seed selects
-        the same points again only with the same version of NumPy.
+        To repeat a sample, use the same NumPy version, integer seed,
+        subset size, and eligible reference points with the same dimension
+        names. For a generator or the global state, the result records
+        the source only.
     exclude_nan_reference : bool, optional
         If True, exclude NaNs in ``reference.values`` from the analysis
         and from the default normalisation dose. The default, False,
@@ -444,8 +446,9 @@ def gamma(
 
         The values and named coordinates follow the reference grid's layout.
         Use ``result.values`` for the gamma array and ``result.coords`` for
-        its coordinates. The result keeps its settings, version provenance,
-        and analysed and passing counts. ``result.settings.eligible`` counts
+        its coordinates. The result keeps the settings described by
+        :class:`pymedphys.GammaSettings`, package versions, and analysed
+        and passing counts. ``result.settings.eligible`` counts
         the eligible points in the whole calculation before sampling.
 
         Both grids are searched in ascending working order, with any of

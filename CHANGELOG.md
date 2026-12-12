@@ -30,7 +30,10 @@ Use `ascending()` to reverse descending dimensions, `reorder_like(other)`
 to align the same samples by name and `with_values(array)` for a derived
 quantity. Use `sample` for individual points, `interp` for combinations of
 coordinates or `resample_like(other)` for another grid's sampling and order.
-All three use linear interpolation within the source bounds.
+All three use linear interpolation within the source bounds. Exact points
+and planes keep their finite values beside missing neighbours. The grid
+methods `interp` and `resample_like` retain the input dtype for exact subsets
+and reject mixed requests that would round an exact integer sample.
 [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863),
 [PR #2866](https://github.com/pymedphys/pymedphys/pull/2866),
 [PR #2868](https://github.com/pymedphys/pymedphys/pull/2868)
@@ -190,6 +193,14 @@ for the counts and percentage of the current selection. Gamma includes
 the physical positions fixed by `isel`. When both inputs are DICOM dose
 grids, it rejects missing or incompatible dose units and types. Check
 that both doses use the same physical frame and relative scale.
+
+For a random subset, the settings record an integer seed when supplied.
+With a generator or NumPy's global state, they record only the source.
+Gamma samples eligible points in a common physical order. Reversing or
+transposing a grid preserves the sample for the same seed, subset size,
+eligible points, dimension names, and NumPy version. Both
+`np.asarray(result)` and `np.array(result)` raise `TypeError`. Use
+`result.values` for NumPy operations. [PR #2859](https://github.com/pymedphys/pymedphys/pull/2859), [PR #2865](https://github.com/pymedphys/pymedphys/pull/2865)
 
 **Every gamma call needs changing when upgrading from v0.41.0.**
 

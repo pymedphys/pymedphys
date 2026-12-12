@@ -192,6 +192,7 @@ def test_results_compare_by_identity():
     "use",
     [
         np.asarray,
+        np.array,
         np.isnan,
         np.nanmax,
         np.sum,
@@ -204,6 +205,7 @@ def test_results_compare_by_identity():
     ],
     ids=[
         "asarray",
+        "array",
         "isnan",
         "nanmax",
         "sum",
