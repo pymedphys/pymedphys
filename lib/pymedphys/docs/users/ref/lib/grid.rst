@@ -294,7 +294,7 @@ removes the dimension from the array and records its position in
     point = dose.isel(z=2, y=1, x=0)
     value = point.values.item()
 
-Inspect ``grid.shape``, ``grid.ndim``, ``grid.size`` and ``grid.dtype`` directly.
+Use ``grid.shape``, ``grid.ndim``, ``grid.size`` and ``grid.dtype`` directly.
 ``grid.bounds`` gives the lowest and highest sample centres for each name,
 including fixed positions. ``grid.spacing`` reports positive steps in coordinate
 units. A step of ``None`` means a singleton or uneven dimension. A uniform grid

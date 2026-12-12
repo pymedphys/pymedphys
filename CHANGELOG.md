@@ -49,15 +49,21 @@ named dimensions. They skip NaNs with a warning by default. Pass
 `pymedphys.dicom.dose_grid(dataset)` returns scaled RT Dose values as a
 `DoseGrid` with ascending z, y and x coordinates in the DICOM patient system.
 Read `dose_units`, `dose_type` and `summation_type` separately. For example,
-a dose difference (`ERROR`) can have units of Gy. Relative doses keep their
-original scale.
+a dose difference (`ERROR`) can have units of Gy. Imported relative doses
+keep their original scale. Use `dose.relative_to(70)` on a grid in Gy to
+map 70 Gy to 1.0 and record the reference. Gamma rejects comparisons of
+such a grid with an imported relative dose of unknown scale. Explicitly
+normalised grids need compatible source units. Matching fractions can
+conceal differences in absolute dose.
+
 The result keeps a z dimension for a single slice. Use `grid.coords["x"]`
 to obtain x coordinates and `grid.values.copy()` for editable dose values.
 `zyx_and_dose_from_dataset` continues to return writable arrays.
 Use `dose_grid(dataset, storage_order=True)` to recover the stored pixel layout.
 Out-of-bounds dose interpolation now identifies the dimension and its
 limits in the exception and no longer prints the entire coordinate set.
-[PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+[PR #2863](https://github.com/pymedphys/pymedphys/pull/2863),
+[PR #2869](https://github.com/pymedphys/pymedphys/pull/2869)
 
 ### Labelled MetersetMaps
 
