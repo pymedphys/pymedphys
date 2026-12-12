@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Public method docstrings and the construction contract live with Grid.
+# pylint: disable=too-many-lines
 # The repository's pyright settings accept code that strict mode refuses, so
 # this module asks for strict mode itself. Pyright reaches pymedphys through
 # the editable install and so asks for a stub for the lazy pymedphys._imports
@@ -878,9 +880,14 @@ def _fixed_coordinates(
 
 
 def _real_number(value: object, what: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+    if isinstance(value, (bool, np.timedelta64)) or not isinstance(value, numbers.Real):
         raise TypeError(f"{what} must be a real number, but is {value!r}.")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(
+            f"{what} must be finite and representable as a float."
+        ) from exc
     if not math.isfinite(number):
         raise ValueError(f"{what} must be finite, but is {number!r}.")
 
