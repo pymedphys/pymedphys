@@ -28,7 +28,10 @@ Use `sel(z=2.5)` for an exact position or `sel(z=3, method="nearest", tolerance=
 for a nearby sample. Inspect `bounds`, `spacing` and `is_uniform` by name.
 Use `ascending()` to reverse descending dimensions, `reorder_like(other)`
 to align the same samples by name and `with_values(array)` for a derived
-quantity. For linear interpolation use `sample(**positions)`. Supply
+quantity. For linear interpolation use `sample(**positions)`. A missing sample
+contributes a NaN only when the requested position needs that sample.
+An exact point or plane therefore keeps its finite values even beside
+a missing neighbour. Supply
 `other.meshgrid()` to sample every point on another grid after checking
 their physical alignment. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863),
 [PR #2866](https://github.com/pymedphys/pymedphys/pull/2866)
@@ -188,6 +191,14 @@ for the counts and percentage of the current selection. Gamma includes
 the physical positions fixed by `isel`. When both inputs are DICOM dose
 grids, it rejects missing or incompatible dose units and types. Check
 that both doses use the same physical frame and relative scale.
+
+For a random subset, the settings record an integer seed when supplied.
+With a generator or NumPy's global state, they record only the source.
+Gamma samples eligible points in a common physical order. Reversing or
+transposing a grid preserves the sample for the same seed, subset size,
+eligible points, dimension names, and NumPy version. Both
+`np.asarray(result)` and `np.array(result)` raise `TypeError`. Use
+`result.values` for NumPy operations. [PR #2859](https://github.com/pymedphys/pymedphys/pull/2859), [PR #2865](https://github.com/pymedphys/pymedphys/pull/2865)
 
 **Every gamma call needs changing when upgrading from v0.41.0.**
 
