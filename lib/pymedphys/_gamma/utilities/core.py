@@ -14,8 +14,12 @@
 
 import os
 import warnings
+from typing import TYPE_CHECKING
 
 from pymedphys._imports import numpy as np
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
 
 # Frames in the gamma package are skipped when a warning is attributed, so
 # that it names the line that called pymedphys.gamma.
@@ -87,3 +91,74 @@ def run_input_checks(
         raise ValueError("The dimensions of the input data do not match")
 
     return reference_coords, evaluation_coords
+
+
+def dose_as_float64(
+    dose: "npt.ArrayLike", name: str, *, copy: bool
+) -> "npt.NDArray[np.float64]":
+    """``dose`` as a float64 array, refusing anything but real numbers.
+
+    Gamma is calculated in float64 whatever the dtype a dose is stored in, so
+    a result equals the result for the same values cast to float64. The cast
+    is exact for bool, float16, float32, and integers up to ``2**53`` in
+    magnitude. Extended precision is rounded, and a value too large to round
+    to a finite float64 becomes infinite, which :func:`check_finite_doses`
+    then refuses where it is not masked, and where it is positive under the
+    reference's mask. ``copy=True`` always returns a new array.
+
+    A masked array stays masked, so that the finite checks and the default
+    normalisation dose honour its mask as they did before the cast, apart
+    from positive infinity in the reference. Only the dtype changes here.
+    """
+    array = dose if isinstance(dose, np.ma.MaskedArray) else np.asarray(dose)
+    masked = isinstance(array, np.ma.MaskedArray)
+    if array.dtype.kind not in "biuf":
+        raise TypeError(
+            f"{name} must hold real numbers (bool, integer, or floating point), "
+            f"but its dtype is {array.dtype}."
+        )
+
+    # Rounding is the cast's purpose, whatever the caller's error settings:
+    # an overflow becomes an infinite dose, which the finite checks report,
+    # and an underflow is rounding below float64's normal range.
+    with np.errstate(over="ignore", under="ignore"):
+        if masked:
+            return np.ma.array(array, dtype=np.float64, copy=copy)
+        if copy:
+            return np.array(array, dtype=np.float64)
+        return np.asarray(array, dtype=np.float64)
+
+
+def check_finite_doses(reference_values, evaluation_values, exclude_nan_reference):
+    """Reject doses gamma cannot use, saying how to express the intent."""
+    # The search compares the values under a mask with the cutoff too, and
+    # positive infinity is above every cutoff, so it would be eligible for
+    # analysis and gamma could not be found for it. Negative infinity is
+    # never eligible.
+    if np.any(np.isinf(reference_values)) or (
+        isinstance(reference_values, np.ma.MaskedArray)
+        and np.any(np.isposinf(np.ma.getdata(reference_values)))
+    ):
+        raise ValueError(
+            "reference.values must be finite. The grid contains infinite values."
+        )
+
+    if not exclude_nan_reference and np.any(np.isnan(reference_values)):
+        raise ValueError(
+            "reference.values must be finite. The grid contains NaN values. To leave "
+            "those reference points out of the analysis, pass "
+            "exclude_nan_reference=True; they are then reported as NaN."
+        )
+
+    if np.all(np.isnan(reference_values)):
+        raise ValueError("There are no finite samples in reference.values to analyse.")
+
+    if not np.all(np.isfinite(evaluation_values)):
+        raise ValueError(
+            "evaluation.values must be finite. The grid contains NaN or infinite "
+            "values. Gamma searches the evaluation dose between grid points, "
+            "so it cannot skip missing values. Crop the evaluation grid to "
+            "the region with valid dose. If the missing values are "
+            "unmeasured points, use the measurement as the reference instead, "
+            "with exclude_nan_reference=True."
+        )
