@@ -26,6 +26,7 @@ from pymedphys._imports import numpy as np
 
 from pymedphys._dicom.dose import DoseGrid, check_dose_compatibility
 from pymedphys._grid.grid import Grid
+from pymedphys._grid.reductions import canonical_order
 
 from .implementation import shell
 from .result import GammaGrid, GammaSettings, current_provenance
@@ -173,9 +174,7 @@ def _working_dimensions(reference: Grid, evaluation: Grid) -> tuple[str, ...]:
             f"{evaluation.coordinate_system!r}."
         )
 
-    patient_dims = ("z", "y", "x")
-    named = tuple(name for name in patient_dims if name in names)
-    return named + tuple(sorted(names.difference(patient_dims)))
+    return canonical_order(names)
 
 
 def _full_coords(grid: Grid):

@@ -344,9 +344,38 @@ example, the following positions must lie within the plane.
 dimensions. The arrays do not carry a coordinate system. Confirm alignment
 and units before passing them between grids.
 
+Summarising samples
+===================
+
+Use ``min``, ``max``, ``mean``, ``std`` or ``sum`` for the samples as stored.
+A mean weights every sample equally. For values 2, 2, 2 and 0 at positions
+0, 1, 2 and 10 mm the mean is 1.5. Integrating the linear segments over
+those 10 mm and dividing by the length would give 1.2. The standard
+deviation uses the population denominator. Integer sums raise
+``OverflowError`` if the result exceeds the 64-bit result type.
+
+.. code-block:: python
+
+    peak = dose.max_point()
+    peak_value = peak.values.item()
+    position = peak.fixed_coords
+    projection = dose.max(dim="z")
+    profile = dose.mean(dim=("y", "x"))
+
+A full reduction gives a scalar. A partial reduction gives a plain grid with
+surviving dimensions and existing fixed positions. A projected dimension
+has no single location. In contrast, ``max_point()`` and ``min_point()`` select
+actual samples with their original metadata. Ties favour the lowest
+coordinates in z, y, x order, followed by other names alphabetically.
+
+On every grid, a reduction skips NaNs by default and warns once if any
+occur. Pass ``skipna=True`` to skip them silently or ``skipna=False`` to
+propagate them. All-missing groups give NaN, even for a sum. A missing
+extremum has no position and point selection raises ``ValueError``.
+
 ***
 API
 ***
 
 .. autoclass:: pymedphys.Grid
-    :members: values, coords, dims, shape, ndim, size, dtype, spacing, bounds, is_uniform, sel, fixed_coords, coordinate_system, transpose, ascending, isel, drop_fixed, with_values, reorder_like, meshgrid, sample, with_coordinate_system
+    :members: values, coords, dims, shape, ndim, size, dtype, spacing, bounds, is_uniform, sel, min, max, mean, std, sum, min_point, max_point, fixed_coords, coordinate_system, transpose, ascending, isel, drop_fixed, with_values, reorder_like, meshgrid, sample, with_coordinate_system

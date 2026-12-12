@@ -48,6 +48,7 @@ from .operations import (
     uniform_step,
 )
 from .rearrangement import Rearrangement
+from .reductions import extremum_indices, reduce_values
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -576,6 +577,150 @@ class Grid:
         derived = self.isel()
         object.__setattr__(derived, "_fixed_coords", MappingProxyType(remaining))
         return derived
+
+    def _statistic_caution(self) -> str:
+        """A subclass can explain limitations of the values it holds."""
+        return ""
+
+    def _reduce(
+        self, operation: str, dim: str | tuple[str, ...] | None, skipna: bool | None
+    ) -> Grid | np.generic:
+        result, names = reduce_values(
+            self, operation, dim, skipna, self._statistic_caution()
+        )
+        if not names:
+            return cast(np.generic, result[()])
+        return Grid._from_parts(
+            values=result,
+            coords={name: self._coords[name] for name in names},
+            fixed_coords=self.fixed_coords,
+            coordinate_system=self.coordinate_system,
+        )
+
+    def max(
+        self, dim: str | tuple[str, ...] | None = None, *, skipna: bool | None = None
+    ) -> Grid | np.generic:
+        """Find the largest sampled value.
+
+        Parameters
+        ----------
+        dim : str or tuple of str, optional
+            Active dimensions to reduce. Defaults to all dimensions.
+        skipna : bool, optional
+            By default, skip NaNs and warn once if any occur. True skips
+            silently and False propagates. All-missing groups give NaN.
+
+        Returns
+        -------
+        scalar or Grid
+            A scalar when all dimensions are reduced, otherwise a plain
+            grid with the remaining dimensions and prior fixed positions.
+        """
+        return self._reduce("max", dim, skipna)
+
+    def min(
+        self, dim: str | tuple[str, ...] | None = None, *, skipna: bool | None = None
+    ) -> Grid | np.generic:
+        """Find the smallest sampled value.
+
+        Parameters
+        ----------
+        dim : str or tuple of str, optional
+            Active dimensions to reduce. Defaults to all dimensions.
+        skipna : bool, optional
+            By default, skip NaNs and warn once if any occur. True skips
+            silently and False propagates. All-missing groups give NaN.
+
+        Returns
+        -------
+        scalar or Grid
+            A scalar when all dimensions are reduced, otherwise a plain
+            grid with the remaining dimensions and prior fixed positions.
+        """
+        return self._reduce("min", dim, skipna)
+
+    def mean(
+        self, dim: str | tuple[str, ...] | None = None, *, skipna: bool | None = None
+    ) -> Grid | np.generic:
+        """Compute the arithmetic mean, giving each sample equal weight.
+
+        Parameters
+        ----------
+        dim : str or tuple of str, optional
+            Active dimensions to reduce. Defaults to all dimensions.
+        skipna : bool, optional
+            By default, skip NaNs and warn once if any occur. True skips
+            silently and False propagates. All-missing groups give NaN.
+
+        Returns
+        -------
+        scalar or Grid
+            A scalar when all dimensions are reduced, otherwise a plain
+            grid with the remaining dimensions and prior fixed positions.
+        """
+        return self._reduce("mean", dim, skipna)
+
+    def sum(
+        self, dim: str | tuple[str, ...] | None = None, *, skipna: bool | None = None
+    ) -> Grid | np.generic:
+        """Sum sampled values without weighting by volume.
+
+        Parameters
+        ----------
+        dim : str or tuple of str, optional
+            Active dimensions to reduce. Defaults to all dimensions.
+        skipna : bool, optional
+            By default, skip NaNs and warn once if any occur. True skips
+            silently and False propagates. All-missing groups give NaN.
+
+        Returns
+        -------
+        scalar or Grid
+            A scalar when all dimensions are reduced, otherwise a plain
+            grid with the remaining dimensions and prior fixed positions.
+        """
+        return self._reduce("sum", dim, skipna)
+
+    def std(
+        self, dim: str | tuple[str, ...] | None = None, *, skipna: bool | None = None
+    ) -> Grid | np.generic:
+        """Compute the population standard deviation of samples (ddof=0).
+
+        Parameters
+        ----------
+        dim : str or tuple of str, optional
+            Active dimensions to reduce. Defaults to all dimensions.
+        skipna : bool, optional
+            By default, skip NaNs and warn once if any occur. True skips
+            silently and False propagates. All-missing groups give NaN.
+
+        Returns
+        -------
+        scalar or Grid
+            A scalar when all dimensions are reduced, otherwise a plain
+            grid with the remaining dimensions and prior fixed positions.
+        """
+        return self._reduce("std", dim, skipna)
+
+    def min_point(self, *, skipna: bool | None = None) -> Self:
+        """Select a sampled minimum as a point with fixed coordinates.
+
+        The NaN policy matches ``min``. A NaN result raises ``ValueError``.
+        Break ties by the lowest physical coordinates in z, y, x order,
+        then other names alphabetically. The point retains its grid type.
+        """
+        value = self._reduce("min", None, skipna)
+        return self.isel(**extremum_indices(self, value))
+
+    def max_point(self, *, skipna: bool | None = None) -> Self:
+        """Select a sampled maximum as a point with fixed coordinates.
+
+        The NaN policy matches ``max``. A NaN result raises ``ValueError``.
+        Break ties by the lowest physical coordinates in z, y, x order,
+        then other names alphabetically. The point retains its grid type.
+        """
+        value = self._reduce("max", None, skipna)
+        return self.isel(**extremum_indices(self, value))
 
     def with_values(self, values: NDArray[Any] | list[Any] | tuple[Any, ...]) -> Grid:
         """Return a plain Grid holding new values on this geometry.

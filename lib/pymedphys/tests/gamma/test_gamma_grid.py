@@ -174,3 +174,24 @@ def test_numpy_boolean_options_become_python_booleans():
     )
     assert result.settings.skip_once_passed is False
     assert result.settings.exclude_nan_reference is True
+
+
+def test_gamma_statistics_count_only_the_current_samples_and_discard_result_state():
+    grid = pymedphys.Grid(
+        [[0.0, 10.0, 10.0], [10.0, 10.0, 10.0]], {"y": [1, 2], "x": [1, 2, 3]}
+    )
+    result = pymedphys.gamma(grid, grid, 3, 2)
+    with pytest.warns(UserWarning, match="1 of 6"):
+        assert result.mean() == 0
+    assert result.sel(y=1).counts.analysed == 2
+    assert result.max_point(skipna=True).settings == result.settings
+    assert type(result.mean(dim="y", skipna=True)) is pymedphys.Grid
+    early = pymedphys.gamma(grid, grid, 3, 2, skip_once_passed=True)
+    with pytest.warns(UserWarning, match="skip_once_passed") as caught:
+        early.mean()
+    assert len(caught) == 1
+    capped = pymedphys.gamma(
+        grid, grid.with_values(grid.values + 20), 3, 2, gamma_cap=2
+    )
+    with pytest.warns(UserWarning, match="gamma_cap"):
+        assert capped.max(skipna=True) == 2
