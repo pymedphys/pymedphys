@@ -16,13 +16,14 @@
 """A DICOM RT Dose toolbox"""
 
 import copy
-from typing import Sequence
+from typing import NamedTuple, Self, Sequence
 
 from pymedphys._imports import matplotlib, plt, pydicom
 from pymedphys._imports import numpy as np
 
 from pymedphys._coordinate_systems.transforms import DICOM_PATIENT
 from pymedphys._grid.grid import Grid
+from pymedphys._grid.rearrangement import Rearrangement
 
 from . import orientation
 from .compat import ensure_transfer_syntax
@@ -53,7 +54,10 @@ def _patient_dose_arrays(dataset, *, storage_order=False):
         # patient direction. Name the raw dimensions without moving voxels.
         names = sorted(
             zip(
-                geometry.xyz_to_pixel_dimensions, ("x", "y", "z"), (x, y, z), strict=True
+                geometry.xyz_to_pixel_dimensions,
+                ("x", "y", "z"),
+                (x, y, z),
+                strict=True,
             )
         )
         return {name: points for _, name, points in names}, dose
@@ -103,7 +107,151 @@ def dose_from_dataset(ds):
     return ds.pixel_array * ds.DoseGridScaling
 
 
-def dose_grid(dataset, *, storage_order: bool = False) -> Grid:
+class _DoseCode(NamedTuple):
+    """An immutable DICOM code, independent of the source dataset."""
+
+    value: str
+    scheme: str | None
+    version: str | None
+    meaning: str | None
+
+
+def _term(item, keyword: str) -> str | None:
+    value = getattr(item, keyword, None)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"Expected a single text value for {keyword}.")
+    return value.strip() or None
+
+
+def _code(item) -> _DoseCode:
+    values = [
+        value
+        for name in ("CodeValue", "LongCodeValue", "URNCodeValue")
+        if (value := _term(item, name))
+    ]
+    if len(values) != 1:
+        raise ValueError("Expected one code value in an RT Dose code sequence.")
+    return _DoseCode(
+        values[0],
+        _term(item, "CodingSchemeDesignator"),
+        _term(item, "CodingSchemeVersion"),
+        _term(item, "CodeMeaning"),
+    )
+
+
+def _single_item(dataset, tag: int):
+    # pydicom 3.0 predates these RT Dose attributes. Read their numeric tags.
+    if tag not in dataset:
+        return None
+    element = dataset[tag]
+    if element.VR != "SQ" or len(element.value) != 1:
+        raise ValueError("Expected one item in the RT Dose code sequence.")
+    return element.value[0]
+
+
+class _DoseMetadata(NamedTuple):
+    units: str | None
+    kind: str | None
+    summation: str | None
+    units_code: _DoseCode | None
+    type_code: _DoseCode | None
+    modifiers: tuple[_DoseCode, ...]
+    intent: _DoseCode | None
+
+
+def _dose_metadata(dataset) -> _DoseMetadata:
+    units = _single_item(dataset, 0x30040020)
+    kind = _single_item(dataset, 0x30040021)
+    intent = _single_item(dataset, 0x30040024)
+    modifiers = ()
+    if kind is not None and 0x30040022 in kind:
+        modifiers = tuple(_code(item) for item in kind[0x30040022].value)
+    return _DoseMetadata(
+        _term(dataset, "DoseUnits"),
+        _term(dataset, "DoseType"),
+        _term(dataset, "DoseSummationType"),
+        _code(units) if units is not None else None,
+        _code(kind) if kind is not None else None,
+        modifiers,
+        _code(intent) if intent is not None else None,
+    )
+
+
+class DoseGrid(Grid):
+    """Scaled RT Dose with its interpretation from DICOM PS3.3 C.8.8.3.
+
+    Created by :func:`pymedphys.dicom.dose_grid`. Selections and layout
+    changes preserve these read-only attributes. Missing or empty terms
+    are None. Replacing the values produces a plain :class:`pymedphys.Grid`.
+
+    Attributes
+    ----------
+    dose_units : str or None
+        Dose Units, e.g. GY or RELATIVE. Relative values keep their scale.
+    dose_type : str or None
+        Dose Type, e.g. PHYSICAL, EFFECTIVE or ERROR. ERROR denotes the
+        difference between desired and planned dose.
+    summation_type : str or None
+        Dose Summation Type, e.g. PLAN, FRACTION or BEAM.
+    dose_units_code, dose_type_code, dose_intent_code : named tuple or None
+        A supplied code with value, scheme, version and meaning.
+    dose_type_modifiers : tuple
+        Modifier codes in the interpreted type item, in source order.
+    """
+
+    __slots__ = ("_metadata",)
+    _metadata: _DoseMetadata
+
+    def __init__(self, dataset, *, storage_order: bool = False):
+        if not isinstance(storage_order, (bool, np.bool_)):
+            raise TypeError("storage_order must be a Boolean.")
+        coords, values = _patient_dose_arrays(dataset, storage_order=storage_order)
+        super().__init__(values, coords, coordinate_system=DICOM_PATIENT)
+        self.__setstate__(_dose_metadata(dataset))
+
+    @property
+    def dose_units(self) -> str | None:
+        return self._metadata.units
+
+    @property
+    def dose_type(self) -> str | None:
+        return self._metadata.kind
+
+    @property
+    def summation_type(self) -> str | None:
+        return self._metadata.summation
+
+    @property
+    def dose_units_code(self) -> _DoseCode | None:
+        return self._metadata.units_code
+
+    @property
+    def dose_type_code(self) -> _DoseCode | None:
+        return self._metadata.type_code
+
+    @property
+    def dose_type_modifiers(self) -> tuple[_DoseCode, ...]:
+        return self._metadata.modifiers
+
+    @property
+    def dose_intent_code(self) -> _DoseCode | None:
+        return self._metadata.intent
+
+    def _derive(self, rearrangement: Rearrangement) -> Self:
+        derived = super()._derive(rearrangement)
+        derived.__setstate__(self._metadata)
+        return derived
+
+    def __reduce__(self):
+        return (*super().__reduce__(), self._metadata)
+
+    def __setstate__(self, metadata: _DoseMetadata) -> None:
+        object.__setattr__(self, "_metadata", metadata)
+
+
+def dose_grid(dataset, *, storage_order: bool = False) -> DoseGrid:
     """Read scaled RT Dose values with named DICOM patient coordinates.
 
     Parameters
@@ -118,8 +266,8 @@ def dose_grid(dataset, *, storage_order: bool = False) -> Grid:
 
     Returns
     -------
-    pymedphys.Grid
-        Read-only dose values indexed by ``("z", "y", "x")`` by default with coordinates
+    pymedphys.dicom.DoseGrid
+        Read-only dose values with dimensions ``("z", "y", "x")`` by default with coordinates
         in mm. A single slice keeps a z dimension of length one.
         Use ``grid.coords["x"]`` to read a coordinate vector and
         ``grid.values.copy()`` to obtain an editable dose array.
@@ -129,7 +277,7 @@ def dose_grid(dataset, *, storage_order: bool = False) -> Grid:
     TypeError
         If storage_order is not a Boolean.
     ValueError
-        If the geometry is invalid or the orientation is unsupported.
+        If geometry or dose metadata is malformed or the orientation is unsupported.
 
     Notes
     -----
@@ -145,12 +293,10 @@ def dose_grid(dataset, *, storage_order: bool = False) -> Grid:
     and then ``result.conform_to(stored).values``.
     DoseGridScaling is applied in the dataset's dose units. Before comparing
     doses, check the units and establish a common physical frame, applying
-    any required registration. The grid records the coordinate system only.
+    any required registration. See DICOM PS3.3 C.8.8.3 for the definitions
+    of dose units, dose type and summation type. No normalisation is inferred.
     """
-    if not isinstance(storage_order, (bool, np.bool_)):
-        raise TypeError("storage_order must be a Boolean.")
-    coords, values = _patient_dose_arrays(dataset, storage_order=storage_order)
-    return Grid(values, coords, coordinate_system=DICOM_PATIENT)
+    return DoseGrid(dataset, storage_order=storage_order)
 
 
 def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):

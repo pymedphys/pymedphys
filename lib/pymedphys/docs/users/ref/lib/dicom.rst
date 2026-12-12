@@ -41,6 +41,19 @@ and x coordinates, which can differ from the dataset's pixel order.
     dose = grid.values
     editable_dose = dose.copy()
 
+``grid.dose_units``, ``grid.dose_type`` and ``grid.summation_type`` report
+separate attributes from the
+`RT Dose module <https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_c.8.8.3.html>`_.
+For example, a plan can contain physical dose in Gy (``GY``, ``PHYSICAL``,
+``PLAN``) or signed dose differences in Gy (``GY``, ``ERROR``, ``PLAN``).
+``RELATIVE`` has an implicit reference. Establish the reference and scale
+before interpreting values as percentages. Check the codes for ``CODED``
+quantities. Absent terms remain ``None``.
+
+Selecting a slice or changing the layout preserves these attributes.
+``grid.with_values(mask)`` returns a plain grid, so a mask cannot inherit
+the original dose units.
+
 When migrating from ``(z, y, x), dose = zyx_and_dose_from_dataset(dataset)``,
 look up each coordinate by name. The tuple function still returns writable
 arrays. For both interfaces, check code that assumes raw pixel order,
@@ -64,6 +77,9 @@ the Cartesian product returned by ``dicom_dose_interpolate``, pass
 ``grid.sample(z=zz, y=yy, x=xx)``.
 
 .. autofunction:: pymedphys.dicom.dose_grid
+
+.. autoclass:: pymedphys.dicom.DoseGrid
+    :no-members:
 
 .. autofunction:: pymedphys.dicom.zyx_and_dose_from_dataset
 

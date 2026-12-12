@@ -479,15 +479,13 @@ class Grid:
         object.__setattr__(derived, "_fixed_coords", MappingProxyType(remaining))
         return derived
 
-    def with_values(
-        self, values: NDArray[Any] | list[Any] | tuple[Any, ...]
-    ) -> Grid:
+    def with_values(self, values: NDArray[Any] | list[Any] | tuple[Any, ...]) -> Grid:
         """Return a plain Grid holding new values on this geometry.
 
         All coordinates, including fixed positions, and the coordinate system
         are preserved. Replacement values follow the constructor's checks and
-        must have the original shape. Gamma settings and provenance belong
-        only to the calculated values and are discarded.
+        must have the original shape. Metadata about the original values,
+        such as dose units or gamma settings, is discarded.
         """
         return Grid._from_parts(
             values=values,

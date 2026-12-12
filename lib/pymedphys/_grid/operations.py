@@ -20,7 +20,6 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from pymedphys._imports import numpy as np
-from pymedphys._imports import scipy
 
 from .arrays import read_only_values
 from .rearrangement import Rearrangement
@@ -138,6 +137,8 @@ def sample_values(grid: Grid, positions: Mapping[str, object]) -> NDArray[Any]:
     if values.size == 1:
         dtype = np.result_type(values, float)
         return np.full(broadcast[0].shape, values.item(), dtype=dtype)
+    from pymedphys._imports import scipy
+
     interpolate = scipy.interpolate.RegularGridInterpolator(
         tuple(coords.values()), values
     )
