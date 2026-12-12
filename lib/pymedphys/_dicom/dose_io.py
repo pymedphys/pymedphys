@@ -25,6 +25,14 @@ from .compat import ensure_transfer_syntax
 
 
 def _check_dose_encoding(ds):
+    # PS3.3 C.7.5.1.1.2 defines padding in the unscaled pixel domain.
+    # It represents no measured dose. A common high sentinel can determine
+    # the gamma normalisation and pass while excluding every real sample.
+    if "PixelPaddingValue" in ds or "PixelPaddingRangeLimit" in ds:
+        raise ValueError(
+            "RT Dose with PixelPaddingValue or PixelPaddingRangeLimit is unsupported. "
+            "Obtain a dose grid without padding from the source system."
+        )
     # PS3.5 8.2 stores the least significant 16-bit word first in OW.
     # A decoder treating Big Endian words as a single 32-bit integer can
     # therefore change a value of 65536 to 1. Refuse before decoding.

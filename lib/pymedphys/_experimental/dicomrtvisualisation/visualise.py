@@ -24,6 +24,7 @@ import pydicom
 import streamlit as st
 
 from pymedphys._dicom.coords import xyz_axes_from_dataset
+from pymedphys._dicom.dose_io import _check_dose_encoding
 from pymedphys.dicom import dose_grid
 
 DEFAULT_WINDOW_LEVEL: int = 0
@@ -403,10 +404,8 @@ def load_rt_dose(
     if not np.isfinite(dose_grid_scaling) or dose_grid_scaling <= 0:
         raise ValueError("DoseGridScaling must be finite and positive.")
 
-    # In retired Big Endian OW pixel data the low 16-bit word comes first.
-    # Some decoders treat each pair of words as one big-endian integer.
-    if ds.file_meta.TransferSyntaxUID == pydicom.uid.ExplicitVRBigEndian:
-        raise ValueError("The viewer cannot decode Big Endian RTDOSE pixel data.")
+    # Give the specific encoding error before the generic geometry diagnostic.
+    _check_dose_encoding(ds)
     if ds.Rows < 2 or ds.Columns < 2:
         raise ValueError("The overlay needs at least two rows and two columns.")
     if not hasattr(ds, "ImageOrientationPatient") or not hasattr(ds, "PixelSpacing"):

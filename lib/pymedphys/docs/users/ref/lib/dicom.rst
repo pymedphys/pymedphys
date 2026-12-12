@@ -106,6 +106,12 @@ Always check the physical frame, registration, dose units, dose type,
 model, and summation context first. Coordinates are in mm. The reader
 applies ``DoseGridScaling`` once. ``grid.values`` is read-only.
 
+RT Dose declaring ``PixelPaddingValue`` or ``PixelPaddingRangeLimit``
+is unsupported. Padding has no physical dose. It can set the maximum
+used for gamma, change the analysed volume, and contaminate sums.
+Obtain an unpadded export with verified coverage and repeat the analysis.
+Deleting the attributes leaves the sentinel pixels in the dose field.
+
 .. list-table::
     :header-rows: 1
 

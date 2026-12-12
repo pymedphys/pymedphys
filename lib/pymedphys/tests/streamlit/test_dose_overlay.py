@@ -150,6 +150,8 @@ def test_hover_uses_the_scaled_values_of_the_whole_plane(
     "attribute, value",
     [
         ("DoseGridScaling", None),
+        ("PixelPaddingValue", 0),
+        ("PixelPaddingRangeLimit", 1),
         ("DoseGridScaling", 0),
         ("DoseGridScaling", -1),
         ("DoseGridScaling", "1e999"),

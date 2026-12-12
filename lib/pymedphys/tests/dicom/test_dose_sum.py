@@ -324,3 +324,45 @@ def test_sum_rejects_a_contradictory_unit_in_either_order():
     for pair in ((first, second), (second, first)):
         with pytest.raises(ValueError, match="DoseUnits"):
             dose.sum_doses_in_datasets(pair)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("padding", [65535, 0])
+@pytest.mark.parametrize("use_range", [False, True])
+def test_padding_never_contributes_to_physical_dose(padding, use_range):
+    # With a common 65535 padding pixel and 0.01 Gy per count, a 20%
+    # cutoff previously left only the padding and reported a false pass
+    # for a 1 Gy reference against a 2 Gy field.
+    pixels = np.full((3, 4, 5), 100, dtype="<u2")
+    pixels.flat[0] = padding
+    dataset = _plan_dose(1)
+    dataset.BitsAllocated = dataset.BitsStored = 16
+    dataset.HighBit = 15
+    dataset.DoseGridScaling = "0.01"
+    dataset.PixelPaddingValue = padding
+    if use_range:
+        dataset.PixelPaddingRangeLimit = 65534 if padding else 1
+        pixels.flat[0] = dataset.PixelPaddingRangeLimit
+    dataset.PixelData = pixels.tobytes()
+    padded = _round_trip(dataset)
+    unpadded = _plan_dose(2)
+    for read in (
+        dose.dose_grid,
+        dose.dose_from_dataset,
+        dose.zyx_and_dose_from_dataset,
+    ):
+        with pytest.raises(ValueError, match="PixelPadding"):
+            read(padded)
+    with pytest.raises(ValueError, match="PixelPadding"):
+        dose.create_dvh("ROI", pydicom.Dataset(), padded)
+    for pair in ([padded, unpadded], [unpadded, padded]):
+        with pytest.raises(ValueError, match="PixelPadding"):
+            dose.sum_doses_in_datasets(pair)
+
+
+@pytest.mark.pydicom
+def test_padding_range_without_value_is_rejected():
+    dataset = _plan_dose(1)
+    dataset.PixelPaddingRangeLimit = 1
+    with pytest.raises(ValueError, match="PixelPaddingRangeLimit"):
+        dose.dose_grid(dataset)
