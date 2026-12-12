@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,22 +17,37 @@
 
 import logging
 import struct
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 from pymedphys._imports import numpy as np
-from pymedphys._imports import pydicom, pytest
+from pymedphys._imports import pydicom, pytest, scipy
 
 from pymedphys._pinnacle.pinnacle_exceptions import (
     MissingBeamDoseError,
     MissingCTImageError,
     MissingTrialBeamsError,
 )
+from pymedphys._pinnacle.pinnacle_plan import PinnaclePlan
+from pymedphys.dicom import zyx_and_dose_from_dataset
 from pymedphys.pinnacle import PinnacleExport
 
 pytestmark = pytest.mark.pydicom
 
 VALID_DOSE = struct.pack(">8f", *([1.0] * 8))
 ZERO_DOSE = bytes(32)
+
+# Signs that take Pinnacle x, y and z (cm) to DICOM patient x, y and z (mm,
+# after multiplying by 10), as PinnaclePlan.convert_point maps points.
+PINNACLE_TO_DICOM_SIGNS = {
+    "HFS": (1, -1, -1),
+    "HFP": (-1, 1, -1),
+    "FFS": (-1, -1, 1),
+    "FFP": (1, 1, 1),
+}
+GRID_DIMENSIONS = (4, 5, 6)
+GRID_ORIGIN_CM = (-1.5, 2.0, -3.0)
+# Off-centre on every axis, so that mirroring the grid moves this voxel's dose.
+PRESCRIPTION_INDEX = (1, 3, 1)
 
 
 def _make_plan(path, payloads):
@@ -185,3 +201,206 @@ def test_exports_reject_missing_trial_beams(tmp_path, exporter, beam_list):
         exporter(plan, export_path=tmp_path)
 
     assert not list(tmp_path.glob("*.dcm"))
+
+
+def _make_oriented_plan(
+    path,
+    patient_position,
+    voxel_size_cm,
+    cgy_per_mu,
+    prescription_index=PRESCRIPTION_INDEX,
+):
+    """Supply a one-beam plan on GRID_DIMENSIONS, prescribed 1 Gy.
+
+    ``cgy_per_mu[i, j, k]`` is the beam's dose per MU at Pinnacle voxel
+    (i, j, k), which lies at Origin + (i, j, k) * VoxelSize in Pinnacle
+    coordinates. Pinnacle stores it as big-endian float32 with x varying
+    fastest, then y from the highest Pinnacle y down, then z from the lowest
+    Pinnacle z up. The prescription point lies at ``prescription_index``,
+    given in voxels from the first voxel centre and not necessarily whole.
+    """
+    nx, ny, nz = GRID_DIMENSIONS
+    payload = b"".join(
+        struct.pack(">f", cgy_per_mu[x, y, z])
+        for z in range(nz)
+        for y in reversed(range(ny))
+        for x in range(nx)
+    )
+    plan = _make_plan(path, [payload])
+    plan.patient_position = patient_position
+    plan.primary_image.image_header = {"patient_position": patient_position}
+    for axis, dimension, size, origin in zip(
+        "XYZ", GRID_DIMENSIONS, voxel_size_cm, GRID_ORIGIN_CM
+    ):
+        plan.trial_info[f"DoseGrid .Dimension .{axis}"] = dimension
+        plan.trial_info[f"DoseGrid .VoxelSize .{axis}"] = size
+        plan.trial_info[f"DoseGrid .Origin .{axis}"] = origin
+
+    x, y, z = (
+        origin + index * size
+        for origin, index, size in zip(
+            GRID_ORIGIN_CM, prescription_index, voxel_size_cm
+        )
+    )
+    plan.points = [{"Name": "point", "XCoord": x, "YCoord": y, "ZCoord": z}]
+    plan.convert_point = MethodType(PinnaclePlan.convert_point, plan)
+    return plan
+
+
+def _axes_mm(x, y, z):
+    """Round axes to 0.001 mm, so that a failure shows every axis that differs."""
+    return {name: np.round(axis, 3).tolist() for name, axis in zip("xyz", (x, y, z))}
+
+
+@pytest.mark.parametrize("patient_position", ["HFS", "HFP", "FFS", "FFP"])
+@pytest.mark.parametrize(
+    "voxel_size_cm",
+    [
+        pytest.param((0.25, 0.25, 0.25), id="isotropic"),
+        pytest.param((0.25, 0.5, 0.375), id="anisotropic"),
+    ],
+)
+def test_export_dose_places_each_voxel_at_its_patient_position(
+    tmp_path, patient_position, voxel_size_cm
+):
+    """Read the RTDOSE back by DICOM PS3.3 and compare it with Pinnacle's grid.
+
+    Every voxel has its own cGy/MU, so a mirrored, stretched or transposed
+    grid puts a different dose at a given patient position.
+    """
+    i, j, k = np.indices(GRID_DIMENSIONS)
+    nx, ny, _ = GRID_DIMENSIONS
+    cgy_per_mu = 1.0 + i + nx * j + nx * ny * k
+    plan = _make_oriented_plan(tmp_path, patient_position, voxel_size_cm, cgy_per_mu)
+
+    PinnacleExport.export_dose(plan, export_path=tmp_path)
+
+    (dose_path,) = tmp_path.glob("RD.*.dcm")
+    dataset = pydicom.dcmread(dose_path)
+    (z, y, x), dose = zyx_and_dose_from_dataset(dataset)
+    one_stored_step = float(dataset.DoseGridScaling)
+
+    # Patient coordinate (mm) of each Pinnacle index along x, y and z
+    patient_axes = [
+        10 * sign * (origin + size * np.arange(dimension))
+        for sign, origin, size, dimension in zip(
+            PINNACLE_TO_DICOM_SIGNS[patient_position],
+            GRID_ORIGIN_CM,
+            voxel_size_cm,
+            GRID_DIMENSIONS,
+        )
+    ]
+    ascending = [np.argsort(axis) for axis in patient_axes]
+    assert _axes_mm(x, y, z) == _axes_mm(
+        *(axis[order] for axis, order in zip(patient_axes, ascending))
+    )
+
+    # 100 cGy in one fraction at the prescription point
+    point_mm = plan.convert_point(dict(plan.points[0]))
+    voxel = tuple(
+        int(np.argmin(np.abs(axis - value)))
+        for axis, value in zip((z, y, x), reversed(point_mm))
+    )
+    assert dose[voxel] == pytest.approx(1, abs=one_stored_step)
+
+    expected_dose = cgy_per_mu / cgy_per_mu[PRESCRIPTION_INDEX]
+    np.testing.assert_allclose(
+        dose,
+        expected_dose[np.ix_(*ascending)].transpose(),
+        rtol=0,
+        atol=one_stored_step,
+    )
+
+
+def _read_exported_dose(tmp_path):
+    (dose_path,) = tmp_path.glob("RD.*.dcm")
+    dataset = pydicom.dcmread(dose_path)
+    (z, y, x), dose = zyx_and_dose_from_dataset(dataset)
+    return (z, y, x), dose, float(dataset.DoseGridScaling)
+
+
+def _field_with_curvature():
+    """A dose per MU that is not linear along any axis, so that normalising by
+    the wrong neighbours or the wrong weights gives a different scale."""
+    i, j, k = np.indices(GRID_DIMENSIONS)
+    return 1.0 + i**2 + 3 * j + 7 * k**2 + 0.5 * i * k
+
+
+@pytest.mark.parametrize("patient_position", ["HFS", "HFP", "FFS", "FFP"])
+@pytest.mark.parametrize(
+    "prescription_index",
+    [
+        pytest.param((0, 0, 0), id="first-voxel-centre"),
+        pytest.param((3, 4, 5), id="last-voxel-centre"),
+        pytest.param((0, 4, 0), id="first-x-z-last-y"),
+        pytest.param((3, 0, 5), id="last-x-z-first-y"),
+        pytest.param((1, 2, 5), id="last-slice"),
+        pytest.param((1.25, 2.5, 3.75), id="fractional-interior"),
+        pytest.param((2.5, 3.5, 0.5), id="fractional-near-first-slice"),
+        pytest.param((0.5, 0.25, 4.5), id="fractional-near-last-slice"),
+    ],
+)
+def test_export_dose_normalises_at_prescription_point_within_grid(
+    tmp_path, patient_position, prescription_index
+):
+    """Every point from the first to the last voxel centre sets the scale.
+
+    The expected dose per MU at the point is the trilinear interpolation of the
+    field at that point, taken in Pinnacle's own voxel indices.
+    """
+    voxel_size_cm = (0.25, 0.5, 0.375)
+    cgy_per_mu = _field_with_curvature()
+    plan = _make_oriented_plan(
+        tmp_path,
+        patient_position,
+        voxel_size_cm,
+        cgy_per_mu,
+        prescription_index=prescription_index,
+    )
+
+    PinnacleExport.export_dose(plan, export_path=tmp_path)
+
+    _, dose, one_stored_step = _read_exported_dose(tmp_path)
+    axes = [np.arange(n) for n in GRID_DIMENSIONS]
+    at_point = scipy.interpolate.RegularGridInterpolator(axes, cgy_per_mu)(
+        [prescription_index]
+    )[0]
+    patient_axes = [
+        10 * sign * (origin + size * np.arange(dimension))
+        for sign, origin, size, dimension in zip(
+            PINNACLE_TO_DICOM_SIGNS[patient_position],
+            GRID_ORIGIN_CM,
+            voxel_size_cm,
+            GRID_DIMENSIONS,
+        )
+    ]
+    ascending = [np.argsort(axis) for axis in patient_axes]
+    np.testing.assert_allclose(
+        dose,
+        (cgy_per_mu / at_point)[np.ix_(*ascending)].transpose(),
+        rtol=0,
+        atol=one_stored_step,
+    )
+
+
+@pytest.mark.parametrize("patient_position", ["HFS", "HFP", "FFS", "FFP"])
+@pytest.mark.parametrize("axis", [0, 1, 2])
+@pytest.mark.parametrize("side", ["below-first-voxel", "above-last-voxel"])
+def test_export_dose_rejects_prescription_point_outside_grid(
+    tmp_path, patient_position, axis, side
+):
+    """A point half a voxel beyond either edge on any axis is not normalised."""
+    index = [1.0, 2.0, 2.0]
+    index[axis] = -0.5 if side == "below-first-voxel" else GRID_DIMENSIONS[axis] - 0.5
+    plan = _make_oriented_plan(
+        tmp_path,
+        patient_position,
+        (0.25, 0.5, 0.375),
+        _field_with_curvature(),
+        prescription_index=tuple(index),
+    )
+
+    with pytest.raises(ValueError, match="outside the dose grid"):
+        PinnacleExport.export_dose(plan, export_path=tmp_path)
+
+    assert not list(tmp_path.glob("RD.*.dcm"))

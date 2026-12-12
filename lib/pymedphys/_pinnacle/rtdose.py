@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2025-2026 Matthew Ward
 # Copyright (C) 2019 South Western Sydney Local Health District,
@@ -108,16 +109,36 @@ def read_binary_data(binary_file):
 def trilinear_interpolation(idx, grid):
     """
     Return trilinear interpolated value for a voxel with index idx within the grid
+
+    Voxel centres, including those of the first and last voxel along each axis,
+    return the stored value. An index outside the grid on any axis raises a
+    ValueError, rather than reading across to the opposite side of the grid.
     """
 
-    int_idx = [math.floor(f) for f in idx]
-    frac_idx = [f % 1 for f in idx]
+    # Allow for floating point error in an index that lies on a voxel centre
+    tolerance = 1e-6
+    clipped_idx = []
+    for axis, (f, size) in enumerate(zip(idx, grid.shape)):
+        if f < -tolerance or f > size - 1 + tolerance:
+            raise ValueError(
+                f"Index {f} along axis {axis} is outside the dose grid, which has "
+                f"{size} voxels along that axis."
+            )
+        clipped_idx.append(min(max(f, 0.0), size - 1.0))
+
+    int_idx = [math.floor(f) for f in clipped_idx]
+    frac_idx = [f - i for f, i in zip(clipped_idx, int_idx)]
 
     l1 = [[[0 for x in range(2)] for x in range(2)] for x in range(2)]
     for x in range(0, 2):
         for y in range(0, 2):
             for z in range(0, 2):
-                l1[x][y][z] = grid[int_idx[0] + x, int_idx[1] + y, int_idx[2] + z]
+                # The neighbour past the last voxel has zero weight
+                l1[x][y][z] = grid[
+                    min(int_idx[0] + x, grid.shape[0] - 1),
+                    min(int_idx[1] + y, grid.shape[1] - 1),
+                    min(int_idx[2] + z, grid.shape[2] - 1),
+                ]
 
     l2 = [[0 for x in range(2)] for x in range(2)]
     for y in range(0, 2):
@@ -230,6 +251,8 @@ def convert_dose(plan, export_path):
         - trial_info["DoseGrid .VoxelSize .Z"] * 10
     )
 
+    # Slices run from inferior to superior in every orientation, so the first
+    # slice is the most inferior one.
     if patient_position == "HFS":
         ds.ImagePositionPatient = [
             dose_origin_x,
@@ -246,13 +269,13 @@ def convert_dose(plan, export_path):
         ds.ImagePositionPatient = [
             dose_origin_x,
             dose_origin_y - ydoseshift,
-            dose_origin_z + zdoseshift,
+            dose_origin_z,
         ]
     elif patient_position == "FFP":
         ds.ImagePositionPatient = [
             dose_origin_x,
             dose_origin_y + ydoseshift,
-            dose_origin_z + zdoseshift,
+            dose_origin_z,
         ]
 
     # Read this from CT DCM if available?
@@ -270,9 +293,10 @@ def convert_dose(plan, export_path):
     # test patient
     ds.Rows = int(trial_info["DoseGrid .Dimension .Y"])
     ds.Columns = int(trial_info["DoseGrid .Dimension .X"])
+    # The spacing between rows comes first, then the spacing between columns
     ds.PixelSpacing = [
-        trial_info["DoseGrid .VoxelSize .X"] * 10,
         trial_info["DoseGrid .VoxelSize .Y"] * 10,
+        trial_info["DoseGrid .VoxelSize .X"] * 10,
     ]
     ds.BitsAllocated = 16
     ds.BitsStored = 16
@@ -291,10 +315,13 @@ def convert_dose(plan, export_path):
 
     ds.TissueHeterogeneityCorrection = "IMAGE"
 
+    # Offsets are positive along row x column (DICOM PS3.3 C.8.8.3.2). That
+    # points inferiorly for feet first orientations, so their offsets decrease.
+    slice_direction = -1 if patient_position in ("FFS", "FFP") else 1
     grid_frame_offset_vector = []
     for p in range(0, int(trial_info["DoseGrid .Dimension .Z"])):
         grid_frame_offset_vector.append(
-            p * float(trial_info["DoseGrid .VoxelSize .X"] * 10)
+            slice_direction * p * float(trial_info["DoseGrid .VoxelSize .Z"] * 10)
         )
     ds.GridFrameOffsetVector = grid_frame_offset_vector
 
@@ -392,6 +419,11 @@ def convert_dose(plan, export_path):
             ds.ImagePositionPatient[1],
             ds.ImagePositionPatient[2],
         ]
+        # The dose grid stays in the order of the Pinnacle binary file while the
+        # prescription point is interpolated. For feet first orientations that
+        # order starts at the most superior slice, which is the last frame.
+        if patient_position in ("FFS", "FFP"):
+            origin[2] += zdoseshift
         dose_grid = construct_dose_from_binary(binary_data, dose_grid)
 
         # Get the index within that grid of the dose reference point
@@ -418,13 +450,20 @@ def convert_dose(plan, export_path):
         beam_mu = (total_prescription / cgy_mu) / prescription["NumberOfFractions"]
         plan.logger.debug("Beam MU: %s", beam_mu)
 
+        # Frames run from inferior to superior in every orientation
+        frame_grid = (
+            np.flip(dose_grid, axis=2)
+            if patient_position in ("FFS", "FFP")
+            else dose_grid
+        )
+
         pixel_data_list = []
         for z in range(trial_info["DoseGrid .Dimension .Z"] - 1, -1, -1):
             for y in range(0, trial_info["DoseGrid .Dimension .Y"]):
                 for x in range(0, trial_info["DoseGrid .Dimension .X"]):
                     value = (
                         float(prescription["NumberOfFractions"])
-                        * dose_grid[x, y, z]
+                        * frame_grid[x, y, z]
                         * beam_mu
                         / 100
                     )
@@ -479,11 +518,6 @@ def convert_dose(plan, export_path):
     # Set the PixelData
     pixel_binary_block = struct.pack("%sh" % len(pixelvaluelist), *pixelvaluelist)
     ds.PixelData = pixel_binary_block
-
-    # If Feet first, flip the dose grid
-    if patient_position in ("FFS", "FFP"):
-        arr = ds.pixel_array
-        ds.PixelData = np.flip(arr, axis=0).tobytes()
 
     # Save the RTDose Dicom File
     output_file = os.path.join(export_path, RDfilename)
