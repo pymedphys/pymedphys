@@ -98,3 +98,59 @@ def test_reduction_validation_and_integer_overflow():
         Grid(np.array([2**63 - 1, 1], dtype=np.int64), {"x": [0, 1]}).sum()
     assert Grid([2**63 - 1, 1, -1], {"x": [0, 1, 2]}).sum() == 2**63 - 1
     assert Grid(np.array([1e8, 1, -1e8], dtype=np.float32), {"x": [1, 2, 3]}).sum() == 1
+
+
+def test_float16_std_promotes_before_squaring_with_missing_samples():
+    rows = np.array([[0, 600], [np.nan, np.nan]], dtype=np.float16)
+    grid = Grid(rows, {"y": [0, 1], "x": [0, 1]})
+    tiny = Grid(np.array([0, 2**-13, np.nan], dtype=np.float16), {"x": [0, 1, 2]})
+    with pytest.warns(UserWarning, match="2 of 4"):
+        np.testing.assert_equal(grid.std("x").values, [300, np.nan])
+    with pytest.warns(UserWarning, match="1 of 3"):
+        assert tiny.std() == 2**-14
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        np.testing.assert_equal(grid.std("x", skipna=True).values, [300, np.nan])
+        np.testing.assert_equal(grid.std("x", skipna=False).values, [300, np.nan])
+        assert tiny.std(skipna=True) == 2**-14
+        assert np.isnan(tiny.std(skipna=False))
+
+
+def test_complex_reductions_use_magnitude_for_population_std():
+    grid = Grid([1 + 2j, 3 + 4j, np.nan], {"x": [1, 2, 3]})
+    assert grid.sum(skipna=True) == 4 + 6j
+    assert grid.mean(skipna=True) == 2 + 3j
+    deviation = grid.std(skipna=True)
+    assert np.isrealobj(deviation)
+    assert deviation == pytest.approx(np.sqrt(2))
+    assert np.isnan(grid.std(skipna=False))
+    for operation in (grid.min, grid.max, grid.min_point, grid.max_point):
+        with pytest.raises(TypeError, match="real"):
+            operation()
+
+
+def test_missing_groups_leave_warning_filters_untouched(monkeypatch):
+    grid = Grid([[1, 3], [np.nan, np.nan]], {"y": [1, 2], "x": [1, 2]})
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("Reductions must not change global warning filters.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(warnings, "catch_warnings", forbidden)
+        result = grid.mean("x", skipna=True)
+    np.testing.assert_equal(result.values, [2, np.nan])
+
+
+def test_extremum_disappearing_before_lookup_raises(monkeypatch):
+    values = np.array([1, 8])
+    grid = Grid(values, {"x": [0, 1]})
+    original = Grid._reduce  # pylint: disable=protected-access
+
+    def change_after_reduction(self, *args, **kwargs):
+        result = original(self, *args, **kwargs)
+        values[1] = 3
+        return result
+
+    monkeypatch.setattr(Grid, "_reduce", change_after_reduction)
+    with pytest.raises(RuntimeError, match="changed"):
+        grid.max_point()

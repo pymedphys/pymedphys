@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import warnings
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
 from pymedphys._imports import numpy as np
@@ -33,12 +34,13 @@ def _axes(grid: Grid, dim: str | tuple[str, ...] | None) -> tuple[int, ...]:
     names = (dim,) if isinstance(dim, str) else dim
     if not isinstance(names, tuple) or not all(isinstance(name, str) for name in names):
         raise TypeError("Give a dimension name or tuple of names.")
+    names = tuple(str.__str__(name) for name in names)
     if not names or len(set(names)) != len(names) or not set(names).issubset(grid.dims):
         raise ValueError(f"Name one or more distinct dimensions from {grid.dims}.")
     return tuple(i for i, name in enumerate(grid.dims) if name in names)
 
 
-def _integer_sum(values, axes):
+def _integer_sum(values: NDArray[Any], axes: tuple[int, ...]) -> NDArray[Any]:
     # Ordinary detector arrays can use a fast native sum. For larger values
     # the intermediate total can overflow even when the final sum fits.
     dtype = np.uint64 if values.dtype.kind == "u" else np.int64
@@ -47,11 +49,35 @@ def _integer_sum(values, axes):
     for i in axes:
         count *= values.shape[i]
     if int(values.min()) * count >= info.min and int(values.max()) * count <= info.max:
-        return np.sum(values, axis=axes, dtype=dtype)
+        return np.asarray(np.sum(values, axis=axes, dtype=dtype))
     exact = np.asarray(np.sum(values, axis=axes, dtype=object))
     if int(exact.min()) < info.min or int(exact.max()) > info.max:
         raise OverflowError("Grid sum exceeds the range of its integer dtype.")
     return exact.astype(dtype)
+
+
+def _numeric_reduction(
+    values: NDArray[Any],
+    axes: tuple[int, ...],
+    operation: str,
+    missing: NDArray[np.bool_] | None,
+) -> NDArray[Any]:
+    if operation == "sum" and values.dtype.kind in "biu":
+        return _integer_sum(values, axes)
+    if operation not in ("min", "max"):
+        # nanstd can square deviations in the input dtype even when given
+        # a wider accumulator. Promote before computing those deviations.
+        values = values.astype(np.result_type(values.dtype, np.float64), copy=False)
+    if missing is None:
+        return np.asarray(getattr(np, operation)(values, axis=axes))
+
+    # Give empty groups a finite placeholder to avoid NumPy's empty-slice
+    # warnings without ever changing process-wide warning filters.
+    empty = np.all(missing, axis=axes, keepdims=True)
+    if np.any(empty):
+        values = np.where(empty, 0, values)
+    result = getattr(np, "nan" + operation)(values, axis=axes)
+    return np.where(np.squeeze(empty, axis=axes), np.nan, result)
 
 
 def reduce_values(
@@ -67,10 +93,12 @@ def reduce_values(
         raise TypeError("skipna must be a Boolean or None.")
     values = grid.values
     kind = values.dtype.kind
-    if kind not in "biuf":
-        raise TypeError("Grid statistics require real numeric or Boolean values.")
+    if kind not in "biufc":
+        raise TypeError("Grid statistics require numeric or Boolean values.")
+    if kind == "c" and operation in ("min", "max"):
+        raise TypeError("Grid extrema require real or Boolean values.")
 
-    missing = np.isnan(values) if kind == "f" and (skipna is None or skipna) else None
+    missing = np.isnan(values) if kind in "fc" and (skipna is None or skipna) else None
     count = int(np.count_nonzero(missing)) if missing is not None else 0
     if count and skipna is None:
         caution = (
@@ -80,30 +108,9 @@ def reduce_values(
         )
     if caution:
         warnings.warn(caution.rstrip(), UserWarning, stacklevel=4)
-    if operation == "sum" and kind != "f":
-        result = _integer_sum(values, axes)
-    else:
-        fn = getattr(np, ("nan" if count else "") + operation)
-        options = (
-            {}
-            if operation in ("min", "max")
-            else {"dtype": np.result_type(values.dtype, np.float64)}
-        )
-        if count:
-            # Suppress only the empty-group warnings covered by our policy.
-            with warnings.catch_warnings():
-                warnings.filterwarnings(
-                    "ignore",
-                    message="All-NaN slice encountered|Mean of empty slice|Degrees of freedom <= 0 for slice",
-                    category=RuntimeWarning,
-                )
-                result = fn(values, axis=axes, **options)
-            if operation == "sum":
-                result = np.where(np.all(missing, axis=axes), np.nan, result)
-        else:
-            result = fn(values, axis=axes, **options)
+    result = _numeric_reduction(values, axes, operation, missing if count else None)
     kept = tuple(name for i, name in enumerate(grid.dims) if i not in axes)
-    return np.asarray(result), kept
+    return result, kept
 
 
 def extremum_indices(grid: Grid, value: Any) -> dict[str, int]:
@@ -119,6 +126,8 @@ def extremum_indices(grid: Grid, value: Any) -> dict[str, int]:
         slice(None, None, -1) if flips[name] else slice(None) for name in order
     )
     matches = matches.transpose(tuple(grid.dims.index(name) for name in order))
+    if not np.any(matches):
+        raise RuntimeError("Grid values changed while locating the extremum.")
     if not order:
         return {}
     first = np.unravel_index(np.argmax(matches[indices]), matches.shape)
@@ -128,7 +137,7 @@ def extremum_indices(grid: Grid, value: Any) -> dict[str, int]:
     }
 
 
-def canonical_order(names) -> tuple[str, ...]:
+def canonical_order(names: Collection[str]) -> tuple[str, ...]:
     """The physical order shared by gamma and tied point selection."""
     patient = ("z", "y", "x")
     return tuple(name for name in patient if name in names) + tuple(

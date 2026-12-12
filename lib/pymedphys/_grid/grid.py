@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Public method docstrings and the construction contract live with Grid.
+# pylint: disable=too-many-lines
 # The repository's pyright settings accept code that strict mode refuses, so
 # this module asks for strict mode itself. Pyright reaches pymedphys through
 # the editable install and so asks for a stub for the lazy pymedphys._imports
@@ -35,7 +37,7 @@ import math
 import numbers
 from collections.abc import Mapping
 from types import MappingProxyType, MemberDescriptorType
-from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
+from typing import TYPE_CHECKING, Any, NoReturn, Self, TypeVar, cast
 
 from pymedphys._imports import numpy as np
 
@@ -52,6 +54,8 @@ from .reductions import extremum_indices, reduce_values
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
+
+_T = TypeVar("_T")
 
 _NOT_AN_ARRAY = (
     "A Grid is not an array. Use grid.values for its values, and "
@@ -456,6 +460,7 @@ class Grid:
 
         Compare each step with the first in ascending order using relative
         tolerance 1e-5 and absolute tolerance 1e-8. Fixed positions are omitted.
+        A uniform step beyond the range of float64 is positive infinity.
         """
         return MappingProxyType(
             {name: uniform_step(v) for name, v in self._coords.items()}
@@ -499,6 +504,7 @@ class Grid:
         TypeError
             For Boolean or non-integer indices.
         """
+        indexers = _plain_names(indexers)
         unknown = indexers.keys() - self._coords.keys()
         if unknown:
             raise ValueError(f"Unknown dimensions for isel: {sorted(unknown)}.")
@@ -524,6 +530,8 @@ class Grid:
         method : {"exact", "nearest"}
             Require exact coordinates by default. Nearest breaks ties towards
             the lower physical coordinate, regardless of storage direction.
+            A fixed coordinate must always match exactly, even with a
+            tolerance, because the grid has no support beyond that position.
         tolerance : float, optional
             Maximum absolute distance per dimension for nearest selection.
         **positions : float
@@ -543,7 +551,9 @@ class Grid:
         TypeError
             For non-numeric or non-scalar positions.
         """
+        positions = _plain_names(positions)
         if indexers is not None:
+            indexers = _plain_names(indexers)
             if positions.keys() & indexers.keys():
                 raise ValueError("Each coordinate can only be selected once.")
             positions = {**indexers, **positions}
@@ -566,6 +576,7 @@ class Grid:
         of that plane along z. The values stay in place. Raises ``ValueError``
         for missing, repeated or unknown names or if no coordinates remain.
         """
+        names = tuple(_text(name) for name in names)
         unknown = set(names) - self._fixed_coords.keys()
         if not names or len(set(names)) != len(names) or unknown:
             raise ValueError(
@@ -615,6 +626,13 @@ class Grid:
         scalar or Grid
             A scalar when all dimensions are reduced, otherwise a plain
             grid with the remaining dimensions and prior fixed positions.
+
+        Raises
+        ------
+        TypeError
+            For invalid argument types or samples other than real numeric or Boolean.
+        ValueError
+            For empty, unknown or repeated dimension names.
         """
         return self._reduce("max", dim, skipna)
 
@@ -636,6 +654,13 @@ class Grid:
         scalar or Grid
             A scalar when all dimensions are reduced, otherwise a plain
             grid with the remaining dimensions and prior fixed positions.
+
+        Raises
+        ------
+        TypeError
+            For invalid argument types or samples other than real numeric or Boolean.
+        ValueError
+            For empty, unknown or repeated dimension names.
         """
         return self._reduce("min", dim, skipna)
 
@@ -643,6 +668,9 @@ class Grid:
         self, dim: str | tuple[str, ...] | None = None, *, skipna: bool | None = None
     ) -> Grid | np.generic:
         """Compute the arithmetic mean, giving each sample equal weight.
+
+        Computation uses at least float64 precision. Integers beyond
+        ``2**53`` in magnitude can round to the same floating-point value.
 
         Parameters
         ----------
@@ -657,6 +685,13 @@ class Grid:
         scalar or Grid
             A scalar when all dimensions are reduced, otherwise a plain
             grid with the remaining dimensions and prior fixed positions.
+
+        Raises
+        ------
+        TypeError
+            For invalid argument types or samples other than numeric or Boolean.
+        ValueError
+            For empty, unknown or repeated dimension names.
         """
         return self._reduce("mean", dim, skipna)
 
@@ -678,6 +713,15 @@ class Grid:
         scalar or Grid
             A scalar when all dimensions are reduced, otherwise a plain
             grid with the remaining dimensions and prior fixed positions.
+
+        Raises
+        ------
+        TypeError
+            For invalid argument types or samples other than numeric or Boolean.
+        ValueError
+            For empty, unknown or repeated dimension names.
+        OverflowError
+            If an integer total exceeds its 64-bit result type.
         """
         return self._reduce("sum", dim, skipna)
 
@@ -685,6 +729,9 @@ class Grid:
         self, dim: str | tuple[str, ...] | None = None, *, skipna: bool | None = None
     ) -> Grid | np.generic:
         """Compute the population standard deviation of samples (ddof=0).
+
+        Computation uses at least float64 precision. Integers beyond
+        ``2**53`` in magnitude can round to the same floating-point value.
 
         Parameters
         ----------
@@ -699,8 +746,22 @@ class Grid:
         scalar or Grid
             A scalar when all dimensions are reduced, otherwise a plain
             grid with the remaining dimensions and prior fixed positions.
+
+        Raises
+        ------
+        TypeError
+            For invalid argument types or samples other than numeric or Boolean.
+        ValueError
+            For empty, unknown or repeated dimension names.
         """
         return self._reduce("std", dim, skipna)
+
+    def _extremum_point(self, operation: str, skipna: bool | None) -> Self:
+        value = self._reduce(operation, None, skipna)
+        point = self.isel(**extremum_indices(self, value))
+        if point.values.item() != value:
+            raise RuntimeError("Grid values changed while locating the extremum.")
+        return point
 
     def min_point(self, *, skipna: bool | None = None) -> Self:
         """Select a sampled minimum as a point with fixed coordinates.
@@ -708,9 +769,18 @@ class Grid:
         The NaN policy matches ``min``. A NaN result raises ``ValueError``.
         Break ties by the lowest physical coordinates in z, y, x order,
         then other names alphabetically. The point retains its grid type.
+
+        Raises
+        ------
+        TypeError
+            For non-real samples or an invalid skipna argument.
+        ValueError
+            If the extremum is NaN.
+        RuntimeError
+            If the selected sample no longer matches the extremum.
+            Do not modify the underlying array during selection.
         """
-        value = self._reduce("min", None, skipna)
-        return self.isel(**extremum_indices(self, value))
+        return self._extremum_point("min", skipna)
 
     def max_point(self, *, skipna: bool | None = None) -> Self:
         """Select a sampled maximum as a point with fixed coordinates.
@@ -718,9 +788,18 @@ class Grid:
         The NaN policy matches ``max``. A NaN result raises ``ValueError``.
         Break ties by the lowest physical coordinates in z, y, x order,
         then other names alphabetically. The point retains its grid type.
+
+        Raises
+        ------
+        TypeError
+            For non-real samples or an invalid skipna argument.
+        ValueError
+            If the extremum is NaN.
+        RuntimeError
+            If the selected sample no longer matches the extremum.
+            Do not modify the underlying array during selection.
         """
-        value = self._reduce("max", None, skipna)
-        return self.isel(**extremum_indices(self, value))
+        return self._extremum_point("max", skipna)
 
     def with_values(self, values: NDArray[Any] | list[Any] | tuple[Any, ...]) -> Grid:
         """Return a plain Grid holding new values on this geometry.
@@ -802,7 +881,7 @@ class Grid:
         TypeError
             For masked or non-real positions or non-numeric values.
         """
-        return sample_values(self, positions)
+        return sample_values(self, _plain_names(positions))
 
     def with_coordinate_system(self, coordinate_system: str) -> Self:
         """The grid, stating the coordinate system its coordinates are in.
@@ -1121,9 +1200,14 @@ def _fixed_coordinates(
 
 
 def _real_number(value: object, what: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+    if isinstance(value, (bool, np.timedelta64)) or not isinstance(value, numbers.Real):
         raise TypeError(f"{what} must be a real number, but is {value!r}.")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(
+            f"{what} must be finite and representable as a float."
+        ) from exc
     if not math.isfinite(number):
         raise ValueError(f"{what} must be finite, but is {number!r}.")
 
@@ -1169,6 +1253,17 @@ def _non_empty_str(value: object, what: str) -> str:
         raise ValueError(f"{what} must not be empty.")
 
     return name
+
+
+def _plain_names(indexers: Mapping[str, _T]) -> dict[str, _T]:
+    """Match by the text of a name even when a subclass overrides equality."""
+    result: dict[str, _T] = {}
+    for key, value in indexers.items():
+        name = _non_empty_str(key, "Dimension name")
+        if name in result:
+            raise ValueError(f"Repeated dimension {name!r}.")
+        result[name] = value
+    return result
 
 
 def _text(value: str) -> str:

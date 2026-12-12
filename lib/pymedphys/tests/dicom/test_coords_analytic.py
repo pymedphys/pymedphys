@@ -491,13 +491,13 @@ def test_seeded_voxel_mapping_and_equality_against_matrix(orientation):
         )
         positions = voxel_positions(ds)
         grid = dose.dose_grid(ds)
-        axes, values = grid.coords.values(), grid.values
+        coords, values = grid.coords.values(), grid.values
         indices = []
-        for axis, dimension in zip(axes, (2, 1, 0)):
+        for points, dimension in zip(coords, (2, 1, 0)):
             np.testing.assert_allclose(
-                axis, np.unique(positions[..., dimension]), rtol=0, atol=1e-10
+                points, np.unique(positions[..., dimension]), rtol=0, atol=1e-10
             )
-            indices.append(np.searchsorted(axis, positions[..., dimension]))
+            indices.append(np.searchsorted(points, positions[..., dimension]))
         np.testing.assert_array_equal(
             values[tuple(indices)], ds.pixel_array * DOSE_GRID_SCALING
         )

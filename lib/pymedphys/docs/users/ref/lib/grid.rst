@@ -298,7 +298,8 @@ Inspect ``grid.shape``, ``grid.ndim``, ``grid.size`` and ``grid.dtype`` directly
 ``grid.bounds`` gives the lowest and highest sample centres for each name,
 including fixed positions. ``grid.spacing`` reports positive steps in coordinate
 units. A step of ``None`` means a singleton or uneven dimension. A uniform grid
-may have different steps along different dimensions.
+may have different steps along different dimensions. Steps exceeding the
+finite range of float64 are reported as positive infinity.
 
 For a physical coordinate, use ``sel``. Exact selection is the default.
 If the z samples are 0, 2.5 and 5 mm, the following selections pick the
@@ -312,7 +313,8 @@ same stored slice.
 
 Nearest selection refuses requests outside the grid. At a tie it chooses
 the lower physical coordinate, even for a descending vector. A tolerance
-limits the distance along each selected dimension separately.
+limits the distance along each selected dimension separately. Fixed positions
+must always match exactly, even with a tolerance.
 
 After checking that both datasets describe the same physical frame and
 quantity, use ``reorder_like`` for pointwise arithmetic. It permutes and
@@ -352,7 +354,12 @@ A mean weights every sample equally. For values 2, 2, 2 and 0 at positions
 0, 1, 2 and 10 mm the mean is 1.5. Integrating the linear segments over
 those 10 mm and dividing by the length would give 1.2. The standard
 deviation uses the population denominator. Integer sums raise
-``OverflowError`` if the result exceeds the 64-bit result type.
+``OverflowError`` if the result exceeds the 64-bit result type. Means and
+standard deviations use at least float64 precision. For example, the integers
+``2**53`` and ``2**53 + 1`` both round to the same float64, giving a standard
+deviation of zero. Complex samples support sums, means and real-valued
+standard deviations based on the magnitudes of deviations. Extrema require
+real or Boolean samples.
 
 .. code-block:: python
 

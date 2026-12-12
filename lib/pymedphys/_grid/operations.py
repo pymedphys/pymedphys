@@ -139,11 +139,19 @@ def sample_values(grid: Grid, positions: Mapping[str, object]) -> NDArray[Any]:
         return np.full(broadcast[0].shape, values.item(), dtype=dtype)
     from pymedphys._imports import scipy
 
-    interpolate = scipy.interpolate.RegularGridInterpolator(
-        tuple(coords.values()), values
-    )
     points = tuple(broadcast[: len(coords)])
-    return np.asarray(interpolate(points)).reshape(broadcast[0].shape)
+    vectors = tuple(coords.values())
+    linear = scipy.interpolate.RegularGridInterpolator
+    missing = np.isnan(values) if values.dtype.kind in "fc" else None
+    if missing is not None and missing.any():
+        # A zero-weight NaN contaminates SciPy's sum even at an exact node.
+        # Interpolate its weight separately, including on exact planes.
+        weight = linear(vectors, missing.astype(float))(points)
+        sampled = linear(vectors, np.where(missing, 0, values))(points)
+        result = np.where(weight > 0, np.nan, sampled)
+    else:
+        result = linear(vectors, values)(points)
+    return np.asarray(result).reshape(broadcast[0].shape)
 
 
 def uniform_step(points: NDArray[np.float64]) -> float | None:
@@ -154,7 +162,11 @@ def uniform_step(points: NDArray[np.float64]) -> float | None:
     with np.errstate(over="ignore"):
         steps = np.diff(ascending)
     if not np.all(np.isfinite(steps)):
-        raise ValueError("Coordinate spacing exceeds the range of float64.")
+        # Halve before subtracting to compare even opposite float64 extremes.
+        scaled = np.diff(ascending * 0.5)
+        if not np.allclose(scaled, scaled[0], rtol=1e-5, atol=5e-9):
+            return None
+        return float(steps[0])
     return (
         float(steps[0]) if np.allclose(steps, steps[0], rtol=1e-5, atol=1e-8) else None
     )
