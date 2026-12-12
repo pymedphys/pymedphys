@@ -76,6 +76,11 @@ spacing that divides each leaf pair width and half the maximum leaf gap.
 The array and grid interfaces check these requirements before calculation.
 [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
 
+The MetersetMap app takes one positive number for each gamma criterion.
+Use the Python API for multiple criteria. Reports distinguish eligible and
+analysed points, label capped values, and omit the mean and maximum when
+early stopping can leave upper bounds for passing points.
+
 ### Executed-test coverage evidence
 
 Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.
