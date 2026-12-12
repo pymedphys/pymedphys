@@ -48,6 +48,12 @@ Equal-dose planes 10 mm apart give gamma 5 at 2 mm. Only call
 ``result.isel(z=0).counts`` reports that plane's counts while
 ``result.settings.eligible`` describes the original calculation.
 
+Statistics such as ``result.mean(skipna=True)`` summarise the reported
+values on the current selection. A random subset only represents its
+sampled points. A warning indicates when early stopping or capping could
+affect the statistic. Use ``result.counts`` for passing and analysed counts.
+An interpolated or projected field cannot supply those counts.
+
 A list for either criterion gives a tuple with one result for each
 combination. Each is exactly what a call with that pair alone returns.
 

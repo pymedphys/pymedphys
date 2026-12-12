@@ -429,6 +429,7 @@ def test_selection_matches_names_by_their_text():
         assert selected.fixed_coords == {"X": 0}
         assert selected.drop_fixed(upper).fixed_coords == {}
     assert grid.sel({upper: 0}, x=1).values.item() == 2
+    np.testing.assert_array_equal(grid.sum(upper).values, [4, 6])
     with pytest.raises(ValueError, match="once"):
         grid.sel({upper: 0}, X=0)
 
