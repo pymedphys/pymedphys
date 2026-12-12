@@ -24,8 +24,10 @@ normalisation, and search settings used for the comparison.
 
 If you select a random subset, the settings record an integer seed you supply.
 With a generator or NumPy's global random state, they record the source only.
-To repeat a sample with the same eligible points and NumPy version, supply the
-same integer seed.
+To repeat a sample, keep the same NumPy version, integer seed, subset size,
+and eligible reference points in the same flattened order. Reversing the
+reference array and its coordinates together can change which physical
+points the same seed selects.
 
 A list for either criterion gives a tuple with one result for each
 combination. Each is exactly what a call with that pair alone returns.
