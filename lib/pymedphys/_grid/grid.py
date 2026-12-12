@@ -44,7 +44,9 @@ from pymedphys._imports import numpy as np
 from .arrays import checked_coordinates, public_view, read_only_copy, read_only_values
 from .operations import (
     coordinate_indices,
+    interpolation_coords,
     matching_order,
+    resample_values,
     sample_values,
     sparse_coordinates,
     uniform_step,
@@ -847,6 +849,81 @@ class Grid:  # pylint: disable=too-many-public-methods
             raise TypeError("reorder_like requires a Grid.")
         order = matching_order(self, other, _real_number(atol, "atol"))
         return self._derive(order)
+
+    def interp(self, /, **positions: object) -> Grid:
+        """Linearly interpolate at every combination of the given coordinates.
+
+        Exact subsets retain their dtype. Interpolating between samples
+        uses floating-point arithmetic and can round large integers.
+
+        Parameters
+        ----------
+        **positions : float or one-dimensional array_like
+            A scalar fixes a dimension. A strictly monotonic vector retains
+            it, even with one element. Omitted dimensions stay unchanged.
+
+        Returns
+        -------
+        Grid
+            A grid in source order. Interpolated dose retains its metadata.
+            Interpolated gamma gives a plain grid without pass counts.
+
+        Raises
+        ------
+        ValueError
+            For unknown names, invalid vectors or points outside the grid.
+            Also raised if mixing exact and interpolated positions would
+            round an exact integer sample.
+        TypeError
+            For masked or non-real positions or non-numeric grid values.
+        """
+        coords, fixed = interpolation_coords(self, _plain_names(positions))
+        return self._interpolated(resample_values(self, coords, fixed), coords, fixed)
+
+    def resample_like(self, other: Grid) -> Grid:
+        """Linearly interpolate to another grid's coordinates and layout.
+
+        Parameters
+        ----------
+        other : Grid
+            Target in the same coordinate system with the same physical
+            coordinate names, including fixed positions. Establish a common
+            physical frame before resampling.
+
+        Returns
+        -------
+        Grid
+            Source values on the target geometry. Dose metadata comes from
+            the source. Interpolating gamma gives a plain grid.
+
+        Raises
+        ------
+        ValueError
+            For incompatible geometry or points outside the source extent.
+            Also raised if mixing exact and interpolated positions would
+            round an exact integer sample.
+        TypeError
+            For a non-grid target or non-numeric source values.
+        """
+        if not isinstance(cast(object, other), Grid):
+            raise TypeError("resample_like requires a Grid.")
+        if self.coordinate_system != other.coordinate_system:
+            raise ValueError("Grids must have the same coordinate system.")
+        coords, fixed = other.coords, other.fixed_coords
+        return self._interpolated(resample_values(self, coords, fixed), coords, fixed)
+
+    def _interpolated(
+        self,
+        values: NDArray[Any],
+        coords: Mapping[str, NDArray[np.float64]],
+        fixed: Mapping[str, float],
+    ) -> Grid:
+        return Grid._from_parts(
+            values=values,
+            coords=coords,
+            fixed_coords=fixed,
+            coordinate_system=self.coordinate_system,
+        )
 
     def meshgrid(self) -> dict[str, NDArray[np.float64]]:
         """Return sparse coordinates by name, broadcastable to the values.

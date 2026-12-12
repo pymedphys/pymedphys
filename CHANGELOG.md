@@ -28,13 +28,15 @@ Use `sel(z=2.5)` for an exact position or `sel(z=3, method="nearest", tolerance=
 for a nearby sample. Inspect `bounds`, `spacing` and `is_uniform` by name.
 Use `ascending()` to reverse descending dimensions, `reorder_like(other)`
 to align the same samples by name and `with_values(array)` for a derived
-quantity. For linear interpolation use `sample(**positions)`. A missing sample
-contributes a NaN only when the requested position needs that sample.
-An exact point or plane therefore keeps its finite values even beside
-a missing neighbour. Supply
-`other.meshgrid()` to sample every point on another grid after checking
-their physical alignment. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863),
-[PR #2866](https://github.com/pymedphys/pymedphys/pull/2866)
+quantity. Use `sample` for individual points, `interp` for combinations of
+coordinates or `resample_like(other)` for another grid's sampling and order.
+All three use linear interpolation within the source bounds. Exact points
+and planes keep their finite values beside missing neighbours. The grid
+methods `interp` and `resample_like` retain the input dtype for exact subsets
+and reject mixed requests that would round an exact integer sample.
+[PR #2863](https://github.com/pymedphys/pymedphys/pull/2863),
+[PR #2866](https://github.com/pymedphys/pymedphys/pull/2866),
+[PR #2868](https://github.com/pymedphys/pymedphys/pull/2868)
 
 Use `min`, `max`, `mean`, `std` and `sum` on the entire grid or along
 named dimensions. They skip NaNs with a warning by default. Pass

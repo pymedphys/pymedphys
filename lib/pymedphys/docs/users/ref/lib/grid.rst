@@ -328,7 +328,35 @@ operations that combine datasets must still check their encoded geometry.
     aligned = evaluation.reorder_like(dose)
     difference = dose.with_values(aligned.values - dose.values)
 
-If the arrays have different sampling, choose the sample locations explicitly.
+Interpolating to new positions
+==============================
+
+Use ``interp`` for every combination of new coordinates. Omitted dimensions
+stay unchanged, a scalar fixes a dimension, and a vector keeps it. The
+target vectors may increase or decrease. Use ``resample_like`` to adopt the
+coordinates and dimension order of another grid. Both methods preserve the
+input dtype when every target is an existing sample. If any position lies
+between samples, floating-point arithmetic can round integers beyond
+``2**53``. A request that would round an exact sample in the same output
+raises ``ValueError``. Use ``sel`` to select those samples separately.
+
+.. code-block:: python
+
+    plane = dose.interp(z=1.5)
+    patch = plane.interp(y=[2, 3], x=[0, 1])  # four values on a grid
+    on_reference = evaluation.resample_like(dose)
+
+Both methods use linear interpolation within the source bounds. A missing
+value propagates only where it contributes. Dose keeps the source units and
+type. Interpolated gamma values have no measured pass counts and give a
+plain grid. To obtain pass counts on a different reference, recompute gamma.
+
+``resample_like`` checks the coordinate system and all coordinate names.
+A fixed position can become a singleton dimension at the same position.
+Establish physical alignment and compatible units separately. Passing two
+grids directly to gamma allows the search to use their original samples.
+
+For an array of values at individual points, use ``sample``.
 ``sample`` uses SciPy and refuses points outside the grid. Two equal-length
 vectors specify pairs. Sparse arrays specify a Cartesian product. For
 example, the following positions must lie within the plane.
@@ -385,4 +413,4 @@ API
 ***
 
 .. autoclass:: pymedphys.Grid
-    :members: values, coords, dims, shape, ndim, size, dtype, spacing, bounds, is_uniform, sel, min, max, mean, std, sum, min_point, max_point, fixed_coords, coordinate_system, transpose, ascending, isel, drop_fixed, with_values, reorder_like, meshgrid, sample, with_coordinate_system
+    :members: values, coords, dims, shape, ndim, size, dtype, spacing, bounds, is_uniform, sel, min, max, mean, std, sum, min_point, max_point, fixed_coords, coordinate_system, transpose, ascending, isel, drop_fixed, with_values, reorder_like, interp, resample_like, meshgrid, sample, with_coordinate_system
