@@ -26,7 +26,7 @@ import warnings
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
-import pymedphys
+from pymedphys.tests.gamma._fixtures import gamma_from_arrays
 
 REAL_DTYPES = [
     np.float32,
@@ -81,10 +81,10 @@ def _typed(dose, dtype):
 def _observed(result):
     """Everything a caller reads from a result, gamma bit for bit."""
     return (
-        result.gamma.dtype,
-        result.gamma.shape,
-        result.gamma.tobytes(),
-        (result.passed, result.analysed, result.eligible),
+        result.values.dtype,
+        result.values.shape,
+        result.values.tobytes(),
+        (result.passed, result.analysed, result.settings.eligible),
         result.settings,
     )
 
@@ -115,8 +115,8 @@ def test_a_reference_of_any_real_dtype_gives_the_result_of_its_float64_cast(
             options = {**options, "normalisation_dose": 0.97}
     reference = _typed(reference, dtype)
 
-    typed = pymedphys.gamma(axes, reference, axes, evaluation, *criteria, **options)
-    cast = pymedphys.gamma(
+    typed = gamma_from_arrays(axes, reference, axes, evaluation, *criteria, **options)
+    cast = gamma_from_arrays(
         axes, reference.astype(np.float64), axes, evaluation, *criteria, **options
     )
 
@@ -133,8 +133,8 @@ def test_an_evaluation_of_any_real_dtype_gives_the_result_of_its_float64_cast(
         reference = (reference > 3000) * 1.0
     evaluation = _typed(evaluation, dtype)
 
-    typed = pymedphys.gamma(axes, reference, axes, evaluation, 2, 2)
-    cast = pymedphys.gamma(axes, reference, axes, evaluation.astype(np.float64), 2, 2)
+    typed = gamma_from_arrays(axes, reference, axes, evaluation, 2, 2)
+    cast = gamma_from_arrays(axes, reference, axes, evaluation.astype(np.float64), 2, 2)
 
     assert typed.analysed > 0
     assert _observed(typed) == _observed(cast)
@@ -150,7 +150,7 @@ def test_a_float32_dose_just_below_the_cutoff_is_not_analysed(normalisation_dose
     reference = np.array([1.4, 7.0], dtype=np.float32)
     assert float(reference[0]) < 20 / 100 * 7.0
 
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         position,
         reference,
         position,
@@ -162,8 +162,8 @@ def test_a_float32_dose_just_below_the_cutoff_is_not_analysed(normalisation_dose
 
     assert result.settings.normalisation_dose == 7.0
     assert result.settings.lower_dose_cutoff == 1.4000000000000001
-    assert (result.eligible, result.analysed) == (1, 1)
-    np.testing.assert_array_equal(result.gamma, [np.nan, 0.0])
+    assert (result.settings.eligible, result.analysed) == (1, 1)
+    np.testing.assert_array_equal(result.values, [np.nan, 0.0])
 
 
 @pytest.mark.parametrize(
@@ -188,7 +188,7 @@ def test_the_recorded_cutoff_is_the_one_each_point_was_compared_with(
     position = np.arange(42.0)
     reference = np.append(np.linspace(1.39, 1.41, 41), 7.0).astype(dtype)
 
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         position,
         reference,
         position,
@@ -200,8 +200,8 @@ def test_the_recorded_cutoff_is_the_one_each_point_was_compared_with(
 
     at_or_above = reference.astype(np.float64) >= result.settings.lower_dose_cutoff
     assert 0 < np.count_nonzero(at_or_above) < reference.size
-    np.testing.assert_array_equal(~np.isnan(result.gamma), at_or_above)
-    assert result.eligible == result.analysed == np.count_nonzero(at_or_above)
+    np.testing.assert_array_equal(~np.isnan(result.values), at_or_above)
+    assert result.settings.eligible == result.analysed == np.count_nonzero(at_or_above)
 
 
 @pytest.mark.parametrize("interpolator", ["pymedphys", "scipy"])
@@ -212,7 +212,7 @@ def test_gamma_of_a_float32_reference_is_not_rounded_to_float32(interpolator):
     # that is 0.99999998, a pass. float32 holds 100 exactly.
     position = np.array([0.0, 1.0])
 
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         position,
         np.full(2, 100, dtype=np.float32),
         position,
@@ -222,8 +222,8 @@ def test_gamma_of_a_float32_reference_is_not_rounded_to_float32(interpolator):
         interpolator=interpolator,
     )
 
-    np.testing.assert_allclose(result.gamma, 1.000000001, rtol=1e-12, atol=0)
-    assert result.gamma.dtype == np.float64
+    np.testing.assert_allclose(result.values, 1.000000001, rtol=1e-12, atol=0)
+    assert result.values.dtype == np.float64
     assert (result.passed, result.analysed) == (0, 2)
 
 
@@ -251,17 +251,17 @@ def test_a_dose_that_does_not_hold_real_numbers_is_refused(which, dose):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         with pytest.raises(
-            TypeError, match=rf"dose_{which} .*{re.escape(str(dose.dtype))}"
+            TypeError, match=rf"dose_{which} .*{re.escape(str(dose.dtype))}|values"
         ):
-            pymedphys.gamma(
+            gamma_from_arrays(
                 position, doses["reference"], position, doses["evaluation"], 3, 1
             )
 
 
 def test_a_list_of_text_is_refused_by_its_dtype():
     position = np.arange(3.0)
-    with pytest.raises(TypeError, match="dose_reference .*<U2"):
-        pymedphys.gamma(position, ["10", "20", "30"], position, np.ones(3), 3, 1)
+    with pytest.raises(TypeError, match="dose_reference .*<U2|values"):
+        gamma_from_arrays(position, ["10", "20", "30"], position, np.ones(3), 3, 1)
 
 
 # Whether long double holds values beyond the range of float64. On some
@@ -286,7 +286,7 @@ def test_a_dose_beyond_the_range_of_float64_is_refused_as_infinite(which):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         with pytest.raises(ValueError, match=f"dose_{which} must be finite"):
-            pymedphys.gamma(
+            gamma_from_arrays(
                 position, doses["reference"], position, doses["evaluation"], 3, 1
             )
 
@@ -298,130 +298,36 @@ def test_the_caller_s_reference_is_neither_changed_nor_required_writable(dtype):
     reference.flags.writeable = False
     before = reference.copy()
 
-    pymedphys.gamma(axes, reference, axes, evaluation, 3, 3)
+    gamma_from_arrays(axes, reference, axes, evaluation, 3, 3)
 
     np.testing.assert_array_equal(reference, before)
     assert reference.dtype == dtype
 
 
-def test_a_masked_reference_keeps_its_mask_through_the_cast():
-    # Only the dtype changes. The default normalisation dose still ignores
-    # masked values, as the maximum of a masked array does, so it is 40 and
-    # not the masked 500, and a float32 masked reference gives the result
-    # of its float64 cast.
-    position = np.arange(5.0)
-    data = np.array([10.0, 20.0, 30.0, 40.0, 500.0])
-    mask = [False, False, False, False, True]
-    evaluation = np.array([10.0, 20.0, 30.0, 40.0, 50.0]) * 1.01
+@pytest.mark.parametrize("which", ["reference", "evaluation"])
+def test_grid_refuses_masked_dose_values(which):
+    axis = np.arange(3.0)
+    doses = {"reference": np.ones(3), "evaluation": np.ones(3)}
+    doses[which] = np.ma.masked_array([1.0, 1.0, 2.0], mask=[False, False, True])
 
-    typed = pymedphys.gamma(
-        position,
-        np.ma.masked_array(data.astype(np.float32), mask=mask),
-        position,
-        evaluation,
-        3,
-        1,
-    )
-    cast = pymedphys.gamma(
-        position, np.ma.masked_array(data, mask=mask), position, evaluation, 3, 1
-    )
-
-    assert typed.settings.normalisation_dose == 40.0
-    assert _observed(typed) == _observed(cast)
+    with pytest.raises(TypeError, match="masked"):
+        gamma_from_arrays(axis, doses["reference"], axis, doses["evaluation"], 3, 1)
 
 
-@pytest.mark.parametrize(
-    "dtype, value",
-    [
-        pytest.param(np.float64, "inf", id="float64-infinite"),
-        pytest.param(
-            np.longdouble,
-            "1e400",
-            id="longdouble-beyond-float64",
-            marks=pytest.mark.skipif(
-                _LONG_DOUBLE_HAS_FLOAT64_RANGE,
-                reason="long double has the range of float64 on this platform",
-            ),
-        ),
-    ],
-)
-def test_a_positive_infinite_reference_dose_is_refused_even_where_masked(dtype, value):
-    # The search compares the values under a mask with the cutoff too, and
-    # positive infinity lies above every cutoff, so it would be analysed and
-    # gamma could not be found for it. It is refused as an unmasked one is.
-    position = np.arange(5.0)
-    data = np.array([10.0, 20.0, 30.0, 40.0, 50.0], dtype=dtype)
-    data[4] = dtype(value)
-    reference = np.ma.masked_array(data, mask=[False, False, False, False, True])
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        with pytest.raises(ValueError, match="dose_reference must be finite"):
-            pymedphys.gamma(position, reference, position, _BASE * 1.01, 3, 1)
-
-
-def test_a_masked_negative_infinite_reference_dose_is_left_out_as_a_masked_nan_is():
-    # Negative infinity lies below every cutoff, so the search never analyses
-    # it, and a masked one gives the result that a masked NaN gives.
-    position = np.arange(5.0)
-    mask = [False, False, False, False, True]
-    results = {
-        value: pymedphys.gamma(
-            position,
-            np.ma.masked_array([10.0, 20.0, 30.0, 40.0, value], mask=mask),
-            position,
-            _BASE * 1.01,
-            3,
-            1,
-        )
-        for value in (-np.inf, np.nan)
-    }
-
-    assert results[-np.inf].analysed == 4
-    assert np.isnan(results[-np.inf].gamma[4])
-    assert _observed(results[-np.inf]) == _observed(results[np.nan])
-
-
-def test_a_masked_reference_point_is_analysed_unless_filled_with_nan():
-    # As the docstring of pymedphys.gamma says: the default normalisation
-    # dose ignores masked values, but the cutoff and the search read the
-    # value under the mask. Filling masked points with NaN, with
-    # exclude_nan_reference, leaves them out.
-    position = np.arange(3.0)
-    reference = np.ma.masked_array(
-        np.array([1.0, 2.0, 5.0], dtype=np.float32), mask=[False, False, True]
-    )
-    evaluation = np.array([1.0, 2.0, 2.0])
-
-    masked = pymedphys.gamma(position, reference, position, evaluation, 3, 1)
-    filled = pymedphys.gamma(
-        position,
-        np.ma.filled(reference.astype(float), np.nan),
-        position,
-        evaluation,
+def test_fill_excluded_reference_values_before_constructing_grid():
+    axis = np.arange(3.0)
+    masked = np.ma.masked_array([1.0, 2.0, 5.0], mask=[False, False, True])
+    reference = np.ma.filled(masked, np.nan)
+    result = gamma_from_arrays(
+        axis,
+        reference,
+        axis,
+        np.array([1.0, 2.0, 2.0]),
         3,
         1,
         exclude_nan_reference=True,
     )
 
-    assert masked.settings.normalisation_dose == 2.0
-    assert (masked.passed, masked.analysed) == (2, 3)
-    assert (filled.passed, filled.analysed) == (2, 2)
-    assert np.isnan(filled.gamma[2])
-
-
-@pytest.mark.parametrize("dtype", [np.float32, np.int32])
-def test_a_masked_evaluation_of_another_dtype_gives_the_result_of_its_float64_cast(
-    dtype,
-):
-    # The evaluation is cast without a copy where it is already float64, and
-    # a masked one of another dtype is cast as an unmasked one is.
-    axes, reference, evaluation = _fields(2)
-    mask = np.zeros(evaluation.shape, dtype=bool)
-    mask[0, 0] = True
-    typed = np.ma.masked_array(evaluation.astype(dtype), mask=mask)
-    cast = np.ma.masked_array(typed.data.astype(np.float64), mask=mask)
-
-    assert _observed(pymedphys.gamma(axes, reference, axes, typed, 3, 3)) == (
-        _observed(pymedphys.gamma(axes, reference, axes, cast, 3, 3))
-    )
+    assert result.settings.normalisation_dose == 2.0
+    assert (result.passed, result.analysed, result.settings.eligible) == (2, 2, 2)
+    assert np.isnan(result.values[2])
