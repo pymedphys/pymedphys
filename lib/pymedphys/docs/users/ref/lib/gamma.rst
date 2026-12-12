@@ -42,6 +42,28 @@ coded quantities and modifiers. It rejects missing terms or incompatible
 quantities. Check the physical frame, summation context, models and relative
 normalisation yourself. A plain grid carries no dose interpretation.
 
+Gamma refuses to mix an imported ``RELATIVE`` dose of unknown scale with
+one scaled by ``relative_to``. Two imported relative doses still require
+you to confirm that their scales match. Two explicitly normalised grids
+can use different reference doses. This compares the distributions as
+fractions of their respective references and can hide a difference in
+absolute dose. Use a common physical reference to preserve that difference.
+
+For example, 35 Gy divided by 70 Gy and 3500 cGy divided by 7000 cGy both
+give 0.5. Gamma accepts these fractions because each reference is in the
+source grid's own units. It recognises DICOM ``GY`` and the UCUM codes
+``Gy``, ``cGy``, ``mGy`` and ``uGy`` as scales of the same quantity after
+normalisation. Other source unit codes must match. Dose type and modifier
+checks still apply. Gamma does no unit conversion for absolute inputs.
+
+Dividing 70 Gy by 140 Gy also gives 0.5. That fraction matches 35 Gy
+divided by 70 Gy despite a twofold difference in absolute dose.
+
+The ``normalisation_dose`` argument to gamma is in the units of the values
+being compared. For a grid already divided by 70 Gy, pass
+``normalisation_dose=1.0`` to use 70 Gy as the global reference. Omitting
+it uses the maximum of the reference grid as usual.
+
 Selecting a plane with ``reference.isel(z=0)`` keeps its z coordinate.
 Equal-dose planes 10 mm apart give gamma 5 at 2 mm. Only call
 ``plane.drop_fixed("z")`` on both planes for an in-plane comparison.
