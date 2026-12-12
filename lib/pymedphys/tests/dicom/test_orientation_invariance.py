@@ -24,7 +24,6 @@ from pymedphys._imports import pytest
 
 import pymedphys
 from pymedphys._dicom import collection, create, dose
-from pymedphys._gamma.api import gamma_dicom
 
 from ._synthetic_rtdose import DOSE_GRID_SCALING, rtdose, voxel_positions
 
@@ -149,8 +148,10 @@ def test_all_encodings_recover_the_same_physical_grid(orientation, reverse_slice
     np.testing.assert_array_equal(
         stored.values, dataset.pixel_array * DOSE_GRID_SCALING
     )
-    np.testing.assert_array_equal(labelled.conform_to(stored).values, stored.values)
-    np.testing.assert_array_equal(stored.conform_to(labelled).values, labelled.values)
+    target = stored.with_values(np.zeros_like(stored.values))
+    np.testing.assert_array_equal(labelled.reorder_like(target).values, stored.values)
+    target = labelled.with_values(np.zeros_like(labelled.values))
+    np.testing.assert_array_equal(stored.reorder_like(target).values, labelled.values)
     positions = voxel_positions(dataset)
     for axis, name in enumerate(("x", "y", "z")):
         points = np.broadcast_to(stored.meshgrid()[name], stored.values.shape)
@@ -228,14 +229,17 @@ def test_gamma_is_invariant_for_every_orientation_pair(
         evaluation = _encode_grid(
             evaluation_orientation, axes, pixels + difference, reverse_slices=True
         )
+        coords = dict(zip(("z", "y", "x"), axes, strict=True))
         expected = pymedphys.gamma(
-            axes,
-            pixels * DOSE_GRID_SCALING,
-            axes,
-            (pixels + difference) * DOSE_GRID_SCALING,
+            pymedphys.Grid(pixels * DOSE_GRID_SCALING, coords),
+            pymedphys.Grid((pixels + difference) * DOSE_GRID_SCALING, coords),
             **options,
-        ).gamma
-        actual = gamma_dicom(reference, evaluation, **options).gamma
+        ).values
+        actual = pymedphys.gamma(
+            pymedphys.dicom.dose_grid(reference),
+            pymedphys.dicom.dose_grid(evaluation),
+            **options,
+        ).values
         assert np.all(np.isfinite(actual))
         np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-12)
         if difference == 0:
@@ -263,9 +267,14 @@ def test_same_orientation_crop_retains_physical_registration(
 
     # Every reference voxel is also in the full evaluation grid. No search
     # outside the crop is needed, so the exact gamma is zero everywhere.
-    result = gamma_dicom(
-        cropped, full, 1, 1, lower_dose_cutoff_percent=0, gamma_cap=2
-    ).gamma
+    result = pymedphys.gamma(
+        pymedphys.dicom.dose_grid(cropped),
+        pymedphys.dicom.dose_grid(full),
+        1,
+        1,
+        lower_dose_cutoff_percent=0,
+        gamma_cap=2,
+    ).values
     assert result.shape == pixels[tuple(selection)].shape
     assert np.all(np.isfinite(result))
     np.testing.assert_allclose(result, 0, rtol=0, atol=1e-12)

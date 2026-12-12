@@ -19,13 +19,13 @@ import logging
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
-import pymedphys
+from pymedphys.tests.gamma._fixtures import gamma_from_arrays
 
 
 def test_gamma_logs_to_its_module_logger(caplog):
     axis = np.array([0.0, 1.0, 2.0])
     with caplog.at_level(logging.INFO):
-        pymedphys.gamma(axis, np.ones(3), axis, np.ones(3), [3, 2], 1.5)
+        gamma_from_arrays(axis, np.ones(3), axis, np.ones(3), [3, 2], 1.5)
 
     names = {record.name for record in caplog.records}
     assert names == {"pymedphys._gamma.implementation.shell"}
@@ -51,6 +51,6 @@ def test_memory_budget_of_none_uses_the_default():
         np.array([0.0, 1.0]),
         np.ones(2),
     )
-    expected = pymedphys.gamma(*arguments, 3, 3)
-    result = pymedphys.gamma(*arguments, 3, 3, memory_budget_bytes=None)
-    np.testing.assert_array_equal(result.gamma, expected.gamma)
+    expected = gamma_from_arrays(*arguments, 3, 3)
+    result = gamma_from_arrays(*arguments, 3, 3, memory_budget_bytes=None)
+    np.testing.assert_array_equal(result.values, expected.values)
