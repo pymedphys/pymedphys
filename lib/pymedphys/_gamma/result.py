@@ -176,6 +176,8 @@ class GammaGrid(Grid):
     """
 
     __slots__ = ("_settings", "_provenance")
+    _settings: GammaSettings
+    _provenance: GammaProvenance
 
     def __init__(
         self,

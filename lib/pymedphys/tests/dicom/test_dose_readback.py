@@ -29,7 +29,8 @@ pytestmark = pytest.mark.pydicom
 
 
 def _encoded(implicit, *, malformed=False):
-    ds = rtdose("HFS")
+    # With an HFS origin at z = 0, the frame offsets are patient z positions.
+    ds = rtdose("HFS", position=(100.0, -200.0, 0.0))
     ds.file_meta = pydicom.dataset.FileMetaDataset()
     ds.file_meta.TransferSyntaxUID = (
         pydicom.uid.ImplicitVRLittleEndian
@@ -83,8 +84,12 @@ def test_encoded_dose_interpolation(implicit, decimal):
         grid = pymedphys.dicom.dose_grid(ds)
         assert grid.dose_units_code.value == "Gy"
         assert grid.values[1, 2, 3] == pytest.approx(0.0033)
-        actual = pymedphys.dicom.dicom_dose_interpolate(([302.5], [-196], [109]), ds)
+        actual = pymedphys.dicom.dicom_dose_interpolate(([2.5], [-196], [109]), ds)
         assert actual.item() == pytest.approx(0.0033)
+        frames = pymedphys.dicom.dicom_dose_interpolate(
+            (ds.GridFrameOffsetVector, [-200.0], [100.0]), ds
+        )
+        np.testing.assert_allclose(frames, [[[0.0]], [[0.002]], [[0.004]]])
         _, writable = pymedphys.dicom.zyx_and_dose_from_dataset(ds)
         assert writable.flags.writeable
         if decimal:
@@ -93,10 +98,25 @@ def test_encoded_dose_interpolation(implicit, decimal):
         pydicom.config.DS_decimal(old)
 
 
+def test_interpolation_accepts_a_range():
+    ds = rtdose("HFS", position=(100.0, -200.0, 0.0))
+    row = pymedphys.dicom.dicom_dose_interpolate(
+        ([0.0], [-200.0], range(100, 113, 3)), ds
+    )
+    np.testing.assert_allclose(row, [[[0.0, 0.0001, 0.0002, 0.0003, 0.0004]]])
+
+
 @pytest.mark.parametrize(
-    "vector", [[True, False], [True, 302.5], np.array([False, True])]
+    "vector",
+    [
+        [True, False],
+        [True, 302.5],
+        np.array([False, True]),
+        np.ma.array([300.0, 302.5], mask=[False, True]),
+        pydicom.multival.MultiValue(lambda item: item, [True, 302.5]),
+    ],
 )
-def test_interpolation_rejects_boolean_coordinates(vector):
+def test_interpolation_rejects_boolean_or_masked_coordinates(vector):
     with pytest.raises(TypeError):
         pymedphys.dicom.dicom_dose_interpolate((vector, [-196], [109]), rtdose("HFS"))
 
