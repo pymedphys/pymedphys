@@ -111,5 +111,51 @@ def test_no_points_analysed_has_no_pass_rate_or_histogram(monkeypatch):
     monkeypatch.setattr(
         main.plt, "hist", lambda *a, **kw: pytest.fail("empty histogram")
     )
-    monkeypatch.setattr(main.plt, "title", lambda *a: None)
+    assert "No points analysed" in main.gamma_summary(result)
+    assert "Passed" not in main.gamma_summary(result)
+    assert "Random subset requested 0" in main.gamma_summary(result)
+    monkeypatch.setattr(main.plt, "title", lambda *a, **kw: None)
     main.plot_gamma_hist(result)
+
+
+def test_report_identifies_sample_and_clipped_gamma_values(tmp_path):
+    pytest.importorskip("streamlit")
+    main = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+
+    reference = pymedphys.Grid(
+        np.full((2, 3), 100.0), {"jaw": [1, 2], "mlc": [-2, -1, 0]}
+    )
+    evaluation = reference.with_values(np.full(reference.shape, 120.0))
+    # At each sampled point the minimum is 20 MU / (2% of 100 MU) = 10.
+    result = pymedphys.gamma(
+        reference, evaluation, 2, 1, gamma_cap=5, random_subset=3, random_state=17
+    )
+
+    summary = main.gamma_summary(result)
+    assert "0 of 3 analysed points" in summary
+    assert "6 eligible points" in summary
+    assert "Cutoff 20 MU (20% of 100 MU)" in summary
+    assert "Gamma capped at 5" in summary
+    assert "Reported gamma maximum 5.00" in summary
+    assert "Random subset requested 3 (seed 17)" in summary
+
+    # The PNG and PDF share this figure with the on-screen report.
+    figure = main.plot_and_save_results(reference, evaluation, result, tmp_path)
+    try:
+        assert summary in [ax.get_title() for ax in figure.axes]
+    finally:
+        main.plt.close(figure)
+
+
+def test_early_stopping_reports_counts_without_mean_or_maximum():
+    pytest.importorskip("streamlit")
+    main = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+
+    grid = pymedphys.Grid([5.0, 4.0], {"x": [1, 2]})
+    result = pymedphys.gamma(grid, grid, 3, 2, skip_once_passed=True)
+    summary = main.gamma_summary(result)
+    assert "2 of 2 analysed points" in summary
+    assert "No gamma cap" in summary
+    assert "upper bounds" in summary
+    assert "mean" not in summary
+    assert "maximum" not in summary

@@ -116,6 +116,30 @@ The how-to guides :doc:`from DICOM files </users/howto/gamma/from-dicom>`,
 examples.
 
 
+MetersetMap reports
+===================
+
+Each report uses one pair of criteria. For example, this table compares
+maps in MU with a 2% local criterion and a distance criterion of 0.5 mm.
+
+.. code-block:: toml
+
+    [gamma]
+    dose_criterion_percent = 2
+    distance_criterion_mm = 0.5
+    normalisation = "local"
+    gamma_cap = 5
+    lower_dose_cutoff_percent = 20
+
+Use scalar values in the table. Omit ``gamma_cap`` for an uncapped search.
+With a cap, the reported mean and maximum describe the clipped values.
+With ``skip_once_passed = true``, passing values can be upper bounds and
+the report omits both statistics. For a repeatable sample, set
+``random_subset`` to the number requested and ``random_state`` to a
+non-negative integer seed. The percentage uses only analysed points.
+Use the Python API for lists of criteria.
+
+
 ***
 API
 ***
