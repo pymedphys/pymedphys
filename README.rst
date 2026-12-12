@@ -9,7 +9,7 @@
 in Python. We build high quality, transparent software together via peer review
 and open source distribution. Open code is better science.**
 
-|build| |pypi| |python| |license|
+|build| |pypi| |python| `Licences and notices`_
 
 .. |build| image:: https://github.com/pymedphys/pymedphys/actions/workflows/ci.yml/badge.svg?branch=main
    :target: https://github.com/pymedphys/pymedphys/actions/workflows/ci.yml
@@ -19,10 +19,6 @@ and open source distribution. Open code is better science.**
 
 .. |python| image:: https://img.shields.io/pypi/pyversions/pymedphys
     :target: https://pypi.org/project/pymedphys/
-
-.. |license| image:: https://img.shields.io/pypi/l/pymedphys
-    :target: https://choosealicense.com/licenses/apache-2.0/
-
 
 What is PyMedPhys?
 ==================
@@ -42,12 +38,11 @@ PyMedPhys supports three main ways of working:
 Beta level of development
 *************************
 
-PyMedPhys is currently within the ``beta`` stage of its life-cycle. It will
-stay in this stage until the version number leaves ``0.x.x`` and enters
-``1.x.x``. While PyMedPhys is in ``beta`` stage, **no API is guaranteed to be
-stable from one release to the next.** Upgrading ``pymedphys`` can therefore
-break existing scripts or workflows. We try to stay ahead of that by
-documenting breaking changes in the `Release Notes`_.
+PyMedPhys is in beta. Minor releases can change public interfaces. From
+``0.42.0``, the `gamma stability policy`_ covers the documented options,
+result attributes, and point-counting rules. The `gamma migration guide`_
+shows how to update scripts written for ``0.41.0``. The `Release Notes`_
+flag changes to numerical results and identify calculations to repeat.
 
 Start here
 **********
@@ -327,8 +322,11 @@ See the `GitHub contributor history`_ for more contributors.
 Third-party content
 *******************
 
-PyMedPhys includes third-party code and data under their own licences, whose
-files the package lists in its metadata.
+PyMedPhys's own code is licensed under Apache-2.0. The distributions also
+include MIT-licensed code, the TCIA Private Tag Dictionary under CC-BY-3.0,
+and LOINC content under its own licence. The `package metadata`_ lists the
+combined licence expression and the licence and notice files shipped with
+the package.
 
 PyMedPhys's DICOM de-identification includes tables generated from the DICOM
 Standard, edition 2026e, and rule files that name its attributes and codes:
@@ -363,6 +361,10 @@ States trademark of Regenstrief Institute, Inc.
 .. _`GitHub`: https://github.com/pymedphys/pymedphys
 
 .. _`Release Notes`: https://github.com/pymedphys/pymedphys/blob/main/CHANGELOG.md
+.. _`gamma stability policy`: https://docs.pymedphys.com/en/latest/users/ref/lib/gamma.html#what-is-stable
+.. _`gamma migration guide`: https://docs.pymedphys.com/en/latest/users/ref/lib/gamma.html#moving-from-versions-before-0-42-0
+.. _`Licences and notices`: https://github.com/pymedphys/pymedphys#third-party-content
+.. _`package metadata`: https://github.com/pymedphys/pymedphys/blob/main/pyproject.toml
 
 .. _`Statement of Need`: https://docs.pymedphys.com/en/latest/statement-of-need.html
 .. _`What PyMedPhys can do`: https://docs.pymedphys.com/en/latest/users/get-started/what-pymedphys-can-do.html
