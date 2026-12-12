@@ -19,8 +19,9 @@ from the criteria behind it.
     result = pymedphys.gamma(reference, evaluation, 3, 2)
 
     result.values  # gamma on the reference grid; NaN where a point was not analysed
-    result.passed, result.analysed  # the counts behind the percentage
-    result.percent_passed  # the percentage of analysed points with gamma <= 1
+    counts = result.counts
+    counts.passed, counts.analysed  # the counts behind the percentage
+    counts.percent_passed  # the percentage of analysed points with gamma <= 1
     result.settings  # every setting the calculation used
 
 For other sources, construct each ``Grid`` with the coordinate vectors in
@@ -28,6 +29,17 @@ the order of that array's dimensions. Gamma matches names and searches both
 in a common working order. It returns the reference layout and reports
 the eligible count before sampling in ``result.settings.eligible``. Use
 matching dose units and a common physical frame for the two inputs.
+
+For two DICOM dose grids, gamma checks Dose Units and Dose Type, including
+coded quantities and modifiers. It rejects missing terms or incompatible
+quantities. Check the physical frame, summation context, models and relative
+normalisation yourself. A plain grid carries no dose interpretation.
+
+Selecting a plane with ``reference.isel(z=0)`` keeps its z coordinate.
+Equal-dose planes 10 mm apart give gamma 5 at 2 mm. Only call
+``plane.drop_fixed("z")`` on both planes for an in-plane comparison.
+``result.isel(z=0).counts`` reports that plane's counts while
+``result.settings.eligible`` describes the original calculation.
 
 A list for either criterion gives a tuple with one result for each
 combination. Each is exactly what a call with that pair alone returns.
@@ -42,11 +54,12 @@ combination. Each is exactly what a call with that pair alone returns.
     )
 
     for result in results:
+        counts = result.counts
         dose = result.settings.dose_criterion_percent
         distance = result.settings.distance_criterion_mm
         print(
-            f"{dose:g}%/{distance:g} mm: {result.percent_passed:.1f}% "
-            f"({result.passed} of {result.analysed})"
+            f"{dose:g}%/{distance:g} mm: {counts.percent_passed:.1f}% "
+            f"({counts.passed} of {counts.analysed})"
         )
 
 The how-to guides :doc:`from DICOM files </users/howto/gamma/from-dicom>`,
@@ -404,8 +417,9 @@ the names above.
         lower_dose_cutoff_percent=10, normalisation="local", gamma_cap=2
     )
     gamma = result.values
-    percent_passed = result.percent_passed
-    print(f"{result.passed} of {result.analysed} analysed points passed")
+    counts = result.counts
+    percent_passed = counts.percent_passed
+    print(f"{counts.passed} of {counts.analysed} analysed points passed")
 
     # Before, with lists of criteria
     gammas = pymedphys.gamma(*arrays, [3, 2], [2, 1])

@@ -224,7 +224,9 @@ def gamma_statistics(gamma_result):
     """How many analysed points passed, with the mean and largest gamma."""
     values = gamma_result.values
     valid_gamma = values[~np.isnan(values)]
-    counts = pymedphys.gamma_pass_counts(valid_gamma)
+    counts = gamma_result.counts
+    if not counts.analysed:
+        return "No points analysed"
 
     return (
         f"Passed: {counts.percent_passed:.2f}% "
@@ -238,7 +240,8 @@ def plot_gamma_hist(gamma_result):
     values = gamma_result.values
     valid_gamma = values[~np.isnan(values)]
 
-    plt.hist(valid_gamma, 50, density=True)
+    if valid_gamma.size:
+        plt.hist(valid_gamma, 50, density=True)
     plt.title(
         f"{gamma_description(gamma_result.settings)}\n{gamma_statistics(gamma_result)}"
     )
@@ -259,14 +262,11 @@ def plot_and_save_results(
     gamma_filepath = png_record_directory.joinpath("gamma.png")
 
     reference_values = reference_metersetmap.values
-    evaluation_values = _matching_metersetmap_values(
-        reference_metersetmap, evaluation_metersetmap
-    )
+    evaluation_metersetmap = evaluation_metersetmap.conform_to(reference_metersetmap)
+    evaluation_values = evaluation_metersetmap.values
     diff = evaluation_values - reference_values
 
-    largest_metersetmap = np.max(
-        [np.max(evaluation_values), np.max(reference_values)]
-    )
+    largest_metersetmap = np.max([np.max(evaluation_values), np.max(reference_values)])
     largest_diff = np.max(np.abs(diff))
 
     imageio.imwrite(
@@ -334,11 +334,7 @@ def plot_and_save_results(
     axs[2, 1].set_title("Evaluation MetersetMap")
 
     plt.sca(axs[3, 0])
-    diff_grid = pymedphys.Grid(
-        diff,
-        reference_metersetmap.coords,
-        coordinate_system=reference_metersetmap.coordinate_system,
-    )
+    diff_grid = reference_metersetmap.with_values(diff)
     pymedphys.metersetmap.display(
         diff_grid, cmap="seismic", vmin=-largest_diff, vmax=largest_diff
     )
@@ -363,21 +359,6 @@ def calculate_metersetmap(delivery):
     )
 
 
-def _matching_metersetmap_values(reference, other):
-    reference_coords = reference.coords
-    other_coords = other.coords
-    if (
-        reference.dims != other.dims
-        or reference.coordinate_system != other.coordinate_system
-        or any(
-            not np.array_equal(reference_coords[name], other_coords[name])
-            for name in reference.dims
-        )
-    ):
-        raise ValueError("MetersetMap arithmetic requires matching coordinates.")
-    return other.values
-
-
 def calculate_batch_metersetmap(deliveries):
     first = calculate_metersetmap(deliveries[0])
     if len(deliveries) == 1:
@@ -385,14 +366,16 @@ def calculate_batch_metersetmap(deliveries):
 
     total = first.values.copy()
     for delivery in deliveries[1:]:
-        total += _matching_metersetmap_values(first, calculate_metersetmap(delivery))
+        total += calculate_metersetmap(delivery).conform_to(first).values
 
-    return pymedphys.Grid(total, first.coords, coordinate_system=first.coordinate_system)
+    return first.with_values(total)
 
 
 @st.cache_data
 def calculate_gamma(reference_metersetmap, evaluation_metersetmap, gamma_options):
-    return pymedphys.gamma(reference_metersetmap, evaluation_metersetmap, **gamma_options)
+    return pymedphys.gamma(
+        reference_metersetmap, evaluation_metersetmap, **gamma_options
+    )
 
 
 def advanced_debugging(config):

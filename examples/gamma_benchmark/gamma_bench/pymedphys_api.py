@@ -207,7 +207,8 @@ def _results(result):
     """The results that PyMedPhys 0.42.0 returns, or None for earlier output."""
     results = result if isinstance(result, (tuple, list)) else (result,)
     if results and all(
-        hasattr(item, "settings") and (hasattr(item, "values") or hasattr(item, "gamma"))
+        hasattr(item, "settings")
+        and (hasattr(item, "values") or hasattr(item, "gamma"))
         for item in results
     ):
         return results
@@ -229,7 +230,9 @@ def _normalise_result(result, expected, reference_shape):
                 raise ValueError(
                     f"Duplicate normalised gamma criterion: {normalised_key}"
                 )
-            outputs[normalised_key] = item.values if hasattr(item, "values") else item.gamma
+            outputs[normalised_key] = (
+                item.values if hasattr(item, "values") else item.gamma
+            )
     elif isinstance(result, Mapping):
         for key, value in result.items():
             if not isinstance(key, tuple) or len(key) != 2:
@@ -306,7 +309,9 @@ def prepare_call(spec, args, kwargs):
         parameters = {}
     if "reference" in parameters and "evaluation" in parameters:
         grid = importlib.import_module("pymedphys").Grid
-        reference_coords, reference, evaluation_coords, evaluation, *criteria = call_args
+        reference_coords, reference, evaluation_coords, evaluation, *criteria = (
+            call_args
+        )
 
         def named_coords(coords):
             if not isinstance(coords, tuple):

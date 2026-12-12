@@ -257,9 +257,7 @@ def main():
     call_options, interface, as_array = gamma_call(options)
     call_args = gamma_arguments(interface, axes, reference, axes, evaluation)
     warmup_start = time.perf_counter()
-    expected = as_array(
-        pymedphys.gamma(*call_args, **call_options)
-    )
+    expected = as_array(pymedphys.gamma(*call_args, **call_options))
     warmup_seconds = time.perf_counter() - warmup_start
     times = []
     for _ in range(config["repeats"]):

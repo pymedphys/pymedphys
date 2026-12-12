@@ -15,6 +15,8 @@
 
 """The MetersetMap app caches named grids and their gamma results."""
 
+import importlib
+
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
@@ -80,3 +82,34 @@ def test_named_grid_batch_arithmetic_and_gamma_cache(monkeypatch):
     finally:
         calculate_gamma.clear()
         calculate_metersetmap.clear()
+
+
+def test_batch_aligns_reversed_grids_and_refuses_shifted_grids(monkeypatch):
+    pytest.importorskip("streamlit")
+    main = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+
+    first = pymedphys.Grid(
+        np.arange(6).reshape(2, 3), {"jaw": [-1, 1], "mlc": [2, 4, 6]}
+    )
+    other = first.transpose("mlc", "jaw").isel(mlc=slice(None, None, -1))
+    monkeypatch.setattr(main, "calculate_metersetmap", lambda grid: grid)
+    total = main.calculate_batch_metersetmap([first, other])
+    np.testing.assert_array_equal(total.values, 2 * first.values)
+    shifted = pymedphys.Grid(first.values, {**first.coords, "jaw": [0, 2]})
+    with pytest.raises(ValueError, match="jaw"):
+        main.calculate_batch_metersetmap([first, shifted])
+
+
+def test_no_points_analysed_has_no_pass_rate_or_histogram(monkeypatch):
+    pytest.importorskip("streamlit")
+    main = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+
+    grid = pymedphys.Grid([5.0, 4.0], {"x": [1, 2]})
+    with pytest.warns(UserWarning, match="No reference point"):
+        result = pymedphys.gamma(grid, grid, 3, 2, random_subset=0)
+    assert main.gamma_statistics(result) == "No points analysed"
+    monkeypatch.setattr(
+        main.plt, "hist", lambda *a, **kw: pytest.fail("empty histogram")
+    )
+    monkeypatch.setattr(main.plt, "title", lambda *a: None)
+    main.plot_gamma_hist(result)
