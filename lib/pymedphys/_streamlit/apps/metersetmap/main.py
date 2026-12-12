@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020 Cancer Care Associates
 
@@ -446,6 +447,32 @@ def advanced_debugging(config):
             st.write(f"Images Agree: `{agree}`")
 
 
+def stop_unless_deliveries_loaded(reference_results, evaluation_results):
+    """Stop the script, with a message, unless both sides have deliveries.
+
+    The input methods return no deliveries until data has been selected and
+    loaded without error.
+    """
+    missing = [
+        side
+        for side, results in (
+            ("reference", reference_results),
+            ("evaluation", evaluation_results),
+        )
+        if not results.get("deliveries")
+    ]
+
+    if missing:
+        st.write(
+            _exceptions.InputRequired(
+                f"There are no {' or '.join(missing)} deliveries to compare. "
+                "Load them under 'Selection of data to compare', then press "
+                "'Run Calculation' again."
+            )
+        )
+        st.stop()
+
+
 def run_calculation(
     reference_results,
     evaluation_results,
@@ -778,6 +805,8 @@ def main():
     )
 
     if st.button("Run Calculation"):
+        stop_unless_deliveries_loaded(reference_results, evaluation_results)
+
         st.write(
             """
             ### MetersetMap usage warning
