@@ -129,7 +129,7 @@ def get_default_icom_directories(config):
 
 # TOML represents a subset of the library inputs. In particular there is no
 # Generator in a configuration file and each report has one pair of criteria.
-_GAMMA_OPTIONS = {
+GAMMA_OPTIONS = {
     "dose_criterion_percent",
     "distance_criterion_mm",
     "normalisation",
@@ -180,7 +180,7 @@ def _validate_gamma_options(options):
     if not isinstance(options, dict):
         raise ValueError("Add a [gamma] table to config.toml.")
 
-    unknown = sorted(options.keys() - _GAMMA_OPTIONS)
+    unknown = sorted(options.keys() - GAMMA_OPTIONS)
     if unknown:
         guidance = [
             legacy_option_hint(key) or f"Remove the unsupported option {key!r}."

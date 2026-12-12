@@ -607,7 +607,7 @@ def test_dimension_specific_functions_take_mixed_coordinates(pattern, container)
 
 @pytest.fixture
 def reject_kernel_call(monkeypatch):
-    def unexpected(*args, **kwargs):
+    def unexpected(*_args, **_kwargs):
         pytest.fail("Invalid inputs reached the interpolation kernel")
 
     monkeypatch.setattr(interp, "_interp_validated", unexpected)
@@ -823,7 +823,8 @@ def test_the_dimension_specific_functions_agree_with_scipy_on_uneven_coords(
     points = _grid_points([_probe_coordinates(coord, rng) for coord in coords])
 
     checks = []
-    check_coords = interp._check_coords
+    # Exercise the checked public path and the private path gamma reuses.
+    check_coords = interp._check_coords  # pylint: disable=protected-access
 
     def count_checks(known, *, require_uniform):
         checks.append(require_uniform)
@@ -837,7 +838,7 @@ def test_the_dimension_specific_functions_agree_with_scipy_on_uneven_coords(
     np.testing.assert_allclose(result, expected, rtol=1e-12, atol=0)
 
     # Gamma reuses the known vectors, values, and their validation across shells.
-    repeated = interp._interp_validated(
+    repeated = interp._interp_validated(  # pylint: disable=protected-access
         coords_known=coords,
         values=values,
         points_interp=points,
