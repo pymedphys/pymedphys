@@ -56,7 +56,7 @@ def test_dose_interpretation_survives_selection_and_copy(
         grid,
         plane,
         plane.drop_fixed("z"),
-        plane.conform_to(plane),
+        plane.reorder_like(plane),
         copy.copy(plane),
         copy.deepcopy(plane),
         pickle.loads(pickle.dumps(plane)),

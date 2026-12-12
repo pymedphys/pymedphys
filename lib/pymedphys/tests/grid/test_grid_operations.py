@@ -89,26 +89,26 @@ def test_replacing_values_retains_geometry_and_requires_the_same_shape():
         grid.with_values(mask.T)
 
 
-def test_conform_to_rearranges_without_relabelling_or_interpolating():
+def test_reorder_like_rearranges_without_relabelling_or_interpolating():
     grid = make_grid()
     target = grid.transpose("x", "z", "y").isel(x=slice(None, None, -1))
-    actual = grid.conform_to(target)
+    actual = grid.reorder_like(target)
     assert actual.dims == target.dims
     expected = stored_values()[:, :, ::-1].transpose(2, 0, 1)
     np.testing.assert_array_equal(actual.values, expected)
     assert np.shares_memory(actual.values, grid.values)
     shifted = Grid(grid.values, {**grid.coords, "x": X + 0.125})
     with pytest.raises(ValueError, match="along 'x'"):
-        grid.conform_to(shifted)
-    np.testing.assert_array_equal(grid.conform_to(shifted, atol=0.125).coords["x"], X)
+        grid.reorder_like(shifted)
+    np.testing.assert_array_equal(grid.reorder_like(shifted, atol=0.125).coords["x"], X)
     with pytest.raises(ValueError, match="fixed|Fixed"):
-        grid.isel(y=0).conform_to(grid.isel(y=1))
+        grid.isel(y=0).reorder_like(grid.isel(y=1))
     with pytest.raises(ValueError, match="system"):
-        grid.conform_to(grid.with_coordinate_system("DICOM patient"))
+        grid.reorder_like(grid.with_coordinate_system("DICOM patient"))
     with pytest.raises(ValueError):
-        grid.conform_to(grid.isel(x=slice(1, None)))
+        grid.reorder_like(grid.isel(x=slice(1, None)))
     with pytest.raises(ValueError):
-        grid.conform_to(grid, atol=-1)
+        grid.reorder_like(grid, atol=-1)
 
 
 def test_meshgrid_and_pointwise_sampling_on_uneven_descending_coords():

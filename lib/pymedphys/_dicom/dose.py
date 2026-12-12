@@ -290,7 +290,7 @@ def dose_grid(dataset, *, storage_order: bool = False) -> DoseGrid:
 
     A gamma array on this reference has the grid's layout. To recover
     pixel order use ``stored = dose_grid(dataset, storage_order=True)``
-    and then ``result.conform_to(stored).values``.
+    and then ``result.reorder_like(stored).values``.
     DoseGridScaling is applied in the dataset's dose units. Before comparing
     doses, check the units and establish a common physical frame, applying
     any required registration. See DICOM PS3.3 C.8.8.3 for the definitions

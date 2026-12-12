@@ -262,7 +262,7 @@ def plot_and_save_results(
     gamma_filepath = png_record_directory.joinpath("gamma.png")
 
     reference_values = reference_metersetmap.values
-    evaluation_metersetmap = evaluation_metersetmap.conform_to(reference_metersetmap)
+    evaluation_metersetmap = evaluation_metersetmap.reorder_like(reference_metersetmap)
     evaluation_values = evaluation_metersetmap.values
     diff = evaluation_values - reference_values
 
@@ -366,7 +366,7 @@ def calculate_batch_metersetmap(deliveries):
 
     total = first.values.copy()
     for delivery in deliveries[1:]:
-        total += calculate_metersetmap(delivery).conform_to(first).values
+        total += calculate_metersetmap(delivery).reorder_like(first).values
 
     return first.with_values(total)
 

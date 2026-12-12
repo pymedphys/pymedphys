@@ -294,8 +294,28 @@ removes the dimension from the array and records its position in
     point = dose.isel(z=2, y=1, x=0)
     value = point.values.item()
 
+Inspect ``grid.shape``, ``grid.ndim``, ``grid.size`` and ``grid.dtype`` directly.
+``grid.bounds`` gives the lowest and highest sample centres for each name,
+including fixed positions. ``grid.spacing`` reports positive steps in coordinate
+units. A step of ``None`` means a singleton or uneven dimension. A uniform grid
+may have different steps along different dimensions.
+
+For a physical coordinate, use ``sel``. Exact selection is the default.
+If the z samples are 0, 2.5 and 5 mm, the following selections pick the
+same stored slice.
+
+.. code-block:: python
+
+    plane = dose.sel(z=2.5)
+    nearby = dose.sel(z=3, method="nearest", tolerance=0.5)
+    assert nearby.fixed_coords["z"] == 2.5
+
+Nearest selection refuses requests outside the grid. At a tie it chooses
+the lower physical coordinate, even for a descending vector. A tolerance
+limits the distance along each selected dimension separately.
+
 After checking that both datasets describe the same physical frame and
-quantity, use ``conform_to`` for pointwise arithmetic. It permutes and
+quantity, use ``reorder_like`` for pointwise arithmetic. It permutes and
 reverses dimensions as required. Coordinates must agree exactly by default.
 An explicit ``atol`` allows an absolute difference per coordinate and keeps
 the original positions. The check uses the grid coordinates alone. DICOM
@@ -303,7 +323,7 @@ operations that combine datasets must still check their encoded geometry.
 
 .. code-block:: python
 
-    aligned = evaluation.conform_to(dose)
+    aligned = evaluation.reorder_like(dose)
     difference = dose.with_values(aligned.values - dose.values)
 
 If the arrays have different sampling, choose the sample locations explicitly.
@@ -329,4 +349,4 @@ API
 ***
 
 .. autoclass:: pymedphys.Grid
-    :members: values, coords, dims, fixed_coords, coordinate_system, transpose, ascending, isel, drop_fixed, with_values, conform_to, meshgrid, sample, with_coordinate_system
+    :members: values, coords, dims, shape, ndim, size, dtype, spacing, bounds, is_uniform, sel, fixed_coords, coordinate_system, transpose, ascending, isel, drop_fixed, with_values, reorder_like, meshgrid, sample, with_coordinate_system
