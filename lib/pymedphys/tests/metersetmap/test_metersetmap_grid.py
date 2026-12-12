@@ -42,7 +42,7 @@ def test_metersetmap_grid_uses_the_calculation_coordinates(spacing, max_leaf_gap
     )
     coords = pymedphys.metersetmap.grid(grid_resolution=spacing, **options)
 
-    result = pymedphys.metersetmap.metersetmap_grid(*inputs, spacing=spacing, **options)
+    result = pymedphys.metersetmap.calculate_grid(*inputs, spacing=spacing, **options)
 
     assert result.dims == ("jaw", "mlc")
     assert result.coordinate_system is None
@@ -93,3 +93,38 @@ def test_display_follows_named_coordinates_in_a_reversed_transposed_grid():
         np.testing.assert_array_equal(named.collections[0].get_array(), values)
     finally:
         plt.close(figure)
+
+
+@pytest.mark.parametrize(
+    "option,value,error",
+    [
+        ("spacing", True, TypeError),
+        ("spacing", np.bool_(False), TypeError),
+        ("spacing", 0, ValueError),
+        ("spacing", -1, ValueError),
+        ("spacing", np.nan, ValueError),
+        ("spacing", np.inf, ValueError),
+        ("max_leaf_gap", 41, ValueError),
+        ("max_leaf_gap", False, TypeError),
+        ("max_leaf_gap", np.inf, ValueError),
+        ("leaf_pair_widths", (), ValueError),
+        ("leaf_pair_widths", (4, True, 4), TypeError),
+        ("leaf_pair_widths", (4, 0, 4), ValueError),
+        ("leaf_pair_widths", (4, 4.5, 4), ValueError),
+        ("leaf_pair_widths", (4, np.nan, 4), ValueError),
+    ],
+)
+def test_grid_and_array_interfaces_reject_invalid_geometry(option, value, error):
+    delivery = _delivery((4, 4, 4))
+    args = (delivery.monitor_units, delivery.mlc, delivery.jaw)
+    options = dict(max_leaf_gap=40, spacing=1, leaf_pair_widths=(4, 4, 4))
+    options[option] = value
+    with pytest.raises(error):
+        pymedphys.metersetmap.calculate_grid(*args, **options)
+    with pytest.raises(error):
+        delivery.metersetmap_grid(**options)
+    options["grid_resolution"] = options.pop("spacing")
+    with pytest.raises(error):
+        pymedphys.metersetmap.calculate(*args, **options)
+    with pytest.raises(error):
+        pymedphys.metersetmap.grid(**options)

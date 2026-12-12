@@ -39,11 +39,13 @@ limits in the exception and no longer prints the entire coordinate set.
 
 ### Labelled MetersetMaps
 
-`pymedphys.metersetmap.metersetmap_grid` and
+`pymedphys.metersetmap.calculate_grid` and
 `Delivery.metersetmap_grid` return grids labelled `("jaw", "mlc")`.
 Set grid spacing in mm with `spacing` and pass the grid directly to
 `pymedphys.metersetmap.display`. An explicit sequence of gantry angles
-returns a tuple in the same order.
+returns a tuple in the same order. Use finite, positive lengths and a
+spacing that divides each leaf pair width and half the maximum leaf gap.
+The array and grid interfaces check these requirements before calculation.
 [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
 
 ### Executed-test coverage evidence

@@ -18,7 +18,7 @@ from pymedphys._base.delivery import DeliveryBase
 from pymedphys._grid.grid import Grid
 from pymedphys._vendor.deprecated import deprecated as _deprecated
 
-from ..metersetmap import calc_metersetmap, metersetmap_grid
+from ..metersetmap import calc_metersetmap, calculate_grid
 
 
 class DeliveryMetersetMap(DeliveryBase):
@@ -33,7 +33,9 @@ class DeliveryMetersetMap(DeliveryBase):
         output_always_list=False,
     ):
         metersetmaps = []
-        for delivery_data in self._metersetmap_deliveries(gantry_angles, gantry_tolerance):
+        for delivery_data in self._metersetmap_deliveries(
+            gantry_angles, gantry_tolerance
+        ):
             metersetmaps.append(
                 calc_metersetmap(
                     delivery_data.monitor_units,
@@ -70,7 +72,7 @@ class DeliveryMetersetMap(DeliveryBase):
         requested order, including a tuple of one for a single angle.
         """
         grids = tuple(
-            metersetmap_grid(
+            calculate_grid(
                 delivery.monitor_units,
                 delivery.mlc,
                 delivery.jaw,
@@ -79,7 +81,9 @@ class DeliveryMetersetMap(DeliveryBase):
                 leaf_pair_widths=leaf_pair_widths,
                 min_step_per_pixel=min_step_per_pixel,
             )
-            for delivery in self._metersetmap_deliveries(gantry_angles, gantry_tolerance)
+            for delivery in self._metersetmap_deliveries(
+                gantry_angles, gantry_tolerance
+            )
         )
         return grids[0] if gantry_angles is None else grids
 
