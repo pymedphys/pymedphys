@@ -910,7 +910,7 @@ def _run_custom_interp(options, all_points):
     # _prepare_evaluation_grid has already validated and normalised these
     # arrays. Reuse that guarantee throughout the shell/chunk loop.
     return _interp_validated(
-        axes_known=options.free_evaluation_coords,
+        coords_known=options.free_evaluation_coords,
         values=options.free_evaluation_values,
         points_interp=points,
         extrap_fill_value=np.inf,
