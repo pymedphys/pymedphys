@@ -54,7 +54,7 @@ class GammaSettings:
     dose_criterion_percent : float
         The dose-difference criterion, in percent.
     distance_criterion_mm : float
-        The distance-to-agreement criterion, in the units of the axes.
+        The distance-to-agreement criterion, in mm.
     normalisation : {"global", "local"}
         Whether the dose criterion is a percentage of ``normalisation_dose``
         or of each reference point's own dose.
@@ -228,6 +228,19 @@ class GammaGrid(Grid):
             If no point was analysed.
         """
         return self.counts.percent_passed
+
+    def _statistic_caution(self) -> str:
+        reasons = []
+        if self.settings.skip_once_passed and np.any(self.values < 1):
+            reasons.append("skip_once_passed gives upper bounds for passing points")
+        cap = self.settings.gamma_cap
+        if cap is not None and np.any(self.values == cap):
+            reasons.append("gamma_cap may have clipped values")
+        if not reasons:
+            return ""
+        return (
+            "Statistics describe reported gamma values. " + " and ".join(reasons) + "."
+        )
 
     def _derive(self, rearrangement: Rearrangement) -> Self:
         derived = super()._derive(rearrangement)

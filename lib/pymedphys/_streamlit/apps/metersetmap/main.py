@@ -211,29 +211,59 @@ def get_input_data_ui(
 
 
 def gamma_description(settings):
-    """What a gamma result tested: its normalisation, criteria and cutoff."""
+    """Identify the MU and distance criteria and the lower MU cutoff."""
     return (
         f"{settings.normalisation.capitalize()} Gamma "
-        f"({settings.dose_criterion_percent:g}%/"
-        f"{settings.distance_criterion_mm:g}mm, "
-        f"{settings.lower_dose_cutoff_percent:g}% dose cutoff)"
+        f"({settings.dose_criterion_percent:g}% MU / "
+        f"{settings.distance_criterion_mm:g} mm, "
+        f"{settings.lower_dose_cutoff_percent:g}% MU cutoff)"
     )
 
 
 def gamma_statistics(gamma_result):
-    """How many analysed points passed, with the mean and largest gamma."""
-    values = gamma_result.values
-    valid_gamma = values[~np.isnan(values)]
+    """Describe the analysed points, including any limits on reported values."""
     counts = gamma_result.counts
     if not counts.analysed:
         return "No points analysed"
 
-    return (
-        f"Passed: {counts.percent_passed:.2f}% "
-        f"({counts.passed} of {counts.analysed} points) | "
-        f"Mean Gamma: {np.mean(valid_gamma):.2f} | "
-        f"Max Gamma: {np.max(valid_gamma):.2f}"
+    passed = (
+        f"Passed {counts.percent_passed:.2f}% "
+        f"({counts.passed} of {counts.analysed} analysed points)"
     )
+    if gamma_result.settings.skip_once_passed:
+        return passed
+
+    values = gamma_result.values
+    valid_gamma = values[~np.isnan(values)]
+    return (
+        f"{passed}\nReported gamma mean {np.mean(valid_gamma):.2f} | "
+        f"Reported gamma maximum {np.max(valid_gamma):.2f}"
+    )
+
+
+def gamma_summary(gamma_result):
+    """Use the same settings and counts on screen and in the saved reports."""
+    settings = gamma_result.settings
+    cap = (
+        "No gamma cap"
+        if settings.gamma_cap is None
+        else f"Gamma capped at {settings.gamma_cap:g}"
+    )
+    lines = [
+        gamma_description(settings),
+        gamma_statistics(gamma_result),
+        f"Cutoff {settings.lower_dose_cutoff:g} MU "
+        f"({settings.lower_dose_cutoff_percent:g}% of {settings.normalisation_dose:g} MU) "
+        f"| {settings.eligible} eligible points | {cap}",
+    ]
+    if settings.random_subset is not None:
+        sampling = f"Random subset requested {settings.random_subset}"
+        if settings.random_seed is not None:
+            sampling += f" (seed {settings.random_seed})"
+        lines.append(sampling)
+    if settings.skip_once_passed:
+        lines.append("Early stopping gives upper bounds for passing points.")
+    return "\n".join(lines)
 
 
 def plot_gamma_hist(gamma_result):
@@ -242,9 +272,7 @@ def plot_gamma_hist(gamma_result):
 
     if valid_gamma.size:
         plt.hist(valid_gamma, 50, density=True)
-    plt.title(
-        f"{gamma_description(gamma_result.settings)}\n{gamma_statistics(gamma_result)}"
-    )
+    plt.title(gamma_summary(gamma_result), fontsize=10)
 
 
 def plot_and_save_results(
@@ -262,7 +290,7 @@ def plot_and_save_results(
     gamma_filepath = png_record_directory.joinpath("gamma.png")
 
     reference_values = reference_metersetmap.values
-    evaluation_metersetmap = evaluation_metersetmap.conform_to(reference_metersetmap)
+    evaluation_metersetmap = evaluation_metersetmap.reorder_like(reference_metersetmap)
     evaluation_values = evaluation_metersetmap.values
     diff = evaluation_values - reference_values
 
@@ -366,7 +394,7 @@ def calculate_batch_metersetmap(deliveries):
 
     total = first.values.copy()
     for delivery in deliveries[1:]:
-        total += calculate_metersetmap(delivery).conform_to(first).values
+        total += calculate_metersetmap(delivery).reorder_like(first).values
 
     return first.with_values(total)
 
@@ -461,9 +489,7 @@ def run_calculation(
     gamma_result = calculate_gamma(
         reference_metersetmap, evaluation_metersetmap, gamma_options
     )
-    st.write(
-        f"{gamma_description(gamma_result.settings)} | {gamma_statistics(gamma_result)}"
-    )
+    st.write(gamma_summary(gamma_result).replace("\n", "  \n"))
 
     patient_id = reference_results["patient_id"]
 
@@ -647,7 +673,11 @@ def main():
     )
     advanced_mode = st.sidebar.checkbox("Run in Advanced Mode")
 
-    gamma_options = _config.get_gamma_options(config, advanced_mode)
+    try:
+        gamma_options = _config.get_gamma_options(config, advanced_mode)
+    except ValueError as error:
+        st.error(str(error))
+        gamma_options = None
 
     data_option_functions = {
         "monaco": _monaco.monaco_input_method,
@@ -773,7 +803,7 @@ def main():
         """
     )
 
-    if st.button("Run Calculation"):
+    if st.button("Run Calculation", disabled=gamma_options is None):
         st.write(
             """
             ### MetersetMap usage warning

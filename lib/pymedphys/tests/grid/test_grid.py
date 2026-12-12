@@ -22,6 +22,7 @@ import ast
 import contextlib
 import copy
 import enum
+import inspect
 import pathlib
 import pickle
 import re
@@ -417,6 +418,22 @@ def test_transpose_matches_names_by_their_text():
     transposed = grid.transpose(_CaseInsensitive("x"), "y")
     assert transposed.dims == ("x", "y")
     assert [type(name) for name in transposed.dims] == [str, str]
+
+
+def test_selection_matches_names_by_their_text():
+    grid = Grid([[1, 2], [3, 4]], {"X": [0, 1], "x": [0, 1]})
+    upper = _CaseInsensitive("X")
+    positions = {upper: 0}
+    selections = grid.sel(positions), grid.sel(**positions), grid.isel(**positions)
+    for selected in selections:
+        np.testing.assert_array_equal(selected.values, [1, 2])
+        assert selected.fixed_coords == {"X": 0}
+        assert selected.drop_fixed(upper).fixed_coords == {}
+    assert grid.sel({upper: 0}, x=1).values.item() == 2
+    np.testing.assert_array_equal(grid.sum(upper).values, [4, 6])
+    np.testing.assert_array_equal(grid.interp(**positions).values, [1, 2])
+    with pytest.raises(ValueError, match="once"):
+        grid.sel({upper: 0}, X=0)
 
 
 def test_a_string_subclass_name_is_stored_as_str():
@@ -944,3 +961,78 @@ def test_only_sampling_needs_more_than_numpy_and_the_standard_library(path):
         for name in imported
         if name.partition(".")[0] not in allowed and name != "pymedphys._imports.numpy"
     ]
+
+
+def test_library_meshgrids_follow_array_dimension_order():
+    """NumPy defaults to swapping the first two dimensions."""
+    package = GRID_PACKAGE.parent
+    violations = []
+    for path in sorted(package.rglob("*.py")):
+        relative = path.relative_to(package)
+        if relative.parts[0] in {"docs", "tests"}:
+            continue
+        source = path.read_bytes()
+        if b"meshgrid" not in source:
+            continue
+        for node in ast.walk(ast.parse(source, filename=str(relative))):
+            # Grid.meshgrid() takes no arguments and uses named dimensions.
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            if not (
+                (isinstance(node.func, ast.Attribute) and node.func.attr == "meshgrid")
+                or (isinstance(node.func, ast.Name) and node.func.id == "meshgrid")
+            ):
+                continue
+            if not any(
+                keyword.arg == "indexing"
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value == "ij"
+                for keyword in node.keywords
+            ):
+                violations.append(f"{relative}:{node.lineno}")
+    assert not violations, (
+        f'Use explicit indexing="ij" in dimension order at {violations}'
+    )
+
+
+# These existing paths keep their old contracts through the release of their
+# replacements. Review the entries again when deprecating the array interfaces.
+_ARRAY_NAMES = {
+    ("pymedphys.dicom", "zyx_and_dose_from_dataset"),
+    ("pymedphys.metersetmap.calculate", "grid_resolution"),
+    ("pymedphys.metersetmap.display", "grid_resolution"),
+    ("pymedphys.metersetmap.grid", "grid_resolution"),
+    ("Delivery.metersetmap", "grid_resolution"),
+    ("Delivery.mudensity", "grid_resolution"),
+}
+
+
+def test_grid_interfaces_use_the_coordinate_vocabulary():
+    """Check public names, including inherited delivery methods and aliases."""
+    exposed = set()
+    for owner in (
+        pymedphys,
+        pymedphys.dicom,
+        pymedphys.metersetmap,
+        pymedphys.interpolate,
+        pymedphys.Grid,
+        pymedphys.GammaGrid,
+        pymedphys.dicom.DoseGrid,
+        pymedphys.Delivery,
+    ):
+        for name, member in inspect.getmembers(owner):
+            if name.startswith("_"):
+                continue
+            exposed.add((owner.__name__, name))
+            if inspect.isfunction(member) or inspect.ismethod(member):
+                path = f"{owner.__name__}.{name}"
+                exposed.update(
+                    (path, key) for key in inspect.signature(member).parameters
+                )
+
+    exceptions = {
+        (path, name)
+        for path, name in exposed
+        if {"axes", "zyx", "mesh", "resolution"}.intersection(name.split("_"))
+    }
+    assert exceptions == _ARRAY_NAMES

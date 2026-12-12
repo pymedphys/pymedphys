@@ -250,9 +250,13 @@ def test_a_dose_that_does_not_hold_real_numbers_is_refused(which, dose):
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        with pytest.raises(
-            TypeError, match=rf"dose_{which} .*{re.escape(str(dose.dtype))}|values"
-        ):
+        # Grid rejects object arrays before gamma sees either argument.
+        message = (
+            "values .*dtype object"
+            if dose.dtype == object
+            else rf"{which}\.values .*{re.escape(str(dose.dtype))}"
+        )
+        with pytest.raises(TypeError, match=message):
             gamma_from_arrays(
                 position, doses["reference"], position, doses["evaluation"], 3, 1
             )
@@ -260,7 +264,7 @@ def test_a_dose_that_does_not_hold_real_numbers_is_refused(which, dose):
 
 def test_a_list_of_text_is_refused_by_its_dtype():
     position = np.arange(3.0)
-    with pytest.raises(TypeError, match="dose_reference .*<U2|values"):
+    with pytest.raises(TypeError, match="values"):
         gamma_from_arrays(position, ["10", "20", "30"], position, np.ones(3), 3, 1)
 
 
@@ -285,7 +289,7 @@ def test_a_dose_beyond_the_range_of_float64_is_refused_as_infinite(which):
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        with pytest.raises(ValueError, match=f"dose_{which} must be finite"):
+        with pytest.raises(ValueError, match=rf"{which}\.values must be finite"):
             gamma_from_arrays(
                 position, doses["reference"], position, doses["evaluation"], 3, 1
             )

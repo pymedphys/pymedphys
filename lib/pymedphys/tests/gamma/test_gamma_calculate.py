@@ -417,3 +417,40 @@ def test_invalid_input_is_rejected_before_the_search(changes, error, match):
 
     with pytest.raises(error, match=match):
         gamma_from_arrays(*arguments, dose, distance, **changes)
+
+
+@pytest.mark.parametrize(
+    ("old", "advice"),
+    [
+        ("dose_percent_threshold", "dose_criterion_percent"),
+        ("distance_mm_threshold", "distance_criterion_mm"),
+        ("lower_percent_dose_cutoff", "lower_dose_cutoff_percent"),
+        ("local_gamma", 'normalisation="local"'),
+        ("global_normalisation", "normalisation_dose"),
+        ("interp_fraction", "1 / interp_fraction"),
+        ("interp_algo", "interpolator"),
+        ("max_gamma", "gamma_cap"),
+        ("ram_available", "memory_budget_bytes"),
+        ("quiet", "logging"),
+    ],
+)
+def test_old_options_give_migration_advice_without_translation(old, advice):
+    grid = pymedphys.Grid([1.0], {"x": [0.0]})
+    with pytest.raises(TypeError) as error:
+        gamma(grid, grid, 3, 2, **{old: 10})
+    assert old in str(error.value)
+    assert advice in str(error.value)
+
+
+def test_gamma_errors_name_grid_values_and_physical_dimensions():
+    coords = {"x": [0, 1, 4], "y": [0, 1]}
+    grid = pymedphys.Grid(np.ones((3, 2)), coords)
+    with pytest.raises(ValueError, match="'x' are not evenly spaced"):
+        gamma(grid, grid.transpose("y", "x"), 3, 2, interpolator="pymedphys")
+    missing = grid.with_values(np.full(grid.shape, np.nan))
+    with pytest.raises(ValueError, match=r"evaluation\.values must be finite"):
+        gamma(grid, missing, 3, 2)
+    with pytest.raises(ValueError, match=r"reference\.values must be finite"):
+        gamma(missing, grid, 3, 2)
+    with pytest.raises(ValueError, match=r"Check reference\.values"):
+        gamma(grid.with_values(np.zeros(grid.shape)), grid, 3, 2)

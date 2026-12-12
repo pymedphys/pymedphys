@@ -1,10 +1,7 @@
-# Posted at https://stackoverflow.com/a/32978931/3912576
+# Based on https://stackoverflow.com/a/32978931/3912576
+# Install pymedphys[user] before running this example.
 
 if __name__ == "__main__":
-    import os
-
-    os.system("pip install numpy scipy pydicom")
-
     import pydicom
 
     import pymedphys
@@ -12,32 +9,29 @@ if __name__ == "__main__":
     reference_filepath = pymedphys.data_path("original_dose_beam_4.dcm")
     evaluation_filepath = pymedphys.data_path("logfile_dose_beam_4.dcm")
 
-    reference = pydicom.dcmread(str(reference_filepath), force=True)
-    evaluation = pydicom.dcmread(str(evaluation_filepath), force=True)
+    reference = pydicom.dcmread(reference_filepath)
+    evaluation = pydicom.dcmread(evaluation_filepath)
 
-    gamma_options = {
-        "dose_criterion_percent": 1,  # This is a bit overkill here at 1%/1mm
-        "distance_criterion_mm": 1,
-        "lower_dose_cutoff_percent": 20,
-        # Should be 0.1 or less, see the paper referenced above
-        "search_step_fraction": 0.1,
-        "gamma_cap": 2,
-        "random_subset": None,  # Can be used to get quick pass rates
-        "normalisation": "local",  # Change to "global" for global gamma
-        "memory_budget_bytes": 2**29,  # 1/2 GB
-    }
-
+    # For your own datasets, first check the physical frame, registration,
+    # dose units, dose types, and summations.
     result = pymedphys.gamma(
         pymedphys.dicom.dose_grid(reference),
         pymedphys.dicom.dose_grid(evaluation),
-        **gamma_options,
+        dose_criterion_percent=1,
+        distance_criterion_mm=1,
+        lower_dose_cutoff_percent=20,
+        normalisation="local",
+        gamma_cap=2,
+        memory_budget_bytes=2**29,
     )
 
-    # The gamma value at each point of the reference grid; NaN where the
-    # reference dose is below the lower dose cutoff.
+    # Gamma follows the reference grid. NaN marks points left out of analysis.
     gamma = result.values
-
-    print(
-        f"{result.percent_passed:.1f}% passed "
-        f"({result.passed} of {result.analysed} analysed points)"
-    )
+    counts = result.counts
+    if counts.analysed:
+        print(
+            f"{counts.percent_passed:.1f}% passed "
+            f"({counts.passed} of {counts.analysed} analysed points)"
+        )
+    else:
+        print("No points analysed. Check the dose cutoff.")

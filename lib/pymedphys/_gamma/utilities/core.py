@@ -27,59 +27,63 @@ def warn_caller(message: str) -> None:
     warnings.warn(message, UserWarning, skip_file_prefixes=(_GAMMA_PACKAGE,))
 
 
-def run_input_checks(axes_reference, dose_reference, axes_evaluation, dose_evaluation):
-    """Check that the axes and doses fit together.
+def run_input_checks(
+    reference_coords, reference_values, evaluation_coords, evaluation_values
+):
+    """Check coordinate lengths against both dose arrays.
 
-    Returns the reference and evaluation axes as tuples.
+    Returns the reference and evaluation coordinates as tuples.
     """
 
-    if not isinstance(axes_evaluation, tuple) or not isinstance(axes_reference, tuple):
-        if isinstance(axes_evaluation, np.ndarray) and isinstance(
-            axes_reference, np.ndarray
+    if not isinstance(evaluation_coords, tuple) or not isinstance(
+        reference_coords, tuple
+    ):
+        if isinstance(evaluation_coords, np.ndarray) and isinstance(
+            reference_coords, np.ndarray
         ):
             if (
-                len(np.shape(axes_evaluation)) == 1
-                and len(np.shape(axes_reference)) == 1
+                len(np.shape(evaluation_coords)) == 1
+                and len(np.shape(reference_coords)) == 1
             ):
-                axes_evaluation = (axes_evaluation,)
-                axes_reference = (axes_reference,)
+                evaluation_coords = (evaluation_coords,)
+                reference_coords = (reference_coords,)
 
             else:
                 raise ValueError(
-                    "axes_reference and axes_evaluation may be single NumPy "
+                    "reference_coords and evaluation_coords may be single NumPy "
                     "arrays only for one-dimensional doses, where each is a "
                     "1D array. Otherwise pass a tuple of 1D arrays."
                 )
         else:
             raise ValueError(
-                "axes_reference and axes_evaluation must each be a tuple with "
+                "reference_coords and evaluation_coords must each be a tuple with "
                 "one 1D array of coordinates for each dimension of the dose, "
                 "in the order of its dimensions. For one-dimensional doses a "
                 "single 1D NumPy array is also accepted for each."
             )
 
-    reference_coords_shape = tuple(len(item) for item in axes_reference)
-    if reference_coords_shape != np.shape(dose_reference):
+    reference_coords_shape = tuple(len(item) for item in reference_coords)
+    if reference_coords_shape != np.shape(reference_values):
         raise ValueError(
-            "Length of items in axes_reference ({}) does not match the "
-            "shape of dose_reference ({})".format(
-                reference_coords_shape, np.shape(dose_reference)
+            "Length of items in reference_coords ({}) does not match the "
+            "shape of reference_values ({})".format(
+                reference_coords_shape, np.shape(reference_values)
             )
         )
 
-    evaluation_coords_shape = tuple(len(item) for item in axes_evaluation)
-    if evaluation_coords_shape != np.shape(dose_evaluation):
+    evaluation_coords_shape = tuple(len(item) for item in evaluation_coords)
+    if evaluation_coords_shape != np.shape(evaluation_values):
         raise ValueError(
-            "Length of items in axes_evaluation does not match the "
-            "shape of dose_evaluation"
+            "Length of items in evaluation_coords does not match the "
+            "shape of evaluation_values"
         )
 
     if not (
-        len(np.shape(dose_evaluation))
-        == len(np.shape(dose_reference))
-        == len(axes_evaluation)
-        == len(axes_reference)
+        len(np.shape(evaluation_values))
+        == len(np.shape(reference_values))
+        == len(evaluation_coords)
+        == len(reference_coords)
     ):
         raise ValueError("The dimensions of the input data do not match")
 
-    return axes_reference, axes_evaluation
+    return reference_coords, evaluation_coords

@@ -20,7 +20,10 @@ normalisation, and search settings used for the comparison.
     result.values  # gamma on the reference grid; NaN where a point was not analysed
     counts = result.counts
     counts.passed, counts.analysed  # the counts behind the percentage
-    counts.percent_passed  # the percentage of analysed points with gamma <= 1
+    if counts.analysed:
+        print(f"{counts.percent_passed:.1f}% passed")
+    else:
+        print("No points analysed")
     result.settings  # criteria, normalisation, search, and subset selection
 
 For a random subset, the settings record an integer seed you supply.
@@ -41,6 +44,31 @@ For two DICOM dose grids, gamma checks Dose Units and Dose Type, including
 coded quantities and modifiers. It rejects missing terms or incompatible
 quantities. Check the physical frame, summation context, models and relative
 normalisation yourself. A plain grid carries no dose interpretation.
+If either input is a plain ``Grid``, including one created with
+``with_values``, verify that the units, dose types, and scales agree
+before the call.
+
+Gamma refuses to mix an imported ``RELATIVE`` dose of unknown scale with
+one scaled by ``relative_to``. Two imported relative doses still require
+you to confirm that their scales match. Two explicitly normalised grids
+can use different reference doses. This compares the distributions as
+fractions of their respective references and can hide a difference in
+absolute dose. Use a common physical reference to preserve that difference.
+
+For example, 35 Gy divided by 70 Gy and 3500 cGy divided by 7000 cGy both
+give 0.5. Gamma accepts these fractions because each reference is in the
+source grid's own units. It recognises DICOM ``GY`` and the UCUM codes
+``Gy``, ``cGy``, ``mGy`` and ``uGy`` as scales of the same quantity after
+normalisation. Other source unit codes must match. Dose type and modifier
+checks still apply. Gamma does no unit conversion for absolute inputs.
+
+Dividing 70 Gy by 140 Gy also gives 0.5. That fraction matches 35 Gy
+divided by 70 Gy despite a twofold difference in absolute dose.
+
+The ``normalisation_dose`` argument to gamma is in the units of the values
+being compared. For a grid already divided by 70 Gy, pass
+``normalisation_dose=1.0`` to use 70 Gy as the global reference. Omitting
+it uses the maximum of the reference grid as usual.
 
 Selecting a plane with ``reference.isel(z=0)`` keeps its z coordinate.
 Equal-dose planes 10 mm apart give gamma 5 at 2 mm. Only call
@@ -48,8 +76,18 @@ Equal-dose planes 10 mm apart give gamma 5 at 2 mm. Only call
 ``result.isel(z=0).counts`` reports that plane's counts while
 ``result.settings.eligible`` describes the original calculation.
 
+Statistics such as ``result.mean(skipna=True)`` summarise the reported
+values on the current selection. A random subset only represents its
+sampled points. A warning indicates when early stopping or capping could
+affect the statistic. Use ``result.counts`` for passing and analysed counts.
+An interpolated or projected field cannot supply those counts.
+
 A list for either criterion gives a tuple with one result for each
-combination. Each is exactly what a call with that pair alone returns.
+combination, with the dose criterion varying slowest. A list of one still
+gives a tuple of one. Each pair gives the same values as a separate call
+on the same sampled points. One call shares a sample across all pairs.
+Use the same integer seed to repeat it in separate calls. A generator
+advances between calls.
 
 .. code-block:: python
 
@@ -64,6 +102,9 @@ combination. Each is exactly what a call with that pair alone returns.
         counts = result.counts
         dose = result.settings.dose_criterion_percent
         distance = result.settings.distance_criterion_mm
+        if not counts.analysed:
+            print(f"{dose:g}%/{distance:g} mm has no analysed points")
+            continue
         print(
             f"{dose:g}%/{distance:g} mm: {counts.percent_passed:.1f}% "
             f"({counts.passed} of {counts.analysed})"
@@ -73,6 +114,30 @@ The how-to guides :doc:`from DICOM files </users/howto/gamma/from-dicom>`,
 :doc:`from 1D data </users/howto/gamma/1D-from-csv>` and
 :doc:`speeding up a calculation </users/howto/gamma/speed-up>` are worked
 examples.
+
+
+MetersetMap reports
+===================
+
+Each report uses one pair of criteria. For example, this table compares
+maps in MU with a 2% local criterion and a distance criterion of 0.5 mm.
+
+.. code-block:: toml
+
+    [gamma]
+    dose_criterion_percent = 2
+    distance_criterion_mm = 0.5
+    normalisation = "local"
+    gamma_cap = 5
+    lower_dose_cutoff_percent = 20
+
+Use scalar values in the table. Omit ``gamma_cap`` for an uncapped search.
+With a cap, the reported mean and maximum describe the clipped values.
+With ``skip_once_passed = true``, passing values can be upper bounds and
+the report omits both statistics. For a repeatable sample, set
+``random_subset`` to the number requested and ``random_state`` to a
+non-negative integer seed. The percentage uses only analysed points.
+Use the Python API for lists of criteria.
 
 
 ***
@@ -331,7 +396,8 @@ Stable from version 0.42.0:
 - the definition of gamma, and that a point passes when its gamma is at most
   1;
 - NaN in ``result.values`` meaning that a point was not analysed;
-- a call with lists of criteria returning what separate calls return;
+- a list of criteria giving the same results as separate calls on the same
+  sampled points;
 - the documented attributes of the result classes and the options of
   :func:`pymedphys.gamma`.
 
@@ -351,13 +417,27 @@ compare by identity. A pickled result is for use with the version of
 PyMedPhys that made it.
 
 
+.. _grid-migration:
+
 **********************************
 Moving from versions before 0.42.0
 **********************************
 
+For RT Dose, pass two :func:`pymedphys.dicom.dose_grid` results directly.
+Use :doc:`the DICOM reference <dicom>` to check the difference between
+patient coordinates and stored pixel order. For delivery comparisons, use
+:doc:`MetersetMap grids <metersetmap>`. From existing arrays, keep each
+coordinate vector beside its own dimension as shown below.
+
+The tuple dose reader and the array MetersetMap functions remain available.
+The :doc:`interpolation functions <interp>` accept both their original
+coordinate keywords and the new spellings. Supply each argument once.
+The gamma call itself requires the new interface.
+
 Before version 0.42.0, ``pymedphys.gamma`` returned a NumPy array, or a
-dictionary of arrays keyed by ``(dose, distance)`` when either criterion was
-a list, and several options had other names.
+dictionary of arrays keyed by ``(dose, distance)`` for multiple distinct
+pairs. A single distinct pair gave an array, even in a list. Several
+options had other names.
 
 .. list-table::
     :header-rows: 1
@@ -397,21 +477,24 @@ a list, and several options had other names.
       - removed
       - It had no effect. Configure :mod:`logging` to see progress messages.
 
-Pass the two grids and criteria, then supply any options by keyword using
-the names above.
+Before 0.42.0, callers passed the two sets of coordinates and values
+separately, then calculated the percentage from the returned array.
 
 .. code-block:: python
 
     arrays = (axes_reference, dose_reference, axes_evaluation, dose_evaluation)
 
-    # Before
     gamma = pymedphys.gamma(
         *arrays, 3, 2, lower_percent_dose_cutoff=10, local_gamma=True, max_gamma=2
     )
     valid = gamma[~np.isnan(gamma)]
-    percent_passed = 100 * np.count_nonzero(valid <= 1) / valid.size
+    percent_passed = 100 * np.count_nonzero(valid <= 1) / valid.size if valid.size else None
 
-    # From 0.42.0, for arrays indexed [z, y, x]
+From 0.42.0, for arrays indexed ``[z, y, x]``, use the same array inputs
+to build two grids.
+
+.. code-block:: python
+
     dims = ("z", "y", "x")
     reference = pymedphys.Grid(dose_reference, dict(zip(dims, axes_reference, strict=True)))
     evaluation = pymedphys.Grid(dose_evaluation, dict(zip(dims, axes_evaluation, strict=True)))
@@ -421,14 +504,20 @@ the names above.
     )
     gamma = result.values
     counts = result.counts
-    percent_passed = counts.percent_passed
+    percent_passed = counts.percent_passed if counts.analysed else None
     print(f"{counts.passed} of {counts.analysed} analysed points passed")
 
-    # Before, with lists of criteria
+Before 0.42.0, lists with several distinct pairs gave a dictionary.
+
+.. code-block:: python
+
     gammas = pymedphys.gamma(*arrays, [3, 2], [2, 1])
     gamma = gammas[(3, 1)]
 
-    # From 0.42.0: a tuple, dose criteria varying slowest
+From 0.42.0, the tuple has dose criteria varying slowest.
+
+.. code-block:: python
+
     results = pymedphys.gamma(reference, evaluation, [3, 2], [2, 1])
     by_criteria = {
         (
@@ -444,7 +533,7 @@ Use ``result.values`` for NumPy operations or numeric indexing. A
 ``np.asarray`` and ``np.array``. Use a tuple or list to hold several results.
 
 A list of criteria now gives, for each pair, exactly what a separate call
-with that pair gives. Before version 0.42.0 the pairs of a list were searched
+with that pair gives for the same sampled points. Before version 0.42.0 the pairs of a list were searched
 together, at steps finer than a pair with a larger distance criterion gets on
 its own, so those pairs could report lower gamma values and higher pass rates
 from a list than from a separate call.

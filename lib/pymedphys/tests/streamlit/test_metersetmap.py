@@ -32,8 +32,8 @@ pytestmark = pytest.mark.usefixtures("demo_working_directory")
 
 ICOM_TIMESTAMPS_LABEL = "Select iCOM delivery timestamp(s)"
 GAMMA_SUMMARY = re.compile(
-    r"Local Gamma \(2%/0\.5mm, 20% dose cutoff\) \| Passed: (?P<percent>[\d.]+)% "
-    r"\((?P<passed>\d+) of (?P<analysed>\d+) points\)"
+    r"Local Gamma \(2% MU / 0\.5 mm, 20% MU cutoff\)\s+Passed (?P<percent>[\d.]+)% "
+    r"\((?P<passed>\d+) of (?P<analysed>\d+) analysed points\)"
 )
 
 
@@ -152,7 +152,7 @@ def test_running_the_comparison_reports_gamma_with_its_counts():
     raised = _raised_apart_from_missing_imagemagick(app_test)
     assert not raised, f"The app raised: {raised}"
 
-    # The demo comparison: 2%, 0.5 mm, local normalisation, a 20% dose cutoff.
+    # The demo comparison: 2%, 0.5 mm, local normalisation, a 20% MU cutoff.
     summaries = [
         match
         for text in utl.markdown_values(app_test)
@@ -164,4 +164,6 @@ def test_running_the_comparison_reports_gamma_with_its_counts():
     assert float(summaries[0]["percent"]) == pytest.approx(
         100 * passed / analysed, abs=0.005
     )
+    assert utl.count_containing(app_test, "Gamma capped at 5") == 1
+    assert utl.count_containing(app_test, f"{analysed} eligible points") == 1
     assert utl.count_containing(app_test, "Saved:") == 1
