@@ -1,0 +1,171 @@
+# Copyright (C) 2026 Matthew Jennings
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Grid operations keep physical locations attached to samples."""
+
+import pickle
+
+from pymedphys._imports import numpy as np
+from pymedphys._imports import pytest
+
+from pymedphys import Grid
+
+from ._grid_fixtures import X, Y, Z, make_grid, physical, stored_values
+
+
+def test_rearrange_and_select_preserve_values_and_fixed_positions():
+    grid = make_grid(coordinate_system="DICOM patient")
+    plane = grid.isel(y=slice(1, None), z=-1).transpose("x", "y").ascending()
+    assert plane.dims == ("x", "y")
+    assert plane.fixed_coords == {"z": Z[-1]}
+    assert plane.coordinate_system == grid.coordinate_system
+    assert np.shares_memory(plane.values, grid.values)
+    assert not plane.values.flags.writeable
+    np.testing.assert_array_equal(plane.values, stored_values()[-1, 1:, ::-1].T)
+    np.testing.assert_array_equal(plane.coords["x"], X[::-1])
+    np.testing.assert_array_equal(plane.coords["y"], Y[1:])
+    line = plane.isel(x=np.int64(2))
+    assert line.fixed_coords == {"x": X[-3], "z": Z[-1]}
+    point = line.isel(y=0)
+    assert point.dims == ()
+    assert point.values.shape == ()
+    assert point.values.item() == physical(Z[-1], Y[1], X[-3])
+    assert point.sample().item() == point.values.item()
+    assert np.shares_memory(point.values, grid.values)
+    restored = pickle.loads(pickle.dumps(point))
+    assert restored.fixed_coords == point.fixed_coords
+    assert restored.sample().item() == point.values.item()
+
+
+def test_drop_fixed_requires_an_explicit_choice():
+    grid = make_grid().isel(z=0, y=1)
+    assert grid.drop_fixed("z").fixed_coords == {"y": Y[1]}
+    assert grid.fixed_coords == {"z": Z[0], "y": Y[1]}
+    assert not grid.drop_fixed("z", "y").fixed_coords
+    for names in [(), ("x",), ("y", "y")]:
+        with pytest.raises(ValueError):
+            grid.drop_fixed(*names)
+    with pytest.raises(ValueError):
+        grid.isel(x=0).drop_fixed("x", "y", "z")
+
+
+@pytest.mark.parametrize(
+    "indexers,error",
+    [
+        ({"t": 0}, ValueError),
+        ({"z": True}, TypeError),
+        ({"z": [0]}, TypeError),
+        ({"z": slice(2, 2)}, ValueError),
+        ({"y": slice(None, None, 0)}, ValueError),
+        ({"x": 4}, IndexError),
+    ],
+)
+def test_invalid_selections(indexers, error):
+    with pytest.raises(error):
+        make_grid().isel(**indexers)
+
+
+def test_replacing_values_retains_geometry_and_requires_the_same_shape():
+    grid = make_grid(coordinate_system="DICOM patient").isel(y=2)
+    mask = grid.values > 0
+    new = grid.with_values(mask)
+    assert new.fixed_coords == grid.fixed_coords
+    assert new.coordinate_system == grid.coordinate_system
+    assert new.dims == grid.dims
+    np.testing.assert_array_equal(new.values, mask)
+    assert np.shares_memory(new.values, mask)
+    with pytest.raises(ValueError):
+        grid.with_values(mask.T)
+
+
+def test_conform_to_rearranges_without_relabelling_or_interpolating():
+    grid = make_grid()
+    target = grid.transpose("x", "z", "y").isel(x=slice(None, None, -1))
+    actual = grid.conform_to(target)
+    assert actual.dims == target.dims
+    expected = stored_values()[:, :, ::-1].transpose(2, 0, 1)
+    np.testing.assert_array_equal(actual.values, expected)
+    assert np.shares_memory(actual.values, grid.values)
+    shifted = Grid(grid.values, {**grid.coords, "x": X + 0.125})
+    with pytest.raises(ValueError, match="along 'x'"):
+        grid.conform_to(shifted)
+    np.testing.assert_array_equal(grid.conform_to(shifted, atol=0.125).coords["x"], X)
+    with pytest.raises(ValueError, match="fixed|Fixed"):
+        grid.isel(y=0).conform_to(grid.isel(y=1))
+    with pytest.raises(ValueError, match="system"):
+        grid.conform_to(grid.with_coordinate_system("DICOM patient"))
+    with pytest.raises(ValueError):
+        grid.conform_to(grid.isel(x=slice(1, None)))
+    with pytest.raises(ValueError):
+        grid.conform_to(grid, atol=-1)
+    with pytest.raises(TypeError):
+        grid.conform_to(grid, atol=np.timedelta64(1, "ns"))
+    with pytest.raises(ValueError):
+        grid.conform_to(grid, atol=10**400)
+
+
+def test_meshgrid_and_pointwise_sampling_on_uneven_descending_coords():
+    grid = make_grid().transpose("x", "z", "y")
+    sparse_coordinates = grid.meshgrid()
+    assert sparse_coordinates["x"].shape == (4, 1, 1)
+    assert sparse_coordinates["z"].shape == (1, 2, 1)
+    assert sparse_coordinates["y"].shape == (1, 1, 3)
+    np.testing.assert_allclose(grid.sample(**sparse_coordinates), grid.values)
+    z, y, x = np.array([-1.5, 1]), np.array([41.0, 44]), np.array([5.0, -2])
+    pairs = grid.sample(y=y, x=x, z=z)
+    assert pairs.shape == (2,)
+    np.testing.assert_allclose(pairs, physical(z, y, x))
+    zz, yy, xx = np.ix_(z, y, x)
+    combinations = grid.sample(z=zz, x=xx, y=yy)
+    assert combinations.shape == (2, 2, 2)
+    np.testing.assert_allclose(combinations, physical(zz, yy, xx))
+    assert grid.sample(z=1, x=-2, y=44).item() == pytest.approx(physical(1, 44, -2))
+    plane = grid.isel(z=0)
+    np.testing.assert_allclose(grid.sample(**plane.meshgrid()), plane.values)
+    np.testing.assert_allclose(plane.sample(x=x, y=y), physical(Z[0], y, x))
+    with pytest.raises(ValueError, match="fixed"):
+        plane.sample(x=x, y=y, z=Z[1])
+
+
+def test_sampling_rejects_missing_extra_masked_and_invalid_positions():
+    grid = Grid([[1.0]], {"x": [3], "y": [5]})
+    assert grid.sample(x=3, y=5).item() == 1
+    for positions in ({"y": 5}, {"x": 3, "y": 5, "t": 0}):
+        with pytest.raises(ValueError):
+            grid.sample(**positions)
+    for x in (2, np.nan, np.inf):
+        with pytest.raises(ValueError):
+            grid.sample(x=x, y=5)
+    for x in ([True, 3], np.ma.array([3], mask=[True]), "3"):
+        with pytest.raises(TypeError):
+            grid.sample(x=x, y=5)
+
+
+def test_sampling_only_uses_corners_with_positive_weight():
+    grid = Grid([4.0, np.nan, 9.0], {"x": [4, 1, -1]})
+    np.testing.assert_equal(grid.sample(**grid.meshgrid()), grid.values)
+    plane = Grid([[4.0, 8.0], [np.nan, np.nan]], {"z": [3, 1], "x": [-2, 2]})
+    assert plane.sample(z=3, x=0).item() == 6
+    assert np.isnan(plane.sample(z=2, x=0).item())
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_sampling_distinguishes_an_exact_plane_from_a_point_just_inside(reverse):
+    grid = Grid([[np.nan, 1, 3], [4, 8, 10]], {"z": [-1, 0], "x": [1, 3, 6]})
+    if reverse:
+        grid = grid.isel(z=slice(None, None, -1))
+    # The separation from z = 0 is positive even though 1 - 2**-54 rounds to 1.
+    z = np.array([0, -(2.0**-54)])
+    np.testing.assert_equal(grid.sample(z=z, x=2), [6, np.nan])
+    assert grid.sample(z=z[1], x=3).item() == pytest.approx(8)

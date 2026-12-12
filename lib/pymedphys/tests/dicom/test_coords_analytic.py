@@ -126,14 +126,16 @@ def test_iec_fixed_axes_project_onto_the_image_axes(orientation):
 @pytest.mark.parametrize(
     "slice_offsets", [[0.0, 2.5, 5.0], [0.0, -2.5, -5.0], [0.0, 2.5, 7.0]]
 )
-def test_zyx_and_dose_returns_ascending_axes_aligned_with_the_dose(
+def test_dose_grid_returns_ascending_axes_aligned_with_the_dose(
     orientation, slice_offsets
 ):
     ds = rtdose(orientation, slice_offsets=slice_offsets)
     positions = voxel_positions(ds)
     raw = np.asarray(ds.pixel_array, dtype=float) * DOSE_GRID_SCALING
 
-    (z, y, x), dose_grid = dose.zyx_and_dose_from_dataset(ds)
+    grid = dose.dose_grid(ds)
+    z, y, x = grid.coords.values()
+    dose_grid = grid.values
 
     assert dose_grid.shape == (len(z), len(y), len(x))
     for axis in (z, y, x):
@@ -163,7 +165,7 @@ def _remove_slice_offsets(ds, offsets):
 @pytest.mark.parametrize("orientation", sorted(ORIENTATIONS))
 @pytest.mark.parametrize("offsets", ["present", "absent", "empty"])
 @pytest.mark.parametrize("omit_slice_count", [False, True])
-def test_zyx_and_dose_keeps_a_single_slice_dose_three_dimensional(
+def test_dose_grid_keeps_a_single_slice_dose_three_dimensional(
     orientation, offsets, omit_slice_count
 ):
     # pydicom returns a (rows, columns) pixel array when there is one slice,
@@ -176,7 +178,9 @@ def test_zyx_and_dose_keeps_a_single_slice_dose_three_dimensional(
     raw = np.asarray(ds.pixel_array, dtype=float) * DOSE_GRID_SCALING
     assert raw.ndim == 2
 
-    (z, y, x), dose_grid = dose.zyx_and_dose_from_dataset(ds)
+    grid = dose.dose_grid(ds)
+    z, y, x = grid.coords.values()
+    dose_grid = grid.values
 
     assert dose_grid.shape == (len(z), len(y), len(x))
     assert sorted(dose_grid.shape) == [1, 4, 5]
@@ -196,14 +200,16 @@ def test_multi_slice_dose_requires_slice_offsets(offsets):
     ds = rtdose("HFS")
     _remove_slice_offsets(ds, offsets)
     with pytest.raises(ValueError, match="GridFrameOffsetVector.*multi-slice"):
-        dose.zyx_and_dose_from_dataset(ds)
+        dose.dose_grid(ds)
 
 
 @pytest.mark.pydicom
-def test_zyx_and_dose_leaves_head_first_supine_unchanged():
+def test_dose_grid_leaves_head_first_supine_unchanged():
     ds = rtdose("HFS")
 
-    (z, y, x), dose_grid = dose.zyx_and_dose_from_dataset(ds)
+    grid = dose.dose_grid(ds)
+    z, y, x = grid.coords.values()
+    dose_grid = grid.values
 
     np.testing.assert_array_equal(
         dose_grid, np.asarray(ds.pixel_array) * DOSE_GRID_SCALING
@@ -242,7 +248,7 @@ def test_matrix_oracle_matches_worked_voxel_positions(orientation, expected):
 def test_invalid_slice_offsets_are_rejected(offsets, message):
     ds = rtdose("HFS", slice_offsets=offsets)
     with pytest.raises(ValueError, match=message):
-        dose.zyx_and_dose_from_dataset(ds)
+        dose.dose_grid(ds)
 
 
 @pytest.mark.pydicom
@@ -259,7 +265,7 @@ def test_invalid_image_geometry_is_rejected(attribute, value):
     ds = rtdose("HFS")
     setattr(ds, attribute, value)
     with pytest.raises(ValueError, match=attribute):
-        dose.zyx_and_dose_from_dataset(ds)
+        dose.dose_grid(ds)
 
 
 @pytest.mark.pydicom
@@ -285,8 +291,8 @@ def test_geometry_equality_accounts_for_pixel_dimension_mapping():
         voxel_positions(reference), voxel_positions(transposed).swapaxes(1, 2)
     )
     np.testing.assert_array_equal(
-        dose.zyx_and_dose_from_dataset(reference)[1],
-        dose.zyx_and_dose_from_dataset(transposed)[1],
+        dose.dose_grid(reference).values,
+        dose.dose_grid(transposed).values,
     )
     assert not coords.coords_in_datasets_are_equal([reference, transposed])
     with pytest.raises(ValueError, match="coincident coordinates"):
@@ -484,15 +490,15 @@ def test_seeded_voxel_mapping_and_equality_against_matrix(orientation):
             slice_offsets=offsets,
         )
         positions = voxel_positions(ds)
-        axes, values = dose.zyx_and_dose_from_dataset(ds)
+        grid = dose.dose_grid(ds)
         indices = []
-        for axis, dimension in zip(axes, (2, 1, 0)):
+        for points, dimension in zip(grid.coords.values(), (2, 1, 0)):
             np.testing.assert_allclose(
-                axis, np.unique(positions[..., dimension]), rtol=0, atol=1e-10
+                points, np.unique(positions[..., dimension]), rtol=0, atol=1e-10
             )
-            indices.append(np.searchsorted(axis, positions[..., dimension]))
+            indices.append(np.searchsorted(points, positions[..., dimension]))
         np.testing.assert_array_equal(
-            values[tuple(indices)], ds.pixel_array * DOSE_GRID_SCALING
+            grid.values[tuple(indices)], ds.pixel_array * DOSE_GRID_SCALING
         )
 
         changed = rtdose(
