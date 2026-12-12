@@ -25,6 +25,7 @@ from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
 import pymedphys
+from pymedphys.tests.gamma._fixtures import gamma_from_arrays
 from pymedphys._gamma.implementation import shell
 from pymedphys._utilities import createshells
 
@@ -42,9 +43,15 @@ def test_the_search_takes_no_option_under_a_name_of_its_own():
     public = set(inspect.signature(pymedphys.gamma).parameters)
     search = set(inspect.signature(Options.from_user_inputs).parameters)
 
-    # What to do when the 'pymedphys' interpolator cannot use the evaluation
-    # axes is the one choice that pymedphys.gamma makes for its callers.
-    assert search - public == {"uneven_axes"}
+    # Input geometry and the automatic choice of interpolator are prepared
+    # by the public entry point.
+    assert search - public == {
+        "axes_reference",
+        "dose_reference",
+        "axes_evaluation",
+        "dose_evaluation",
+        "uneven_axes",
+    }
 
 
 def test_the_search_holds_its_options_under_their_public_names():
@@ -107,7 +114,7 @@ def test_the_search_step_is_the_fraction_of_the_distance_criterion(
     monkeypatch.setattr(createshells, "calculate_coordinates_shell", record)
     axis = np.arange(0.0, 10.0)
 
-    pymedphys.gamma(
+    gamma_from_arrays(
         axis,
         np.ones(10),
         axis,
@@ -159,7 +166,7 @@ def test_the_rounding_of_the_step_can_change_which_points_a_shell_samples():
 
     axis = np.array([-a, a])
     reference_dose = 10 + 2 * a
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         (np.array([0.0]), np.array([0.0])),
         np.array([[reference_dose]]),
         (axis, axis),
@@ -167,7 +174,7 @@ def test_the_rounding_of_the_step_can_change_which_points_a_shell_samples():
         1,
         distance_criterion_mm,
     )
-    gamma = result.gamma.ravel()
+    gamma = result.values.ravel()
 
     # At the corner the dose difference is zero, so gamma is the corner's
     # distance divided by the distance criterion. The tolerance allows for

@@ -77,22 +77,29 @@ def calculate_gamma_arrays(
     )
 
     current_gamma = gamma_loop(options)
+    selected = options.reference_points_to_calc
+    point_count = np.prod(shape)
+    if current_gamma.shape != (
+        point_count,
+        len(options.dose_criterion_percent),
+        len(options.distance_criterion_mm),
+    ) or selected.shape != (point_count,):
+        raise RuntimeError("Gamma search returned an array of the wrong shape.")
 
+    unselected = ~selected
     gamma = {}
     for i, dose_criterion in enumerate(options.dose_criterion_percent):
         for j, distance_criterion in enumerate(options.distance_criterion_mm):
             key = (dose_criterion, distance_criterion)
-
             gamma_temp = current_gamma[:, i, j]
-            gamma_temp = np.reshape(gamma_temp, shape)
-            # Only points that were not analysed are still infinite.
-            gamma_temp[np.isinf(gamma_temp)] = np.nan
-
-            with np.errstate(invalid="ignore"):
-                gamma_greater_than_ref = gamma_temp > options.gamma_cap
-                gamma_temp[gamma_greater_than_ref] = options.gamma_cap
-
-            gamma[key] = gamma_temp
+            if np.any(selected & (~np.isfinite(gamma_temp) | (gamma_temp < 0))):
+                raise RuntimeError(
+                    "Gamma must be finite and non-negative at every selected "
+                    f"reference point for criteria {key}."
+                )
+            gamma_temp[unselected] = np.nan
+            np.minimum(gamma_temp, options.gamma_cap, out=gamma_temp)
+            gamma[key] = gamma_temp.reshape(shape)
 
     logger.info("Complete!")
 
@@ -426,9 +433,14 @@ class GammaInternalFixedOptions:
     @cached_property
     def scipy_interpolator(self):
         """Reuse the fixed evaluation grid across every shell and RAM chunk."""
+        # SciPy's 2D kernel depends on whether its input is writable.
+        # A permutation can force a writable contiguous copy. Use a private
+        # view so every layout takes the same path even at gamma = 1.
+        dose = self.free_dose_evaluation.view()
+        dose.setflags(write=False)
         return scipy.interpolate.RegularGridInterpolator(
             self.free_axes_evaluation,
-            self.free_dose_evaluation,
+            dose,
             bounds_error=False,
             fill_value=np.inf,
         )

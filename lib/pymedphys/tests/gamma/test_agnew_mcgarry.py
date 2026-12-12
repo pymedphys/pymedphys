@@ -25,7 +25,7 @@ http://dx.doi.org/10.1016/j.radonc.2015.11.034
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
-import pymedphys
+from pymedphys.tests.gamma._fixtures import gamma_from_arrays
 from pymedphys._data import download
 
 # pylint: disable=C0103,C1801
@@ -76,7 +76,7 @@ def run_gamma(
     axes_evaluation = load_yx_from_dicom(ds_eval)
     dose_evaluation = dose_from_dataset(ds_eval)
 
-    return pymedphys.gamma(
+    return gamma_from_arrays(
         axes_reference,
         dose_reference,
         axes_evaluation,
@@ -190,4 +190,4 @@ def test_multi_inputs():
         alone = run_gamma(
             *files, dose_criterion=pair[0], distance_criterion=pair[1], **options
         )
-        np.testing.assert_array_equal(result.gamma, alone.gamma, err_msg=str(pair))
+        np.testing.assert_array_equal(result.values, alone.values, err_msg=str(pair))
