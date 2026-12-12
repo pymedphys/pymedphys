@@ -356,9 +356,15 @@ def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):
     grid = dose_grid(dicom_dose_dataset)
     vectors = []
     for name, vector in zip(("z", "y", "x"), interp_coords, strict=True):
-        # Preserve Booleans and masks for validation before np.ix_ can
-        # interpret them as indices or discard them.
-        if isinstance(vector, pydicom.multival.MultiValue):
+        # Slicing a MultiValue returns a list that still holds DSdecimal
+        # entries. Convert only those entries so masks and Booleans remain
+        # visible to validation before np.ix_.
+        kind = type(vector)
+        if (
+            isinstance(vector, pydicom.multival.MultiValue)
+            or kind is list
+            or kind is tuple
+        ):
             vector = [
                 float(item) if isinstance(item, pydicom.valuerep.DSdecimal) else item
                 for item in vector

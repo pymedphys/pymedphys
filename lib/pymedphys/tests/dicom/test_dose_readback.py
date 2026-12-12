@@ -90,6 +90,12 @@ def test_encoded_dose_interpolation(implicit, decimal):
             (ds.GridFrameOffsetVector, [-200.0], [100.0]), ds
         )
         np.testing.assert_allclose(frames, [[[0.0]], [[0.002]], [[0.004]]])
+        alternate = ds.GridFrameOffsetVector[::2]
+        for offsets in (alternate, tuple(alternate)):
+            selected = pymedphys.dicom.dicom_dose_interpolate(
+                (offsets, [-200.0], [100.0]), ds
+            )
+            np.testing.assert_allclose(selected, [[[0.0]], [[0.004]]])
         _, writable = pymedphys.dicom.zyx_and_dose_from_dataset(ds)
         assert writable.flags.writeable
         if decimal:
