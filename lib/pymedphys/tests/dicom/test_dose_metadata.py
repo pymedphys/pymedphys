@@ -61,6 +61,8 @@ def test_dose_interpretation_survives_selection_and_copy(
         plane,
         plane.drop_fixed("z"),
         aligned,
+        grid.resample_like(plane),
+        plane.interp(x=float(np.mean(plane.coords["x"]))),
         copy.copy(plane),
         copy.deepcopy(plane),
         pickle.loads(pickle.dumps(plane)),

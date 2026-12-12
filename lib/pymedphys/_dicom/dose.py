@@ -202,8 +202,8 @@ def _dose_metadata(dataset) -> _DoseMetadata:
 class DoseGrid(Grid):
     """Scaled RT Dose with its interpretation from DICOM PS3.3 C.8.8.3.
 
-    Created by :func:`pymedphys.dicom.dose_grid`. Selections and layout
-    changes preserve these read-only attributes. Missing or empty terms
+    Created by :func:`pymedphys.dicom.dose_grid`. Selections, interpolation
+    and layout changes preserve these read-only attributes. Missing or empty terms
     are None. Replacing the values produces a plain :class:`pymedphys.Grid`.
 
     Attributes
@@ -268,6 +268,16 @@ class DoseGrid(Grid):
     @property
     def dose_intent_code(self) -> _DoseCode | None:
         return self._metadata.intent
+
+    def _interpolated(self, values, coords, fixed) -> Self:
+        derived = self._from_parts(
+            values=values,
+            coords=coords,
+            fixed_coords=fixed,
+            coordinate_system=self.coordinate_system,
+        )
+        derived.__setstate__(self._metadata)
+        return derived
 
     def _derive(self, rearrangement: Rearrangement) -> Self:
         derived = super()._derive(rearrangement)

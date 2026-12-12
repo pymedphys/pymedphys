@@ -233,3 +233,119 @@ def coordinate_indices(
                 raise ValueError(f"No sample within tolerance along {name!r}.")
         indices[name] = len(points) - 1 - index if descending else index
     return indices
+
+
+def interpolation_coords(
+    grid: Grid, positions: Mapping[str, object]
+) -> tuple[dict[str, NDArray[np.float64]], dict[str, float]]:
+    """Replace named coordinates, keeping unmentioned dimensions in place."""
+    coords, fixed = dict(grid.coords), dict(grid.fixed_coords)
+    for name, value in positions.items():
+        if name not in coords and name not in fixed:
+            raise ValueError(f"Unknown dimension {name!r}.")
+        points = _position(name, value)
+        if points.ndim == 0:
+            fixed[name] = float(points)
+            coords.pop(name, None)
+        elif (
+            points.ndim == 1
+            and points.size
+            and (np.all(points[:-1] < points[1:]) or np.all(points[:-1] > points[1:]))
+        ):
+            coords[name] = points
+            fixed.pop(name, None)
+        else:
+            raise ValueError(
+                f"Give one position or a strictly monotonic vector for {name!r}."
+            )
+    return coords, fixed
+
+
+def _linear(values, axis, source, target):
+    """Evaluate one dimension at a time without forming a dense query mesh."""
+    if np.array_equal(source, target):
+        return values
+    planes = np.moveaxis(values, axis, 0)
+    if source[0] > source[-1]:
+        source, planes = source[::-1], planes[::-1]
+    indices = np.searchsorted(source, target)
+    if np.array_equal(source[indices], target):
+        # Subsetting and reversing exact planes requires no floating arithmetic.
+        return np.moveaxis(planes[indices], 0, axis)
+    output = np.empty(
+        (len(target), *planes.shape[1:]), dtype=np.result_type(values.dtype, np.float64)
+    )
+    for i, j in enumerate(indices):
+        if source[j] == target[i]:
+            # Avoid 0 * NaN contaminating an exact sample.
+            output[i] = planes[j]
+            continue
+        left, right = float(source[j - 1]), float(source[j])
+        span = right - left
+        if not np.isfinite(span):
+            raise ValueError("Interpolation interval exceeds the range of float64.")
+        # Subtracting a rounded weight from 1 can erase a small contribution.
+        left_weight = np.float64((right - float(target[i])) / span)
+        right_weight = np.float64((float(target[i]) - left) / span)
+        output[i] = left_weight * planes[j - 1] + right_weight * planes[j]
+    return np.moveaxis(output, 0, axis)
+
+
+def _check_exact_integers(values, source, targets):
+    """Check only points that are exact along every source dimension."""
+    indices = []
+    for name, vector in source.items():
+        common = np.flatnonzero(np.isin(vector, targets[name], assume_unique=True))
+        if not common.size:
+            return
+        indices.append(common)
+
+    exact = values[np.ix_(*indices)]
+    # Comparing floats to integers directly can round both operands. Convert
+    # back instead, including when an integer rounds just beyond its range.
+    with np.errstate(invalid="ignore"):
+        restored = exact.astype(np.float64).astype(values.dtype)
+    if not np.array_equal(exact, restored):
+        raise ValueError(
+            "Interpolation would round an exact integer sample. "
+            "Select exact samples separately with sel."
+        )
+
+
+def resample_values(
+    grid: Grid,
+    coords: Mapping[str, NDArray[np.float64]],
+    fixed: Mapping[str, float],
+) -> NDArray[Any]:
+    """Interpolate to the validated vectors and fixed coordinates of the target."""
+    values = grid.values
+    if values.dtype.kind not in "biufc":
+        raise TypeError("Linear interpolation needs numeric grid values.")
+    targets = {**coords, **{name: np.asarray([v]) for name, v in fixed.items()}}
+    bounds = grid.bounds
+    if targets.keys() != bounds.keys():
+        raise ValueError(
+            "Source and target must have the same physical coordinate names."
+        )
+    for name, points in targets.items():
+        low, high = bounds[name]
+        if np.any((points < low) | (points > high)):
+            raise ValueError(
+                f"Requested {name} coordinate outside the grid [{low}, {high}]."
+            )
+
+    source = grid.coords
+    # Shrink before expanding so intermediate arrays stay within the larger
+    # of the input and output sample counts. Break ties by name.
+    for name in sorted(source, key=lambda n: (len(targets[n]) / len(source[n]), n)):
+        values = _linear(values, grid.dims.index(name), source[name], targets[name])
+
+    if values.dtype.kind == "f" and grid.dtype.kind in "iu" and grid.dtype.itemsize > 4:
+        _check_exact_integers(grid.values, source, targets)
+
+    # Restore singleton dimensions requested for previously fixed coordinates,
+    # then move all the target's fixed dimensions to the end and remove them.
+    names = (*grid.dims, *grid.fixed_coords)
+    expanded = values.reshape((*values.shape, *(1 for _ in grid.fixed_coords)))
+    order = tuple(names.index(name) for name in targets)
+    return expanded.transpose(order).reshape(tuple(len(v) for v in coords.values()))
