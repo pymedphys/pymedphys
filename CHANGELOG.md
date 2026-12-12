@@ -24,14 +24,17 @@ boundary. Recalculate affected maps and any comparisons based on them.
 
 Select points by name with `grid.isel(z=2)`. The selected position stays in
 `grid.fixed_coords` until explicitly removed with `drop_fixed("z")`.
-Use `ascending()` to reverse descending dimensions, `conform_to(other)`
+Use `sel(z=2.5)` for an exact position or `sel(z=3, method="nearest", tolerance=0.5)`
+for a nearby sample. Inspect `bounds`, `spacing` and `is_uniform` by name.
+Use `ascending()` to reverse descending dimensions, `reorder_like(other)`
 to align the same samples by name and `with_values(array)` for a derived
 quantity. For linear interpolation use `sample(**positions)`. A missing sample
 contributes a NaN only when the requested position needs that sample.
 An exact point or plane therefore keeps its finite values even beside
 a missing neighbour. Supply
 `other.meshgrid()` to sample every point on another grid after checking
-their physical alignment. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+their physical alignment. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863),
+[PR #2866](https://github.com/pymedphys/pymedphys/pull/2866)
 
 ### Labelled DICOM dose grids
 
