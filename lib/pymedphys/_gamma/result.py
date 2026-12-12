@@ -54,7 +54,7 @@ class GammaSettings:
     dose_criterion_percent : float
         The dose-difference criterion, in percent.
     distance_criterion_mm : float
-        The distance-to-agreement criterion, in the units of the axes.
+        The distance-to-agreement criterion, in mm.
     normalisation : {"global", "local"}
         Whether the dose criterion is a percentage of ``normalisation_dose``
         or of each reference point's own dose.

@@ -129,14 +129,31 @@ _GRID_CALL = (
     "pymedphys.gamma(reference, evaluation, dose_criterion_percent, "
     "distance_criterion_mm)."
 )
-_LEGACY_ARGUMENTS = {
+_LEGACY_INPUTS = {
     "axes_reference",
     "dose_reference",
     "axes_evaluation",
     "dose_evaluation",
-    "dose_percent_threshold",
-    "distance_mm_threshold",
 }
+_LEGACY_OPTIONS = {
+    "dose_percent_threshold": "Use dose_criterion_percent instead of dose_percent_threshold.",
+    "distance_mm_threshold": "Use distance_criterion_mm instead of distance_mm_threshold.",
+    "lower_percent_dose_cutoff": "Use lower_dose_cutoff_percent instead of lower_percent_dose_cutoff.",
+    "local_gamma": 'Replace local_gamma with normalisation="local" for True or "global" for False.',
+    "global_normalisation": "Use normalisation_dose instead of global_normalisation.",
+    "interp_fraction": "Use search_step_fraction = 1 / interp_fraction (10 becomes 0.1).",
+    "interp_algo": "Use interpolator instead of interp_algo.",
+    "max_gamma": "Use gamma_cap instead of max_gamma.",
+    "ram_available": "Use memory_budget_bytes instead of ram_available.",
+    "quiet": "Remove quiet and configure logging to control progress messages.",
+}
+
+
+def legacy_option_hint(key: str) -> str | None:
+    """Explain a removed gamma setting without translating its value."""
+    return _LEGACY_OPTIONS.get(key)
+
+
 _Parameters = ParamSpec("_Parameters")
 _Result = TypeVar("_Result")
 
@@ -146,8 +163,12 @@ def _explain_old_call(
 ) -> Callable[_Parameters, _Result]:
     @functools.wraps(function)
     def wrapped(*args: _Parameters.args, **kwargs: _Parameters.kwargs) -> _Result:
-        if len(args) > 4 or _LEGACY_ARGUMENTS.intersection(kwargs):
+        if len(args) > 4 or _LEGACY_INPUTS.intersection(kwargs):
             raise TypeError(_GRID_CALL)
+        for key in kwargs:
+            hint = legacy_option_hint(key)
+            if hint:
+                raise TypeError(f"{_GRID_CALL} {hint}")
         return function(*args, **kwargs)
 
     return wrapped
@@ -392,7 +413,7 @@ def gamma(
         below both grids' minimum coordinate to avoid wraparound.
 
         Where a point of the exact minimum lies at least ``c`` search steps
-        inside the edges of the evaluation grid, along each of its axes with
+        inside the edges of the evaluation grid, along each of its dimensions with
         more than one value, the exact-arithmetic overestimate is at most
         ``c * search_step_fraction * sqrt(1 + G**2)``.
         That holds for every reference point at least
@@ -401,7 +422,7 @@ def gamma(
         steepest slope of the evaluation dose, in any direction, within
         ``c`` search steps of the minimum, in dose criteria per distance
         criterion, and ``c`` is 0.5, 0.791, or 1.090 for an evaluation grid
-        with 1, 2, or 3 axes of more than one value. The bound does not
+        with 1, 2, or 3 dimensions of more than one value. The bound does not
         apply to values below 1 with ``skip_once_passed=True``, whose search
         may have stopped early, or to values reported as ``gamma_cap``,
         which can be below the exact minimum. Nearer the grid's edge, and on
@@ -441,8 +462,9 @@ def gamma(
         One result when both criteria are single numbers. When either is a
         list, a tuple with one result for each combination, in the order
         given with the dose criteria varying slowest. Each is what a call
-        with that pair alone returns: a list shares work between the dose
-        criteria and never changes a result.
+        with that pair alone returns for the same reference points. A
+        list shares one random sample. Use the same integer seed to
+        repeat that sample in separate calls.
 
         The values and named coordinates follow the reference grid's layout.
         Use ``result.values`` for the gamma array and ``result.coords`` for
@@ -610,7 +632,8 @@ def gamma(
         interpolator="pymedphys" if interpolator is None else interpolator,
         random_state=random_state,
         exclude_nan_reference=exclude_nan_reference,
-        uneven_axes="switch" if interpolator is None else "raise",
+        dims=dims,
+        uneven_spacing="switch" if interpolator is None else "raise",
     )
 
     arrays = shell.calculate_gamma_arrays(
@@ -621,7 +644,7 @@ def gamma(
     # not from the caller's array, which may be stored in another dtype.
     with np.errstate(invalid="ignore"):
         eligible = int(
-            np.count_nonzero(options.flat_dose_reference >= options.lower_dose_cutoff)
+            np.count_nonzero(options.flat_reference_values >= options.lower_dose_cutoff)
         )
     selected = int(np.count_nonzero(options.reference_points_to_calc))
     if selected == 0:
