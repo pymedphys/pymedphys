@@ -47,6 +47,12 @@ def convert_IEC_angle_to_bipolar(input_angle):
             f" -180. The input angles were {input_angle}"
         )
 
-    angle[is_180] = np.sign(angle[closest_left_leaning]) * angle[is_180]
+    signs = np.sign(angle[closest_left_leaning])
+    # A nearest angle of 0, or of 360, which is now 0, gives no sign, and
+    # multiplying by it would turn 180 into 0. There 180 stays 180, as it
+    # does when every angle is 180.
+    signs[signs == 0] = 1
+
+    angle[is_180] = signs * angle[is_180]
 
     return angle
