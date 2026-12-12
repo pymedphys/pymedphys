@@ -205,3 +205,27 @@ def test_narrow_field_example_uses_physical_search_order(slope, expected):
     for evaluation in (grid, grid.transpose("x", "y")):
         result = pymedphys.gamma(reference, evaluation, 1, 1)
         assert result.values.item() == pytest.approx(expected, abs=0.0005)
+
+
+def test_gamma_statistics_count_only_the_current_samples_and_discard_result_state():
+    grid = pymedphys.Grid(
+        [[0.0, 9.0, 8.0], [7.0, 6.0, 5.0]], {"y": [1, 2], "x": [1, 2, 3]}
+    )
+    # The evaluation field is constant, so the optimum is at zero distance.
+    evaluation = grid.with_values(np.full(grid.shape, 10.0))
+    result = pymedphys.gamma(grid, evaluation, 10, 2, normalisation_dose=10)
+    np.testing.assert_allclose(result.values, [[np.nan, 1, 2], [3, 4, 5]])
+    with pytest.warns(UserWarning, match="1 of 6"):
+        assert result.mean() == pytest.approx(3)
+    assert result.sel(y=1).counts.analysed == 2
+    assert result.max_point(skipna=True).settings == result.settings
+    assert result.mean(dim="y", skipna=True).__class__ is pymedphys.Grid
+    early = pymedphys.gamma(grid, grid, 3, 2, skip_once_passed=True)
+    with pytest.warns(UserWarning, match="skip_once_passed") as caught:
+        early.mean()
+    assert len(caught) == 1
+    capped = pymedphys.gamma(
+        grid, grid.with_values(grid.values + 20), 3, 2, gamma_cap=2
+    )
+    with pytest.warns(UserWarning, match="gamma_cap"):
+        assert capped.max(skipna=True) == 2

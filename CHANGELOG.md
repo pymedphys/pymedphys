@@ -36,6 +36,12 @@ a missing neighbour. Supply
 their physical alignment. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863),
 [PR #2866](https://github.com/pymedphys/pymedphys/pull/2866)
 
+Use `min`, `max`, `mean`, `std` and `sum` on the entire grid or along
+named dimensions. They skip NaNs with a warning by default. Pass
+`skipna=True` to skip them silently or `skipna=False` to propagate them.
+`min_point()` and `max_point()` retain the sample's location and metadata.
+[PR #2867](https://github.com/pymedphys/pymedphys/pull/2867)
+
 ### Labelled DICOM dose grids
 
 `pymedphys.dicom.dose_grid(dataset)` returns scaled RT Dose values as a
