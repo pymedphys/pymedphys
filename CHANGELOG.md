@@ -20,6 +20,9 @@ Splitting by angle could also omit the entire MU delivered across a group
 boundary. Recalculate affected maps and any comparisons based on them.
 [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
 
+Follow the [0.42 migration guide](https://docs.pymedphys.com/en/latest/users/ref/lib/gamma.html#moving-from-versions-before-0-42-0)
+for DICOM dose, MetersetMap, interpolation, and gamma calls.
+
 ### Interpolation coordinates and input checks
 
 Use `coords_known`, `coord_known` (one vector), and `coords_interp`
@@ -77,6 +80,11 @@ Out-of-bounds dose interpolation now identifies the dimension and its
 limits in the exception and no longer prints the entire coordinate set.
 [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863),
 [PR #2869](https://github.com/pymedphys/pymedphys/pull/2869)
+
+`depth_dose` and `profile` now sample named positions. Pass one-dimensional
+vectors of finite real distances in mm. Masked positions and Boolean flags
+that could previously lose their meaning during conversion now raise an error.
+The samples keep the requested order and a one-point result has shape `()`.
 
 ### Labelled MetersetMaps
 

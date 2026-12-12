@@ -58,6 +58,8 @@ comparison, one bank opens 1 mm further during the second field.
     else:
         print("No points analysed")
 
+For the previous array interface, see the :ref:`0.42 migration guide <grid-migration>`.
+
 Here the gamma criteria are 2% of the maximum reference MU and 1 mm.
 The default cutoff excludes points below 20% of that maximum. Use maps
 with the same physical directions, origin, and MU scale. The grid carries
