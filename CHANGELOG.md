@@ -12,20 +12,40 @@ This project adheres to
 
 ## Unreleased
 
+### Named grid operations
+
+Select points by name with `grid.isel(z=2)`. The selected position stays in
+`grid.fixed_coords` until explicitly removed with `drop_fixed("z")`.
+Use `ascending()` to reverse descending dimensions, `conform_to(other)`
+to align the same samples by name and `with_values(array)` for a derived
+quantity. For linear interpolation use `sample(**positions)`. Supply
+`other.meshgrid()` to sample every point on another grid after checking
+their physical alignment. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+
 ### Labelled DICOM dose grids
 
 `pymedphys.dicom.dose_grid(dataset)` returns scaled RT Dose values as a
-`Grid` with ascending z, y and x coordinates in the DICOM patient system.
-The result keeps a z dimension for a single slice.
+`DoseGrid` with ascending z, y and x coordinates in the DICOM patient system.
+Read `dose_units`, `dose_type` and `summation_type` separately. For example,
+a dose difference (`ERROR`) can have units of Gy. Relative doses keep their
+original scale.
+The result keeps a z dimension for a single slice. Use `grid.coords["x"]`
+to obtain x coordinates and `grid.values.copy()` for editable dose values.
+`zyx_and_dose_from_dataset` continues to return writable arrays.
+Use `dose_grid(dataset, storage_order=True)` to recover the stored pixel layout.
+Out-of-bounds dose interpolation now identifies the dimension and its
+limits in the exception and no longer prints the entire coordinate set.
 [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
 
 ### Labelled MetersetMaps
 
-`pymedphys.metersetmap.metersetmap_grid` and
+`pymedphys.metersetmap.calculate_grid` and
 `Delivery.metersetmap_grid` return grids labelled `("jaw", "mlc")`.
 Set grid spacing in mm with `spacing` and pass the grid directly to
 `pymedphys.metersetmap.display`. An explicit sequence of gantry angles
-returns a tuple in the same order.
+returns a tuple in the same order. Use finite, positive lengths and a
+spacing that divides each leaf pair width and half the maximum leaf gap.
+The array and grid interfaces check these requirements before calculation.
 [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
 
 ### Executed-test coverage evidence

@@ -15,6 +15,8 @@
 
 # pylint: disable=C0103,C1801
 
+import numbers
+
 from pymedphys._imports import numpy as np
 from pymedphys._imports import plt
 
@@ -189,12 +191,18 @@ def calc_metersetmap(
     """
 
     values, _ = _calculate_metersetmap(
-        mu, mlc, jaw, grid_resolution, max_leaf_gap, leaf_pair_widths, min_step_per_pixel
+        mu,
+        mlc,
+        jaw,
+        grid_resolution,
+        max_leaf_gap,
+        leaf_pair_widths,
+        min_step_per_pixel,
     )
     return values
 
 
-def metersetmap_grid(
+def calculate_grid(
     mu,
     mlc,
     jaw,
@@ -213,13 +221,49 @@ def metersetmap_grid(
     Returns
     -------
     pymedphys.Grid
-        Values indexed by ``("jaw", "mlc")``, with ascending coordinates
+        Values with dimensions ``("jaw", "mlc")``, with ascending coordinates
         at the isocentre projection in mm.
+
+    Raises
+    ------
+    TypeError
+        If spacing, gap or widths are not real numbers.
+    ValueError
+        If geometry is non-positive or non-finite, or spacing does not
+        divide half the maximum leaf gap and every leaf pair width.
     """
     values, coords = _calculate_metersetmap(
         mu, mlc, jaw, spacing, max_leaf_gap, leaf_pair_widths, min_step_per_pixel
     )
     return Grid(values, {"jaw": coords["jaw"], "mlc": coords["mlc"]})
+
+
+def _positive_length(value, name):
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise TypeError(f"{name} must be a real number.")
+    value = float(value)
+    if not np.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be finite and positive.")
+    return value
+
+
+def _check_leaf_widths(widths, spacing):
+    if np.ma.isMaskedArray(widths) or np.ndim(widths) != 1 or len(widths) == 0:
+        raise ValueError("Provide a non-empty vector of leaf pair widths.")
+    widths = np.array([_positive_length(width, "Leaf pair width") for width in widths])
+    divisions = widths / spacing
+    if not np.all(np.isfinite(divisions) & (divisions == np.rint(divisions))):
+        raise ValueError("Spacing must exactly divide every leaf pair width.")
+    return widths
+
+
+def _geometry(max_leaf_gap, spacing, widths):
+    spacing = _positive_length(spacing, "Spacing")
+    gap = _positive_length(max_leaf_gap, "Maximum leaf gap")
+    divisions = gap / 2 / spacing
+    if not divisions.is_integer():
+        raise ValueError("Spacing must exactly divide half the maximum leaf gap.")
+    return gap, spacing, _check_leaf_widths(widths, spacing)
 
 
 def _calculate_metersetmap(
@@ -237,18 +281,9 @@ def _calculate_metersetmap(
     if min_step_per_pixel is None:
         min_step_per_pixel = __DEFAULT_MIN_STEP_PER_PIXEL
 
-    divisibility_of_max_leaf_gap = np.array(max_leaf_gap / 2 / grid_resolution)
-    max_leaf_gap_is_divisible = (
-        divisibility_of_max_leaf_gap.astype(int) == divisibility_of_max_leaf_gap
+    max_leaf_gap, grid_resolution, leaf_pair_widths = _geometry(
+        max_leaf_gap, grid_resolution, leaf_pair_widths
     )
-
-    if not max_leaf_gap_is_divisible:
-        raise ValueError(
-            "The grid resolution needs to be able to divide the max leaf gap exactly by"
-            " four"
-        )
-
-    leaf_pair_widths = np.array(leaf_pair_widths)
 
     if not np.max(np.abs(mlc)) <= max_leaf_gap / 2:  # pylint: disable = unneeded-not
         first_failing_control_point = np.where(np.abs(mlc) > max_leaf_gap / 2)[0][0]
@@ -261,7 +296,7 @@ def _calculate_metersetmap(
 
     mu, mlc, jaw = remove_irrelevant_control_points(mu, mlc, jaw)
 
-    full_grid = get_grid(max_leaf_gap, grid_resolution, leaf_pair_widths)
+    full_grid = _grid_coordinates(max_leaf_gap, grid_resolution, leaf_pair_widths)
 
     metersetmap = np.zeros((len(full_grid["jaw"]), len(full_grid["mlc"])))
 
@@ -271,7 +306,7 @@ def _calculate_metersetmap(
         current_jaw = jaw[control_point_slice, :]
         delivered_mu = np.diff(mu[control_point_slice])
 
-        grid, metersetmap_of_slice = calc_single_control_point(
+        grid, metersetmap_of_slice = _control_point_map(
             current_mlc,
             current_jaw,
             delivered_mu,
@@ -335,17 +370,21 @@ def calc_single_control_point(
            [0.14, 0.86, 1.  , 1.  , 1.  , 0.86, 0.14],
            [0.03, 0.17, 0.2 , 0.2 , 0.2 , 0.17, 0.03]])
     """
-    mlc = np.asarray(mlc)
-    jaw = np.asarray(jaw)
+    spacing = _positive_length(grid_resolution, "Spacing")
+    widths = _check_leaf_widths(leaf_pair_widths, spacing)
+    return _control_point_map(
+        np.asarray(mlc),
+        np.asarray(jaw),
+        delivered_mu,
+        widths,
+        spacing,
+        min_step_per_pixel,
+    )
 
-    leaf_pair_widths = np.array(leaf_pair_widths)
-    leaf_division = leaf_pair_widths / grid_resolution
 
-    if not np.all(leaf_division.astype(int) == leaf_division):
-        raise ValueError(
-            "The grid resolution needs to exactly divide every leaf pair width."
-        )
-
+def _control_point_map(
+    mlc, jaw, delivered_mu, leaf_pair_widths, grid_resolution, min_step_per_pixel
+):
     if (
         not np.max(np.abs(jaw))  # pylint: disable = unneeded-not
         <= np.sum(leaf_pair_widths) / 2
@@ -474,8 +513,12 @@ def get_grid(
     See :func:`pymedphys.metersetmap.calculate`.
     """
 
-    leaf_pair_widths = np.array(leaf_pair_widths)
+    return _grid_coordinates(
+        *_geometry(max_leaf_gap, grid_resolution, leaf_pair_widths)
+    )
 
+
+def _grid_coordinates(max_leaf_gap, grid_resolution, leaf_pair_widths):
     grid = dict()
 
     grid["mlc"] = np.arange(
@@ -542,7 +585,9 @@ def display_metersetmap(
     if isinstance(grid, Grid):
         if metersetmap is not None:
             raise TypeError("Pass the Grid alone, or pass coordinates and an array.")
-        grid, metersetmap, grid_resolution = _metersetmap_plot_data(grid, grid_resolution)
+        grid, metersetmap, grid_resolution = _metersetmap_plot_data(
+            grid, grid_resolution
+        )
     elif metersetmap is None:
         raise TypeError("Pass a Grid, or pass coordinates and a MetersetMap array.")
     elif grid_resolution is None:
@@ -559,14 +604,10 @@ def display_metersetmap(
 
 
 def _metersetmap_plot_data(grid, spacing):
-    ordered = grid.transpose("jaw", "mlc")
+    ordered = grid.transpose("jaw", "mlc").ascending()
     coords = dict(ordered.coords)
-    selection = []
-    for name, points in coords.items():
-        index = slice(None, None, -1) if points[0] > points[-1] else slice(None)
-        coords[name] = points[index]
-        selection.append(index)
-
+    if spacing is not None:
+        spacing = _positive_length(spacing, "Spacing")
     spacings = np.concatenate([np.diff(points) for points in coords.values()])
     if spacing is None and spacings.size:
         spacing = spacings[0]
@@ -576,8 +617,10 @@ def _metersetmap_plot_data(grid, spacing):
         or spacing <= 0
         or not np.allclose(spacings, spacing, atol=0)
     ):
-        raise ValueError("Display requires a common positive spacing along jaw and mlc.")
-    return coords, ordered.values[tuple(selection)], spacing
+        raise ValueError(
+            "Display requires a common positive spacing along jaw and mlc."
+        )
+    return coords, ordered.values, spacing
 
 
 def _calc_blocked_t(travel_diff, grid_resolution):

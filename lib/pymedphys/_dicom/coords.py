@@ -332,7 +332,7 @@ def xyz_axes_from_dataset(
         along `y`. An axis is descending wherever the scanner stored the
         pixels in descending order (for example `x` for head first prone),
         with the dimension mapping described above. Use
-        :func:`pymedphys.dicom.zyx_and_dose_from_dataset` for ascending
+        :func:`pymedphys.dicom.dose_grid` for ascending
         axes with the dose reordered to match.
 
         For 'fixed', `x` follows the columns and `y` the slices, both in

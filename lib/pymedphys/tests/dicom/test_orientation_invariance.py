@@ -137,18 +137,46 @@ def test_all_encodings_recover_the_same_physical_grid(orientation, reverse_slice
     axes, pixels = _physical_grid()
     dataset = _encode_grid(orientation, axes, pixels, reverse_slices)
 
-    actual_axes, actual_dose = dose.zyx_and_dose_from_dataset(dataset)
-
-    for actual, expected in zip(actual_axes, axes):
-        np.testing.assert_array_equal(actual, expected)
-    np.testing.assert_array_equal(actual_dose, pixels * DOSE_GRID_SCALING)
-
     labelled = pymedphys.dicom.dose_grid(dataset)
     assert labelled.dims == ("z", "y", "x")
     assert labelled.coordinate_system == pymedphys.coordinate_systems.DICOM_PATIENT
     for name, expected in zip(labelled.dims, axes, strict=True):
         np.testing.assert_array_equal(labelled.coords[name], expected)
     np.testing.assert_array_equal(labelled.values, pixels * DOSE_GRID_SCALING)
+    assert not labelled.values.flags.writeable
+
+    stored = pymedphys.dicom.dose_grid(dataset, storage_order=True)
+    np.testing.assert_array_equal(
+        stored.values, dataset.pixel_array * DOSE_GRID_SCALING
+    )
+    np.testing.assert_array_equal(labelled.conform_to(stored).values, stored.values)
+    np.testing.assert_array_equal(stored.conform_to(labelled).values, labelled.values)
+    positions = voxel_positions(dataset)
+    for axis, name in enumerate(("x", "y", "z")):
+        points = np.broadcast_to(stored.meshgrid()[name], stored.values.shape)
+        np.testing.assert_allclose(points, positions[..., axis], rtol=0, atol=1e-12)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("orientation", sorted(STORAGE_ORDER))
+@pytest.mark.parametrize("reverse_slices", [False, True])
+def test_tuple_loader_returns_writable_patient_arrays(orientation, reverse_slices):
+    axes, pixels = _physical_grid()
+    dataset = _encode_grid(orientation, axes, pixels, reverse_slices)
+    coords, values = pymedphys.dicom.zyx_and_dose_from_dataset(dataset)
+
+    assert isinstance(coords, tuple)
+    for actual, expected in zip(coords, axes, strict=True):
+        np.testing.assert_array_equal(actual, expected)
+        actual[0] += 1
+    np.testing.assert_array_equal(values, pixels * DOSE_GRID_SCALING)
+    values[0, 0, 0] = 0
+    # Editing a returned array must leave the dataset intact.
+    grid = pymedphys.dicom.dose_grid(dataset)
+    np.testing.assert_array_equal(grid.values, pixels * DOSE_GRID_SCALING)
+    for name, expected in zip(grid.dims, axes, strict=True):
+        np.testing.assert_array_equal(grid.coords[name], expected)
+        assert not grid.coords[name].flags.writeable
 
 
 @pytest.mark.pydicom
@@ -243,6 +271,41 @@ def test_same_orientation_crop_retains_physical_registration(
 
 
 @pytest.mark.pydicom
+def test_interpolation_and_profiles_in_patient_coordinates():
+    # For this HFS volume, dose in units of DoseGridScaling is 100*k + 10*i + j.
+    k, i, j = np.indices((3, 4, 5))
+    dataset = rtdose("HFS", shape=k.shape, pixel_values=100 * k + 10 * i + j)
+    coords = ([301.25, 303.75], [-199, -197], [101.5, 104.5])
+    expected = np.array(
+        [[[55.5, 56.5], [65.5, 66.5]], [[155.5, 156.5], [165.5, 166.5]]]
+    )
+    actual = pymedphys.dicom.dicom_dose_interpolate(coords, dataset)
+    assert actual.shape == (2, 2, 2)
+    np.testing.assert_allclose(actual, expected * DOSE_GRID_SCALING)
+
+    point = {"GantryAngle": 0, "SurfaceEntryPoint": [103, -200, 302.5]}
+    plan = create.dicom_dataset_from_dict(
+        {"BeamSequence": [{"ControlPointSequence": [point]}]}
+    )
+    depths = pymedphys.dicom.depth_dose([1, 3], dataset, plan)
+    inline = pymedphys.dicom.profile([-1.25, 1.25], 2, "inline", dataset, plan)
+    crossline = pymedphys.dicom.profile([-1.5, 1.5], 2, "crossline", dataset, plan)
+    np.testing.assert_allclose(depths, np.array([106, 116]) * DOSE_GRID_SCALING)
+    np.testing.assert_allclose(inline, np.array([61, 161]) * DOSE_GRID_SCALING)
+    np.testing.assert_allclose(crossline, np.array([110.5, 111.5]) * DOSE_GRID_SCALING)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("dimension", ["z", "y", "x"])
+def test_interpolation_reports_out_of_bounds_dimension(dimension, capsys):
+    coords = {"z": [300], "y": [-200], "x": [100]}
+    coords[dimension] = [999]
+    with pytest.raises(ValueError, match=rf"{dimension}.*outside"):
+        pymedphys.dicom.dicom_dose_interpolate(tuple(coords.values()), rtdose("HFS"))
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.pydicom
 @pytest.mark.parametrize("orientation", sorted(STORAGE_ORDER))
 def test_dicom_interpolation_uses_physical_coordinates(orientation):
     axes, pixels = _physical_grid()
@@ -256,7 +319,7 @@ def test_dicom_interpolation_uses_physical_coordinates(orientation):
         * DOSE_GRID_SCALING
     )
 
-    actual = dose.dicom_dose_interpolate(query_axes, dataset)
+    actual = pymedphys.dicom.dicom_dose_interpolate(query_axes, dataset)
 
     np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-12)
 
