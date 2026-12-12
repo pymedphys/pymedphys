@@ -97,10 +97,12 @@ def test_reorder_like_rearranges_without_relabelling_or_interpolating():
     expected = stored_values()[:, :, ::-1].transpose(2, 0, 1)
     np.testing.assert_array_equal(actual.values, expected)
     assert np.shares_memory(actual.values, grid.values)
-    shifted = Grid(grid.values, {**grid.coords, "x": X + 0.125})
+    shifted = Grid(np.zeros_like(grid.values), {**grid.coords, "x": X + 0.125})
     with pytest.raises(ValueError, match="along 'x'"):
         grid.reorder_like(shifted)
-    np.testing.assert_array_equal(grid.reorder_like(shifted, atol=0.125).coords["x"], X)
+    aligned = grid.reorder_like(shifted, atol=0.125)
+    np.testing.assert_array_equal(aligned.coords["x"], X)
+    np.testing.assert_array_equal(aligned.values, stored_values())
     with pytest.raises(ValueError, match="fixed|Fixed"):
         grid.isel(y=0).reorder_like(grid.isel(y=1))
     with pytest.raises(ValueError, match="system"):
@@ -109,15 +111,19 @@ def test_reorder_like_rearranges_without_relabelling_or_interpolating():
         grid.reorder_like(grid.isel(x=slice(1, None)))
     with pytest.raises(ValueError):
         grid.reorder_like(grid, atol=-1)
+    with pytest.raises(TypeError):
+        grid.reorder_like(grid, atol=np.timedelta64(1, "ns"))
+    with pytest.raises(ValueError):
+        grid.reorder_like(grid, atol=10**400)
 
 
 def test_meshgrid_and_pointwise_sampling_on_uneven_descending_coords():
     grid = make_grid().transpose("x", "z", "y")
-    mesh = grid.meshgrid()
-    assert mesh["x"].shape == (4, 1, 1)
-    assert mesh["z"].shape == (1, 2, 1)
-    assert mesh["y"].shape == (1, 1, 3)
-    np.testing.assert_allclose(grid.sample(**mesh), grid.values)
+    sparse_coordinates = grid.meshgrid()
+    assert sparse_coordinates["x"].shape == (4, 1, 1)
+    assert sparse_coordinates["z"].shape == (1, 2, 1)
+    assert sparse_coordinates["y"].shape == (1, 1, 3)
+    np.testing.assert_allclose(grid.sample(**sparse_coordinates), grid.values)
     z, y, x = np.array([-1.5, 1]), np.array([41.0, 44]), np.array([5.0, -2])
     pairs = grid.sample(y=y, x=x, z=z)
     assert pairs.shape == (2,)
@@ -146,3 +152,11 @@ def test_sampling_rejects_missing_extra_masked_and_invalid_positions():
     for x in ([True, 3], np.ma.array([3], mask=[True]), "3"):
         with pytest.raises(TypeError):
             grid.sample(x=x, y=5)
+
+
+def test_sampling_only_uses_corners_with_positive_weight():
+    grid = Grid([4.0, np.nan, 9.0], {"x": [4, 1, -1]})
+    np.testing.assert_equal(grid.sample(**grid.meshgrid()), grid.values)
+    plane = Grid([[4.0, 8.0], [np.nan, np.nan]], {"z": [3, 1], "x": [-2, 2]})
+    assert plane.sample(z=3, x=0).item() == 6
+    assert np.isnan(plane.sample(z=2, x=0).item())

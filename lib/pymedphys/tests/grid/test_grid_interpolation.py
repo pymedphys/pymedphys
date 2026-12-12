@@ -110,3 +110,24 @@ def test_resampling_refuses_incompatible_geometry():
         grid.resample_like(grid.values)
     with pytest.raises(TypeError):
         Grid(["left", "right"], {"x": [0, 1]}).interp(x=0.5)
+
+
+def test_near_endpoint_keeps_the_far_samples_contribution():
+    grid = Grid([2**54, 0], {"x": [-1, 0]})
+    for source in (grid, grid.isel(x=slice(None, None, -1))):
+        assert source.interp(x=-(2**-54)).values.item() == 1
+        target = Grid([0], {"x": [-(2**-54)]})
+        assert source.resample_like(target).values.item() == 1
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.uint64])
+def test_interpolating_an_exact_subset_preserves_large_integers(dtype):
+    samples = np.array([2**53 + 1, 2**53 + 2, 2**53 + 3], dtype=dtype)
+    grid = Grid(samples, {"x": [0, 1, 2]})
+    for source in (grid, grid.isel(x=slice(None, None, -1))):
+        assert source.interp(x=0).values.item() == 2**53 + 1
+        subset = source.interp(x=[2, 0])
+        assert subset.dtype == samples.dtype
+        np.testing.assert_array_equal(subset.values, samples[[2, 0]])
+        result = source.resample_like(subset)
+        np.testing.assert_array_equal(result.values, samples[[2, 0]])

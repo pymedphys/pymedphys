@@ -361,15 +361,11 @@ def gamma(
         The result identifies the analysed points exactly. A seed selects
         the same points again only with the same version of NumPy.
     exclude_nan_reference : bool, optional
-        Leave reference points whose dose is NaN out of the analysis, for
-        example unmeasured detector positions or points outside a region of
-        interest. They are not analysed, and the default
-        ``normalisation_dose`` ignores them. Defaults to False, which raises
-        ``ValueError`` if ``dose_reference`` holds NaN where it is not
-        masked, so that NaN from an upstream error is not silently dropped.
-        Infinite reference doses, and NaN or infinite evaluation doses, raise
-        ``ValueError`` where they are not masked, and positive infinity in
-        ``dose_reference`` raises it even where masked.
+        If True, exclude NaNs in ``reference.values`` from the analysis
+        and from the default normalisation dose. The default, False,
+        raises ``ValueError`` for these NaNs. Infinite reference doses
+        and any non-finite values in ``evaluation.values`` always raise
+        ``ValueError``. A grid refuses masked arrays.
     search_step_fraction : float, optional
         The step between search shells, and between the points sampled on
         each shell, as a fraction of the distance criterion. It must be

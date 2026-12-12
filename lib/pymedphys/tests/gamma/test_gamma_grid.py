@@ -150,7 +150,7 @@ def test_gamma_keeps_the_separation_of_selected_planes(interpolator):
     assert line.counts.analysed == 4
     assert line.counts.passed == 0
     assert line.settings == result.settings
-    assert type(line.with_values(line.values)) is pymedphys.Grid
+    assert line.with_values(line.values).__class__ is pymedphys.Grid
     coincident = pymedphys.gamma(
         first.drop_fixed("z"), second.drop_fixed("z"), 3, 2, interpolator=interpolator
     )
@@ -176,16 +176,50 @@ def test_numpy_boolean_options_become_python_booleans():
     assert result.settings.exclude_nan_reference is True
 
 
+@pytest.mark.parametrize("interpolator", [None, "scipy"])
+def test_scipy_pass_counts_are_layout_independent_at_threshold(interpolator):
+    points = np.r_[np.arange(-20.0, 20.0), 20.5]
+    samples = np.arange(-20.0, 20.0) + 0.1
+    reference = pymedphys.Grid(np.full((40, 40), 100.0), {"y": samples, "x": samples})
+    results = []
+    for names in ("yx", "xy"):
+        # Independent C arrays exercise both a contiguous input and a copy.
+        field = np.full((41, 41), 103.0)
+        evaluation = pymedphys.Grid(field, {name: points for name in names})
+        options = {} if interpolator is None else {"interpolator": interpolator}
+        result = pymedphys.gamma(reference, evaluation, 3, 2, **options)
+        assert field.flags.writeable
+        assert result.settings.interpolator == "scipy"
+        np.testing.assert_allclose(result.values, 1, rtol=0, atol=3e-14)
+        results.append(result)
+    np.testing.assert_array_equal(results[0].values, results[1].values)
+    assert results[0].counts == results[1].counts
+
+
+@pytest.mark.parametrize("slope,expected", [(-4, 0.60324643), (4, 1.176)])
+def test_narrow_field_example_uses_physical_search_order(slope, expected):
+    reference = pymedphys.Grid([[100.0]], {"y": [0.0], "x": [0.0]})
+    y = np.arange(-2.0, 3.0)
+    field = np.broadcast_to(102.3375 + slope * y[:, None], (5, 2))
+    grid = pymedphys.Grid(field, {"y": y, "x": [-0.01, 0.01]})
+    for evaluation in (grid, grid.transpose("x", "y")):
+        result = pymedphys.gamma(reference, evaluation, 1, 1)
+        assert result.values.item() == pytest.approx(expected, abs=0.0005)
+
+
 def test_gamma_statistics_count_only_the_current_samples_and_discard_result_state():
     grid = pymedphys.Grid(
-        [[0.0, 10.0, 10.0], [10.0, 10.0, 10.0]], {"y": [1, 2], "x": [1, 2, 3]}
+        [[0.0, 9.0, 8.0], [7.0, 6.0, 5.0]], {"y": [1, 2], "x": [1, 2, 3]}
     )
-    result = pymedphys.gamma(grid, grid, 3, 2)
+    # The evaluation field is constant, so the optimum is at zero distance.
+    evaluation = grid.with_values(np.full(grid.shape, 10.0))
+    result = pymedphys.gamma(grid, evaluation, 10, 2, normalisation_dose=10)
+    np.testing.assert_allclose(result.values, [[np.nan, 1, 2], [3, 4, 5]])
     with pytest.warns(UserWarning, match="1 of 6"):
-        assert result.mean() == 0
+        assert result.mean() == pytest.approx(3)
     assert result.sel(y=1).counts.analysed == 2
     assert result.max_point(skipna=True).settings == result.settings
-    assert type(result.mean(dim="y", skipna=True)) is pymedphys.Grid
+    assert result.mean(dim="y", skipna=True).__class__ is pymedphys.Grid
     early = pymedphys.gamma(grid, grid, 3, 2, skip_once_passed=True)
     with pytest.warns(UserWarning, match="skip_once_passed") as caught:
         early.mean()
@@ -200,5 +234,5 @@ def test_gamma_statistics_count_only_the_current_samples_and_discard_result_stat
 def test_interpolation_does_not_invent_gamma_counts():
     reference, evaluation = _case()
     result = pymedphys.gamma(reference, evaluation, 3, 2, interpolator="scipy")
-    assert type(result.interp(z=2)) is pymedphys.Grid
-    assert type(result.resample_like(reference)) is pymedphys.Grid
+    assert result.interp(z=2).__class__ is pymedphys.Grid
+    assert result.resample_like(reference).__class__ is pymedphys.Grid

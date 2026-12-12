@@ -52,11 +52,15 @@ def test_dose_interpretation_survives_selection_and_copy(
     assert grid.values.min() == pytest.approx(minimum * DOSE_GRID_SCALING)
     assert grid.values.max() == pytest.approx((minimum + 59) * DOSE_GRID_SCALING)
     plane = grid.isel(z=1).transpose("x", "y").ascending()
+    target = plane.transpose("y", "x").isel(x=slice(None, None, -1))
+    aligned = plane.reorder_like(target.with_values(np.zeros_like(target.values)))
+    assert aligned.dims == target.dims
+    np.testing.assert_array_equal(aligned.values, plane.values[::-1, :].T)
     for item in [
         grid,
         plane,
         plane.drop_fixed("z"),
-        plane.reorder_like(plane),
+        aligned,
         grid.resample_like(plane),
         plane.interp(x=float(np.mean(plane.coords["x"]))),
         copy.copy(plane),
@@ -72,7 +76,7 @@ def test_dose_interpretation_survives_selection_and_copy(
         with pytest.raises(AttributeError):
             item.dose_units = "GY"
     mask = plane.with_values(plane.values > 0)
-    assert type(mask) is pymedphys.Grid
+    assert mask.__class__ is pymedphys.Grid
     assert mask.fixed_coords == plane.fixed_coords
 
 
@@ -151,6 +155,9 @@ def test_gamma_checks_code_identity_and_allows_different_summation_context():
         == 100
     )
     unit.CodeValue = "B"
+    other = pymedphys.dicom.dose_grid(ds)
+    with pytest.raises(ValueError, match="source units"):
+        pymedphys.gamma(reference.relative_to(70), other.relative_to(70), 3, 2)
     with pytest.raises(ValueError, match="DoseUnits"):
         pymedphys.gamma(reference, pymedphys.dicom.dose_grid(ds), 3, 2)
     del ds[0x30040020]
@@ -167,8 +174,11 @@ def test_distinct_type_modifiers_are_not_interchangeable():
     ds.add_new(0x30040024, "SQ", [_item("INTENT")])
     reference = pymedphys.dicom.dose_grid(ds)
     kind[0x30040022].value[0].CodeValue = "B"
+    other = pymedphys.dicom.dose_grid(ds)
     with pytest.raises(ValueError, match="modifiers"):
-        pymedphys.gamma(reference, pymedphys.dicom.dose_grid(ds), 3, 2)
+        pymedphys.gamma(reference, other, 3, 2)
+    with pytest.raises(ValueError, match="modifiers"):
+        pymedphys.gamma(reference.relative_to(70), other.relative_to(70), 3, 2)
 
 
 def _known_dose():
@@ -219,20 +229,23 @@ def test_normalising_error_keeps_signed_values_and_the_original_unit_code():
     ds.add_new(0x30040020, "SQ", [_item("UNIT")])
     dose = pymedphys.dicom.dose_grid(ds)
     relative = dose.relative_to(np.float64(70))
-    assert relative.min() == -0.5
+    expected = np.tile([-0.5, 0.0, 0.5, 1.0], 15)
+    np.testing.assert_array_equal(relative.values.ravel(), expected)
     assert relative.dose_type == "ERROR"
     assert relative.dose_units_code is None
     assert relative.normalisation_units == "CODED"
     assert relative.normalisation_units_code == dose.dose_units_code
 
 
-@pytest.mark.parametrize("value", [True, np.bool_(False), "70", [70], 1j, None])
+@pytest.mark.parametrize(
+    "value", [True, np.bool_(False), "70", [70], 1j, None, np.timedelta64(70, "ns")]
+)
 def test_normalisation_rejects_non_numeric_or_non_scalar_reference(value):
     with pytest.raises(TypeError, match="reference"):
         pymedphys.dicom.dose_grid(_known_dose()).relative_to(value)
 
 
-@pytest.mark.parametrize("value", [0, -1, np.inf, -np.inf, np.nan])
+@pytest.mark.parametrize("value", [0, -1, np.inf, -np.inf, np.nan, 10**400])
 def test_normalisation_requires_positive_finite_reference(value):
     with pytest.raises(ValueError, match="reference"):
         pymedphys.dicom.dose_grid(_known_dose()).relative_to(value)
@@ -263,3 +276,42 @@ def test_gamma_distinguishes_imported_and_explicit_relative_scales():
     assert (
         pymedphys.gamma(unity, scaled, 3, 2, interpolator="scipy").percent_passed == 100
     )
+
+
+@pytest.mark.parametrize("coded", [False, True])
+def test_normalised_gamma_can_compare_equivalent_gray_scales(coded):
+    ds = _known_dose()
+    if coded:
+        ds.DoseUnits = "CODED"
+        unit = _item("Gy")
+        unit.CodingSchemeDesignator = "UCUM"
+        ds.add_new(0x30040020, "SQ", [unit])
+    dose = pymedphys.dicom.dose_grid(ds)
+    ds.DoseGridScaling = 100
+    ds.DoseUnits = "CODED"
+    unit = _item("cGy")
+    unit.CodingSchemeDesignator = "UCUM"
+    ds.add_new(0x30040020, "SQ", [unit])
+    centigray = pymedphys.dicom.dose_grid(ds)
+    with pytest.raises(ValueError, match="DoseUnits"):
+        pymedphys.gamma(dose, centigray, 3, 2)
+    first, second = dose.relative_to(70), centigray.relative_to(7000)
+    assert first.values.ravel()[1] == second.values.ravel()[1] == 0.5
+    assert second.normalisation_units_code.value == "cGy"
+    result = pymedphys.gamma(first, second, 3, 2, interpolator="scipy")
+    assert result.counts.analysed == 45
+    assert result.percent_passed == 100
+
+
+@pytest.mark.parametrize("scheme,code", [("UCUM", "Gy/s"), ("99TEST", "cGy")])
+def test_normalisation_does_not_override_incompatible_source_units(scheme, code):
+    ds = _known_dose()
+    first = pymedphys.dicom.dose_grid(ds).relative_to(70)
+    ds.DoseUnits = "CODED"
+    unit = _item(code)
+    unit.CodingSchemeDesignator = scheme
+    ds.add_new(0x30040020, "SQ", [unit])
+    second = pymedphys.dicom.dose_grid(ds).relative_to(70)
+    for pair in ((first, second), (second, first)):
+        with pytest.raises(ValueError, match="source units"):
+            pymedphys.gamma(*pair, 3, 2)

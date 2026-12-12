@@ -40,7 +40,17 @@ one scaled by ``relative_to``. Two imported relative doses still require
 you to confirm that their scales match. Two explicitly normalised grids
 can use different reference doses. This compares the distributions as
 fractions of their respective references and can hide a difference in
-absolute dose. Use a common reference to preserve that difference.
+absolute dose. Use a common physical reference to preserve that difference.
+
+For example, 35 Gy divided by 70 Gy and 3500 cGy divided by 7000 cGy both
+give 0.5. Gamma accepts these fractions because each reference is in the
+source grid's own units. It recognises DICOM ``GY`` and the UCUM codes
+``Gy``, ``cGy``, ``mGy`` and ``uGy`` as scales of the same quantity after
+normalisation. Other source unit codes must match. Dose type and modifier
+checks still apply. Gamma does no unit conversion for absolute inputs.
+
+Dividing 70 Gy by 140 Gy also gives 0.5. That fraction matches 35 Gy
+divided by 70 Gy despite a twofold difference in absolute dose.
 
 The ``normalisation_dose`` argument to gamma is in the units of the values
 being compared. For a grid already divided by 70 Gy, pass
@@ -315,8 +325,9 @@ dose :math:`99.5 - 20x` on a grid at 1 mm spacing over
 exact minimum is 0.510, at the end of the grid. Gamma is reported as 2.480,
 so the point, which passes, is reported as failing.
 
-On a grid narrower than the search step, the order of the evaluation axes
-decides what is found, and neither order avoids the excess in every case.
+On a grid narrower than the search step, the direction of the first
+sample on each shell can affect the result. The named-grid API uses a
+common search order regardless of how either grid is stored.
 Compare a single reference point of dose 100 at the origin with an evaluation
 grid that is 0.02 mm wide along :math:`x`, at :math:`x = \pm 0.01` mm, and
 spans :math:`-2 \le y \le 2` mm at 1 mm spacing, with the dose
@@ -324,18 +335,13 @@ spans :math:`-2 \le y \le 2` mm at 1 mm spacing, with the dose
 :math:`G = 4` and the bound is 0.326. The exact minimum is 0.567, at
 :math:`(0, 0.55)` mm, inside the grid but 0.01 mm from two of its edges.
 
-- With :math:`x` as the first axis of the evaluation grid, gamma is reported
-  as 1.176, an overestimate of 0.609, nearly twice the bound.
-- With :math:`y` as the first axis, gamma is reported as 0.603, within the
-  bound. In two dimensions, the first sample of each shell lies in the
-  positive direction of the first axis with more than one value, here
-  towards the minimum.
-- With the dose :math:`102.3375 + 4y` instead, the minimum is at
-  :math:`(0, -0.55)` mm, and both orders report 1.176.
-- With the steeper dose :math:`122.01375 - 40y` and :math:`x` first, the
-  exact minimum is 0.550 and the bound is 3.163. Gamma is reported as 10.018,
-  an overestimate of nearly three times the bound.
-
+Both storage orders give 0.603. The first sample on each shell points
+in the positive :math:`y` direction, towards the minimum. Reversing the
+gradient to :math:`102.3375 + 4y` puts the minimum at :math:`(0, -0.55)` mm.
+Both layouts then give 1.176, exceeding the exact minimum by 0.609.
+For the steeper dose :math:`122.01375 + 40y`, the exact minimum is 0.550
+and the bound is 3.163. Gamma is reported as 10.018, an overestimate of
+nearly three times the bound.
 
 **************
 What is stable
