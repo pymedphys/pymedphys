@@ -10,146 +10,55 @@ usage, see the [documentation](https://docs.pymedphys.com/en/latest/).
 This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [0.42.0]
 
-**Recheck MetersetMaps made with mixed leaf widths or gantry-angle groups.**
-`metersetmap.calculate` and `Delivery.metersetmap` could assign rows near a
-width transition to the wrong pair. For an open 10 mm pair beside a closed
-5 mm pair, a 1 mm row can change from 0 to the full 10 MU of a 10 MU field.
-Splitting by angle could also omit the entire MU delivered across a group
-boundary. Recalculate affected maps and any comparisons based on them.
-[PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
+### Before upgrading from 0.41.0
 
-### Named grid operations
+**Some 0.41.0 calculations returned incorrect results without a warning.
+Check the following inputs before reusing a result. The examples give the
+scale of individual changes.**
 
-Select points by name with `grid.isel(z=2)`. The selected position stays in
-`grid.fixed_coords` until explicitly removed with `drop_fixed("z")`.
-Use `ascending()` to reverse descending dimensions, `conform_to(other)`
-to align the same samples by name and `with_values(array)` for a derived
-quantity. For linear interpolation use `sample(**positions)`. A missing sample
-contributes a NaN only when the requested position needs that sample.
-An exact point or plane therefore keeps its finite values even beside
-a missing neighbour. Supply
-`other.meshgrid()` to sample every point on another grid after checking
-their physical alignment. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+- **RT Plans.** `Delivery.to_dicom` could write 100 times too few MU for
+  percentage weights and interchange jaws and leaves if MLCX came first.
+  Re-export affected plans and recalculate derived doses. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
+- **RT Dose.** Recheck `zyx_and_dose_from_dataset` and calculations based
+  on its coordinates for non-HFS orientations and absolute slice offsets.
+  Adding the origin twice displaced every slice by the origin's z coordinate.
+  For decubitus data, rows and columns could be interchanged on a square
+  grid. Recalculate affected structure masks and DVHs. [PR #2066](https://github.com/pymedphys/pymedphys/pull/2066)
+- **Gamma.** Repeat `pymedphys.gamma` for single-slice evaluation grids
+  (3.0 could be 0.3), capped searches missing the evaluation grid (failures
+  omitted from the denominator), and lists of distance criteria (99.2% fell
+  to 90.4% in one 0.2%/4 mm comparison). Recheck lists with
+  `skip_once_passed=True` and decisions near gamma 1. Even the default
+  search step can sample different positions, changing 1.55 to 0.239 in
+  one example. [PR #2126](https://github.com/pymedphys/pymedphys/pull/2126), [PR #2119](https://github.com/pymedphys/pymedphys/pull/2119), [PR #2657](https://github.com/pymedphys/pymedphys/pull/2657), [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661), [PR #2865](https://github.com/pymedphys/pymedphys/pull/2865)
+- **Interpolation.** Recheck `pymedphys.interpolate.interp`, the three
+  `interp_linear_*` functions, and default gamma for uneven or nearly
+  uniform spacing, float32 coordinates, integer coordinates beyond `2**53`,
+  non-finite neighbours, or extreme scales. Uneven spacing gave 110 in
+  place of 90 in one example and had no general error bound. With float16,
+  float32, or extended-precision reference doses, recheck the cutoff and
+  pass decisions. Gamma changed by up to 0.0049 for float16 in the tests
+  below. Recheck low-precision dose percentages too. [PR #2848](https://github.com/pymedphys/pymedphys/pull/2848), [PR #2850](https://github.com/pymedphys/pymedphys/pull/2850)
+- **MetersetMaps.** Recalculate `metersetmap.calculate` and
+  `Delivery.metersetmap` maps made with mixed leaf widths or gantry-angle
+  groups. One row could lose the entire 10 MU of a 10 MU field. A split
+  could omit all the MU delivered across the angle boundary. [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
+- **Mosaiq.** Recheck session counts and offsets, including treatments
+  exactly three hours apart. Two same-day treatments at 08:00 and 11:00
+  now form one session at the default interval, previously two. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 
-### Labelled DICOM dose grids
+**Update every gamma call.** Supply two named grids and read the
+`GammaGrid` through `result.values`, `result.coords`, and `result.counts`.
+The [migration examples](https://docs.pymedphys.com/en/latest/users/ref/lib/gamma.html#moving-from-versions-before-0-42-0)
+show how to replace the separate coordinates and dose arguments. [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661), [PR #2865](https://github.com/pymedphys/pymedphys/pull/2865)
 
-`pymedphys.dicom.dose_grid(dataset)` returns scaled RT Dose values as a
-`DoseGrid` with ascending z, y and x coordinates in the DICOM patient system.
-Read `dose_units`, `dose_type` and `summation_type` separately. For example,
-a dose difference (`ERROR`) can have units of Gy. Relative doses keep their
-original scale.
-The result keeps a z dimension for a single slice. Use `grid.coords["x"]`
-to obtain x coordinates and `grid.values.copy()` for editable dose values.
-`zyx_and_dose_from_dataset` continues to return writable arrays.
-Use `dose_grid(dataset, storage_order=True)` to recover the stored pixel layout.
-Out-of-bounds dose interpolation now identifies the dimension and its
-limits in the exception and no longer prints the entire coordinate set.
-[PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
-
-### Labelled MetersetMaps
-
-`pymedphys.metersetmap.calculate_grid` and
-`Delivery.metersetmap_grid` return grids labelled `("jaw", "mlc")`.
-Set grid spacing in mm with `spacing` and pass the grid directly to
-`pymedphys.metersetmap.display`. An explicit sequence of gantry angles
-returns a tuple in the same order. Use finite, positive lengths and a
-spacing that divides each leaf pair width and half the maximum leaf gap.
-The array and grid interfaces check these requirements before calculation.
-[PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
-
-### Executed-test coverage evidence
-
-Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.
-[PR #2714](https://github.com/pymedphys/pymedphys/pull/2714)
-
-### iCOM listeners stop reading closed connections
-
-A remote closure of an iCOM connection raises `ConnectionError` and closes
-the local socket. The command-line listener then uses its existing delayed
-reconnection path. A closed connection no longer leaves the receive loop
-running continuously without new data.
-[PR #2707](https://github.com/pymedphys/pymedphys/pull/2707)
+**Check the environment.** The minimum versions are Python 3.12, NumPy 2.0, pandas 2.2.2, and pydicom 3.0.2 for installations using these dependencies. [PR #2098](https://github.com/pymedphys/pymedphys/pull/2098), [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408), [PR #2067](https://github.com/pymedphys/pymedphys/pull/2067), [PR #2195](https://github.com/pymedphys/pymedphys/pull/2195)
 
 ### RT Plans written by `Delivery.to_dicom`
 
 `pymedphys.Delivery.to_dicom` wrote wrong monitor units, without an error, when a template beam's Final Cumulative Meterset Weight (300A,010E) was not 1. It wrote Cumulative Meterset Weights ending at 1 but kept the template's final weight, so every control point's meterset was divided by that final weight: 100 times too small for a template that gives the weights as percentages. When a template's control points listed the MLCX before the ASYMY jaws, it swapped the jaw and leaf positions. The weights now keep the template beam's scale, each to within a millionth of its Final Cumulative Meterset Weight, whatever that weight is, and the last equals it as a decimal number. Positions go to the item of their device type. **Re-export plans written from such templates, and recalculate any dose computed from them**, for example plans made from TRF logfiles. Templates with a final weight of 1 that list the jaws first give the same weights and positions as before. Written control points after the first no longer copy the Cumulative Dose Reference Coefficients of the template's last control point, which gave each of them the beam's full dose to the reference. They keep the template's Referenced Dose Reference Sequence with those coefficients left empty, because the coefficients come from the dose calculated for the template. Templates whose later control points list only the devices that move, or none, as PS3.3 specifies, now work instead of raising `IndexError` or `AttributeError`. A template beam without a Final Cumulative Meterset Weight is given one of 1. A template beam that does not define one ASYMY and one MLCX device raises `ValueError`, and so does one whose Final Cumulative Meterset Weight is not a positive, finite number or is below `sys.float_info.min` (about 2.2e-308), where a float no longer has full precision. `pymedphys.Delivery.from_dicom` now divides each Cumulative Meterset Weight by the Final Cumulative Meterset Weight before multiplying by the Beam Meterset, so a plan whose Beam Meterset times a weight would pass the largest float, such as one with a final weight of 1E308, no longer reads back as non-finite monitor units; for a final weight of 1 its monitor units are unchanged. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
-
-### Retry diagnostics do not reveal secrets from exceptions
-
-Retries of failed data downloads now log the exception type and numeric HTTP
-status (when available), rather than the exception message. HTTP exceptions
-can contain a signed download URL, access token or
-patient identifier; retry diagnostics no longer copy those values to terminal
-output or an application logger. Raised exceptions retain their original
-contents for callers that handle them directly. [PR #2635](https://github.com/pymedphys/pymedphys/pull/2635)
-
-### Mosaiq mock-database credential handling
-
-Mosaiq mock-database connections now construct SQLAlchemy URLs from separate
-credential and endpoint fields. Passwords containing reserved URL characters
-(such as `@`, `:`, `/`, `#` and `%`) are preserved instead of being parsed as
-URL delimiters, avoiding connection failures or unintended destinations.
-[PR #2634](https://github.com/pymedphys/pymedphys/pull/2634)
-
-### Head & neck DVH constraint library
-
-- Added ``pymedphys._constraints.head_neck_dvh``: a head & neck DVH
-  constraint library with per-number sourced OAR limits for conventional
-  and SBRT fractionations (QUANTEC 2010, AAPM TG-101, UK SABR 2022),
-  BED/EQD2 helpers, plan checking that reports hard, soft, incomplete and
-  not-evaluated outcomes (an unevaluated check never passes), the QUANTEC
-  paired-parotid rule, and a nominal prescription-level re-irradiation
-  EQD2 comparison under stated assumptions. Published source roles
-  (mandatory, optimal, suggested) are reported separately from the local
-  hard/soft grading. [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033)
-
-
-### Mosaiq treatment sessions follow Mosaiq's rule
-
-The private Mosaiq session helpers in `pymedphys._mosaiq.sessions` now group
-treatments into sessions the way Mosaiq numbers them. A session lasts at most
-the department's treatment session interval (`Config.Tx_Interval_Time`, 3 hours
-by default) from its first treatment, including a treatment exactly one
-interval later, and ends at midnight. QA-mode deliveries are excluded. Before,
-treatments joined a session whenever they were less than 3 hours after the
-previous treatment, so closely spaced treatments chained into one long session,
-QA-mode deliveries joined or added sessions, and the department setting was
-ignored. **Recalculate session counts and session offsets from
-`sessions_for_site`, `session_offsets_for_site` and
-`mean_session_offset_for_site`** for sites with treatments less than 3 hours
-apart over a span longer than 3 hours, treatments across midnight, QA-mode
-deliveries, or a department interval other than 3 hours. Sites treated once a
-day at the default interval give the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
-
-### DICOM listener CLI defaults to local-only binding
-
-`pymedphys dicom listen` now binds to `127.0.0.1` (the local computer)
-instead of `0.0.0.0` (all network interfaces) by default. **Sites receiving
-DICOM associations from another computer must explicitly supply `--host`**
-with the IP address of a trusted network interface, or `--host 0.0.0.0` to
-listen on all interfaces. The DICOM listener does not provide authentication;
-restrict network access and do not expose it to the public internet. This
-change affects the CLI default, not callers configuring `DicomListener`
-directly. [PR #2645](https://github.com/pymedphys/pymedphys/pull/2645)
-
-### Oversized DICOM contours
-
-Contour merging and structure-coordinate extraction now decode oversized Contour
-Data stored as UN in Explicit VR files. This fixes failures in
-`pymedphys.dicom.merge_contours`, `pymedphys dicom merge-contours`, and the shared
-structure reader used by dose masks. Malformed encoded coordinates raise an error
-without disclosing their values. File transfer syntaxes are preserved.
-[Issue #2008](https://github.com/pymedphys/pymedphys/issues/2008)
-[PR #2480](https://github.com/pymedphys/pymedphys/pull/2480)
-
-### TRF archive integrity
-
-TRF indexing now checks the archived logfile checksum before removing an incoming
-duplicate when Python runs with `-O`. A checksum mismatch raises the
-existing error and preserves the incoming logfile.
-[PR #2394](https://github.com/pymedphys/pymedphys/pull/2394)
 
 ### Corrected DICOM RT Dose coordinates
 
@@ -174,10 +83,11 @@ documents the independent evidence and remaining limitations.
 ### `pymedphys.gamma` takes two grids and returns a `GammaGrid`
 
 `pymedphys.gamma(reference, evaluation, ...)` compares two named
-`Grid`s and returns a `GammaGrid` on the reference grid. Read the array
-from `result.values` and named coordinates from `result.coords`. Pass
-counts, settings and provenance travel with the values. The whole-run
-eligible count is `result.settings.eligible`. Read `result.counts` once
+`Grid` inputs and returns a `GammaGrid` on the reference grid. Read the array
+from `result.values` and named coordinates from `result.coords`.
+The result retains its criteria and search settings in `result.settings`
+and package versions in `result.provenance`. The whole-run eligible count
+is `result.settings.eligible`. Read `result.counts` once
 for the counts and percentage of the current selection. Gamma includes
 the physical positions fixed by `isel`. When both inputs are DICOM dose
 grids, it rejects missing or incompatible dose units and types. Check
@@ -196,14 +106,13 @@ eligible points, dimension names, and NumPy version. Both
 - Construct a `Grid` with each array and its coordinate vectors in that
   array's dimension order. For DICOM dose or MetersetMap, use the grid
   producers. Establish a common physical frame and use matching dose units.
-- Use `result.values` where the returned array was used, and
-  `result.percent_passed` with `result.passed` and `result.analysed` for
-  the pass rate. Use `result.values.copy()` for an editable array.
+- Read `counts = result.counts`. Report `counts.percent_passed` with
+  `counts.passed` and `counts.analysed` when `counts.analysed` is positive.
+  Use `result.values.copy()` for an editable array.
 - Sort any unordered coordinates with their values before constructing the
-  grid, and resolve repeated coordinates explicitly. Fill excluded
-  reference doses with NaN and set `exclude_nan_reference=True`. Crop the
-  evaluation grid to valid dose data.
-
+  grid, and resolve repeated coordinates explicitly. `Grid` refuses masked
+  arrays. Fill excluded reference doses with NaN and set
+  `exclude_nan_reference=True`. Crop the evaluation grid to valid dose data.
 - A list for either criterion returns a tuple of results in place of a dict keyed by `(dose, distance)`: one result for each combination, in the order given, with the dose criteria varying slowest. Each result names its own criteria in `result.settings`. A list always returns a tuple, including a list of one value; in v0.41.0 the return depended on how many distinct combinations the lists produced.
 - Pass the options after the two criteria by keyword, under their new names. The old names are not accepted.
 
@@ -238,44 +147,37 @@ result = pymedphys.gamma(
     lower_dose_cutoff_percent=10, normalisation="local", gamma_cap=2,
 )
 gamma = result.values
+coords = result.coords
 counts = result.counts
-print(f"{counts.percent_passed:.1f}% ({counts.passed} of {counts.analysed} analysed points)")
+if counts.analysed:
+    print(f"{counts.percent_passed:.1f}% ({counts.passed} of {counts.analysed} analysed points)")
+print(f"{result.settings.eligible} eligible points before sampling")
 ```
 
 Calls that ran in v0.41.0 also change in these ways:
 
 - Criteria must be finite and greater than zero, and a list of criteria must not be empty or repeat a value. `random_subset` must be a whole number that is not negative; `-1` used to analyse all but one eligible point. `random_state` must be a whole-number seed or a `numpy.random.Generator`. `search_step_fraction` must be greater than 0 and at most 1. Each raises `ValueError` or `TypeError` before the search starts.
 - With unevenly spaced evaluation axes, a call that leaves `interpolator` out uses the SciPy interpolator and records it in `result.settings.interpolator`. `interpolator="pymedphys"` with such axes raises `ValueError`.
-- A calculation that analyses no reference point warns, because the lower dose cutoff, the normalisation dose, or `random_subset` usually needs changing. Its counts are zero, and `result.percent_passed` raises `ValueError`.
+- A calculation that analyses no reference point warns, because the lower dose cutoff, the normalisation dose, or `random_subset` usually needs changing. Its passing and analysed counts are zero, and `result.counts.percent_passed` raises `ValueError`. There can still be eligible points, for example with `random_subset=0`.
 - Gamma's log messages say "criterion" where they said "threshold", and "normalisation dose" where they said "global normalisation".
 
 The search step is now the distance criterion multiplied by `search_step_fraction`, where v0.41.0 divided it by `interp_fraction`. The two can round differently: `3 * 0.1` is `0.30000000000000004`, not `0.3`. The number of points on a search shell depends on the step, so rounding can also change how many points a shell samples and where. **Gamma values and pass counts can therefore change beyond their last digits, including with the default step.** In a constructed 2D example at 1%/3 mm with the default step, one point's gamma fell from 1.55 to 0.239, so it passed instead of failing; its exact minimum is 0.2387. In 809 test calculations on 1D, 2D, and 3D grids, the largest change was about 3e-13 and no pass count changed; these results describe only that set of calculations. To check a result, compare the percentage passed at several smaller values of `search_step_fraction`, and look at points with gamma near 1: the points sampled change with the step, so the same percentage passed at two steps does not show that it is right. **Recheck results near the pass threshold when the previous search used a different dimension order.** Both grids are now searched in ascending z, y, x order where those names are present, followed by the other names alphabetically. In the layout example in the contributor guide, the former x, y search reported 0.999612, while the fixed y, x search gives 1.000764. SciPy now takes the same interpolation path for writable and read-only arrays. Rounding differences can change pass counts at gamma equal to 1. A seeded subset also draws points in the new working order. The [gamma reference](https://docs.pymedphys.com/en/latest/users/ref/lib/gamma.html) describes the result classes, what is stable from this release, and how to choose the search step. It also gives a bound on how far the search can overestimate gamma where the minimum lies well inside the evaluation grid, and shows that nearer the grid's edge a passing point can be reported as failing. [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661), [PR #2849](https://github.com/pymedphys/pymedphys/pull/2849), [Issue #2129](https://github.com/pymedphys/pymedphys/issues/2129) · [PR #2865](https://github.com/pymedphys/pymedphys/pull/2865)
 
 ### Gamma with single-slice evaluation doses
 
-`pymedphys.gamma` and `gamma_dicom` gave wrong, origin-dependent results when an evaluation axis had a single value: a single-slice evaluation dose such as a single-frame RT Dose read by `pymedphys.dicom.zyx_and_dose_from_dataset` (shape `(1, rows, columns)`), or any evaluation grid that is a plane, line or point. The search met such a zero-thickness grid only where rounding happened to land on it. For the same comparison, gamma could be 3.0 with the plane at z = 0 mm and 0.3 at z = 300 mm, where 0.3 is correct. **Recalculate gamma and pass rates for single-slice evaluation doses** computed with `interp_algo="scipy"`; the default interpolator rejected these grids. Gamma now searches within the plane, line or point and adds each reference point's perpendicular distance from it, so separated-plane and volume-to-plane comparisons also give correct values. Results for evaluation grids without single-value axes are unchanged. [PR #2126](https://github.com/pymedphys/pymedphys/pull/2126)
-
-### Faster gamma calculations
-
-Gamma avoids repeated coordinate copies and interpolator setup. The
-[completed workstation audit](https://docs.pymedphys.com/en/latest/contrib/info/gamma-uncertainty-workstation/index.html)
-measured 22–26% lower warmed runtime with the PyMedPhys interpolator on two
-synthetic SABR-like and prostate/nodal volumes, with unchanged numerical results.
-The report includes absolute comparisons with SciPy, runtime-model limitations
-and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/contrib/info/gamma-performance-study.html).
-[PR #2066](https://github.com/pymedphys/pymedphys/pull/2066)
+`pymedphys.gamma` gave wrong, origin-dependent results when an evaluation axis had a single value: a single-slice evaluation dose such as a single-frame RT Dose read by `pymedphys.dicom.zyx_and_dose_from_dataset` (shape `(1, rows, columns)`), or any evaluation grid that is a plane, line or point. The search met such a zero-thickness grid only where rounding happened to land on it. For the same comparison, gamma could be 3.0 with the plane at z = 0 mm and 0.3 at z = 300 mm, where 0.3 is correct. **Recalculate gamma and pass rates for single-slice evaluation doses** computed with `interp_algo="scipy"`; the default interpolator rejected these grids. Gamma now searches within the plane, line or point and adds each reference point's perpendicular distance from it, so separated-plane and volume-to-plane comparisons also give correct values. Results for evaluation grids without single-value axes are unchanged. [PR #2126](https://github.com/pymedphys/pymedphys/pull/2126)
 
 ### Gamma no longer drops points it cannot reach
 
-`pymedphys.gamma` returned NaN, which pass rates exclude, for analysed reference points whose search never sampled the evaluation grid. This happened for points more than `max_gamma` times the distance threshold from the evaluation grid, for evaluation grids narrower than one search step (the distance threshold divided by `interp_fraction`), and for points beside a singleton evaluation plane. So setting `max_gamma` could raise a pass rate. Each analysed reference point is now also compared with the nearest point of the evaluation grid's extent, so it always gets a value, and the cap, now named `gamma_cap`, only caps values that already fail. NaN now means only that a point is below the lower dose cutoff or was not selected by `random_subset`.
+`pymedphys.gamma` returned NaN, which pass rates exclude, for analysed reference points whose search never sampled the evaluation grid. This happened for points more than `max_gamma` times the distance threshold from the evaluation grid, for evaluation grids narrower than one search step (the distance threshold divided by `interp_fraction`), and for points beside a singleton evaluation plane. So setting `max_gamma` could raise a pass rate. Each analysed reference point is now also compared with the nearest point of the evaluation grid's extent, so it always gets a value, and the cap, now named `gamma_cap`, only caps values that already fail. NaN marks a reference point excluded from analysis, including a NaN reference dose excluded with `exclude_nan_reference=True`.
 
-**Pass rates fall where the reference grid extends beyond the evaluation grid and `max_gamma` was set**, for example a planning-system plane compared with a smaller measured array. A new warning gives the number of analysed reference points more than one search step outside the evaluation grid; crop the reference grid to the region the evaluation grid covers to analyse that region alone. Results for points inside the evaluation grid are unchanged, and points outside it that the search did reach can now get a slightly lower, more accurate value. [PR #2119](https://github.com/pymedphys/pymedphys/pull/2119)
+**Recheck capped comparisons where the reference grid extends beyond the evaluation grid**, for example a planning-system plane compared with a smaller measured array. Previously omitted failing points now count towards the denominator. A new warning gives the number of analysed reference points more than one search step outside the evaluation grid; crop the reference grid to the region the evaluation grid covers to analyse that region alone. Results for points inside the evaluation grid are unchanged, and points outside it that the search did reach can now get a slightly lower, more accurate value. [PR #2119](https://github.com/pymedphys/pymedphys/pull/2119)
 
 ### Gamma for lists of criteria
 
 Given lists of dose and distance criteria, `pymedphys.gamma` returns gamma for each combination. The values for a combination depended on the other criteria in the call. The combinations were searched together, at steps set by the smallest distance criterion still being searched and at every listed distance criterion, so a combination was searched at other distances than in a call of its own, more finely for a larger distance criterion, and with `skip_once_passed=True` a combination that had already passed kept being lowered while the others were searched. Each distance criterion now has a search at its own step, the distance criterion times `search_step_fraction`, and a combination is left alone once its search has stopped. A list call therefore returns exactly what separate calls return.
 
-**Recalculate gamma that was computed with a list of distance criteria, or with any list of criteria and `skip_once_passed=True`.** Gamma for the affected combinations changes to the values a call with that pair alone gives. The earlier and current searches sample different distances, so these values and their pass rates can move in either direction. On the published 0.25 mm test images of Agnew and McGarry, with local normalisation and the default search step, 1%/4 mm listed with 1 mm went from 99.8% to 99.4%, and 0.2%/4 mm from 99.2% to 90.4%. A search four times finer, `search_step_fraction=0.025`, gives 99.9% and 99.6% for these two, so lower `search_step_fraction` where a large distance criterion is combined with a tight dose criterion. Calls with one pair of criteria are unchanged. For a list of dose criteria with one distance criterion, results change only with `skip_once_passed=True`, and then only in the gamma values of passing points, not in which points pass. [PR #2657](https://github.com/pymedphys/pymedphys/pull/2657)
+**Recalculate gamma that was computed with a list of distance criteria, or with any list of criteria and `skip_once_passed=True`.** Gamma for the affected combinations changes to the values a call with that pair alone gives. The earlier and current searches sample different distances, so these values and their pass rates can move in either direction. On the published 0.25 mm test images of Agnew and McGarry, with local normalisation and the default search step, 1%/4 mm listed with 1 mm went from 99.8% to 99.4%, and 0.2%/4 mm from 99.2% to 90.4%. A search four times finer, `search_step_fraction=0.025`, gives 99.9% and 99.6% for these two, so lower `search_step_fraction` where a large distance criterion is combined with a tight dose criterion. This list-search correction applies to calls with multiple criteria. For a list of dose criteria with one distance criterion, it changes results only with `skip_once_passed=True`, and then only in the gamma values of passing points, not in which points pass. [PR #2657](https://github.com/pymedphys/pymedphys/pull/2657)
 
 ### Linear interpolation on axes whose spacing varies
 
@@ -290,7 +192,7 @@ Given lists of dose and distance criteria, `pymedphys.gamma` returns gamma for e
 
 These functions found each point's cell from the coordinates given, but weighted the point within the cell by the spacing between the axis's two lowest coordinates instead of the cell's own width. For each axis, let `r` be the largest difference between a cell's width and that spacing, as a fraction of that spacing, computed in float64 from the coordinates as stored, in ascending order. Along one such axis, the values departed from linear interpolation between the coordinates by up to `r` times the range of the values at the cell's corners, and jumped by as much at grid points. With more than one such axis, the departure was at most `E = R * ((1 + 2 * r_1) * (1 + 2 * r_2) * (1 + 2 * r_3) - 1) / 2`, with one factor for each axis and `R` the range of the values at the cell's corners, apart from rounding and from the extreme scales described below. `E` is about `(r_1 + r_2 + r_3) * R` where each `r` is small, and grows faster than that where `r` is large. On a float32 axis, v0.41.0's `gamma`, `interp` with `skip_checks=True`, and the `interp_linear_*` functions formed the first spacing in float32, whose rounding could add to the departure beyond these bounds, even on an axis of one cell, since `r` does not count it. On an integer axis they formed it in integer arithmetic, and at an integer point also the point's offset within its cell and its comparison with the axis's ends, as `gamma`'s search did in one dimension where a reference coordinate was an integer, at that coordinate and at integer distances from it. Where every coordinate of the axis and of the points is at most `2**53` in magnitude, this gives the values that float64 axes and points give, but not beyond that: there the integer spacing can differ from the spacing of the coordinates rounded to float64, from which `r` is computed, and a point can lie on the grid or off it according to whether it is rounded, so the departure could exceed these bounds too. Pass the `interp_linear_*` functions, and `interp` with `skip_checks=True`, float64 axes, as their docstrings require. At the same sampled positions, a gamma value moved by at most the largest departure in the evaluation dose at those positions divided by `D`, in either direction, plus rounding, with `D` the dose criterion as a positive dose: the dose percentage of the normalisation dose, or with local normalisation, of the magnitude of the point's reference dose. So, apart from values below 1 with `skip_once_passed=True`, a point could change between pass and fail only where its gamma was within that amount of 1. With `skip_once_passed=True` the correction can also change where the search stops, so a value below 1, which is only an upper bound on what the search would otherwise return, could move anywhere below 1, but such a point could change between pass and fail only where its reported value was within the same amount of 1. These bounds cover only the interpolation: other changes to `gamma` in this release, described above, can change which positions are sampled. The recheck applies where the historical and corrected calculations use the same positive dose criterion and evaluate both the criterion and relative dose differences in float64 precision or wider.
 
-For the recheck, form the inputs in float64, as `gamma` does. Compute each evaluation axis's `r` from `numpy.asarray(axis, dtype=numpy.float64)` in ascending order, and leave out of `E` any axis with one coordinate, along which `gamma` does not interpolate. Use the whole evaluation grid. Take `R` as the range and `M` as the largest magnitude of the finite values of `numpy.asarray(numpy.ma.getdata(dose), dtype=numpy.float64)`, including finite values under any mask. Computed in the dose's own dtype, `R` and `M` can overflow: with evaluation doses of 100, -32768, 100, and 100 stored as int16, the -32768 masked, at 0, 1, 2.000009, and 3.000009 mm, `numpy.ptp(numpy.ma.getdata(dose))` gives -32668, where `R` is 32868, and the band at 1%/1 mm with a normalisation dose of 100 is about 0.296; gamma at 2.000009 mm against a reference dose of 101.1 was 0.804188 in v0.41.0, a pass, and is now 1.1, a fail. The band does not cover gamma that v0.41.0 calculated on float32 evaluation axes, which the first item above says to recalculate: with evaluation coordinates of -1 and 2**-25 mm stored as float32, whose difference float32 rounds to 1, and doses of 99 and 100, gamma at 2**-25 mm at 1%/1 mm, against a reference dose of 101.00000001 and a normalisation dose of 100, was 0.9999999802, a pass, and is now 1.00000001, a fail, though the axis has one cell, so `r` is 0. Nor does it cover gamma that v0.41.0 calculated on integer evaluation axes with a coordinate beyond `2**53` in magnitude, which the first item also lists: with int64 evaluation coordinates of `2**53` plus 0, 999999, and 2000002 mm, which float64 rounds to cells 1000000 and 1000002 mm wide, so `r` is 2e-6, and doses of 99, 99, and 100, v0.41.0 used the integer spacing of 999999 mm, so against a reference dose of 101.0000005 at the last coordinate, given as float64, and a normalisation dose of 100, it interpolated 100.000003 there, where the dose is 100, and gamma at 1%/0.25 mm was 0.9999975, a pass; with the coordinate given as int64, it also formed the offset of 1000003 mm in integer arithmetic, interpolated 100.000004, and gave 0.9999965. Gamma there is now 1.0000005, a fail, though the band is about 2.0e-6. 2e-5 is a safe value for each `r` on axes with spacings of 1e-3 or more. `1e-14 * M / D` allows for rounding in the interpolation, which changed interpolated values by less than 1e-15 of `M` in tests, and `1e-14` for rounding in gamma's own arithmetic, in which a change in the dose of one float64 step can move gamma by one step of float64 near 1, about 2.2e-16, however small the dose. That allowance holds where gamma held its relative dose differences in float64 or a wider type, as this release does for every dose. v0.41.0 held each reference point's smallest relative dose difference in the reference dose's dtype where that was a floating-point one, so for a reference dose stored as float32 or float16, a change of one float64 step in the interpolated dose could move that difference to the neighbouring float32 or float16 value, and gamma by the corresponding amount, which can far exceed the band however small `E` is. With a float32 reference dose of 98 at 0.08 mm and an evaluation dose of 99.00000002421439 at 0, 1, 2, and 3 mm, gamma at 1%/1 mm with a normalisation dose of 100 was 0.9999999776 in v0.41.0, a pass, and is now 1.0000000242, a fail, though `R` is 0 and the band about 1e-12; this correction alone, with v0.41.0's float32 rounding, gives 1.0000000708. With a float16 reference dose of 98 at 0.005 mm, an evaluation dose of 98.00000298023224 at 0 and 0.0625 mm, and a dose criterion of `100 * 2**-25` percent of a normalisation dose of 100, gamma was 0 in v0.41.0 and is now 1.0000000048. A float16 or float32 percentage can also round the historical dose criterion. For example, v0.41.0 used 2.9998779296875 Gy for `numpy.float16(3)`% of 100 Gy. With float64 evaluation coordinates of 0, 1, and 1.999991 mm, doses of 99, 99, and 100 Gy, and a reference dose of 102.9998779296875 Gy at the last node, it gave gamma 1.000003000122077 at 3%/1 mm. Correcting just the interpolation gave 1.0. The historical result lies outside the band computed with an assumed criterion of 3 Gy. Values under a mask can make both terms larger than the unmasked values suggest. With evaluation doses of 1e20, which is `numpy.ma`'s default fill value for float64, masked, then 50, 0, 0, and 0, at 0 to 4 mm, v0.41.0 interpolated 0 at 1 mm, so gamma there at 1%/1 mm, against a reference dose of 50 and a normalisation dose of 100, was 5.001, a fail, where the exact value is 0. And with evaluation doses of 100, 99, 100, and 100 at 0, 1, 2.000009, and 3.000009 mm and the 99 masked, the unmasked doses are all 100, yet gamma at 2.000009 mm at 1%/1 mm, against a reference dose of 101.000005 and a normalisation dose of 100, was 0.999996, a pass, and is now 1.000005, a fail.
+For the recheck, form the inputs in float64, as `gamma` does. Compute each evaluation axis's `r` from `numpy.asarray(axis, dtype=numpy.float64)` in ascending order, and leave out of `E` any axis with one coordinate, along which `gamma` does not interpolate. For a retrospective check use the whole 0.41.0 evaluation grid. The examples below with masked inputs compare the earlier calculation with interpolation of the underlying finite values. For a new calculation, resolve the mask before constructing a `Grid`. Crop the evaluation to valid data and exclude missing reference points explicitly. Take `R` as the range and `M` as the largest magnitude of the finite values of `numpy.asarray(numpy.ma.getdata(dose), dtype=numpy.float64)`, including finite values under any mask. Computed in the dose's own dtype, `R` and `M` can overflow: with evaluation doses of 100, -32768, 100, and 100 stored as int16, the -32768 masked, at 0, 1, 2.000009, and 3.000009 mm, `numpy.ptp(numpy.ma.getdata(dose))` gives -32668, where `R` is 32868, and the band at 1%/1 mm with a normalisation dose of 100 is about 0.296; gamma at 2.000009 mm against a reference dose of 101.1 was 0.804188 in v0.41.0, a pass, and is now 1.1, a fail. The band does not cover gamma that v0.41.0 calculated on float32 evaluation axes, which the first item above says to recalculate: with evaluation coordinates of -1 and 2**-25 mm stored as float32, whose difference float32 rounds to 1, and doses of 99 and 100, gamma at 2**-25 mm at 1%/1 mm, against a reference dose of 101.00000001 and a normalisation dose of 100, was 0.9999999802, a pass, and is now 1.00000001, a fail, though the axis has one cell, so `r` is 0. Nor does it cover gamma that v0.41.0 calculated on integer evaluation axes with a coordinate beyond `2**53` in magnitude, which the first item also lists: with int64 evaluation coordinates of `2**53` plus 0, 999999, and 2000002 mm, which float64 rounds to cells 1000000 and 1000002 mm wide, so `r` is 2e-6, and doses of 99, 99, and 100, v0.41.0 used the integer spacing of 999999 mm, so against a reference dose of 101.0000005 at the last coordinate, given as float64, and a normalisation dose of 100, it interpolated 100.000003 there, where the dose is 100, and gamma at 1%/0.25 mm was 0.9999975, a pass; with the coordinate given as int64, it also formed the offset of 1000003 mm in integer arithmetic, interpolated 100.000004, and gave 0.9999965. Gamma there is now 1.0000005, a fail, though the band is about 2.0e-6. 2e-5 is a safe value for each `r` on axes with spacings of 1e-3 or more. `1e-14 * M / D` allows for rounding in the interpolation, which changed interpolated values by less than 1e-15 of `M` in tests, and `1e-14` for rounding in gamma's own arithmetic, in which a change in the dose of one float64 step can move gamma by one step of float64 near 1, about 2.2e-16, however small the dose. That allowance holds where gamma held its relative dose differences in float64 or a wider type, as this release does for every dose. v0.41.0 held each reference point's smallest relative dose difference in the reference dose's dtype where that was a floating-point one, so for a reference dose stored as float32 or float16, a change of one float64 step in the interpolated dose could move that difference to the neighbouring float32 or float16 value, and gamma by the corresponding amount, which can far exceed the band however small `E` is. With a float32 reference dose of 98 at 0.08 mm and an evaluation dose of 99.00000002421439 at 0, 1, 2, and 3 mm, gamma at 1%/1 mm with a normalisation dose of 100 was 0.9999999776 in v0.41.0, a pass, and is now 1.0000000242, a fail, though `R` is 0 and the band about 1e-12; this correction alone, with v0.41.0's float32 rounding, gives 1.0000000708. With a float16 reference dose of 98 at 0.005 mm, an evaluation dose of 98.00000298023224 at 0 and 0.0625 mm, and a dose criterion of `100 * 2**-25` percent of a normalisation dose of 100, gamma was 0 in v0.41.0 and is now 1.0000000048. A float16 or float32 percentage can also round the historical dose criterion. For example, v0.41.0 used 2.9998779296875 Gy for `numpy.float16(3)`% of 100 Gy. With float64 evaluation coordinates of 0, 1, and 1.999991 mm, doses of 99, 99, and 100 Gy, and a reference dose of 102.9998779296875 Gy at the last node, it gave gamma 1.000003000122077 at 3%/1 mm. Correcting just the interpolation gave 1.0. The historical result lies outside the band computed with an assumed criterion of 3 Gy. Values under a mask can make both terms larger than the unmasked values suggest. With evaluation doses of 1e20, which is `numpy.ma`'s default fill value for float64, masked, then 50, 0, 0, and 0, at 0 to 4 mm, v0.41.0 interpolated 0 at 1 mm, so gamma there at 1%/1 mm, against a reference dose of 50 and a normalisation dose of 100, was 5.001, a fail, where the exact value is 0. And with evaluation doses of 100, 99, 100, and 100 at 0, 1, 2.000009, and 3.000009 mm and the 99 masked, the unmasked doses are all 100, yet gamma at 2.000009 mm at 1%/1 mm, against a reference dose of 101.000005 and a normalisation dose of 100, was 0.999996, a pass, and is now 1.000005, a fail.
 
 `interp` and `gamma` treat an axis as evenly spaced when each of its stored spacings matches the spacing between its two lowest coordinates within the default tolerances of `numpy.allclose`, relative 1e-5 and absolute 1e-8. On axes whose spacing varies by more than those tolerances, `r` has no limit, and neither had the error. `interp` rejects such axes, but `interp_linear_1d`, `interp_linear_2d`, and `interp_linear_3d` check no spacing, and nor did `interp` with `skip_checks=True` in v0.41.0, which `gamma`'s default interpolator called. For example, with evaluation coordinates of 0, 1, 4, 5, and 6 mm and doses of 80, 80, 100, 100, and 100, v0.41.0 interpolated 110 at 2.5 mm, where linear interpolation gives 90, so against a reference dose of 90 there and a normalisation dose of 100, its gamma at 1%/0.5 mm was 2.0, a fail, where the exact value is 0. `interp` now rejects these axes with `skip_checks=True` too, and `gamma` uses the SciPy interpolator for them where `interpolator` is left out, and raises `ValueError` where `interpolator="pymedphys"`, as described in "`pymedphys.gamma` takes two grids and returns a `GammaGrid`" above.
 
@@ -298,7 +200,9 @@ Every function named above also used the wrong weights on axes that pass that te
 
 Axes made to be evenly spaced, such as those from `numpy.linspace` or `numpy.arange`, are judged by their stored coordinates, which are rounded. Rounding can make such an axis fail the test: the stored spacings of `numpy.linspace(2.0**52, 2.0**52 + 4, 4)` are 1, 2, and 1, so it is unevenly spaced in the sense above, and `interp` rejects it. Where the stored coordinates pass the test, their cells still differ in width by the rounding, so `r` is small but need not be 0, and grows with the coordinates' distance from zero in spacings. Along three copies of an axis whose stored coordinates are 1024.1675000004088, 1024.2700000004088, and 1024.3725000004092 mm, three consecutive values of an axis made with `numpy.linspace` at a spacing of 0.1025 mm, `r` is 4.4e-12. With doses alternating between 1 and 100 from one grid point to the next, v0.41.0 interpolated 100.0000000013 at the highest corner, whose dose is 100, so gamma there at 1%/1 mm, against a reference dose of `101 + 2**-35` and a normalisation dose of 100, was 0.9999999987, a pass, where the exact value is 1.0000000000291, a fail. Such an `r` comes from rounding the coordinates, so it is a small multiple of the spacing of float64 values near the largest coordinate divided by the axis's spacing, and grows with the coordinates' distance from zero in spacings: on another axis made with `numpy.linspace`, about 1e4 spacings from zero, `r` is 5.5e-12, and the departure reached 1.66e-11 of the range of the values in three dimensions. These are observations; `E`, computed from the stored axes, gives the bound. Rounding also changed values, by up to 5.8e-16 of their largest magnitude in tests where they were offset far from zero. Gamma within rounding error of 1 can also change between pass and fail where the departure is 0, because the arithmetic of the interpolation has changed: on the axis 0, 1, 2.000009, and 3.000009 mm with a dose of 4.3 everywhere, gamma at 1.001 mm at 1%/1 mm, against a reference dose of 5.300000000000001, with a normalisation dose of 100 and no lower dose cutoff (`lower_dose_cutoff_percent=0`, or `lower_percent_dose_cutoff=0` in v0.41.0), was 1.0000000000000009, a fail, which is its exact value for these float64 inputs, and is now 1.0, a pass.
 
-Two changes apply on any axis, to these functions and `gamma`'s default interpolator only. A value whose weight is 0 no longer takes part in the result, so a grid point gets its own value, and a point on a line or plane of the grid is interpolated from the values on it alone, whatever the values beside them. v0.41.0 multiplied a value by its weight of 0 at some points within a cell of it: at points on the next coordinate above it along an axis, and at points on an axis's lowest coordinate, whose values it read twice, once with a weight of 0. So a NaN or infinite value given to `interp` or the `interp_linear_*` functions made NaN of some points where its weight is 0, and an infinite value on an axis's lowest coordinate made NaN of the points on that coordinate where its weight is not 0, its own grid point included. These functions now return NaN or an infinite value only where such a value has a weight that is not 0. In the cells next to an infinite value that lie above it along the last axis, the only axis in one dimension, y in two, and z in three, v0.41.0 also returned NaN, where these functions now return that infinite value, as linear interpolation does. `gamma` rejects such evaluation values unless they are masked, but its search interpolates the values under a mask, so where it meets them changes in the same way: with evaluation doses of 10 at 0 to 4 mm apart from a masked NaN or infinity at 2 mm, gamma at 1%/0.5 mm against a reference dose of 10 at 3 mm was NaN in v0.41.0 and is now 0, as it was and is at 1 mm. SciPy's `RegularGridInterpolator`, which `gamma` uses with `interpolator="scipy"`, and on unevenly spaced evaluation axes when `interpolator` is left out, multiplies such a value by its weight of 0 at some points within a cell of it: on the coordinate just below it along an axis, and on an axis's highest coordinate where that is just above it, so with that interpolator `gamma` raises `RuntimeError` for the reference point at 1 mm. And at extreme scales v0.41.0's arithmetic overflowed or underflowed, even at grid points on evenly spaced axes, where these functions and `gamma`'s default interpolator now interpolate linearly. It returned plus or minus infinity, or a wrong value, where the difference between neighbouring values, or that difference times a point's distance from the lower end of its cell, overflowed float64 or was not 0 but below about 2.2e-308, and where its weights, which exceeded 1 in cells wider than the first spacing, took a value near the largest float64 beyond it. For example, with values of 1e308 and -1e308 at neighbouring coordinates, it returned plus or minus infinity between them and at the upper one; with values of 0 and 1e308 at 0 and 10, it returned infinity at 5 and 10; and with values of 1e-300, 2e-300, and 3e-300 at 0, 1e-100, and 2e-100, it returned 1e-300 at 1e-100. In two and three dimensions it rounded each share of a value below about 2.2e-308 on its own, so at the centre of a cell whose corners all held 4.9e-324, the smallest positive float64, it returned 0, where these functions now return 4.9e-324. On an axis whose spacing is about 5.6e-309 or less, whose reciprocal overflows float64, it returned NaN at the lowest coordinate and infinite or NaN values elsewhere.
+Two changes apply on any axis, to these functions and `gamma`'s default interpolator only. A value whose weight is 0 no longer takes part in the result, so a grid point gets its own value, and a point on a line or plane of the grid is interpolated from the values on it alone, whatever the values beside them. v0.41.0 multiplied a value by its weight of 0 at some points within a cell of it: at points on the next coordinate above it along an axis, and at points on an axis's lowest coordinate, whose values it read twice, once with a weight of 0. So a NaN or infinite value given to `interp` or the `interp_linear_*` functions made NaN of some points where its weight is 0, and an infinite value on an axis's lowest coordinate made NaN of the points on that coordinate where its weight is not 0, its own grid point included. These functions now return NaN or an infinite value only where such a value has a weight that is not 0. In the cells next to an infinite value that lie above it along the last axis, the only axis in one dimension, y in two, and z in three, v0.41.0 also returned NaN, where these functions now return that infinite value, as linear interpolation does. In v0.41.0 the gamma search could read a NaN or infinity under an evaluation mask. With doses of 10 at 0 to 4 mm except for a masked NaN or infinity at 2 mm, gamma at 1%/0.5 mm against 10 at 3 mm was NaN. Recheck those comparisons with a finite evaluation grid. A `Grid` rejects masked arrays, and `gamma` rejects non-finite evaluation doses.
+
+At extreme scales v0.41.0's arithmetic overflowed or underflowed, even at grid points on evenly spaced axes, where these functions and `gamma`'s default interpolator now interpolate linearly. It returned plus or minus infinity, or a wrong value, where the difference between neighbouring values, or that difference times a point's distance from the lower end of its cell, overflowed float64 or was not 0 but below about 2.2e-308, and where its weights, which exceeded 1 in cells wider than the first spacing, took a value near the largest float64 beyond it. For example, with values of 1e308 and -1e308 at neighbouring coordinates, it returned plus or minus infinity between them and at the upper one; with values of 0 and 1e308 at 0 and 10, it returned infinity at 5 and 10; and with values of 1e-300, 2e-300, and 3e-300 at 0, 1e-100, and 2e-100, it returned 1e-300 at 1e-100. In two and three dimensions it rounded each share of a value below about 2.2e-308 on its own, so at the centre of a cell whose corners all held 4.9e-324, the smallest positive float64, it returned 0, where these functions now return 4.9e-324. On an axis whose spacing is about 5.6e-309 or less, whose reciprocal overflows float64, it returned NaN at the lowest coordinate and infinite or NaN values elsewhere.
 
 `interp` now raises `ValueError` for an axis whose spacing overflows float64, and `gamma`, with either interpolator, for such an evaluation axis, which needs a coordinate beyond about 9e307 in magnitude. `interp_linear_1d`, `interp_linear_2d`, and `interp_linear_3d` check no spacing, and still give wrong values on such axes. On such axes v0.41.0 returned NaN or wrong values, and its gamma could report a false pass with either `interp_algo`: with evaluation doses of 20 and 21.7 at -1e308 and 1e308 mm, it interpolated 20 at 0 mm, where linear interpolation gives 20.85, and its gamma there at 1%/1 mm, against a reference dose of 20 and a normalisation dose of 10, was 0, a pass, where the exact value is 8.5. [PR #2850](https://github.com/pymedphys/pymedphys/pull/2850)
 
@@ -312,17 +216,99 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 
 `pymedphys.gamma` raises `TypeError`, naming the dose and its dtype, for a dose that does not hold bool, integer, or real floating-point values, such as complex, object, or text values. v0.41.0 accepted a complex reference dose and, with the SciPy interpolator, complex, object, text, and bytes evaluation doses holding numbers. A complex dose is refused even when its imaginary parts are zero; pass `dose.real` where that is intended. A dose in extended precision holding a value beyond the range of float64, such as 1e400, raises the `ValueError` for infinite doses during calculation. A grid requires the caller to resolve a dose mask explicitly before calculation. [PR #2848](https://github.com/pymedphys/pymedphys/pull/2848)
 
+### Mosaiq treatment sessions follow Mosaiq's rule
+
+The private Mosaiq session helpers in `pymedphys._mosaiq.sessions` now group
+treatments into sessions the way Mosaiq numbers them. A session lasts at most
+the department's treatment session interval (`Config.Tx_Interval_Time`, 3 hours
+by default) from its first treatment, including a treatment exactly one
+interval later, and ends at midnight. QA-mode deliveries are excluded. Before,
+treatments joined a session whenever they were less than 3 hours after the
+previous treatment, so closely spaced treatments chained into one long session,
+QA-mode deliveries joined or added sessions, and the department setting was
+ignored. **Recalculate session counts and session offsets from
+`sessions_for_site`, `session_offsets_for_site`, and
+`mean_session_offset_for_site`** for sites with treatments exactly 3 hours
+apart, treatments less than 3 hours apart over a span longer than 3 hours,
+treatments across midnight, QA-mode deliveries, or a department interval
+other than 3 hours. Sites treated once a day at the default interval give
+the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
+
+### (Potentially) breaking changes
+
+- `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
+- `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define one ASYMY and one MLCX device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
+- The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
+- `pymedphys gui` now serves only the computer that runs it. It listens on `127.0.0.1` instead of every network interface, and accepts the WebSocket connections that run the apps only when they are addressed to `localhost` or `127.0.0.1`, which protects those connections against DNS rebinding. To serve other computers, for example from a department server, pass the address to listen on with the new `--address` option, such as `pymedphys gui --address 0.0.0.0`. The apps have no login and handle patient data, so anyone who can reach that address and port can use them, over unencrypted HTTP. The GUI also turns off Streamlit's usage statistics. It passes these settings to Streamlit on the command line, so they override Streamlit's configuration files and environment variables: a `server.address` set there no longer takes effect; use `--address` instead. See [Graphical apps](https://docs.pymedphys.com/en/latest/users/ref/cli/gui.html). [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166), [PR #2167](https://github.com/pymedphys/pymedphys/pull/2167)
+- `pymedphys[mosaiq]` no longer installs attrs, scikit-learn, SQLAlchemy, or toml. Install `pymedphys[trf,mosaiq]` to identify TRF files against Mosaiq, and `pymedphys[user]` for everything else. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
+- The `dev` and `docs` extras are removed, and `pymedphys[all]` no longer installs linters, type checkers, or the documentation toolchain. Contributors get these from dependency groups with `uv sync` in a source checkout. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
+- The unused `lint`, `doctests`, and `propagate` extras have been removed. Install `pymedphys[tests]` to run the test suite; development tools, such as ruff and pylint, come from dependency groups with `uv sync` in a source checkout. PyMedPhys no longer directly requires `setuptools` or `typing-extensions`; its typing imports now use the standard library. The `user` and `all` extras drop direct requirements for `anyio`, `dicompyler-core`, `packaging`, and `trio-asyncio`, PyMedPhys no longer lists `networkx` for its documentation build, and relies on pylint to install `astroid`. Other dependencies still install some of these packages transitively; applications that use them must declare their own requirements. The lockfile loses ten packages, including Flask and Werkzeug, following removal of the unused `dash` dependency. [PR #2138](https://github.com/pymedphys/pymedphys/pull/2138), [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
+- `pymedphys.gamma` takes two named grids and two criteria. The six-argument call raises `TypeError`. The result is a `GammaGrid` in the reference layout, or a tuple for lists of criteria. Use `result.values` for NumPy operations. Nine options have new names and `quiet` is removed. The search order and step rounding can change pass counts even at the default step. [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661), [PR #2865](https://github.com/pymedphys/pymedphys/pull/2865)
+- `metersetmap.calculate` and `Delivery.metersetmap` use physical leaf edges. The array and grid APIs require one width per leaf pair and compatible positive spacing. Splitting an interval with delivered MU across angle groups raises `ValueError`. Recheck maps made with mixed widths and comparisons of split deliveries. [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
+- The MetersetMap app passes the `[gamma]` table of its configuration to `pymedphys.gamma` as written, so the table must use the option names of this release. In an existing `config.toml`, rename `dose_percent_threshold` to `dose_criterion_percent`, `distance_mm_threshold` to `distance_criterion_mm`, `lower_percent_dose_cutoff` to `lower_dose_cutoff_percent`, and `max_gamma` to `gamma_cap`; replace `local_gamma = true` with `normalisation = "local"` and `local_gamma = false` with `normalisation = "global"`; and delete `quiet`. The table under "`pymedphys.gamma` takes two grids and returns a `GammaGrid`" above lists every renamed option. [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661)
+- `pymedphys.gamma` results can change for reference doses stored as float32, float16, or extended precision, which are now calculated in float64, and it raises `TypeError` for doses of complex, object, or text values, which v0.41.0 accepted for a complex reference dose and, with the SciPy interpolator, for such evaluation doses, and `ValueError` for infinite doses; see "Gamma is calculated in float64 whatever the dtype of either dose" above. [PR #2848](https://github.com/pymedphys/pymedphys/pull/2848)
+- `pymedphys.gamma` results change for evaluation grids with a single-value axis, such as single-slice evaluation doses; see "Gamma with single-slice evaluation doses" above. The earlier values depended on the coordinate origin and could be several times too high. The default interpolator now accepts such grids instead of raising `ValueError`. [PR #2126](https://github.com/pymedphys/pymedphys/pull/2126)
+- `pymedphys.interpolate.interp`, `interp_linear_1d`, `interp_linear_2d`, and `interp_linear_3d`, and `pymedphys.gamma` with its default interpolator, return different values on axes whose cells differ in width, including axes that are evenly spaced only within the tolerances of `numpy.allclose` and axes made to be evenly spaced whose stored coordinates are rounded; on float32 axes, and integer axes with a coordinate of the axes or of the points beyond `2**53` in magnitude, that v0.41.0 passed to its compiled interpolator as they were, through `gamma`, `interp` with `skip_checks=True`, and the `interp_linear_*` functions; and at extreme scales. The earlier values were wrong, and on unevenly spaced axes without limit. Beside NaN or infinite values, interpolation now ignores corners with zero weight. Resolve masks before constructing grids and supply only finite evaluation doses to gamma. `interp` now raises `ValueError` for an axis whose spacing overflows float64, and `gamma`, with either interpolator, for such an evaluation axis. Which results to recalculate, the bound `E` on the change on axes that pass the even-spacing test, and its exceptions are given in "Linear interpolation on axes whose spacing varies" above. [PR #2850](https://github.com/pymedphys/pymedphys/pull/2850)
+- `pymedphys.gamma` results change for calls that list several distance criteria, and for calls that list several criteria with `skip_once_passed=True`; see "Gamma for lists of criteria" above. A list call now returns what separate calls return. [PR #2657](https://github.com/pymedphys/pymedphys/pull/2657)
+- With the default normalisation in 0.41.0, one reference NaN could make every gamma value NaN. Supplying `global_normalisation=100` for a reference of `[NaN, 100, 100]` and matching finite doses of 100 gave `[NaN, 0, 0]`. Evaluation NaNs affected nearby points. Now `pymedphys.gamma` raises `ValueError` for reference NaNs unless `exclude_nan_reference=True`. Infinite doses and evaluation NaNs always raise `ValueError`. [PR #2119](https://github.com/pymedphys/pymedphys/pull/2119), [PR #2124](https://github.com/pymedphys/pymedphys/pull/2124)
+- `pymedphys.gamma` raises `ValueError` for a `gamma_cap` of 1 or less, which could turn failures into passes, and for a non-positive or non-finite normalisation dose, including the default for an all-zero reference. Local normalisation at an analysed point with zero dose also raises `ValueError`. Raise the cutoff to exclude these points. [PR #2119](https://github.com/pymedphys/pymedphys/pull/2119)
+- PyMedPhys now requires Python 3.12 or later; v0.41.0 supported Python 3.10 to 3.12. Upgrade Python to 3.12 or later before upgrading PyMedPhys, or keep v0.41.0 on Python 3.10 or 3.11. Python 3.11 reaches end of life in October 2027, and NumPy 2.5 and SciPy 1.18 already require Python 3.12. [PR #2098](https://github.com/pymedphys/pymedphys/pull/2098), [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
+- PyMedPhys now requires NumPy 2.0 or later and pandas 2.2.2 or later; v0.41.0 required NumPy 1.26 or later and pandas 1.0 or later. Upgrade both before upgrading PyMedPhys, or keep v0.41.0 with NumPy 1. NumPy 1.26.4, released in February 2024, was the last NumPy 1 release; the current releases of SciPy, contourpy, pylibjpeg-openjpeg, and tifffile require NumPy 2; and pandas 2.2.2 is the first pandas release that works with NumPy 2. [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
+- `pymedphys.data_path`, `pymedphys.zip_data_paths`, and
+  `pymedphys.zenodo_data_paths` now raise `NoHashFound` before downloading a
+  file without a recorded hash when `check_hash=True` (the default). Downloads
+  no longer add hashes to the installed package's `hashes.json`. For custom
+  data, pass a maintained hash manifest through `hash_filepath` to
+  `data_path` or `zip_data_paths`, or explicitly pass `check_hash=False` to
+  accept unverified data. Four download aliases without recorded hashes have
+  been removed: `RD.TBB_water_feet_first.dcm`, `RD.TBC_water_feet_first.dcm`,
+  `dicomorient_doses_only.zip`, and `plan-tel-monaco-upgrade.zip`. Calls using
+  these aliases must supply `url=` as well as a hash manifest or the explicit
+  opt-out.
+  [PR #2092](https://github.com/pymedphys/pymedphys/pull/2092)
+- The `user` extra no longer installs `anthropic` or lists `trio` as a direct dependency. Both are now in a new `ai` extra, with `httpx2`. Only the experimental Mosaiq chat app in the GUI needs them; install them with `pip install "pymedphys[user,ai]"`. The app sends questions and query results to Anthropic's API, so it is now opt-in. Without the extra the rest of the GUI still loads, and the chat app says how to install it; before, a missing AI package stopped the whole GUI from loading. The `all` extra includes the `ai` packages. `anthropic` is no longer pinned to 0.29.0. [PR #1961](https://github.com/pymedphys/pymedphys/pull/1961), [PR #2091](https://github.com/pymedphys/pymedphys/pull/2091)
+- The `all`, `dicom`, `tests`, and `user` extras and the `docs` dependency group require `pydicom>=3.0.2`. Update any older pin. In 0.41.0, extras that used pydicom required `>=2.0.0`. PyMedPhys uses `dcmwrite(..., enforce_file_format=True)` introduced in pydicom 3.0. The patch release 3.0.2 fixes CVE-2026-32711, a path traversal flaw when reading DICOMDIR files in 3.0.0 and 3.0.1. [PR #2067](https://github.com/pymedphys/pymedphys/pull/2067), [PR #2195](https://github.com/pymedphys/pymedphys/pull/2195)
+- Pinnacle RTPLAN, RTDOSE, and RTSTRUCT exports now raise `MissingCTImageError` when the plan has no primary CT image. RTPLAN and RTDOSE exports raise `MissingTrialBeamsError` when the trial has no beams, and RTDOSE export raises `MissingBeamDoseError` when every beam dose file is empty or zero-filled. Previously a plan without a primary CT image or a trial without beams was logged and skipped, and `pymedphys pinnacle export` went on with its other exports; it now stops at the first of these failures. The exceptions are not yet exported from `pymedphys.pinnacle`; they are defined in the private module `pymedphys._pinnacle.pinnacle_exceptions`. Code that must continue a batch export past these failures needs to catch them. [PR #1960](https://github.com/pymedphys/pymedphys/pull/1960), [PR #2057](https://github.com/pymedphys/pymedphys/pull/2057)
+- The `url` argument of `pymedphys.data_path` and `pymedphys.zip_data_paths`
+  now accepts only `http`, `https`, and `file` URLs and raises `ValueError` for
+  any other scheme. Previously every scheme that `urllib` supports, including
+  `ftp`, was passed through unchecked.
+  [PR #2034](https://github.com/pymedphys/pymedphys/pull/2034)
+- A relative `redirect` in `~/.pymedphys/config.toml` is now resolved against
+  the directory of the config file that contains it. Previously it was
+  resolved against the directory PyMedPhys was started from, so the same
+  configuration could find different files. A configuration that relied on
+  the old behaviour can stop loading, or load a different file, after
+  upgrading. To migrate, make the `redirect` an absolute path, or rewrite it
+  relative to the config file that contains it.
+  [PR #2094](https://github.com/pymedphys/pymedphys/pull/2094)
+- The wheel and sdist no longer include the built HTML documentation, which v0.41.0 bundled under `pymedphys/docs/_build/html` and which made up most of its 7.5 MB wheel. The documentation remains at <https://docs.pymedphys.com/en/latest/>. [PR #1961](https://github.com/pymedphys/pymedphys/pull/1961), [PR #2060](https://github.com/pymedphys/pymedphys/pull/2060)
+- RT Dose conversion returns ascending patient `(z, y, x)` axes with the dose reordered to match. Its shape or index order can differ from `pixel_array`; index and plot dose/gamma with the returned axes. [PR #2066](https://github.com/pymedphys/pymedphys/pull/2066)
+- Gamma and interpolation reject invalid axis structures, including when interpolation uses `skip_checks=True`. Evaluation grids with a single-value axis are searched directly; see [PR #2126](https://github.com/pymedphys/pymedphys/pull/2126). [PR #2066](https://github.com/pymedphys/pymedphys/pull/2066)
+- The private `xyz_axes_from_dataset` option for IEC patient coordinates (`'patient'`, `'IEC patient'` or `'p'`) now raises `NotImplementedError`, because its previous output was incorrect. [PR #2066](https://github.com/pymedphys/pymedphys/pull/2066)
+- For decubitus grids, the private `get_dose_grid_structure_mask` returns
+  `(slices, rows, columns)` instead of `(slices, columns, rows)`, and
+  `DicomDose.coords` returns `(3, slices, rows, columns)` instead of
+  `(3, slices, columns, rows)`, matching `pixel_array`.
+  [PR #2110](https://github.com/pymedphys/pymedphys/pull/2110)
+- Experimental pseudonymisation now writes Person Name values within DICOM's limit of 64 characters per component group (PS3.5 Table 6.2-1). Previously the family, given, and middle names were each replaced with a hash of about 40 characters, even when empty, so every pseudonymised name was about 126 characters long and pydicom warned about it. Each non-empty name is now the first 20 characters of the same hash, and empty names stay empty. A retained name prefix or suffix is cut to the room left in the 64 characters. Pseudonymised names therefore differ from those written by earlier versions. To link earlier output to new output, truncate each of its family, given, and middle names to 20 characters, and treat the hash an empty name produced as empty. This applies to `pymedphys.experimental.pseudonymisation`, the `pymedphys experimental dicom pseudonymise` command, and the DICOM Pseudonymisation app. [PR #1944](https://github.com/pymedphys/pymedphys/pull/1944)
+- `pymedphys dicom listen` stores objects whose Patient ID contains `% / \ : * ? " < > |` or a control character in a folder with those characters encoded, for example `AB%2F123` for the Patient ID `AB/123`, which earlier versions stored in the nested folders `AB/123`. Objects stored before upgrading stay where they are, so move them, or allow for both layouts, if your workflow finds a patient's files by folder name. [PR #2152](https://github.com/pymedphys/pymedphys/pull/2152)
+- On Linux and macOS, `pymedphys icom listen` now names the archive folder of a patient whose ID or name contains a double quote with `%22` in its place, for example `123456_SMITH, JOHN %22JACK%22`, so later deliveries for such a patient go to a new folder. Earlier versions kept the double quote, which Windows does not allow. [PR #2154](https://github.com/pymedphys/pymedphys/pull/2154)
+
 ### New features and enhancements
 
 - New `pymedphys.Grid` pairs an array with named dimensions and their coordinates. Call `transpose` with dimension names to move each coordinate vector with its values, and use `with_coordinate_system` to declare the coordinate system of an unlabelled grid. Supply the names in array order. On a square plane, swapping two names can still pass the shape check. The grid holds a read-only view of the supplied NumPy array, so later writes to that array are visible. Prepare masked data before construction. Sequences of timestamps or durations use one kind and unit, and numeric ticks need an explicit temporal dtype. The [reference](https://docs.pymedphys.com/en/latest/users/ref/lib/grid.html) explains input conversion and copying. [PR #2847](https://github.com/pymedphys/pymedphys/pull/2847)
+- Use `grid.isel(z=2)` to select a plane and retain its z position, `drop_fixed("z")` to discard that position, and `ascending()` to reverse descending dimensions. `conform_to(other)` aligns matching samples by name. `sample(**positions)` interpolates at paired locations, ignoring missing neighbours only when their weight is zero. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+- `pymedphys.dicom.dose_grid(dataset)` returns a `DoseGrid` in ascending patient z, y, and x, keeping a single slice as a dimension. Read `dose_units`, `dose_type`, and `summation_type` independently. Relative values retain their scale. Use `storage_order=True` to recover the pixel layout. `zyx_and_dose_from_dataset` still returns writable arrays. Out-of-bounds interpolation errors now name the dimension and its limits. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+- `pymedphys.metersetmap.calculate_grid` and `Delivery.metersetmap_grid` keep jaw and MLC coordinates with the map. Set `spacing` in mm and pass the grid to `pymedphys.metersetmap.display`. An explicit sequence of angles gives a tuple in the requested order. [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
 - New `pymedphys.coordinate_systems` converts positions between the "DICOM patient", "IEC patient", and "IEC fixed" coordinate systems: `convert_points` converts points, and `transform` gives the 4 by 4 matrix of a conversion. A conversion between "IEC fixed" and either patient system takes a `PatientSetup`, which holds the Patient Position (one of the eight recumbent head first and feet first positions), the isocentre, and the patient support, table top eccentric, table top pitch, and table top roll angles. Those conversions support a Table Top Eccentric Angle of zero or a whole number of turns, and refuse other values. Points are a NumPy array (an `ndarray`, a `memmap`, or a `MaskedArray` of either with nothing masked), or a list or a tuple of real numbers (Python's `int` and `float`, and NumPy's integer and floating-point scalars), of NumPy arrays, or of such lists or tuples, each of these types itself, not a subclass. Anything else is refused: find which of its values give each point's x, y, and z in mm, by name for a structured array or a DataFrame, whose fields or columns may be stored in another order, deal with any masked or missing values, and give them in that order, as floats or as a NumPy array of floats; convert values such as pydicom's `DSfloat`, in mm, with `float()`. `PatientSetup` takes the isocentre as a list, a tuple, or a pydicom `MultiValue`, or as a NumPy array, each itself, not a subclass, read by position as x, y, and z, so an Isocenter Position read with pydicom's default float values is taken as it is; any other sequence, such as a named tuple, a `sqlite3.Row`, or psycopg2's `DictRow`, which may hold its values in another order, and an `ndarray` subclass or a masked array of one, whose values may be in other units, are refused, with the isocentre's form of the advice for points. By the module's convention, the two patient systems share the origin of "DICOM patient". A conversion between "IEC fixed" and either patient system is for isocentric equipment in the nominal pose, with the patient's axes along the table top's as the Patient Position says (a patient turned relative to the table top by other angles, such as on a pitched or rolled fixation device, is not covered), and takes the setup's isocentre to the origin of "IEC fixed", so the points and the isocentre must be in the same patient frame. The [reference page](https://docs.pymedphys.com/en/latest/users/ref/lib/coordinate-systems.html) gives each definition and its source in DICOM PS3.3, shows how to convert data in a patient frame centred elsewhere, and lists the points that DICOM's text does not settle, with how far each was checked against IEC 61217:2011, which defines the IEC systems. [PR #2845](https://github.com/pymedphys/pymedphys/pull/2845)
 - **[Privacy]** Set `PYMEDPHYS_REDACT_TRF_PATHS=1` to omit patient-bearing file paths from TRF-to-CSV conversion progress logs. The default preserves local file-identifying diagnostics for clinical operators. [PR #2642](https://github.com/pymedphys/pymedphys/pull/2642)
 - The experimental Mosaiq to CSV app asks for the Mosaiq server's hostname, port, database and site name when no Mosaiq site is configured, instead of failing. After the first successful connection it can save these settings, but not the credentials, to the `config.toml` that PyMedPhys reads, following any `redirect`; settings that fail to connect stay editable in the app. Sites configured in `config.toml` now connect to their `database` entry, which defaults to `MOSAIQ`, and each site's login prompt names its hostname, port and database, so sites that share an alias keep separate logins. [PR #1975](https://github.com/pymedphys/pymedphys/pull/1975)
 - A reusable gamma benchmark in `examples/gamma_benchmark` compares PyMedPhys versions and branches, or the SciPy and PyMedPhys interpolators in one checkout. Saved workload plans cover grid size, above-cutoff fraction, search settings and resource budgets, with numerical verification and illustrated offline reports. Follow the [comparison guide](https://docs.pymedphys.com/en/latest/contrib/info/gamma-benchmark.html) to prepare a study and run it when ready to measure. [PR #2183](https://github.com/pymedphys/pymedphys/pull/2183)
-- `pymedphys.gamma` has a new `exclude_nan_reference` option. When set, reference points whose dose is NaN are left out of the analysis, for example unmeasured detector positions or points outside a region of interest. They are reported as NaN, and the default normalisation ignores them. Without it, a NaN reference dose still raises `ValueError`, whose message now names the option, so that NaN from an upstream error is not silently dropped. NaN in the evaluation dose, and infinite doses in either grid, still raise; the evaluation message recommends cropping the evaluation grid, or using the measurement as the reference with the new option. [PR #2124](https://github.com/pymedphys/pymedphys/pull/2124)
-- New `pymedphys.gamma_pass_counts` counts the analysed reference points of a gamma array and those that pass (gamma at most 1), and new `pymedphys.gamma_percent_passed` gives the passing points as a percentage of the analysed points. A result from `pymedphys.gamma` carries these counts already; the functions apply the same counting rules to any other gamma array, such as the part of `result.values` within a region of interest. Both leave out the NaN points that were not analysed and any masked values of a masked array. `gamma_pass_counts` returns a `pymedphys.GammaPassCounts` holding `passed`, `analysed`, and `percent_passed`; report the counts with a percentage wherever the number of analysed points could be small. Both raise `ValueError` if any gamma value is negative, and `TypeError` for a result or a tuple of results, with a message that says to use `result.values`. When no point was analysed the counts are zero, and asking for the percentage raises `ValueError`. Gamma from other software, or from earlier versions of `pymedphys.gamma`, can be NaN at analysed points, which the counts would leave out; recalculate such gamma with `pymedphys.gamma` first. They replace a private helper that counted only gamma below 1 and divided by zero when there were no points. [PR #2120](https://github.com/pymedphys/pymedphys/pull/2120), [PR #2127](https://github.com/pymedphys/pymedphys/pull/2127), [PR #2658](https://github.com/pymedphys/pymedphys/pull/2658), [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661)
-- The MetersetMap app reports the numbers of passing and analysed points with its gamma pass rate, and titles its gamma plots with the normalisation that was used; the titles said "Local Gamma" whatever the configuration. The `[gamma]` table of its configuration takes the option names of `pymedphys.gamma`, and its advanced-mode controls are labelled to match. A configuration file written for an earlier version needs the options in that table renamed; see the breaking changes below. The demo data's configuration still has the earlier names, so a comparison in Demo mode fails until the demo data is republished. The gamma how-to guides report each pass rate with its counts. [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661)
-- `pymedphys.gamma` has a `random_state` argument, an integer seed or `numpy.random.Generator`, that selects the `random_subset` reproducibly without seeding NumPy's global random state. Without it, the subset still comes from NumPy's global random state, so earlier analyses that called `numpy.random.seed` select the same points. [PR #2120](https://github.com/pymedphys/pymedphys/pull/2120)
+- Use `exclude_nan_reference=True` in `pymedphys.gamma` for unmeasured reference points represented by NaN. They are excluded from the default normalisation and counts, and their results remain NaN. For missing evaluation points, crop to a valid region or use the measurement as the reference where appropriate. [PR #2124](https://github.com/pymedphys/pymedphys/pull/2124)
+- New `pymedphys.gamma_pass_counts` counts the analysed reference points of a gamma array and those that pass (gamma at most 1), and new `pymedphys.gamma_percent_passed` gives the passing points as a percentage of the analysed points. A result from `pymedphys.gamma` carries these counts already; the functions apply the same counting rules to any other gamma array, such as the part of `result.values` within a region of interest. Both leave out the NaN points that were not analysed and any masked values of a masked array. `gamma_pass_counts` returns a `pymedphys.GammaPassCounts` holding `passed`, `analysed`, and `percent_passed`; report the counts with a percentage wherever the number of analysed points could be small. Both count positive infinity as an analysed point that failed. A negative unmasked gamma value raises `ValueError`. A result, a tuple of results, or a mapping raises `TypeError`. Pass the array for the comparison you want to count. When no point was analysed the counts are zero, and asking for the percentage raises `ValueError`. Gamma from other software, or from earlier versions of `pymedphys.gamma`, can be NaN at analysed points, which the counts would leave out; recalculate such gamma with `pymedphys.gamma` first. They replace a private helper that counted only gamma below 1 and divided by zero when there were no points. [PR #2120](https://github.com/pymedphys/pymedphys/pull/2120), [PR #2127](https://github.com/pymedphys/pymedphys/pull/2127), [PR #2658](https://github.com/pymedphys/pymedphys/pull/2658), [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661)
+- The MetersetMap app reports the numbers of passing and analysed points with its gamma pass rate, and titles its gamma plots with the normalisation that was used; the titles said "Local Gamma" whatever the configuration. The `[gamma]` table of its configuration takes the option names of `pymedphys.gamma`, and its advanced-mode controls are labelled to match. A configuration file written for an earlier version needs the options in that table renamed; see “(Potentially) breaking changes”. A demo extracted from Zenodo record 4579973 contains the earlier names. Save any local changes to `pymedphys-gui-demo/config.toml` and start the updated demo in a fresh directory. Extracting over existing files preserves an old configuration. The gamma how-to guides report each pass rate with its counts. [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661)
+- `pymedphys.gamma` accepts an integer seed or `numpy.random.Generator` as `random_state` for `random_subset`. By default it draws from NumPy's global random state. Only an explicit integer seed is stored for replay. [PR #2120](https://github.com/pymedphys/pymedphys/pull/2120), [PR #2859](https://github.com/pymedphys/pymedphys/pull/2859), [PR #2865](https://github.com/pymedphys/pymedphys/pull/2865)
 - PyMedPhys now supports Python 3.13 and 3.14, and CI tests Python 3.12 to 3.14. v0.41.0 required Python 3.12 or earlier. [PR #2098](https://github.com/pymedphys/pymedphys/pull/2098), [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
 - The interpolation comparison notebook compares PyMedPhys with SciPy's `RegularGridInterpolator`, and the documentation dependencies no longer include EconForge's `interpolation`. The reference page keeps the earlier benchmark image, labelled as a historical result, and links to the executable comparison. [PR #2098](https://github.com/pymedphys/pymedphys/pull/2098)
 - New documentation page,
@@ -379,6 +365,28 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
   attributes are processed. This is not a deprecation.
   [PR #2078](https://github.com/pymedphys/pymedphys/pull/2078), [PR #2086](https://github.com/pymedphys/pymedphys/pull/2086)
 - An experimental DICOM RT viewer displays a CT series with its RT Structure Set and, optionally, its RT Dose, with controls for slice, window level, and window width, and a toggle for each structure. It reads the files from paths on the local file system and skips, with a warning, CT slices that it cannot read. It is not part of `pymedphys gui`: run `streamlit run` on `pymedphys/_experimental/dicomrtvisualisation/visualise.py` in the installed package. [PR #1885](https://github.com/pymedphys/pymedphys/pull/1885), [PR #1907](https://github.com/pymedphys/pymedphys/pull/1907)
+
+### Head & neck DVH constraint library
+
+- Added ``pymedphys._constraints.head_neck_dvh``: a head & neck DVH
+  constraint library with per-number sourced OAR limits for conventional
+  and SBRT fractionations (QUANTEC 2010, AAPM TG-101, UK SABR 2022),
+  BED/EQD2 helpers, plan checking that reports hard, soft, incomplete and
+  not-evaluated outcomes (an unevaluated check never passes), the QUANTEC
+  paired-parotid rule, and a nominal prescription-level re-irradiation
+  EQD2 comparison under stated assumptions. Published source roles
+  (mandatory, optimal, suggested) are reported separately from the local
+  hard/soft grading. [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033)
+
+### Faster gamma calculations
+
+Gamma avoids repeated coordinate copies and interpolator setup. The
+[completed workstation audit](https://docs.pymedphys.com/en/latest/contrib/info/gamma-uncertainty-workstation/index.html)
+measured 22–26% lower warmed runtime with the PyMedPhys interpolator on two
+synthetic SABR-like and prostate/nodal volumes, with unchanged numerical results.
+The report includes absolute comparisons with SciPy, runtime-model limitations
+and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/contrib/info/gamma-performance-study.html).
+[PR #2066](https://github.com/pymedphys/pymedphys/pull/2066)
 
 ### Bug fixes
 
@@ -521,29 +529,97 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
   identifiers.
   [PR #2623](https://github.com/pymedphys/pymedphys/pull/2623)
 
+### iCOM listeners stop reading closed connections
+
+A remote closure of an iCOM connection raises `ConnectionError` and closes
+the local socket. The command-line listener then uses its existing delayed
+reconnection path. A closed connection no longer leaves the receive loop
+running continuously without new data.
+[PR #2707](https://github.com/pymedphys/pymedphys/pull/2707)
+
+### Oversized DICOM contours
+
+Contour merging and structure-coordinate extraction now decode oversized Contour
+Data stored as UN in Explicit VR files. This fixes failures in
+`pymedphys.dicom.merge_contours`, `pymedphys dicom merge-contours`, and the shared
+structure reader used by dose masks. Malformed encoded coordinates raise an error
+without disclosing their values. File transfer syntaxes are preserved.
+[Issue #2008](https://github.com/pymedphys/pymedphys/issues/2008)
+[PR #2480](https://github.com/pymedphys/pymedphys/pull/2480)
+
+### TRF archive integrity
+
+TRF indexing now checks the archived logfile checksum before removing an incoming
+duplicate when Python runs with `-O`. A checksum mismatch raises the
+existing error and preserves the incoming logfile.
+[PR #2394](https://github.com/pymedphys/pymedphys/pull/2394)
+
+### DICOM listener CLI defaults to local-only binding
+
+`pymedphys dicom listen` now binds to `127.0.0.1` (the local computer)
+instead of `0.0.0.0` (all network interfaces) by default. **Sites receiving
+DICOM associations from another computer must explicitly supply `--host`**
+with the IP address of a trusted network interface, or `--host 0.0.0.0` to
+listen on all interfaces. The DICOM listener does not provide authentication;
+restrict network access and do not expose it to the public internet. This
+change affects the CLI default, not callers configuring `DicomListener`
+directly. [PR #2645](https://github.com/pymedphys/pymedphys/pull/2645)
+
+### Retry diagnostics do not reveal secrets from exceptions
+
+Retries of failed data downloads now log the exception type and numeric HTTP
+status (when available), rather than the exception message. HTTP exceptions
+can contain a signed download URL, access token or
+patient identifier; retry diagnostics no longer copy those values to terminal
+output or an application logger. Raised exceptions retain their original
+contents for callers that handle them directly. [PR #2635](https://github.com/pymedphys/pymedphys/pull/2635)
+
+### Mosaiq mock-database credential handling
+
+Mosaiq mock-database connections now construct SQLAlchemy URLs from separate
+credential and endpoint fields. Passwords containing reserved URL characters
+(such as `@`, `:`, `/`, `#` and `%`) are preserved instead of being parsed as
+URL delimiters, avoiding connection failures or unintended destinations.
+[PR #2634](https://github.com/pymedphys/pymedphys/pull/2634)
+
 ### Dependency changes
 
 - The lockfile and exported requirements now use certifi 2026.10.19, which restores unaffected emSign roots removed by 2026.10.18. Refresh pinned environments to use the corrected CA bundle. [PR #2424](https://github.com/pymedphys/pymedphys/pull/2424)
 - The extras are reorganised. `user` is unchanged and remains the recommended install. `tests` is now `user` plus the test runner, so `pymedphys[tests]` is enough to run `pymedphys dev tests`. `all` is now `user`, `ai`, and `tests`, without development tools. Development tools move to dependency groups, which are not published to PyPI; in a source checkout, `uv sync` installs every extra and tool. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
-- The feature extras now each install everything their feature uses, and CI installs each one alone and runs its feature's tests. Before, each lacked packages its own feature needed: for example, `pymedphys[dicom]` could not anonymise because it had no NumPy. Combine them as needed, for example `pymedphys[gamma,dicom]` for gamma on DICOM files. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
+- The feature extras now each install everything their feature uses, and CI installs each one alone and runs its feature's tests. Before, each lacked packages its own feature needed: for example, `pymedphys[dicom]` could not anonymise because it had no NumPy. Combine them as needed, for example `pymedphys[gamma,dicom]` for gamma on DICOM files.
   - New `gamma`: `pymedphys.gamma`, `pymedphys.gamma_pass_counts`, and `pymedphys.gamma_percent_passed`, with NumPy, Numba, and SciPy.
   - `dicom`: `pymedphys.dicom` and the `pymedphys dicom` commands. It adds NumPy, SciPy, Shapely, and toml to pydicom and pynetdicom.
   - `mosaiq`: `pymedphys.mosaiq` and `Delivery.from_mosaiq`. It adds keyring and NumPy, and drops attrs, scikit-learn, SQLAlchemy, and toml, which only TRF identification, private session clustering, and the test database used.
   - `icom`: `pymedphys icom listen` and `Delivery.from_icom`. It adds toml to NumPy.
   - New `trf`: `pymedphys.trf.read`, `Delivery.from_trf`, and the `trf to-csv` and `trf detect` commands. `pymedphys.trf.identify` and `trf orchestrate` also look up Mosaiq, so they need `pymedphys[trf,mosaiq]`.
   - `cli` now installs what `user` installs, because the command line spans every feature.
+  [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
+
 - `pandas` is now required at `>=2.2.2` instead of `>=1.0.0`. The Mosaiq mock database loader uses `pandas.to_datetime(..., format="mixed")`, which pandas 2.0 introduced, so earlier pandas versions already failed there, and pandas 2.2.2 is the first release that works with NumPy 2, which PyMedPhys now requires. The locked development environment moves from pandas 2.3.3 to pandas 3.0.6, so CI tests PyMedPhys with pandas 3; pandas 3 no longer installs `pytz`, which PyMedPhys does not use. [PR #2107](https://github.com/pymedphys/pymedphys/pull/2107), [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
 - The `user`, `tests`, and `all` extras now install `xlrd`, which reads the Excel 97-2003 workbook in which AAPM publishes the TG-263 structure names. [PR #2108](https://github.com/pymedphys/pymedphys/pull/2108)
 - PyMedPhys no longer uses the pydicom APIs that pydicom 3 deprecates for removal in pydicom 4. It writes files with `enforce_file_format` instead of `write_like_original`, and takes a dataset's encoding from its Transfer Syntax UID or `original_encoding` instead of the `is_implicit_VR` and `is_little_endian` attributes. With pydicom 4, the functions that add a missing Transfer Syntax UID, such as the dose functions in `pymedphys.dicom`, would otherwise have labelled a file read without file meta information as Implicit VR Little Endian whatever its encoding, so the dose in a big endian RT Dose file would have been decoded with the wrong byte order. pydicom 4 is not yet released, so this was checked with pydicom 3.0.2's future behaviour, which imitates it. pynetdicom 3.0 still reads the removed attributes when it sends a dataset that was not read from a file, so passing such a dataset to `DicomSender.send` will need a pynetdicom release that supports pydicom 4. [PR #2106](https://github.com/pymedphys/pymedphys/pull/2106)
 - For Python 3.13 and 3.14 support: the Windows `pywin32` requirement no longer excludes Python 3.13 and later; the locked environment moves to `pylibjpeg-libjpeg` 2.4.0, which has wheels for 3.13 and 3.14; on Python 3.14 the `user` and `all` extras require `altair>=6` (locked at 6.3.0), because altair 5.5.0 cannot be imported on Python 3.14 and Streamlit imports it while rendering GUI apps; and on macOS with Python 3.14, `watchdog` has no wheel, so installing either extra builds it from source and needs Apple's Command Line Tools, as the [installation guide](https://docs.pymedphys.com/en/latest/users/get-started/installation-options.html#macos-with-python-3-14) describes. [PR #2098](https://github.com/pymedphys/pymedphys/pull/2098)
-- The locked development environment moves from NumPy 1.26 to NumPy 2.5. NumPy 2.0 is now the minimum supported version, as the breaking changes below describe, and CI runs the unit tests with NumPy 2.0.2. [PR #2097](https://github.com/pymedphys/pymedphys/pull/2097), [PR #2114](https://github.com/pymedphys/pymedphys/pull/2114), [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
+- The locked development environment moves from NumPy 1.26 to NumPy 2.5. NumPy 2.0 is now the minimum supported version, as “(Potentially) breaking changes” describes, and CI runs the unit tests with NumPy 2.0.2. [PR #2097](https://github.com/pymedphys/pymedphys/pull/2097), [PR #2114](https://github.com/pymedphys/pymedphys/pull/2114), [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
 - `streamlit` is now constrained to `>=1.61` instead of `~=1.34.0`. Newer Streamlit releases no longer depend on GitPython, and 1.61 is the first release with the `server.allowedHosts` setting that `pymedphys gui` uses. The locked development environment moves to protobuf 7 and pyarrow 25, and to a fixed release of every dependency that had a security fix available at the time; the security workflow explicitly ignores PYSEC-2025-183, a disputed PyJWT advisory with no fix. [PR #2036](https://github.com/pymedphys/pymedphys/pull/2036), [PR #2039](https://github.com/pymedphys/pymedphys/pull/2039), [PR #2041](https://github.com/pymedphys/pymedphys/pull/2041), [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166)
 - The lockfile and exported requirements now select Pillow 13.0.0 with compatible Streamlit 1.66.1, addressing the known Pillow image-processing vulnerabilities. Recreate pinned environments from the updated dependency files. [PR #2447](https://github.com/pymedphys/pymedphys/pull/2447)
 - The experimental iCom, iView, and DICOM RT viewer apps pass `width="stretch"` to `st.altair_chart` and `st.plotly_chart` instead of `use_container_width=True`, which Streamlit deprecates for removal. Their charts look the same, Streamlit no longer logs a deprecation message for each chart, and the apps keep drawing charts once Streamlit removes the keyword. [PR #2414](https://github.com/pymedphys/pymedphys/pull/2414)
 - The `user` and `all` extras now install `plotly`, which draws the experimental DICOM RT viewer. [PR #1885](https://github.com/pymedphys/pymedphys/pull/1885), [PR #2138](https://github.com/pymedphys/pymedphys/pull/2138)
-- `pydicom` is now required at `>=3.0.2` instead of `>=3.0`, in every extra that installs it and in the `docs` dependency group. pydicom 3.0.0 and 3.0.1 are affected by CVE-2026-32711, a path-traversal flaw in reading DICOMDIR files that 3.0.2 fixes. The locked development environment already uses 3.0.2, and CI runs the de-identification tests with the new minimum. [PR #2195](https://github.com/pymedphys/pymedphys/pull/2195)
-
 - Documentation and gamma-scaling example environments now pin setuptools 84.1.0, fixing a Windows path escape in legacy wheel installation. Refresh these environments from the updated dependency files. [PR #2444](https://github.com/pymedphys/pymedphys/pull/2444)
+
+### News around this release
+
+- The README and documentation home page share a team roster that lists the
+  maintainers, thanks recent contributors, and records earlier contributions.
+  [PR #2799](https://github.com/pymedphys/pymedphys/pull/2799), [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033),
+  [PR #2854](https://github.com/pymedphys/pymedphys/pull/2854)
+- PyMedPhys no longer has a Discourse group. Forum-like conversation and
+  collaboration have moved to [GitHub Discussions](https://github.com/pymedphys/pymedphys/discussions).
+  [PR #1896](https://github.com/pymedphys/pymedphys/pull/1896)
+- PyMedPhys's conda-forge feedstock is archived. Its last release is 0.11.0
+  (2019), and it will not receive updates. Install current releases from PyPI
+  with pip inside a conda environment; see
+  [Installation options](https://docs.pymedphys.com/en/latest/users/get-started/installation-options.html#conda-environments).
+  [PR #2073](https://github.com/pymedphys/pymedphys/pull/2073)
 
 ### Contributor facing changes
 
@@ -629,9 +705,9 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 - **[Contributor facing only]** Pre-commit runs the ruff version pinned in `uv.lock` (0.16.8) instead of ruff 0.4.1 from the `ruff-pre-commit` hook, with the rules that applied before (`E4`, `E7`, `E9`, `F`) selected explicitly and on Python files only. One commit reformats 17 files with it, and `.git-blame-ignore-revs` lists that commit. Pyright reports variables that are certainly unbound as errors and possibly unbound ones as warnings; both were silenced. `pymedphys dev imports` exits with status 1 when a module fails to import, finds the virtual environment's interpreter on Windows, and does not count test modules that skip themselves with `pytest.importorskip`. [PR #2135](https://github.com/pymedphys/pymedphys/pull/2135)
 - Gamma logs to its module logger, `pymedphys._gamma.implementation.shell`, instead of the root logger. [PR #2125](https://github.com/pymedphys/pymedphys/pull/2125)
 - **[Contributor facing only]** The gamma benchmark tooling in `examples/` compares revisions on either side of the new `pymedphys.gamma` interface. The comparison harness in `examples/gamma_benchmark` and the workers of `gamma_performance.py` and the scaling studies keep describing cases with the option names from v0.41.0, pass the renamed options to revisions that take them, and read the gamma array from each result. `gamma_performance.py` and the scaling studies still require each revision to repeat its gamma exactly. Between revisions they require NaN and infinite values in the same places and the same pass or fail at every point, and accept differences in gamma of up to 1e-10, because the search step is now calculated by multiplication and can round differently from earlier revisions. Their results record whether the arrays were equal and the largest difference, and any larger disagreement stops the comparison. [PR #2662](https://github.com/pymedphys/pymedphys/pull/2662)
-- **[Contributor facing only]** The MetersetMap app tests run a comparison through `pymedphys.gamma` on the demo data, so the app's use of gamma is tested. They give the demo configuration a `[gamma]` table under the current option names, because the published demo archive still has the earlier ones. The doctest job runs the example in the `pymedphys.gamma` docstring. The private `gamma_shell` and `gamma_dicom` functions are removed. Pass two `pymedphys.dicom.dose_grid` results to `pymedphys.gamma`. The private search module, `pymedphys._gamma.implementation.shell`, takes and holds its options under the names that `pymedphys.gamma` gives them, with normalisation as `"global"` or `"local"` and the search step as `search_step_fraction`. Its `DEFAULT_RAM` is now `DEFAULT_MEMORY_BUDGET_BYTES`, and its `multi_thresholds_gamma_calc` is now `multi_criteria_gamma_calc`. [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661) [PR #2865](https://github.com/pymedphys/pymedphys/pull/2865)
+- **[Contributor facing only]** The MetersetMap app tests run a comparison through `pymedphys.gamma` on the demo data, so the app's use of gamma is tested. The doctest job runs the example in the `pymedphys.gamma` docstring. The private `gamma_shell` and `gamma_dicom` functions are removed. Pass two `pymedphys.dicom.dose_grid` results directly to `pymedphys.gamma`. The private search module, `pymedphys._gamma.implementation.shell`, takes and holds its options under the names that `pymedphys.gamma` gives them, with normalisation as `"global"` or `"local"` and the search step as `search_step_fraction`. Its `DEFAULT_RAM` is now `DEFAULT_MEMORY_BUDGET_BYTES`, and its `multi_thresholds_gamma_calc` is now `multi_criteria_gamma_calc`. [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661), [PR #2865](https://github.com/pymedphys/pymedphys/pull/2865)
 - **[Contributor facing only]** CI's documentation build is the only documentation check on pull requests, and its `docs-html` artefact holds the built pages. Read the Docs builds a hosted preview only of a pull request labelled `rtd-preview`, so routine pull requests no longer take its build slots, and it still builds and publishes `main`. Automation rules in the Read the Docs dashboard make this choice; the workflow guide lists them. The documentation guide explains how to download `docs-html` and how to run the `Documentation` workflow on a branch. [PR #2121](https://github.com/pymedphys/pymedphys/pull/2121)
-- The private gamma filter implementation (`pymedphys._gamma.implementation.filter`), `gamma_percent_pass`, `convert_to_ravel_index` and `create_point_combination` are removed; nothing in PyMedPhys called them. The MetersetMap app and the delivery tests now use `pymedphys.gamma_percent_passed` instead of their own pass-rate calculations. [PR #2120](https://github.com/pymedphys/pymedphys/pull/2120)
+- The private gamma filter implementation (`pymedphys._gamma.implementation.filter`), `gamma_percent_pass`, `convert_to_ravel_index` and `create_point_combination` are removed; nothing in PyMedPhys called them. [PR #2120](https://github.com/pymedphys/pymedphys/pull/2120), [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661)
 - **[Contributor facing only]** CI now tests the declared minimum versions of
   both NumPy and pandas. The NumPy compatibility job becomes
   `dependency-floors`, which runs on Python 3.12 with NumPy 2.0.2 and
@@ -870,85 +946,12 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 - **[Contributor facing only]** The `tests` extra adds `anthropic`, `imageio`, `matplotlib`, `pandas`, `Pillow`, `pydicom`, `pylibjpeg-libjpeg`, `pynetdicom`, `shapely`, and `toml`. The `doctests` extra adds `pytest` and `toml`. A new `lint` extra installs `astroid`, `pylint`, and `ruff`, and the `comparables` extra, which installed only `flashgamma`, has been removed. [PR #1961](https://github.com/pymedphys/pymedphys/pull/1961), [PR #2009](https://github.com/pymedphys/pymedphys/pull/2009), [PR #2013](https://github.com/pymedphys/pymedphys/pull/2013)
 - **[Contributor facing only]** The `lint` dependency group includes `mypy` and the `types-python-dateutil`, `types-PyYAML`, `types-requests`, `types-tabulate`, and `types-toml` stubs, so CI's advisory mypy check uses locked versions. The full unit-test matrix covers every supported Python version on Ubuntu, macOS, and Windows. Dependabot proposes grouped weekly updates of the GitHub Actions, and the weekly Python dependency-update workflow regenerates the derived files and runs the non-slow tests, the documentation build, and the wheel checks before opening its pull request. `SECURITY.md` says how to report a vulnerability. [PR #2037](https://github.com/pymedphys/pymedphys/pull/2037), [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
 
-### News around this release
+### Executed-test coverage evidence
 
-- The README and documentation home page share a team roster that lists the
-  maintainers, thanks recent contributors, and records earlier contributions.
-  [PR #2799](https://github.com/pymedphys/pymedphys/pull/2799), [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033),
-  [PR #2854](https://github.com/pymedphys/pymedphys/pull/2854)
-- PyMedPhys no longer has a Discourse group. Forum-like conversation and
-  collaboration have moved to [GitHub Discussions](https://github.com/pymedphys/pymedphys/discussions).
-  [PR #1896](https://github.com/pymedphys/pymedphys/pull/1896)
-- PyMedPhys's conda-forge feedstock is archived. Its last release is 0.11.0
-  (2019), and it will not receive updates. Install current releases from PyPI
-  with pip inside a conda environment; see
-  [Installation options](https://docs.pymedphys.com/en/latest/users/get-started/installation-options.html#conda-environments).
-  [PR #2073](https://github.com/pymedphys/pymedphys/pull/2073)
+Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.
+[PR #2714](https://github.com/pymedphys/pymedphys/pull/2714)
 
-### (Potentially) breaking changes
-
-- MetersetMaps use physical leaf edges for mixed widths. Each pair requires
-  one width. Splitting a delivery between angles now raises `ValueError`
-  when the intervening interval delivers MU. Calculate the whole delivery
-  or choose groups separated by beam-off intervals.
-  [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
-
-- `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
-- `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define one ASYMY and one MLCX device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
-- The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
-- `pymedphys gui` now serves only the computer that runs it. It listens on `127.0.0.1` instead of every network interface, and accepts the WebSocket connections that run the apps only when they are addressed to `localhost` or `127.0.0.1`, which protects those connections against DNS rebinding. To serve other computers, for example from a department server, pass the address to listen on with the new `--address` option, such as `pymedphys gui --address 0.0.0.0`. The apps have no login and handle patient data, so anyone who can reach that address and port can use them, over unencrypted HTTP. The GUI also turns off Streamlit's usage statistics. It passes these settings to Streamlit on the command line, so they override Streamlit's configuration files and environment variables: a `server.address` set there no longer takes effect; use `--address` instead. See [Graphical apps](https://docs.pymedphys.com/en/latest/users/ref/cli/gui.html). [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166), [PR #2167](https://github.com/pymedphys/pymedphys/pull/2167)
-- `pymedphys[mosaiq]` no longer installs attrs, scikit-learn, SQLAlchemy, or toml. Install `pymedphys[trf,mosaiq]` to identify TRF files against Mosaiq, and `pymedphys[user]` for everything else. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
-- The `dev` and `docs` extras are removed, and `pymedphys[all]` no longer installs linters, type checkers, or the documentation toolchain. Contributors get these from dependency groups with `uv sync` in a source checkout. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
-- The unused `lint`, `doctests`, and `propagate` extras have been removed. Install `pymedphys[tests]` to run the test suite; development tools, such as ruff and pylint, come from dependency groups with `uv sync` in a source checkout. PyMedPhys no longer directly requires `setuptools` or `typing-extensions`; its typing imports now use the standard library. The `user` and `all` extras drop direct requirements for `anyio`, `dicompyler-core`, `packaging`, and `trio-asyncio`, PyMedPhys no longer lists `networkx` for its documentation build, and relies on pylint to install `astroid`. Other dependencies still install some of these packages transitively; applications that use them must declare their own requirements. The lockfile loses ten packages, including Flask and Werkzeug, following removal of the unused `dash` dependency. [PR #2138](https://github.com/pymedphys/pymedphys/pull/2138), [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
-- `pymedphys.gamma` takes two named grids and returns a `GammaGrid`, or a tuple of them for lists of criteria. Its options are keyword-only, nine of them are renamed, and `quiet` is removed; see "`pymedphys.gamma` takes two grids and returns a `GammaGrid`" above for the changes each call needs. Gamma values and pass counts can differ from v0.41.0, including with the default search step, because the search step is now calculated by multiplication, and its rounding can change how many points a search shell samples and where, as that section describes. [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661)
-- The MetersetMap app passes the `[gamma]` table of its configuration to `pymedphys.gamma` as written, so the table must use the option names of this release. In an existing `config.toml`, rename `dose_percent_threshold` to `dose_criterion_percent`, `distance_mm_threshold` to `distance_criterion_mm`, `lower_percent_dose_cutoff` to `lower_dose_cutoff_percent`, and `max_gamma` to `gamma_cap`; replace `local_gamma = true` with `normalisation = "local"` and `local_gamma = false` with `normalisation = "global"`; and delete `quiet`. The table under "`pymedphys.gamma` takes two grids and returns a `GammaGrid`" above lists every renamed option. [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661)
-- `pymedphys.gamma` results can change for reference doses stored as float32, float16, or extended precision, which are now calculated in float64, and it raises `TypeError` for doses of complex, object, or text values, which v0.41.0 accepted for a complex reference dose and, with the SciPy interpolator, for such evaluation doses, and `ValueError` for a dose holding an infinity; see "Gamma is calculated in float64 whatever the dtype of either dose" above. [PR #2848](https://github.com/pymedphys/pymedphys/pull/2848)
-- `pymedphys.gamma` results change for evaluation grids with a single-value axis, such as single-slice evaluation doses; see "Gamma with single-slice evaluation doses" above. The earlier values depended on the coordinate origin and could be several times too high. The default interpolator now accepts such grids instead of raising `ValueError`. [PR #2126](https://github.com/pymedphys/pymedphys/pull/2126)
-- `pymedphys.interpolate.interp`, `interp_linear_1d`, `interp_linear_2d`, and `interp_linear_3d`, and `pymedphys.gamma` with its default interpolator, return different values on axes whose cells differ in width, including axes that are evenly spaced only within the tolerances of `numpy.allclose` and axes made to be evenly spaced whose stored coordinates are rounded; on float32 axes, and integer axes with a coordinate of the axes or of the points beyond `2**53` in magnitude, that v0.41.0 passed to its compiled interpolator as they were, through `gamma`, `interp` with `skip_checks=True`, and the `interp_linear_*` functions; and at extreme scales. The earlier values were wrong, and on unevenly spaced axes without limit. Beside NaN or infinite values, including masked ones that `gamma`'s search reaches, some values change from NaN to other values, even on axes whose cells are equal in width, where v0.41.0 multiplied such a value by a weight of 0 or its arithmetic gave NaN beside an infinite value, and `gamma` can return a value where it gave NaN. `interp` now raises `ValueError` for an axis whose spacing overflows float64, and `gamma`, with either interpolator, for such an evaluation axis. Which results to recalculate, the bound `E` on the change on axes that pass the even-spacing test, and its exceptions are given in "Linear interpolation on axes whose spacing varies" above. [PR #2850](https://github.com/pymedphys/pymedphys/pull/2850)
-- `pymedphys.gamma` results change for calls that list several distance criteria, and for calls that list several criteria with `skip_once_passed=True`; see "Gamma for lists of criteria" above. A list call now returns what separate calls return. [PR #2657](https://github.com/pymedphys/pymedphys/pull/2657)
-- `pymedphys.gamma` now raises `ValueError` for inputs that gave silently wrong or missing results. NaN or infinite values in either dose grid: a NaN in the reference made every result NaN, and one in the evaluation made results NaN near it. A cap (`gamma_cap`, named `max_gamma` in v0.41.0) of 1 or less, which could report failing points as passing. A normalisation dose (`normalisation_dose`, named `global_normalisation` in v0.41.0) that is not finite and positive, including the default for an all-zero reference. Local normalisation where an analysed reference point has zero dose, which was reported as NaN and so excluded; raise `lower_dose_cutoff_percent` above zero to exclude such points explicitly. [PR #2119](https://github.com/pymedphys/pymedphys/pull/2119)
-- PyMedPhys now requires Python 3.12 or later; v0.41.0 supported Python 3.10 to 3.12. Upgrade Python to 3.12 or later before upgrading PyMedPhys, or keep v0.41.0 on Python 3.10 or 3.11. Python 3.11 reaches end of life in October 2027, and NumPy 2.5 and SciPy 1.18 already require Python 3.12. [PR #2098](https://github.com/pymedphys/pymedphys/pull/2098), [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
-- PyMedPhys now requires NumPy 2.0 or later and pandas 2.2.2 or later; v0.41.0 required NumPy 1.26 or later and pandas 1.0 or later. Upgrade both before upgrading PyMedPhys, or keep v0.41.0 with NumPy 1. NumPy 1.26.4, released in February 2024, was the last NumPy 1 release; the current releases of SciPy, contourpy, pylibjpeg-openjpeg, and tifffile require NumPy 2; and pandas 2.2.2 is the first pandas release that works with NumPy 2. [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
-- `pymedphys.data_path`, `pymedphys.zip_data_paths`, and
-  `pymedphys.zenodo_data_paths` now raise `NoHashFound` before downloading a
-  file without a recorded hash when `check_hash=True` (the default). Downloads
-  no longer add hashes to the installed package's `hashes.json`. For custom
-  data, pass a maintained hash manifest through `hash_filepath` to
-  `data_path` or `zip_data_paths`, or explicitly pass `check_hash=False` to
-  accept unverified data. Four download aliases without recorded hashes have
-  been removed: `RD.TBB_water_feet_first.dcm`, `RD.TBC_water_feet_first.dcm`,
-  `dicomorient_doses_only.zip`, and `plan-tel-monaco-upgrade.zip`. Calls using
-  these aliases must supply `url=` as well as a hash manifest or the explicit
-  opt-out.
-  [PR #2092](https://github.com/pymedphys/pymedphys/pull/2092)
-- The `user` extra no longer installs `anthropic` or lists `trio` as a direct dependency. Both are now in a new `ai` extra, with `httpx2`. Only the experimental Mosaiq chat app in the GUI needs them; install them with `pip install "pymedphys[user,ai]"`. The app sends questions and query results to Anthropic's API, so it is now opt-in. Without the extra the rest of the GUI still loads, and the chat app says how to install it; before, a missing AI package stopped the whole GUI from loading. The `all` extra includes the `ai` packages. `anthropic` is no longer pinned to 0.29.0. [PR #1961](https://github.com/pymedphys/pymedphys/pull/1961), [PR #2091](https://github.com/pymedphys/pymedphys/pull/2091)
-- The `all`, `dicom`, `tests`, and `user` extras and the `docs` dependency group now require `pydicom>=3.0`. In v0.41.0, extras that depended on pydicom required `>=2.0.0`. Continuous integration tests only pydicom 3, and the planned de-identification engine uses `dcmwrite(..., enforce_file_format=True)`, which pydicom 3.0 added. Installations using these extras must upgrade any pydicom 2 pin. [PR #2067](https://github.com/pymedphys/pymedphys/pull/2067)
-- Pinnacle RTPLAN, RTDOSE, and RTSTRUCT exports now raise `MissingCTImageError` when the plan has no primary CT image. RTPLAN and RTDOSE exports raise `MissingTrialBeamsError` when the trial has no beams, and RTDOSE export raises `MissingBeamDoseError` when every beam dose file is empty or zero-filled. Previously a plan without a primary CT image or a trial without beams was logged and skipped, and `pymedphys pinnacle export` went on with its other exports; it now stops at the first of these failures. The exceptions are not yet exported from `pymedphys.pinnacle`; they are defined in the private module `pymedphys._pinnacle.pinnacle_exceptions`. Code that must continue a batch export past these failures needs to catch them. [PR #1960](https://github.com/pymedphys/pymedphys/pull/1960), [PR #2057](https://github.com/pymedphys/pymedphys/pull/2057)
-- The `url` argument of `pymedphys.data_path` and `pymedphys.zip_data_paths`
-  now accepts only `http`, `https`, and `file` URLs and raises `ValueError` for
-  any other scheme. Previously every scheme that `urllib` supports, including
-  `ftp`, was passed through unchecked.
-  [PR #2034](https://github.com/pymedphys/pymedphys/pull/2034)
-- A relative `redirect` in `~/.pymedphys/config.toml` is now resolved against
-  the directory of the config file that contains it. Previously it was
-  resolved against the directory PyMedPhys was started from, so the same
-  configuration could find different files. A configuration that relied on
-  the old behaviour can stop loading, or load a different file, after
-  upgrading. To migrate, make the `redirect` an absolute path, or rewrite it
-  relative to the config file that contains it.
-  [PR #2094](https://github.com/pymedphys/pymedphys/pull/2094)
-- The wheel and sdist no longer include the built HTML documentation, which v0.41.0 bundled under `pymedphys/docs/_build/html` and which made up most of its 7.5 MB wheel. The documentation remains at <https://docs.pymedphys.com/en/latest/>. [PR #1961](https://github.com/pymedphys/pymedphys/pull/1961), [PR #2060](https://github.com/pymedphys/pymedphys/pull/2060)
-- RT Dose conversion returns ascending patient `(z, y, x)` axes with the dose reordered to match. Its shape or index order can differ from `pixel_array`; index and plot dose/gamma with the returned axes. [PR #2066](https://github.com/pymedphys/pymedphys/pull/2066)
-- Gamma and interpolation reject invalid axis structures, including when interpolation uses `skip_checks=True`. Evaluation grids with a single-value axis are searched directly; see [PR #2126](https://github.com/pymedphys/pymedphys/pull/2126). [PR #2066](https://github.com/pymedphys/pymedphys/pull/2066)
-- The private `xyz_axes_from_dataset` option for IEC patient coordinates (`'patient'`, `'IEC patient'` or `'p'`) now raises `NotImplementedError`, because its previous output was incorrect. [PR #2066](https://github.com/pymedphys/pymedphys/pull/2066)
-- For decubitus grids, the private `get_dose_grid_structure_mask` returns
-  `(slices, rows, columns)` instead of `(slices, columns, rows)`, and
-  `DicomDose.coords` returns `(3, slices, rows, columns)` instead of
-  `(3, slices, columns, rows)`, matching `pixel_array`.
-  [PR #2110](https://github.com/pymedphys/pymedphys/pull/2110)
-- Experimental pseudonymisation now writes Person Name values within DICOM's limit of 64 characters per component group (PS3.5 Table 6.2-1). Previously the family, given, and middle names were each replaced with a hash of about 40 characters, even when empty, so every pseudonymised name was about 126 characters long and pydicom warned about it. Each non-empty name is now the first 20 characters of the same hash, and empty names stay empty. A retained name prefix or suffix is cut to the room left in the 64 characters. Pseudonymised names therefore differ from those written by earlier versions. To link earlier output to new output, truncate each of its family, given, and middle names to 20 characters, and treat the hash an empty name produced as empty. This applies to `pymedphys.experimental.pseudonymisation`, the `pymedphys experimental dicom pseudonymise` command, and the DICOM Pseudonymisation app. [PR #1944](https://github.com/pymedphys/pymedphys/pull/1944)
-- `pymedphys dicom listen` stores objects whose Patient ID contains `% / \ : * ? " < > |` or a control character in a folder with those characters encoded, for example `AB%2F123` for the Patient ID `AB/123`, which earlier versions stored in the nested folders `AB/123`. Objects stored before upgrading stay where they are, so move them, or allow for both layouts, if your workflow finds a patient's files by folder name. [PR #2152](https://github.com/pymedphys/pymedphys/pull/2152)
-- On Linux and macOS, `pymedphys icom listen` now names the archive folder of a patient whose ID or name contains a double quote with `%22` in its place, for example `123456_SMITH, JOHN %22JACK%22`, so later deliveries for such a patient go to a new folder. Earlier versions kept the double quote, which Windows does not allow. [PR #2154](https://github.com/pymedphys/pymedphys/pull/2154)
+[0.42.0]: https://github.com/pymedphys/pymedphys/compare/v0.41.0...v0.42.0
 
 ## [0.41.0]
 
