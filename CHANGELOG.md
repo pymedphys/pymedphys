@@ -24,6 +24,18 @@ Follow the [0.42 migration guide](https://docs.pymedphys.com/en/latest/users/ref
 for DICOM dose, MetersetMap, interpolation, and gamma calls.
 [PR #2871](https://github.com/pymedphys/pymedphys/pull/2871)
 
+### Dose-volume histograms
+
+Recheck plots made with the private DICOM histogram helper. It labelled
+relative values as Gy and counted every selected voxel equally even when
+the slice spacing varied. A 4 mm spacing can represent twice the volume
+of a 2 mm spacing for the same in-plane area. Use physical or effective
+dose in Gy and a uniform grid for this estimate. Unsupported units and
+uneven spacing now raise an error. A constant dose now drops from 100%
+to 0% at that dose. The mask rejects duplicate structure names, empty
+contour sequences, and conflicting frame identifiers for the selected
+structure and dose. Check registration even when identifiers agree.
+
 ### Interpolation coordinates and input checks
 
 Use `coords_known`, `coord_known` (one vector), and `coords_interp`
