@@ -131,3 +131,23 @@ def test_interpolating_an_exact_subset_preserves_large_integers(dtype):
         np.testing.assert_array_equal(subset.values, samples[[2, 0]])
         result = source.resample_like(subset)
         np.testing.assert_array_equal(result.values, samples[[2, 0]])
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.uint64])
+@pytest.mark.parametrize("large", [2**53 + 1, None])
+def test_interpolation_refuses_rounding_a_coincident_integer(dtype, large):
+    if large is None:
+        large = np.iinfo(dtype).max
+    values = np.array([[large, 2**53 + 2, 4], [1, 3, 5]], dtype=dtype)
+    grid = Grid(values, {"y": [2, 0], "x": [0, 1, 2]})
+    target = Grid(np.zeros((2, 2)), {"x": [0, 0.5], "y": [1, 2]})
+    with pytest.raises(ValueError, match="exact integer"):
+        grid.interp(**target.coords)
+    with pytest.raises(ValueError, match="exact integer"):
+        grid.resample_like(target)
+
+    # The large value is outside this exact subset. Its neighbour is
+    # representable in float64 even though it too exceeds 2**53.
+    mixed = grid.interp(x=[0.5, 1], y=2)
+    assert int(mixed.values[1]) == 2**53 + 2
+    assert grid.interp(x=[0, 0.5], y=1).shape == (2,)

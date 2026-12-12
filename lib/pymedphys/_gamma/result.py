@@ -38,10 +38,13 @@ _VERSIONED_PACKAGES = ("numpy", "scipy", "numba")
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class GammaSettings:
-    """Every setting that a gamma result was calculated with.
+    """The criteria, normalisation, search settings, and sampling details for a result.
 
     The record holds plain values only, so ``dataclasses.asdict`` gives a
-    dictionary that can be written as JSON.
+    dictionary that can be written as JSON. The memory budget controls how
+    the search divides its work and is omitted. For random subsets, an
+    integer seed is recorded when supplied. A supplied generator or NumPy's
+    global random state is identified by source only.
 
     Parameters
     ----------

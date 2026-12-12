@@ -160,3 +160,14 @@ def test_sampling_only_uses_corners_with_positive_weight():
     plane = Grid([[4.0, 8.0], [np.nan, np.nan]], {"z": [3, 1], "x": [-2, 2]})
     assert plane.sample(z=3, x=0).item() == 6
     assert np.isnan(plane.sample(z=2, x=0).item())
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_sampling_distinguishes_an_exact_plane_from_a_point_just_inside(reverse):
+    grid = Grid([[np.nan, 1, 3], [4, 8, 10]], {"z": [-1, 0], "x": [1, 3, 6]})
+    if reverse:
+        grid = grid.isel(z=slice(None, None, -1))
+    # The separation from z = 0 is positive even though 1 - 2**-54 rounds to 1.
+    z = np.array([0, -(2.0**-54)])
+    np.testing.assert_equal(grid.sample(z=z, x=2), [6, np.nan])
+    assert grid.sample(z=z[1], x=3).item() == pytest.approx(8)

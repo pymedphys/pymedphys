@@ -337,8 +337,8 @@ target vectors may increase or decrease. Use ``resample_like`` to adopt the
 coordinates and dimension order of another grid. Both methods preserve the
 input dtype when every target is an existing sample. If any position lies
 between samples, floating-point arithmetic can round integers beyond
-``2**53`` even at exact positions in the same output. Use ``sel`` to select
-an unchanged sample.
+``2**53``. A request that would round an exact sample in the same output
+raises ``ValueError``. Use ``sel`` to select those samples separately.
 
 .. code-block:: python
 
