@@ -15,13 +15,6 @@ if __name__ == "__main__":
     reference = pydicom.dcmread(str(reference_filepath), force=True)
     evaluation = pydicom.dcmread(str(evaluation_filepath), force=True)
 
-    axes_reference, dose_reference = pymedphys.dicom.zyx_and_dose_from_dataset(
-        reference
-    )
-    axes_evaluation, dose_evaluation = pymedphys.dicom.zyx_and_dose_from_dataset(
-        evaluation
-    )
-
     gamma_options = {
         "dose_criterion_percent": 1,  # This is a bit overkill here at 1%/1mm
         "distance_criterion_mm": 1,
@@ -35,16 +28,14 @@ if __name__ == "__main__":
     }
 
     result = pymedphys.gamma(
-        axes_reference,
-        dose_reference,
-        axes_evaluation,
-        dose_evaluation,
+        pymedphys.dicom.dose_grid(reference),
+        pymedphys.dicom.dose_grid(evaluation),
         **gamma_options,
     )
 
     # The gamma value at each point of the reference grid; NaN where the
     # reference dose is below the lower dose cutoff.
-    gamma = result.gamma
+    gamma = result.values
 
     print(
         f"{result.percent_passed:.1f}% passed "

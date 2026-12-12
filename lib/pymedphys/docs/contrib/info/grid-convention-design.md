@@ -21,7 +21,7 @@ The maintainers adopted the convention on 1 December 2026. From then on:
 
 Correcting code that gets an order wrong is a fix of its own, made in a pull request of its own.
 
-Rule 3's grid type is `pymedphys.Grid` ([#2847](https://github.com/pymedphys/pymedphys/pull/2847)). Its constructor checks that every dimension has a unique, non-empty name and coordinates that fit the values along it; `transpose` and `with_coordinate_system` derive grids from it; and its [reference page](../../users/ref/lib/grid.rst) documents it for users. A new public function that takes or returns a gridded array takes or returns a `pymedphys.Grid`. Use `conform_to` for matching physical samples by name and require equal coordinate systems (decision 12). Existing public functions still take and return arrays and their coordinates by position until their replacements, listed under "Where the stable surface departs", are released; none of those replacements exists yet.
+Rule 3's grid type is `pymedphys.Grid` ([#2847](https://github.com/pymedphys/pymedphys/pull/2847)). Its constructor checks that every dimension has a unique, non-empty name and coordinates that fit the values along it; `transpose` and `with_coordinate_system` derive grids from it; and its [reference page](../../users/ref/lib/grid.rst) documents it for users. A new public function that takes or returns a gridded array takes or returns a `pymedphys.Grid`. Use `conform_to` for matching physical samples by name and require equal coordinate systems (decision 12). Gamma compares two grids by dimension name. DICOM dose and MetersetMap can be read or calculated as grids. The remaining array-based interfaces are listed under "Where the stable surface departs".
 
 The existing functions of `pymedphys.interpolate` are an exception to rule 3. As #2811 plans, they stay on bare arrays, with coords in the order of the array's dimensions under rule 2, and only their parameters are renamed; `Grid.sample` takes named positions. It is pointwise and returns the value at each position it is given, shaped as the positions broadcast, and not a grid. Given positions that form a grid, as in the replacement for `dicom_dose_interpolate` under "Where the stable surface departs", it returns a gridded array without names, in the order in which the caller built the positions.
 
@@ -33,7 +33,7 @@ There was no written rule for the order of axes, and PyMedPhys's code follows at
 
 ### A wrong order passes silently on a square grid
 
-`image` below holds the same dose as `dose`, indexed [y, x] as an image is, and as a DICOM slice is stored when its Image Orientation (Patient) is (1, 0, 0, 0, 1, 0). Passing it with its coordinates in (x, y) order transposes the dose.
+`image` below holds the same dose as `dose`, indexed [y, x] as an image is, and as a DICOM slice is stored when its Image Orientation (Patient) is (1, 0, 0, 0, 1, 0). Label the image in (y, x) order and gamma matches it to the dose by name. Labelling it in (x, y) order would still compare the wrong physical points.
 
 ```{code-cell} ipython3
 import numpy as np
@@ -47,8 +47,10 @@ dose = 100 * np.exp(-((xx - 3) ** 2 / 18 + yy**2 / 72))  # dose[i_x, i_y]
 
 image = dose.T  # the same dose laid out as an image: image[i_y, i_x]
 
-right = pymedphys.gamma((x, y), dose, (x, y), dose, 2, 2)
-wrong = pymedphys.gamma((x, y), image, (x, y), dose, 2, 2)
+dose_grid = pymedphys.Grid(dose, {"x": x, "y": y})
+image_grid = pymedphys.Grid(image, {"y": y, "x": x})
+right = pymedphys.gamma(image_grid, dose_grid, 2, 2)
+wrong = pymedphys.gamma(pymedphys.Grid(image, {"x": x, "y": y}), dose_grid, 2, 2)
 print(right)
 print(wrong)
 ```
@@ -73,7 +75,7 @@ xx, yy = np.meshgrid(x, y_short, indexing="ij")
 dose_short = 100 * np.exp(-((xx - 3) ** 2 / 18 + yy**2 / 72))  # [i_x, i_y]
 
 try:
-    pymedphys.gamma((x, y_short), dose_short.T, (x, y_short), dose_short, 2, 2)
+    pymedphys.Grid(dose_short.T, {"x": x, "y": y_short})
 except ValueError as error:
     message = str(error)
 print(message)
@@ -82,37 +84,39 @@ print(message)
 ```{code-cell} ipython3
 :tags: [remove-cell]
 
-assert message.startswith("Length of items in axes_reference")
+assert "coords" in message and "x" in message
 ```
 
-### One question, two answers
+### Layout-independent gamma
 
-The order of an array changes gamma even when nothing is mislabelled. The directions of the shell search's samples start from the first dimension of the arrays, so one physical question, asked of one dose stored two ways, gives two values. Here a single reference point of dose 100 at the origin is compared with an evaluated dose of $102.235 - 2x$ on a 5 by 5 grid of 1 mm spacing, at 1%/1 mm. Both calls state their coordinates correctly.
+With the previous array interface, search directions depended on the dimension order. For the field below, the sampled result was 0.999612 in (x, y) order and 1.000764 in (y, x) order. Gamma now matches names and searches a fixed working order. Both layouts give the same sampled result.
 
 ```{code-cell} ipython3
 x = y = np.linspace(-2, 2, 5)
 xx, _ = np.meshgrid(x, y, indexing="ij")
 evaluation = 102.235 - 2 * xx  # evaluation[i_x, i_y]
 
-origin = (np.array([0.0]), np.array([0.0]))
-reference = np.array([[100.0]])
+reference = pymedphys.Grid([[100.0]], {"x": [0.0], "y": [0.0]})
+evaluation_xy = pymedphys.Grid(evaluation, {"x": x, "y": y})
 
-stored_xy = pymedphys.gamma(origin, reference, (x, y), evaluation, 1, 1)
-stored_yx = pymedphys.gamma(origin, reference, (y, x), evaluation.T, 1, 1)
+stored_xy = pymedphys.gamma(reference, evaluation_xy, 1, 1)
+stored_yx = pymedphys.gamma(
+    reference.transpose("y", "x"), evaluation_xy.transpose("y", "x"), 1, 1
+)
 exact = 2.235 / np.sqrt(5)
 
-print(f"stored [x, y]: {stored_xy.gamma[0, 0]:.6f}")
-print(f"stored [y, x]: {stored_yx.gamma[0, 0]:.6f}")
+print(f"stored [x, y]: {stored_xy.values[0, 0]:.6f}")
+print(f"stored [y, x]: {stored_yx.values[0, 0]:.6f}")
 print(f"exact:         {exact:.6f}")
 ```
 
 ```{code-cell} ipython3
 :tags: [remove-cell]
 
-assert f"{stored_xy.gamma[0, 0]:.6f}" == "0.999612"
-assert f"{stored_yx.gamma[0, 0]:.6f}" == "1.000764"
+assert f"{stored_xy.values[0, 0]:.6f}" == "1.000764"
+assert f"{stored_yx.values[0, 0]:.6f}" == "1.000764"
 assert f"{exact:.6f}" == "0.999522"
-assert stored_xy.passed == 1 and stored_yx.passed == 0
+assert stored_xy.passed == 0 and stored_yx.passed == 0
 
 # The exact value describes this fixture: the evaluated dose is 102.235 at
 # x = 0, falls by 2 for each mm of x, and does not vary with y, so linear
@@ -127,7 +131,7 @@ assert x[0] <= minimiser <= x[-1] and y[0] <= 0 <= y[-1]
 assert f"{minimiser:.3f}" == "0.894"
 ```
 
-Stored [x, y] the point passes with 0.999612, and stored [y, x] it fails with 1.000764. With positions in units of the distance criterion and the dose difference $d = 2.235 - 2x$ in units of the dose criterion, the exact value is the distance from the origin to that plane, $\min_{x,y} \sqrt{x^2 + y^2 + (2.235 - 2x)^2} = 2.235/\sqrt{5} \approx 0.999522$, reached at $x = 0.894$ mm, inside the grid. Once gamma takes grids, it searches both in one working order (decision 9), so this question will get one answer however either grid is stored. For dimensions named x and y that order is (y, x), so the answer will be the second value above. The search's sampling error remains: the working order makes the answer unique, not exact.
+The exact value is 0.999522, reached at x = 0.894 mm inside the grid. The shell search reports 1.000764 in either layout and the point fails at 1%/1 mm. A common working order removes layout dependence. The sampled search still has finite resolution.
 
 ### An order has a meaning in one coordinate system only
 
@@ -196,8 +200,7 @@ The 1.0 roadmap ([#2140](https://github.com/pymedphys/pymedphys/issues/2140)) de
 
 | Name today | Departure | What replaces it |
 | --- | --- | --- |
-| `pymedphys.gamma(axes_reference, dose_reference, axes_evaluation, dose_evaluation, ...)` | Coordinates and values travel separately and are matched by position | `pymedphys.gamma(reference, evaluation, ...)`, with two grids matched by name, and no other call form (decision 11) |
-| `GammaResult.gamma` and `.axes` | An array and a tuple, where a grid holds both | `pymedphys.gamma` returns a `GammaGrid` (decision 4) |
+| Previous `pymedphys.gamma` signature | Coordinates and values travel separately and are matched by position | `pymedphys.gamma(reference, evaluation, ...)`, with two grids matched by name, and no other call form (decision 11) |
 | `pymedphys.dicom.zyx_and_dose_from_dataset` | An order in its name, and coordinates and values returned separately | `pymedphys.dicom.dose_grid`, which returns a grid with dimensions `("z", "y", "x")` and ascending coordinates, in the DICOM patient coordinate system |
 | `pymedphys.dicom.dicom_dose_interpolate` | Coordinates taken as a tuple in (z, y, x) order, which it calls "DICOM order" | `grid.sample(z=zz, y=yy, x=xx)`, with `grid = pymedphys.dicom.dose_grid(dataset)` and `zz, yy, xx = np.meshgrid(z, y, x, indexing="ij", sparse=True)`. `Grid.sample` takes positions by dimension name and is pointwise: given `z`, `y`, and `x` as they are, two coordinates on each dimension give two values, where `dicom_dose_interpolate` gives all eight combinations |
 | `axes_known`, `axis_known`, and `axes_interp` in `pymedphys.interpolate` | `axes` for coordinates | `coords_known`, `coord_known`, and `coords_interp`. The functions themselves stay on bare arrays, as #2811 plans, so `interp` with `coords_interp` and `keep_dims=True` still returns a gridded array: an exception to rule 3 (see "Status") |
@@ -216,7 +219,7 @@ These already comply: `slice_axis`, `points_interp`, `keep_dims`, and `interp_co
 
 ## Decisions
 
-The maintainers made these decisions on 1 December 2026. Decisions 1 to 10 answer #2811's, with its numbering, and where #2811's text differs from a decision recorded here, this note holds. This note and its `AGENTS.md` section record decision 1, and decision 3's rename has merged. [#2847](https://github.com/pymedphys/pymedphys/pull/2847) implements decision 2's carrier, `pymedphys.Grid`, with its reference page; decision 3's names `Grid`, `dims`, `coords`, `values`, and `coordinate_system`; decision 12's `with_coordinate_system`; and decision 14's names of dimensions. [#2845](https://github.com/pymedphys/pymedphys/pull/2845) implements decision 13's conversion of positions, `pymedphys.coordinate_systems.convert_points` and `transform`, with `PatientSetup`; its conversion of grids is not implemented yet. The rest are not implemented yet, including the replacements under "Where the stable surface departs", gamma's matching of two grids, and the user guide; the pull requests that implement them refer to #2811.
+The maintainers made these decisions on 1 December 2026. Decisions 1 to 10 answer #2811's, with its numbering, and where #2811's text differs from a decision recorded here, this note holds. This note and its `AGENTS.md` section record decision 1, and decision 3's rename has merged. [#2847](https://github.com/pymedphys/pymedphys/pull/2847) implements decision 2's carrier, `pymedphys.Grid`, with its reference page; decision 3's names `Grid`, `dims`, `coords`, `values`, and `coordinate_system`; decision 12's `with_coordinate_system`; and decision 14's names of dimensions. [#2845](https://github.com/pymedphys/pymedphys/pull/2845) implements decision 13's conversion of positions, `pymedphys.coordinate_systems.convert_points` and `transform`, with `PatientSetup`; its conversion of grids is not implemented yet. The initial #2811 migration adds the DICOM and MetersetMap grid producers and two-grid gamma. Later grid operations, the conversion of grids between coordinate systems, and the remaining vocabulary sweep are tracked separately.
 
 | # | Decision | Why |
 | --- | --- | --- |

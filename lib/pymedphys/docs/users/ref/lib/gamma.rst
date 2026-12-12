@@ -7,21 +7,46 @@ Summary
 *******
 
 :func:`pymedphys.gamma` compares two dose grids with the gamma index. It
-returns a :class:`pymedphys.GammaResult`, which holds the gamma values
-together with the numbers of analysed and passing points and every setting
-that was used, so that a percentage is never separated from its counts or
-from the criteria behind it.
+returns a :class:`pymedphys.GammaGrid`, which holds the gamma values
+together with the numbers of analysed and passing points, the criteria,
+normalisation, and search settings used for the comparison.
 
 .. code-block:: python
 
-    result = pymedphys.gamma(
-        axes_reference, dose_reference, axes_evaluation, dose_evaluation, 3, 2
-    )
+    reference = pymedphys.dicom.dose_grid(reference_dataset)
+    evaluation = pymedphys.dicom.dose_grid(evaluation_dataset)
+    result = pymedphys.gamma(reference, evaluation, 3, 2)
 
-    result.gamma  # gamma on the reference grid; NaN where a point was not analysed
-    result.passed, result.analysed  # the counts behind the percentage
-    result.percent_passed  # the percentage of analysed points with gamma <= 1
-    result.settings  # every setting the calculation used
+    result.values  # gamma on the reference grid; NaN where a point was not analysed
+    counts = result.counts
+    counts.passed, counts.analysed  # the counts behind the percentage
+    counts.percent_passed  # the percentage of analysed points with gamma <= 1
+    result.settings  # criteria, normalisation, search, and subset selection
+
+For a random subset, the settings record an integer seed you supply.
+With a generator or NumPy's global random state, they record the source
+only. To repeat a sample, use the same NumPy version, integer seed, subset
+size, and eligible reference points with the same dimension names.
+Gamma orders the coordinates before sampling, so reversing or transposing
+a grid keeps the same physical sample. The memory budget controls how
+the search divides its work and is omitted from the settings.
+
+For other sources, construct each ``Grid`` with the coordinate vectors in
+the order of that array's dimensions. Gamma matches names and searches both
+in a common working order. It returns the reference layout and reports
+the eligible count before sampling in ``result.settings.eligible``. Use
+matching dose units and a common physical frame for the two inputs.
+
+For two DICOM dose grids, gamma checks Dose Units and Dose Type, including
+coded quantities and modifiers. It rejects missing terms or incompatible
+quantities. Check the physical frame, summation context, models and relative
+normalisation yourself. A plain grid carries no dose interpretation.
+
+Selecting a plane with ``reference.isel(z=0)`` keeps its z coordinate.
+Equal-dose planes 10 mm apart give gamma 5 at 2 mm. Only call
+``plane.drop_fixed("z")`` on both planes for an in-plane comparison.
+``result.isel(z=0).counts`` reports that plane's counts while
+``result.settings.eligible`` describes the original calculation.
 
 A list for either criterion gives a tuple with one result for each
 combination. Each is exactly what a call with that pair alone returns.
@@ -29,20 +54,19 @@ combination. Each is exactly what a call with that pair alone returns.
 .. code-block:: python
 
     results = pymedphys.gamma(
-        axes_reference,
-        dose_reference,
-        axes_evaluation,
-        dose_evaluation,
+        reference,
+        evaluation,
         [3, 2],
         [3, 2, 1],
     )
 
     for result in results:
+        counts = result.counts
         dose = result.settings.dose_criterion_percent
         distance = result.settings.distance_criterion_mm
         print(
-            f"{dose:g}%/{distance:g} mm: {result.percent_passed:.1f}% "
-            f"({result.passed} of {result.analysed})"
+            f"{dose:g}%/{distance:g} mm: {counts.percent_passed:.1f}% "
+            f"({counts.passed} of {counts.analysed})"
         )
 
 The how-to guides :doc:`from DICOM files </users/howto/gamma/from-dicom>`,
@@ -60,8 +84,8 @@ API
 Results
 =======
 
-.. autoclass:: pymedphys.GammaResult()
-    :members: percent_passed
+.. autoclass:: pymedphys.GammaGrid()
+    :members: counts, passed, analysed, percent_passed, settings, provenance
 
 .. autoclass:: pymedphys.GammaSettings()
 
@@ -71,7 +95,7 @@ Counting the points of a gamma array
 ====================================
 
 A result carries its own counts. These functions count the points of any
-other gamma array, such as the part of ``result.gamma`` within a region of
+other gamma array, such as the part of ``result.values`` within a region of
 interest, by the same rules. Raising the lower dose cutoff, for example,
 does not need a new calculation: keep the points already analysed whose
 reference dose is at or above the new cutoff. Compare the reference dose
@@ -83,9 +107,9 @@ differently.
 
 .. code-block:: python
 
-    reference = np.asarray(dose_reference, dtype=np.float64)
-    keep = reference >= 0.5 * result.settings.normalisation_dose
-    counts = pymedphys.gamma_pass_counts(np.where(keep, result.gamma, np.nan))
+    reference_dose = np.asarray(reference.values, dtype=np.float64)
+    keep = reference_dose >= 0.5 * result.settings.normalisation_dose
+    counts = pymedphys.gamma_pass_counts(np.where(keep, result.values, np.nan))
 
 .. autofunction:: pymedphys.gamma_pass_counts
 
@@ -106,15 +130,10 @@ Gamma at a reference point is a minimum over the whole evaluation dose.
 the point, ``search_step_fraction`` of the distance criterion apart, with the
 evaluation dose interpolated linearly at points no farther apart on each
 shell. Both interpolators, ``"pymedphys"`` and ``"scipy"``, interpolate
-linearly on evaluation coordinates converted to float64. NumPy combines
-the reference coordinates with the shell offsets to build the query array.
-SciPy then converts that array to float64, which can round a position even
-on the zero-radius shell. For the ``"pymedphys"`` interpolator, supply float64
-reference coordinates if their dtype is unsupported by Numba, such as
-``numpy.longdouble`` on platforms where it is wider than float64. Conversion
-to float64 can round wider floating-point coordinates and integers beyond
-``2**53`` in magnitude. Recenter both grids before conversion when the
-offsets are small relative to the coordinates.
+linearly using float64 coordinates. Grid construction converts coordinates
+to float64, which can round wider floating-point coordinates and integers
+beyond ``2**53`` in magnitude. Recenter both grids before construction when
+the offsets are small relative to the coordinates.
 
 - In exact arithmetic, the search can only overestimate gamma, because
   every point it samples is a candidate for the minimum, although values
@@ -285,8 +304,9 @@ dose :math:`99.5 - 20x` on a grid at 1 mm spacing over
 exact minimum is 0.510, at the end of the grid. Gamma is reported as 2.480,
 so the point, which passes, is reported as failing.
 
-On a grid narrower than the search step, the order of the evaluation axes
-decides what is found, and neither order avoids the excess in every case.
+On a grid narrower than the search step, the direction of the first
+sample on each shell can affect the result. The named-grid API uses a
+common search order regardless of how either grid is stored.
 Compare a single reference point of dose 100 at the origin with an evaluation
 grid that is 0.02 mm wide along :math:`x`, at :math:`x = \pm 0.01` mm, and
 spans :math:`-2 \le y \le 2` mm at 1 mm spacing, with the dose
@@ -294,18 +314,13 @@ spans :math:`-2 \le y \le 2` mm at 1 mm spacing, with the dose
 :math:`G = 4` and the bound is 0.326. The exact minimum is 0.567, at
 :math:`(0, 0.55)` mm, inside the grid but 0.01 mm from two of its edges.
 
-- With :math:`x` as the first axis of the evaluation grid, gamma is reported
-  as 1.176, an overestimate of 0.609, nearly twice the bound.
-- With :math:`y` as the first axis, gamma is reported as 0.603, within the
-  bound. In two dimensions, the first sample of each shell lies in the
-  positive direction of the first axis with more than one value, here
-  towards the minimum.
-- With the dose :math:`102.3375 + 4y` instead, the minimum is at
-  :math:`(0, -0.55)` mm, and both orders report 1.176.
-- With the steeper dose :math:`122.01375 - 40y` and :math:`x` first, the
-  exact minimum is 0.550 and the bound is 3.163. Gamma is reported as 10.018,
-  an overestimate of nearly three times the bound.
-
+Both storage orders give 0.603. The first sample on each shell points
+in the positive :math:`y` direction, towards the minimum. Reversing the
+gradient to :math:`102.3375 + 4y` puts the minimum at :math:`(0, -0.55)` mm.
+Both layouts then give 1.176, exceeding the exact minimum by 0.609.
+For the steeper dose :math:`122.01375 + 40y`, the exact minimum is 0.550
+and the bound is 3.163. Gamma is reported as 10.018, an overestimate of
+nearly three times the bound.
 
 **************
 What is stable
@@ -315,7 +330,7 @@ Stable from version 0.42.0:
 
 - the definition of gamma, and that a point passes when its gamma is at most
   1;
-- NaN in ``result.gamma`` meaning that a point was not analysed;
+- NaN in ``result.values`` meaning that a point was not analysed;
 - a call with lists of criteria returning what separate calls return;
 - the documented attributes of the result classes and the options of
   :func:`pymedphys.gamma`.
@@ -331,7 +346,7 @@ choice.
 
 A result is a snapshot. Its arrays are read-only copies that share no memory
 with the inputs, and they stay read-only when a result is copied or
-unpickled; ``result.gamma.copy()`` gives an array that can be edited. Results
+unpickled; ``result.values.copy()`` gives an array that can be edited. Results
 compare by identity. A pickled result is for use with the version of
 PyMedPhys that made it.
 
@@ -353,10 +368,10 @@ a list, and several options had other names.
       - Notes
     * - ``dose_percent_threshold``
       - ``dose_criterion_percent``
-      - Still the fifth positional argument.
+      - The third positional argument.
     * - ``distance_mm_threshold``
       - ``distance_criterion_mm``
-      - Still the sixth positional argument.
+      - The fourth positional argument.
     * - ``lower_percent_dose_cutoff``
       - ``lower_dose_cutoff_percent``
       -
@@ -382,34 +397,39 @@ a list, and several options had other names.
       - removed
       - It had no effect. Configure :mod:`logging` to see progress messages.
 
-Options after the two criteria must now be passed by keyword, under their
-new names. The old names are not accepted.
+Pass the two grids and criteria, then supply any options by keyword using
+the names above.
 
 .. code-block:: python
 
-    grids = (axes_reference, dose_reference, axes_evaluation, dose_evaluation)
+    arrays = (axes_reference, dose_reference, axes_evaluation, dose_evaluation)
 
     # Before
     gamma = pymedphys.gamma(
-        *grids, 3, 2, lower_percent_dose_cutoff=10, local_gamma=True, max_gamma=2
+        *arrays, 3, 2, lower_percent_dose_cutoff=10, local_gamma=True, max_gamma=2
     )
     valid = gamma[~np.isnan(gamma)]
     percent_passed = 100 * np.count_nonzero(valid <= 1) / valid.size
 
-    # From 0.42.0
+    # From 0.42.0, for arrays indexed [z, y, x]
+    dims = ("z", "y", "x")
+    reference = pymedphys.Grid(dose_reference, dict(zip(dims, axes_reference, strict=True)))
+    evaluation = pymedphys.Grid(dose_evaluation, dict(zip(dims, axes_evaluation, strict=True)))
     result = pymedphys.gamma(
-        *grids, 3, 2, lower_dose_cutoff_percent=10, normalisation="local", gamma_cap=2
+        reference, evaluation, 3, 2,
+        lower_dose_cutoff_percent=10, normalisation="local", gamma_cap=2
     )
-    gamma = result.gamma
-    percent_passed = result.percent_passed
-    print(f"{result.passed} of {result.analysed} analysed points passed")
+    gamma = result.values
+    counts = result.counts
+    percent_passed = counts.percent_passed
+    print(f"{counts.passed} of {counts.analysed} analysed points passed")
 
     # Before, with lists of criteria
-    gammas = pymedphys.gamma(*grids, [3, 2], [2, 1])
+    gammas = pymedphys.gamma(*arrays, [3, 2], [2, 1])
     gamma = gammas[(3, 1)]
 
     # From 0.42.0: a tuple, dose criteria varying slowest
-    results = pymedphys.gamma(*grids, [3, 2], [2, 1])
+    results = pymedphys.gamma(reference, evaluation, [3, 2], [2, 1])
     by_criteria = {
         (
             result.settings.dose_criterion_percent,
@@ -417,15 +437,11 @@ new names. The old names are not accepted.
         ): result
         for result in results
     }
-    gamma = by_criteria[(3, 1)].gamma
+    gamma = by_criteria[(3, 1)].values
 
-A result is not an array. Code that passes it to most NumPy functions, such
-as ``np.nanmax``, or does arithmetic or comparisons between it and a NumPy
-array raises a ``TypeError`` that says to use ``result.gamma``. Converting it
-with ``np.asarray`` or ``np.array`` instead gives an object array holding the
-result, so that results can be collected in an array. Indexing a result, and
-arithmetic or order comparisons with a Python number, such as ``result > 1``,
-raise Python's own ``TypeError``, which does not mention ``result.gamma``.
+Use ``result.values`` for NumPy operations or numeric indexing. A
+``GammaGrid`` raises ``TypeError`` if passed directly to NumPy, including
+``np.asarray`` and ``np.array``. Use a tuple or list to hold several results.
 
 A list of criteria now gives, for each pair, exactly what a separate call
 with that pair gives. Before version 0.42.0 the pairs of a list were searched

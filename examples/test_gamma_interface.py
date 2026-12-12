@@ -120,8 +120,8 @@ class GammaCallTests(unittest.TestCase):
             with self.subTest(worker=name):
                 options, interface, as_array = worker.gamma_call(EARLIER_OPTIONS)
                 self.assertEqual(options, RENAMED_OPTIONS)
-                self.assertEqual(interface, "result")
-                self.assertIs(as_array(types.SimpleNamespace(gamma=array)), array)
+                self.assertEqual(interface, "grid")
+                self.assertIs(as_array(types.SimpleNamespace(values=array)), array)
 
     def test_global_gamma_selects_global_normalisation(self):
         for name, worker in self.workers.items():
@@ -150,10 +150,14 @@ class GammaCallTests(unittest.TestCase):
         }
         for name, worker in self.workers.items():
             with self.subTest(worker=name):
-                call_options, _, as_array = worker.gamma_call(options)
-                gamma = as_array(
-                    pymedphys.gamma(axis, reference, axis, evaluation, **call_options)
+                call_options, interface, as_array = worker.gamma_call(options)
+                call_args = worker.gamma_arguments(
+                    interface, axis, reference, axis, evaluation
                 )
+                self.assertTrue(
+                    all(isinstance(grid, pymedphys.Grid) for grid in call_args)
+                )
+                gamma = as_array(pymedphys.gamma(*call_args, **call_options))
                 # A 2% difference against a 3% local criterion at each of
                 # the five points above the cutoff.
                 self.assertTrue(np.isnan(gamma[0]))

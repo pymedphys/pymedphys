@@ -331,6 +331,47 @@ def dose_grid(dataset, *, storage_order: bool = False) -> DoseGrid:
     return DoseGrid(dataset, storage_order=storage_order)
 
 
+def _code_identity(code: _DoseCode | None):
+    # Display text may differ, including translations of the same code.
+    if code is None:
+        return None
+    return code.scheme, code.version, code.value
+
+
+def check_dose_compatibility(reference: DoseGrid, evaluation: DoseGrid) -> None:
+    """Fail before comparing incompatible RT Dose quantities (PS3.3 C.8.8.3)."""
+    for name, term, other, code, other_code in (
+        (
+            "DoseUnits",
+            reference.dose_units,
+            evaluation.dose_units,
+            reference.dose_units_code,
+            evaluation.dose_units_code,
+        ),
+        (
+            "DoseType",
+            reference.dose_type,
+            evaluation.dose_type,
+            reference.dose_type_code,
+            evaluation.dose_type_code,
+        ),
+    ):
+        if term is None or term != other:
+            raise ValueError(f"Gamma requires matching RT Dose {name} on both grids.")
+        if term == "CODED" and (code is None or other_code is None):
+            raise ValueError(f"Gamma needs a code for each CODED {name}.")
+        if (
+            code is not None
+            and other_code is not None
+            and _code_identity(code) != _code_identity(other_code)
+        ):
+            raise ValueError(f"Gamma requires matching RT Dose {name} codes.")
+    if {_code_identity(c) for c in reference.dose_type_modifiers} != {
+        _code_identity(c) for c in evaluation.dose_type_modifiers
+    }:
+        raise ValueError("Gamma requires matching RT Dose type modifiers.")
+
+
 def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):
     """Interpolate dose at every combination of three coordinate vectors.
 

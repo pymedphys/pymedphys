@@ -42,11 +42,15 @@ def test_dose_interpretation_survives_selection_and_copy(
 ):
     ds = rtdose("FFDL")
     ds.DoseUnits, ds.DoseType, ds.DoseSummationType = units, kind, summation
-    ds.PixelRepresentation = 1
-    ds.PixelData = (np.arange(60, dtype="<i4") - 40).tobytes()
+    minimum = 0
+    if kind == "ERROR":
+        minimum = -40
+        ds.PixelRepresentation = 1
+        ds.PixelData = (np.arange(60, dtype="<i4") + minimum).tobytes()
     grid = pymedphys.dicom.dose_grid(ds, storage_order=stored)
     ds.DoseUnits = "CODED"
-    assert grid.values.min() == pytest.approx(-40 * DOSE_GRID_SCALING)
+    assert grid.values.min() == pytest.approx(minimum * DOSE_GRID_SCALING)
+    assert grid.values.max() == pytest.approx((minimum + 59) * DOSE_GRID_SCALING)
     plane = grid.isel(z=1).transpose("x", "y").ascending()
     for item in [
         grid,
@@ -104,3 +108,58 @@ def test_coded_dose_is_a_snapshot_including_interpretation_modifiers():
     ds.add_new(0x30040020, "SQ", [_item("A"), _item("B")])
     with pytest.raises(ValueError, match="one item"):
         pymedphys.dicom.dose_grid(ds)
+
+
+@pytest.mark.parametrize(
+    "keyword,value",
+    [
+        ("DoseUnits", "RELATIVE"),
+        ("DoseType", "ERROR"),
+        ("DoseType", "EFFECTIVE"),
+        ("DoseUnits", None),
+        ("DoseType", None),
+    ],
+)
+def test_gamma_rejects_different_or_missing_quantities(keyword, value):
+    ds = rtdose("HFS")
+    reference = pymedphys.dicom.dose_grid(ds).isel(z=0)
+    setattr(ds, keyword, value)
+    evaluation = pymedphys.dicom.dose_grid(ds).isel(z=0)
+    with pytest.raises(ValueError, match=keyword):
+        pymedphys.gamma(reference, evaluation, 3, 2, interpolator="scipy")
+
+
+def test_gamma_checks_code_identity_and_allows_different_summation_context():
+    ds = rtdose("HFS")
+    ds.DoseUnits = "CODED"
+    unit = _item("A")
+    ds.add_new(0x30040020, "SQ", [unit])
+    reference = pymedphys.dicom.dose_grid(ds)
+    ds.DoseSummationType = "BEAM"
+    unit.CodeMeaning = "Translation"
+    evaluation = pymedphys.dicom.dose_grid(ds)
+    assert (
+        pymedphys.gamma(
+            reference, evaluation, 3, 2, interpolator="scipy"
+        ).percent_passed
+        == 100
+    )
+    unit.CodeValue = "B"
+    with pytest.raises(ValueError, match="DoseUnits"):
+        pymedphys.gamma(reference, pymedphys.dicom.dose_grid(ds), 3, 2)
+    del ds[0x30040020]
+    with pytest.raises(ValueError, match="CODED"):
+        pymedphys.gamma(reference, pymedphys.dicom.dose_grid(ds), 3, 2)
+
+
+def test_distinct_type_modifiers_are_not_interchangeable():
+    ds = rtdose("HFS")
+    ds.DoseType = "CODED"
+    kind = _item("TYPE")
+    kind.add_new(0x30040022, "SQ", [_item("A")])
+    ds.add_new(0x30040021, "SQ", [kind])
+    ds.add_new(0x30040024, "SQ", [_item("INTENT")])
+    reference = pymedphys.dicom.dose_grid(ds)
+    kind[0x30040022].value[0].CodeValue = "B"
+    with pytest.raises(ValueError, match="modifiers"):
+        pymedphys.gamma(reference, pymedphys.dicom.dose_grid(ds), 3, 2)

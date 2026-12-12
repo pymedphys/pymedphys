@@ -45,13 +45,7 @@ DATA_OPTION_LABELS = {
 
 LEAF_PAIR_WIDTHS = (10,) + (5,) * 78 + (10,)
 MAX_LEAF_GAP = 410
-GRID_RESOLUTION = 1
-GRID = pymedphys.metersetmap.grid(
-    max_leaf_gap=MAX_LEAF_GAP,
-    grid_resolution=GRID_RESOLUTION,
-    leaf_pair_widths=LEAF_PAIR_WIDTHS,
-)
-COORDS = (GRID["jaw"], GRID["mlc"])
+GRID_SPACING = 1
 
 
 def sidebar_overview():
@@ -216,11 +210,6 @@ def get_input_data_ui(
     return results
 
 
-@st.cache_data
-def to_tuple(array):
-    return tuple(map(tuple, array))
-
-
 def gamma_description(settings):
     """What a gamma result tested: its normalisation, criteria and cutoff."""
     return (
@@ -233,20 +222,26 @@ def gamma_description(settings):
 
 def gamma_statistics(gamma_result):
     """How many analysed points passed, with the mean and largest gamma."""
-    valid_gamma = gamma_result.gamma[~np.isnan(gamma_result.gamma)]
+    values = gamma_result.values
+    valid_gamma = values[~np.isnan(values)]
+    counts = gamma_result.counts
+    if not counts.analysed:
+        return "No points analysed"
 
     return (
-        f"Passed: {gamma_result.percent_passed:.2f}% "
-        f"({gamma_result.passed} of {gamma_result.analysed} points) | "
+        f"Passed: {counts.percent_passed:.2f}% "
+        f"({counts.passed} of {counts.analysed} points) | "
         f"Mean Gamma: {np.mean(valid_gamma):.2f} | "
         f"Max Gamma: {np.max(valid_gamma):.2f}"
     )
 
 
 def plot_gamma_hist(gamma_result):
-    valid_gamma = gamma_result.gamma[~np.isnan(gamma_result.gamma)]
+    values = gamma_result.values
+    valid_gamma = values[~np.isnan(values)]
 
-    plt.hist(valid_gamma, 50, density=True)
+    if valid_gamma.size:
+        plt.hist(valid_gamma, 50, density=True)
     plt.title(
         f"{gamma_description(gamma_result.settings)}\n{gamma_statistics(gamma_result)}"
     )
@@ -260,29 +255,30 @@ def plot_and_save_results(
     header_text="",
     footer_text="",
 ):
-    gamma = gamma_result.gamma
+    gamma = gamma_result.values
     reference_filepath = png_record_directory.joinpath("reference.png")
     evaluation_filepath = png_record_directory.joinpath("evaluation.png")
     diff_filepath = png_record_directory.joinpath("diff.png")
     gamma_filepath = png_record_directory.joinpath("gamma.png")
 
-    diff = evaluation_metersetmap - reference_metersetmap
+    reference_values = reference_metersetmap.values
+    evaluation_metersetmap = evaluation_metersetmap.conform_to(reference_metersetmap)
+    evaluation_values = evaluation_metersetmap.values
+    diff = evaluation_values - reference_values
 
-    largest_metersetmap = np.max(
-        [np.max(evaluation_metersetmap), np.max(reference_metersetmap)]
-    )
+    largest_metersetmap = np.max([np.max(evaluation_values), np.max(reference_values)])
     largest_diff = np.max(np.abs(diff))
 
     imageio.imwrite(
         reference_filepath,
         st_misc.normalize_and_convert_to_uint8(
-            reference_metersetmap, vmin=0, vmax=largest_metersetmap
+            reference_values, vmin=0, vmax=largest_metersetmap
         ),
     )
     imageio.imwrite(
         evaluation_filepath,
         st_misc.normalize_and_convert_to_uint8(
-            evaluation_metersetmap, vmin=0, vmax=largest_metersetmap
+            evaluation_values, vmin=0, vmax=largest_metersetmap
         ),
     )
     imageio.imwrite(
@@ -327,24 +323,25 @@ def plot_and_save_results(
 
     plt.sca(axs[2, 0])
     pymedphys.metersetmap.display(
-        GRID, reference_metersetmap, vmin=0, vmax=largest_metersetmap
+        reference_metersetmap, vmin=0, vmax=largest_metersetmap
     )
     axs[2, 0].set_title("Reference MetersetMap")
 
     plt.sca(axs[2, 1])
     pymedphys.metersetmap.display(
-        GRID, evaluation_metersetmap, vmin=0, vmax=largest_metersetmap
+        evaluation_metersetmap, vmin=0, vmax=largest_metersetmap
     )
     axs[2, 1].set_title("Evaluation MetersetMap")
 
     plt.sca(axs[3, 0])
+    diff_grid = reference_metersetmap.with_values(diff)
     pymedphys.metersetmap.display(
-        GRID, diff, cmap="seismic", vmin=-largest_diff, vmax=largest_diff
+        diff_grid, cmap="seismic", vmin=-largest_diff, vmax=largest_diff
     )
     plt.title("Evaluation - Reference")
 
     plt.sca(axs[3, 1])
-    pymedphys.metersetmap.display(GRID, gamma, cmap="coolwarm", vmin=0, vmax=2)
+    pymedphys.metersetmap.display(gamma_result, cmap="coolwarm", vmin=0, vmax=2)
     plt.title(gamma_description(gamma_result.settings))
 
     plt.sca(ax_hist)
@@ -355,30 +352,29 @@ def plot_and_save_results(
 
 @st.cache_data(hash_funcs={pymedphys.Delivery: hash})
 def calculate_metersetmap(delivery):
-    return delivery.metersetmap(
+    return delivery.metersetmap_grid(
         max_leaf_gap=MAX_LEAF_GAP,
-        grid_resolution=GRID_RESOLUTION,
+        spacing=GRID_SPACING,
         leaf_pair_widths=LEAF_PAIR_WIDTHS,
     )
 
 
 def calculate_batch_metersetmap(deliveries):
-    metersetmap = calculate_metersetmap(deliveries[0])
+    first = calculate_metersetmap(deliveries[0])
+    if len(deliveries) == 1:
+        return first
 
-    for delivery in deliveries[1::]:
-        metersetmap = metersetmap + calculate_metersetmap(delivery)
+    total = first.values.copy()
+    for delivery in deliveries[1:]:
+        total += calculate_metersetmap(delivery).conform_to(first).values
 
-    return metersetmap
+    return first.with_values(total)
 
 
 @st.cache_data
 def calculate_gamma(reference_metersetmap, evaluation_metersetmap, gamma_options):
     return pymedphys.gamma(
-        COORDS,
-        to_tuple(reference_metersetmap),
-        COORDS,
-        to_tuple(evaluation_metersetmap),
-        **gamma_options,
+        reference_metersetmap, evaluation_metersetmap, **gamma_options
     )
 
 
