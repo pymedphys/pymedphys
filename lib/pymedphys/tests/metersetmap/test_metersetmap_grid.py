@@ -19,6 +19,7 @@ from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
 import pymedphys
+from pymedphys._utilities.constants import A_LEAF_TYPE
 
 
 def _delivery(leaf_pair_widths):
@@ -90,6 +91,9 @@ def test_display_follows_named_coordinates_in_a_reversed_transposed_grid():
             named.collections[0].get_coordinates(),
             legacy.collections[0].get_coordinates(),
         )
+        edges = named.collections[0].get_coordinates()
+        np.testing.assert_equal(edges[0, :, 0], np.arange(-2.5, 3))
+        np.testing.assert_equal(edges[:, 0, 1], np.arange(-1.5, 2))
         np.testing.assert_array_equal(named.collections[0].get_array(), values)
     finally:
         plt.close(figure)
@@ -98,6 +102,9 @@ def test_display_follows_named_coordinates_in_a_reversed_transposed_grid():
 @pytest.mark.parametrize(
     "option,value,error",
     [
+        ("spacing", np.timedelta64(1, "ns"), TypeError),
+        ("max_leaf_gap", np.timedelta64(40, "ns"), TypeError),
+        ("leaf_pair_widths", (4, np.timedelta64(4, "ns"), 4), TypeError),
         ("spacing", True, TypeError),
         ("spacing", np.bool_(False), TypeError),
         ("spacing", 0, ValueError),
@@ -123,8 +130,91 @@ def test_grid_and_array_interfaces_reject_invalid_geometry(option, value, error)
         pymedphys.metersetmap.calculate_grid(*args, **options)
     with pytest.raises(error):
         delivery.metersetmap_grid(**options)
-    options["grid_resolution"] = options.pop("spacing")
+    legacy = dict(options)
+    legacy["grid_resolution"] = legacy.pop("spacing")
     with pytest.raises(error):
-        pymedphys.metersetmap.calculate(*args, **options)
+        pymedphys.metersetmap.calculate(*args, **legacy)
     with pytest.raises(error):
-        pymedphys.metersetmap.grid(**options)
+        pymedphys.metersetmap.grid(**legacy)
+
+
+@pytest.mark.parametrize("widths", [(4, 4, 4), (4, 4, 4, 4, 4)])
+def test_each_mlc_pair_needs_a_width(widths):
+    args = ([0, 10], np.full((2, 4, 2), 3.0), np.full((2, 2), 5.0))
+    for calculate in (
+        pymedphys.metersetmap.calculate,
+        pymedphys.metersetmap.calculate_grid,
+    ):
+        with pytest.raises(ValueError, match="one width"):
+            calculate(*args, leaf_pair_widths=widths, max_leaf_gap=40)
+
+
+def test_decimal_spacing_includes_both_endpoints_once():
+    result = pymedphys.metersetmap.calculate_grid(
+        [0, 10],
+        np.full((2, 2, 2), 0.2),
+        np.full((2, 2), 0.2),
+        max_leaf_gap=0.6,
+        spacing=0.1,
+        leaf_pair_widths=(0.3, 0.3),
+    )
+    np.testing.assert_allclose(result.coords["mlc"], np.arange(-3, 4) / 10)
+    np.testing.assert_allclose(result.coords["jaw"], np.arange(-3.5, 4) / 10)
+    assert result.values[3, 3] == 10
+    for gap, width in [(0.60000001, 0.3), (0.6, 0.30000001)]:
+        with pytest.raises(ValueError):
+            pymedphys.metersetmap.grid(
+                max_leaf_gap=gap, grid_resolution=0.1, leaf_pair_widths=(width,)
+            )
+
+
+def test_display_rejects_unequal_spacing():
+    grid = pymedphys.Grid(np.zeros((2, 2)), {"jaw": [0, 1], "mlc": [0, 1.000001]})
+    with pytest.raises(ValueError, match="common"):
+        pymedphys.metersetmap.display(grid)
+
+
+@pytest.mark.parametrize("method", ["metersetmap", "metersetmap_grid"])
+def test_angle_selection_cannot_drop_a_beam_on_interval(method):
+    def split(mu):
+        delivery = pymedphys.Delivery(
+            mu, [0, 2, 4, 6], [0] * 4, np.full((4, 3, 2), 3.0), np.full((4, 2), 5.0)
+        )
+        return getattr(delivery, method)(
+            gantry_angles=(0, 6), leaf_pair_widths=(4, 4, 4), max_leaf_gap=40
+        )
+
+    with pytest.raises(ValueError, match="MU"):
+        split([0, 10, 20, 30])
+    maps = split([0, 10, 10, 30])
+    values = [item.values if isinstance(item, pymedphys.Grid) else item for item in maps]
+    assert [arr[6, 20] for arr in values] == [10, 20]
+
+
+@pytest.mark.parametrize(
+    "widths,open_pair,low,high",
+    [
+        ((10, 5, 5, 10), 0, -15, -5),
+        ((10, 5, 5, 10), 1, -5, 0),
+        ((10, 5, 5, 10), 2, 0, 5),
+        ((10, 5, 5, 10), 3, 5, 15),
+        (A_LEAF_TYPE, 9, -110, -100),
+        (A_LEAF_TYPE, 10, -100, -95),
+        (A_LEAF_TYPE, 49, 95, 100),
+        (A_LEAF_TYPE, 50, 100, 110),
+    ],
+)
+def test_static_aperture_follows_physical_leaf_edges(widths, open_pair, low, high):
+    mlc = np.zeros((2, len(widths), 2))
+    mlc[:, open_pair, :] = 3
+    extent = sum(widths) / 2
+    args = ([0, 10], mlc, np.full((2, 2), extent))
+    opts = dict(max_leaf_gap=40, leaf_pair_widths=widths)
+    grid = pymedphys.metersetmap.calculate_grid(*args, **opts)
+    centres = np.arange(-extent - 0.5, extent + 1)
+    np.testing.assert_array_equal(grid.coords["jaw"], centres)
+    np.testing.assert_array_equal(grid.coords["mlc"], np.arange(-20, 21))
+    expected = np.where((centres > low) & (centres < high), 10, 0)
+    np.testing.assert_array_equal(grid.values[:, 20], expected)
+    legacy = pymedphys.metersetmap.calculate(*args, **opts)
+    np.testing.assert_array_equal(legacy[:, 20], expected)

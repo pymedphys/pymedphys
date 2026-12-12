@@ -139,8 +139,16 @@ def sample_values(grid: Grid, positions: Mapping[str, object]) -> NDArray[Any]:
         return np.full(broadcast[0].shape, values.item(), dtype=dtype)
     from pymedphys._imports import scipy
 
-    interpolate = scipy.interpolate.RegularGridInterpolator(
-        tuple(coords.values()), values
-    )
     points = tuple(broadcast[: len(coords)])
-    return np.asarray(interpolate(points)).reshape(broadcast[0].shape)
+    vectors = tuple(coords.values())
+    linear = scipy.interpolate.RegularGridInterpolator
+    missing = np.isnan(values) if values.dtype.kind in "fc" else None
+    if missing is not None and missing.any():
+        # A zero-weight NaN contaminates SciPy's sum even at an exact node.
+        # Interpolate its weight separately, including on exact planes.
+        weight = linear(vectors, missing.astype(float))(points)
+        sampled = linear(vectors, np.where(missing, 0, values))(points)
+        result = np.where(weight > 0, np.nan, sampled)
+    else:
+        result = linear(vectors, values)(points)
+    return np.asarray(result).reshape(broadcast[0].shape)

@@ -12,6 +12,14 @@ This project adheres to
 
 ## Unreleased
 
+**Recheck MetersetMaps made with mixed leaf widths or gantry-angle groups.**
+`metersetmap.calculate` and `Delivery.metersetmap` could assign rows near a
+width transition to the wrong pair. For an open 10 mm pair beside a closed
+5 mm pair, a 1 mm row can change from 0 to the full 10 MU of a 10 MU field.
+Splitting by angle could also omit the entire MU delivered across a group
+boundary. Recalculate affected maps and any comparisons based on them.
+[PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
+
 ### Named grid operations
 
 Select points by name with `grid.isel(z=2)`. The selected position stays in
@@ -845,6 +853,12 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
   [PR #2073](https://github.com/pymedphys/pymedphys/pull/2073)
 
 ### (Potentially) breaking changes
+
+- MetersetMaps use physical leaf edges for mixed widths. Each pair requires
+  one width. Splitting a delivery between angles now raises `ValueError`
+  when the intervening interval delivers MU. Calculate the whole delivery
+  or choose groups separated by beam-off intervals.
+  [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
 
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define one ASYMY and one MLCX device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
