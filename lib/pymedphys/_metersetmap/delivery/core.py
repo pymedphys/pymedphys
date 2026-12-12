@@ -34,6 +34,12 @@ class DeliveryMetersetMap(DeliveryBase):
         min_step_per_pixel=None,
         output_always_list=False,
     ):
+        """Return arrays indexed ``[jaw, mlc]``, one per requested angle.
+
+        A single map is returned as an array unless ``output_always_list``
+        is true. For named grids use ``metersetmap_grid``, passing
+        ``spacing`` in place of ``grid_resolution``.
+        """
         metersetmaps = []
         for delivery_data in self._metersetmap_deliveries(
             gantry_angles, gantry_tolerance
@@ -68,10 +74,30 @@ class DeliveryMetersetMap(DeliveryBase):
     ) -> Grid | tuple[Grid, ...]:
         """Calculate the delivery's MetersetMap on named coordinates.
 
-        Give the grid spacing in mm with ``spacing`` (1 mm by default).
-        With no gantry selection this returns one grid for the delivery.
-        With a sequence of angles it returns a tuple of grids in the
-        requested order, including a tuple of one for a single angle.
+        Parameters
+        ----------
+        gantry_angles : sequence of float, optional
+            Field angles in degrees. Choose angles so each retained
+            control point lies within tolerance of exactly one angle and
+            each field forms a contiguous group. Omit to combine all fields.
+        gantry_tolerance : float, optional
+            Maximum absolute difference in degrees between a control point
+            and a requested angle. Defaults to 3.
+        spacing : float, optional
+            Cell width in both directions in mm. Defaults to 1.
+        max_leaf_gap : float, optional
+            Maximum distance between opposing leaves in mm. Defaults to 400.
+        leaf_pair_widths : sequence of float, optional
+            Physical width of each pair in mm. Defaults to 80 pairs of 5 mm.
+        min_step_per_pixel : int, optional
+            Time steps per cell of device travel. Defaults to 10.
+
+        Returns
+        -------
+        pymedphys.Grid or tuple of pymedphys.Grid
+            One grid for the entire delivery when ``gantry_angles`` is omitted.
+            Otherwise a tuple in the requested order, even for a single angle.
+            See :func:`pymedphys.metersetmap.calculate_grid` for the geometry.
 
         Raises
         ------

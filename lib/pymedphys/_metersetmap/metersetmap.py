@@ -15,6 +15,7 @@
 
 # pylint: disable=C0103,C1801
 
+import functools
 import math
 import numbers
 import sys
@@ -43,53 +44,80 @@ def calc_metersetmap(
     leaf_pair_widths=None,
     min_step_per_pixel=None,
 ):
-    """Determine the MetersetMap.
+    """Return MetersetMap values in MU as an array indexed ``[jaw, mlc]``.
 
-    Both jaw and mlc positions are defined in bipolar format for each control
-    point. A negative value indicates travel over the isocentre. All positional
-    arguments are defined at the isocentre projection with the units of mm.
+    The inputs are those of :func:`pymedphys.metersetmap.calculate_grid`,
+    with ``grid_resolution`` in mm in place of ``spacing``. To keep the
+    coordinates with the values, call that function directly.
+    """
+
+    values, _ = _calculate_metersetmap(
+        mu,
+        mlc,
+        jaw,
+        grid_resolution,
+        max_leaf_gap,
+        leaf_pair_widths,
+        min_step_per_pixel,
+    )
+    return values
+
+
+def calculate_grid(
+    mu,
+    mlc,
+    jaw,
+    *,
+    spacing=None,
+    max_leaf_gap=None,
+    leaf_pair_widths=None,
+    min_step_per_pixel=None,
+) -> Grid:
+    """Calculate a MetersetMap on named jaw and MLC coordinates.
+
+    Give all positions and lengths in mm projected to isocentre. Each
+    opposing pair uses the bipolar convention, where a negative distance
+    means travel across the central axis. For example, positions ``[4, 3]``
+    give edges at -4 and +3 mm, and ``[-2, 3]`` gives +2 and +3 mm.
 
     Parameters
     ----------
-    mu : numpy.ndarray
-        1-D array containing an MU value for each control point.
-    mlc : numpy.ndarray
-        3-D array containing the MLC positions
-
-            | axis 0: control point
-            | axis 1: mlc pair
-            | axis 2: leaf bank
-
-    jaw : numpy.ndarray
-        2-D array containing the jaw positions.
-
-            | axis 0: control point
-            | axis 1: diaphragm
-
-    grid_resolution : float, optional
-        The calc grid resolution. Defaults to 1 mm.
-
+    mu : array_like
+        Cumulative monitor units (MU), one per control point.
+    mlc : array_like
+        Leaf positions indexed ``[control point, leaf pair, bank]``.
+        Supply two banks per pair in the order shown above.
+    jaw : array_like
+        Jaw positions indexed ``[control point, diaphragm]``, two per point.
+    spacing : float, optional
+        Cell width along both directions, in mm. Defaults to 1. It must
+        divide every leaf pair width and half the maximum leaf gap.
     max_leaf_gap : float, optional
-        The maximum possible distance between opposing leaves. Defaults to
-        400 mm.
-
-    leaf_pair_widths : tuple, optional
-        The widths of each leaf pair in the
-        MLC limiting device. The number of entries in the tuples defines
-        the number of leaf pairs. Each entry itself defines that particular
-        leaf pair width. Defaults to 80 leaf pairs each 5 mm wide.
-
+        Maximum gap between opposing leaves in mm. Each leaf can travel
+        up to half this distance from the central axis. Defaults to 400.
+    leaf_pair_widths : sequence of float, optional
+        One width per pair in mm, in the order of the pairs in ``mlc``,
+        from low to high jaw coordinate. Defaults to 80 pairs of 5 mm.
     min_step_per_pixel : int, optional
-        The minimum number of time steps
-        used per pixel for each control point. Defaults to 10.
+        Number of time steps per cell of maximum device travel, rounded
+        up to whole cells. Each interval uses at least ten steps.
+        Defaults to ten steps per cell.
 
     Returns
     -------
-    metersetmap : numpy.ndarray
-        2-D array containing the calculated metersetmap.
+    pymedphys.Grid
+        MU values with dimensions ``("jaw", "mlc")`` and ascending cell
+        centres in mm at isocentre. Each interval contributes its MU
+        multiplied by the mean fraction of each cell open to the beam.
 
-            | axis 0: jaw direction
-            | axis 1: mlc direction
+    Raises
+    ------
+    TypeError
+        If spacing, gap, or widths are not real numbers.
+    ValueError
+        If geometry is non-positive or non-finite, or spacing does not
+        divide half the maximum leaf gap and every leaf pair width, or
+        the number of widths differs from the number of MLC pairs.
 
     Examples
     --------
@@ -128,21 +156,20 @@ def calc_metersetmap(
     ...     [0, 0]
     ... ])
     >>>
-    >>> grid = pymedphys.metersetmap.grid(
-    ...    max_leaf_gap=max_leaf_gap, leaf_pair_widths=leaf_pair_widths)
-    >>> grid['mlc']
+    >>> field = pymedphys.metersetmap.calculate_grid(
+    ...     mu, mlc, jaw, max_leaf_gap=max_leaf_gap,
+    ...     leaf_pair_widths=leaf_pair_widths)
+    >>> field.dims
+    ('jaw', 'mlc')
+    >>> field.coords['mlc']
     array([-5., -4., -3., -2., -1.,  0.,  1.,  2.,  3.,  4.,  5.])
     >>>
-    >>> grid['jaw']
+    >>> field.coords['jaw']
     array([-8., -7., -6., -5., -4., -3., -2., -1.,  0.,  1.,  2.,  3.,  4.,
             5.,  6.,  7.,  8.])
     >>>
-    >>> metersetmap = pymedphys.metersetmap.calculate(
-    ...    mu, mlc, jaw, max_leaf_gap=max_leaf_gap,
-    ...    leaf_pair_widths=leaf_pair_widths)
-    >>> pymedphys.metersetmap.display(grid, metersetmap)
-    >>>
-    >>> np.round(metersetmap, 1)
+    >>> pymedphys.metersetmap.display(field)
+    >>> np.round(field.values, 1)
     array([[0. , 0. , 0. , 0. , 0. , 0. , 0. , 0. , 0. , 0. , 0. ],
            [0. , 0. , 0. , 0.3, 1.9, 2.2, 1.9, 0.4, 0. , 0. , 0. ],
            [0. , 0. , 0. , 0.4, 2.2, 2.5, 2.2, 0.6, 0. , 0. , 0. ],
@@ -161,79 +188,17 @@ def calc_metersetmap(
            [0. , 0.3, 2.2, 3. , 3.5, 4. , 4.5, 5.1, 5.1, 3.3, 0.5],
            [0. , 0. , 0. , 0. , 0. , 0. , 0. , 0. , 0. , 0. , 0. ]])
 
+    For an Elekta Agility TRF file or a Mosaiq record, use the delivery
+    instance and supply the geometry for that machine.
 
-    MetersetMap from a Mosaiq record
+    >>> def metersetmap_from_logfile(filepath, **geometry):
+    ...     delivery = pymedphys.Delivery.from_trf(filepath)
+    ...     return delivery.metersetmap_grid(**geometry)
 
-    >>> import pymedphys
-    >>>
-    >>> def metersetmap_from_mosaiq(msq_server_name, field_id):
+    >>> def metersetmap_from_mosaiq(msq_server_name, field_id, **geometry):
     ...     with pymedphys.mosaiq.connect(msq_server_name) as connection:
     ...         delivery = pymedphys.Delivery.from_mosaiq(connection, field_id)
-    ...
-    ...     grid = pymedphys.metersetmap.grid()
-    ...     metersetmap = delivery.metersetmap()
-    ...     pymedphys.metersetmap.display(grid, metersetmap)
-    >>>
-    >>> metersetmap_from_mosaiq('a_server_name', 11111) # doctest: +SKIP
-
-
-    MetersetMap from a logfile at a given filepath
-
-    >>> import pymedphys
-    >>>
-    >>> def metersetmap_from_logfile(filepath):
-    ...     delivery_data = Delivery.from_logfile(filepath)
-    ...     metersetmap = Delivery.metersetmap()
-    ...
-    ...     grid = pymedphys.metersetmap.grid()
-    ...     pymedphys.metersetmap.display(grid, metersetmap)
-    >>>
-    >>> metersetmap_from_logfile(r"a/path/goes/here")  # doctest: +SKIP
-
-    """
-
-    values, _ = _calculate_metersetmap(
-        mu,
-        mlc,
-        jaw,
-        grid_resolution,
-        max_leaf_gap,
-        leaf_pair_widths,
-        min_step_per_pixel,
-    )
-    return values
-
-
-def calculate_grid(
-    mu,
-    mlc,
-    jaw,
-    *,
-    spacing=None,
-    max_leaf_gap=None,
-    leaf_pair_widths=None,
-    min_step_per_pixel=None,
-) -> Grid:
-    """Calculate a MetersetMap on named jaw and MLC coordinates.
-
-    Parameters use the same geometry and control points as
-    :func:`pymedphys.metersetmap.calculate`. Give the spacing in mm with
-    ``spacing`` (1 mm by default).
-
-    Returns
-    -------
-    pymedphys.Grid
-        Values with dimensions ``("jaw", "mlc")``, with ascending coordinates
-        at the isocentre projection in mm.
-
-    Raises
-    ------
-    TypeError
-        If spacing, gap or widths are not real numbers.
-    ValueError
-        If geometry is non-positive or non-finite, or spacing does not
-        divide half the maximum leaf gap and every leaf pair width, or
-        the number of widths differs from the number of MLC pairs.
+    ...     return delivery.metersetmap_grid(**geometry)
     """
     values, coords = _calculate_metersetmap(
         mu, mlc, jaw, spacing, max_leaf_gap, leaf_pair_widths, min_step_per_pixel
@@ -525,7 +490,7 @@ def calc_metersetmap_return_grid(
 
     full_grid = get_grid(max_leaf_gap, grid_resolution, leaf_pair_widths)
 
-    grid_xx, grid_yy = np.meshgrid(full_grid["mlc"], full_grid["jaw"])
+    grid_yy, grid_xx = np.meshgrid(full_grid["jaw"], full_grid["mlc"], indexing="ij")
 
     return grid_xx, grid_yy, metersetmap
 
@@ -535,11 +500,10 @@ def get_grid(
     grid_resolution=__DEFAULT_GRID_RESOLUTION,
     leaf_pair_widths=__DEFAULT_LEAF_PAIR_WIDTHS,
 ):
-    """Get the MetersetMap grid for plotting purposes.
+    """Return ``mlc`` and ``jaw`` coordinate vectors in mm as a dictionary.
 
-    Examples
-    --------
-    See :func:`pymedphys.metersetmap.calculate`.
+    Use the same geometry as :func:`pymedphys.metersetmap.calculate`.
+    That array is indexed ``[jaw, mlc]``. Look up the coordinates by key.
     """
 
     return _grid_coordinates(
@@ -576,18 +540,58 @@ def display_metersetmap_diff(
     )
 
 
-def display_metersetmap(
-    grid, metersetmap=None, grid_resolution=None, cmap=None, vmin=None, vmax=None
-):
-    """Plot a MetersetMap.
+def _check_display_spacing(function):
+    """Detect either spelling even when the caller explicitly passed None."""
 
-    Pass a ``Grid`` with named jaw and MLC dimensions, or pass the
-    coordinate mapping and a separate array in jaw, MLC order.
+    @functools.wraps(function)
+    def wrapped(*args, **kwargs):
+        if "spacing" in kwargs and (len(args) > 2 or "grid_resolution" in kwargs):
+            raise TypeError("Pass only one of spacing and grid_resolution.")
+        return function(*args, **kwargs)
+
+    return wrapped
+
+
+@_check_display_spacing
+def display_metersetmap(
+    grid,
+    metersetmap=None,
+    grid_resolution=None,
+    cmap=None,
+    vmin=None,
+    vmax=None,
+    *,
+    spacing=None,
+):
+    """Plot a MetersetMap with MLC horizontal and jaw increasing downwards.
+
+    Parameters
+    ----------
+    grid : pymedphys.Grid or dict
+        A grid with dimensions ``"jaw"`` and ``"mlc"`` in either order,
+        or the coordinate dictionary from :func:`pymedphys.metersetmap.grid`.
+    metersetmap : numpy.ndarray, optional
+        Array indexed ``[jaw, mlc]`` for a coordinate dictionary. Omit for
+        a grid, which already holds the values.
+    grid_resolution : float, optional
+        Cell width in mm for an array. Also accepted for a grid in place
+        of ``spacing``.
+    cmap : str or matplotlib.colors.Colormap, optional
+        Matplotlib colour map.
+    vmin, vmax : float, optional
+        Lower and upper limits of the colour scale.
+    spacing : float, optional
+        Common cell width in mm for a grid. Inferred from the coordinates
+        if omitted. Supply this for a single cell, which has no neighbours.
 
     Examples
     --------
-    See :func:`pymedphys.metersetmap.calculate`.
+    See :func:`pymedphys.metersetmap.calculate_grid`.
     """
+    if spacing is not None:
+        if not isinstance(grid, Grid):
+            raise TypeError("Use spacing with a Grid or grid_resolution with an array.")
+        grid_resolution = spacing
     if isinstance(grid, Grid):
         if metersetmap is not None:
             raise TypeError("Pass the Grid alone, or pass coordinates and an array.")
@@ -615,11 +619,12 @@ def _metersetmap_plot_data(grid, spacing):
     if spacing is not None:
         spacing = _positive_length(spacing, "Spacing")
     spacings = np.concatenate([np.diff(points) for points in coords.values()])
-    if spacing is None and spacings.size:
+    if spacing is None:
+        if not spacings.size:
+            raise ValueError("Pass spacing in mm to display a single cell.")
         spacing = spacings[0]
     if (
-        spacing is None
-        or not np.isfinite(spacing)
+        not np.isfinite(spacing)
         or spacing <= 0
         or not np.allclose(
             spacings,
@@ -789,8 +794,10 @@ def _determine_calc_grid_and_adjustments(mlc, jaw, leaf_pair_widths, grid_resolu
 
 
 def _convert_to_full_grid(grid, full_grid, metersetmap):
-    grid_xx, grid_yy = np.meshgrid(grid["mlc"], grid["jaw"])
-    full_grid_xx, full_grid_yy = np.meshgrid(full_grid["mlc"], full_grid["jaw"])
+    grid_yy, grid_xx = np.meshgrid(grid["jaw"], grid["mlc"], indexing="ij")
+    full_grid_yy, full_grid_xx = np.meshgrid(
+        full_grid["jaw"], full_grid["mlc"], indexing="ij"
+    )
 
     xx_from, xx_to = np.where(
         np.abs(full_grid_xx[None, 0, :] - grid_xx[0, :, None]) < 0.0001
