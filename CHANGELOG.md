@@ -49,7 +49,8 @@ to obtain x coordinates and `grid.values.copy()` for editable dose values.
 Use `dose_grid(dataset, storage_order=True)` to recover the stored pixel layout.
 Out-of-bounds dose interpolation now identifies the dimension and its
 limits in the exception and no longer prints the entire coordinate set.
-[PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+[PR #2863](https://github.com/pymedphys/pymedphys/pull/2863),
+[PR #2869](https://github.com/pymedphys/pymedphys/pull/2869)
 
 ### Labelled MetersetMaps
 
