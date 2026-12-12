@@ -183,6 +183,14 @@ the physical positions fixed by `isel`. When both inputs are DICOM dose
 grids, it rejects missing or incompatible dose units and types. Check
 that both doses use the same physical frame and relative scale.
 
+For a random subset, the settings record an integer seed when supplied.
+With a generator or NumPy's global state, they record only the source.
+Gamma samples eligible points in a common physical order. Reversing or
+transposing a grid preserves the sample for the same seed, subset size,
+eligible points, dimension names, and NumPy version. Both
+`np.asarray(result)` and `np.array(result)` raise `TypeError`. Use
+`result.values` for NumPy operations. [PR #2859](https://github.com/pymedphys/pymedphys/pull/2859), [PR #2865](https://github.com/pymedphys/pymedphys/pull/2865)
+
 **Every gamma call needs changing when upgrading from v0.41.0.**
 
 - Construct a `Grid` with each array and its coordinate vectors in that
