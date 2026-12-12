@@ -386,17 +386,11 @@ def make_inputs(case: dict) -> tuple[tuple, dict, dict]:
     if fraction_mode == "cutoff":
         cutoff, target_points = _select_cutoff(reference_dose, float(target_fraction))
         selected_dose_quantile = cutoff
-        # Match the public percent-to-dose arithmetic. A one-ulp round-off
-        # must not drop every point tied at the chosen quantile.
-        if target_points:
-            while cutoff / 100 * NORMALISATION > selected_dose_quantile:
-                cutoff = float(np.nextafter(cutoff, -np.inf))
-        else:
-            while cutoff / 100 * NORMALISATION <= reference_dose.max():
-                cutoff = float(np.nextafter(cutoff, np.inf))
     elif target_fraction is not None:
         target_points = math.ceil(float(target_fraction) * reference_dose.size)
-    effective_dose_cutoff = cutoff / 100 * NORMALISATION
+    # Every workload fixes 100 dose units at 100%. The selected dose
+    # is the threshold itself, independent of either library's arithmetic.
+    effective_dose_cutoff = cutoff
     eligible = reference_dose >= effective_dose_cutoff
     eligible_points = int(np.count_nonzero(eligible))
 

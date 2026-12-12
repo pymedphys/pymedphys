@@ -23,6 +23,8 @@ from typing import ParamSpec, TypeVar
 
 from pymedphys._imports import numba as nb, numpy as np, plt, scipy
 
+from pymedphys._grid.arrays import read_only_values
+
 # The smallest normal float64, np.finfo(np.float64).tiny. A weight below it
 # has fewer significant bits, and one below about half of 4.9e-324 is 0.
 _SMALLEST_NORMAL_FLOAT64 = 2.2250738585072014e-308
@@ -128,7 +130,7 @@ def _coordinate_aliases(
     return decorate
 
 
-def _check_shapes(coords_known, values, points_interp):
+def _check_shapes(coords_known, values, points_interp, *, cartesian=False):
     # These checks protect every array access in the compiled kernels, which
     # run without bounds checks. An empty batch still needs one column per dimension.
     dimensions = len(coords_known)
@@ -136,9 +138,13 @@ def _check_shapes(coords_known, values, points_interp):
         raise ValueError(
             "coords_known must contain one, two, or three coordinate vectors"
         )
-    if not isinstance(values, np.ndarray) or not isinstance(points_interp, np.ndarray):
+    if not isinstance(values, np.ndarray) or (
+        not cartesian and not isinstance(points_interp, np.ndarray)
+    ):
         raise TypeError("values and points_interp must be NumPy arrays")
-    if points_interp.ndim != 2 or points_interp.shape[1] != dimensions:
+    if not cartesian and (
+        points_interp.ndim != 2 or points_interp.shape[1] != dimensions
+    ):
         raise ValueError(f"points_interp must have shape (n, d) with d={dimensions}")
     if values.ndim != dimensions:
         raise ValueError(f"values must have {dimensions} dimensions")
@@ -154,16 +160,77 @@ def _check_shapes(coords_known, values, points_interp):
             )
 
 
-def _check_bounds(coords_known, points_interp):
-    for i, coord in enumerate(coords_known):
-        coordinates = points_interp[:, i]
-        lower, upper = coord[0], coord[-1]
-        # Check each coordinate so a NaN cannot hide a violation in another row.
-        if np.any(coordinates < lower) or np.any(coordinates > upper):
+def _coordinate_vector(array, name, *, bounds=None, bounds_error=False):
+    """Promote one vector before NumPy combines differently typed inputs."""
+    if np.ma.isMaskedArray(array) or array.dtype.kind not in "biuf":
+        raise TypeError(f"{name} must hold unmasked real coordinates")
+    converted = np.asarray(array, dtype=np.float64)
+    if array.dtype.kind in "iu" and array.dtype.itemsize >= 8:
+        large = array > 2**53
+        if array.dtype.kind == "i":
+            large |= array < -(2**53)
+        if large.any():
+            converted = converted.copy()
+            # Python compares an integer to the exact value of a float,
+            # unlike array comparisons that promote both to float64.
+            for index in np.flatnonzero(large):
+                value = int(array[index])
+                if value == float(converted[index]):
+                    continue
+                if bounds is not None and not float(bounds[0]) <= value <= float(
+                    bounds[-1]
+                ):
+                    # Mark out-of-range even if it rounded onto an endpoint.
+                    converted[index] = np.inf
+                else:
+                    raise ValueError(
+                        f"{name} contains an integer float64 cannot represent exactly. "
+                        "Subtract a common integer origin before converting."
+                    )
+    elif array.dtype.kind == "f" and array.dtype.itemsize > 8:
+        if np.any((array != converted) & ~np.isnan(array)):
             raise ValueError(
-                f"points_interp[:, {i}] must be within the range of coords_known[{i}] "
-                f"({np.nanmin(coordinates)}, {np.nanmax(coordinates)}) vs. ({lower}, {upper})"
+                f"{name} contains a coordinate float64 cannot represent exactly."
             )
+    if bounds_error and (
+        np.any(converted < bounds[0]) or np.any(converted > bounds[-1])
+    ):
+        raise ValueError(f"{name} must be within the range of the known coordinates")
+    return converted
+
+
+def _cartesian_vectors(coords_known, coords_interp, bounds_error):
+    # Validate lists too. An integer and a float in a single vector can
+    # already lose precision when converted to an array together.
+    coords_interp = tuple(read_only_values(vector) for vector in coords_interp)
+    if len(coords_interp) != len(coords_known) or any(
+        vector.ndim != 1 for vector in coords_interp
+    ):
+        raise ValueError("Give one 1D vector in coords_interp per dimension.")
+    return tuple(
+        _coordinate_vector(
+            v, f"coords_interp[{i}]", bounds=coords_known[i], bounds_error=bounds_error
+        )
+        for i, v in enumerate(coords_interp)
+    )
+
+
+def _cartesian_points(vectors):
+    meshgrid = np.meshgrid(*vectors, indexing="ij")
+    return np.column_stack([component.ravel() for component in meshgrid])
+
+
+def _query_points(coords_known, points, bounds_error):
+    columns = [
+        _coordinate_vector(
+            points[:, i],
+            f"points_interp[:, {i}]",
+            bounds=coord,
+            bounds_error=bounds_error,
+        )
+        for i, coord in enumerate(coords_known)
+    ]
+    return points if points.dtype == np.float64 else np.column_stack(columns)
 
 
 def _checked_linear(dimensions, coords_known, values, points_interp, extrap_fill_value):
@@ -171,17 +238,21 @@ def _checked_linear(dimensions, coords_known, values, points_interp, extrap_fill
     if len(coords_known) != dimensions:
         raise ValueError(f"Expected {dimensions} coordinate vectors")
     _check_shapes(coords_known, values, points_interp)
-    if any(coord.dtype != np.float64 for coord in coords_known):
-        raise TypeError("Known coordinates must be native float64 arrays")
+    coords_known = tuple(
+        _coordinate_vector(c, f"coords_known[{i}]") for i, c in enumerate(coords_known)
+    )
     for name, array in (("values", values), ("points_interp", points_interp)):
         dtype = array.dtype
-        if not dtype.isnative or (
-            dtype.kind not in "biu" and dtype not in (np.float32, np.float64)
+        if (
+            np.ma.isMaskedArray(array)
+            or not dtype.isnative
+            or (dtype.kind not in "biu" and dtype not in (np.float32, np.float64))
         ):
             raise TypeError(
                 f"{name} must have a native boolean, integer, float32, or float64 dtype"
             )
     _check_coords(coords_known, require_uniform=False)
+    points_interp = _query_points(coords_known, points_interp, False)
     return _interp_validated(
         coords_known,
         values,
@@ -262,7 +333,7 @@ def _get_interp_linear_1d():
                 v1, wx1 = -0.0, 0.0
 
             if (ex0 | ex1) == 0:
-                result = v0 * wx0 + v1 * wx1
+                result = v0 if v0 == v1 and v0 != 0 else v0 * wx0 + v1 * wx1
             else:
                 result = math.ldexp(v0 * wx0, ex0) + math.ldexp(v1 * wx1, ex1)
 
@@ -305,22 +376,21 @@ def interp_linear_1d(coord_known, values, points_interp, extrap_fill_value=None)
     Interpolate linearly at points on a 1D grid, including uneven spacing.
 
     This function checks the arrays before calling the compiled kernel.
-    Use :func:`interp` for evenly spaced data when you need conversion to
-    float64, product queries, or an error for out-of-bounds points.
+    Use :func:`interp` for evenly spaced data when you need product
+    queries or an error for out-of-bounds points.
 
     Parameters
     ----------
     coord_known : np.ndarray
-        A finite, strictly ascending 1D float64 array with at least two
+        A finite, strictly ascending 1D real array with at least two
         coordinates. Spacing may vary but must be finite in float64.
     values : np.ndarray
         The known values, with shape ``(coord_known.size,)``.
     points_interp : np.ndarray
         One row per point, with shape ``(n, 1)``. Column ``i`` gives
         the coordinate along dimension ``i`` of `values`.
-        The kernel takes each coordinate as float64, which can round
-        integers beyond ``2**53`` in magnitude. The accuracy in the notes
-        applies at the rounded position. Follow the recentering guidance
+        The kernel takes each coordinate as float64. For large integer
+        coordinates that cannot be represented exactly, follow the guidance
         in :func:`pymedphys.interpolate.interp` to preserve integer offsets
         and avoid unsigned wraparound before converting to float64.
         Both `values` and `points_interp` must have a native boolean,
@@ -343,7 +413,7 @@ def interp_linear_1d(coord_known, values, points_interp, extrap_fill_value=None)
         contains non-finite coordinates, or lacks finite positive spacings.
     TypeError
         If the inputs are not arrays of the required dtypes. Known
-        coordinate vectors must use native float64.
+        coordinate vectors are promoted losslessly to float64.
 
     Notes
     -----
@@ -452,10 +522,10 @@ def _get_interp_linear_2d():
                 c01, c11, wy1 = -0.0, -0.0, 0.0
 
             if (ex0 | ex1 | ey0 | ey1) == 0:
-                c0 = c00 * wx0 + c10 * wx1
-                c1 = c01 * wx0 + c11 * wx1
+                c0 = c00 if c00 == c10 and c00 != 0 else c00 * wx0 + c10 * wx1
+                c1 = c01 if c01 == c11 and c01 != 0 else c01 * wx0 + c11 * wx1
 
-                result = c0 * wy0 + c1 * wy1
+                result = c0 if c0 == c1 and c0 != 0 else c0 * wy0 + c1 * wy1
             else:
                 c0 = math.ldexp(c00 * wx0, ex0) + math.ldexp(c10 * wx1, ex1)
                 c1 = math.ldexp(c01 * wx0, ex0) + math.ldexp(c11 * wx1, ex1)
@@ -506,13 +576,13 @@ def interp_linear_2d(coords_known, values, points_interp, extrap_fill_value=None
     Interpolate linearly at points on a 2D grid, including uneven spacing.
 
     This function checks the arrays before calling the compiled kernel.
-    Use :func:`interp` for evenly spaced data when you need conversion to
-    float64, product queries, or an error for out-of-bounds points.
+    Use :func:`interp` for evenly spaced data when you need product
+    queries or an error for out-of-bounds points.
 
     Parameters
     ----------
     coords_known : sequence of np.ndarray
-        One 1D float64 coordinate vector per dimension of `values`, in
+        One 1D real coordinate vector per dimension of `values`, in
         dimension order. Each must be finite and strictly ascending, with
         at least two coordinates. Spacing may vary but must be finite in
         float64. A list or tuple can include both read-only and writable
@@ -522,9 +592,8 @@ def interp_linear_2d(coords_known, values, points_interp, extrap_fill_value=None
     points_interp : np.ndarray
         One row per point, with shape ``(n, 2)``. Column ``i`` gives
         the coordinate along dimension ``i`` of `values`.
-        The kernel takes each coordinate as float64, which can round
-        integers beyond ``2**53`` in magnitude. The accuracy in the notes
-        applies at the rounded position. Follow the recentering guidance
+        The kernel takes each coordinate as float64. For large integer
+        coordinates that cannot be represented exactly, follow the guidance
         in :func:`pymedphys.interpolate.interp` to preserve integer offsets
         and avoid unsigned wraparound before converting to float64.
         Both `values` and `points_interp` must have a native boolean,
@@ -547,7 +616,7 @@ def interp_linear_2d(coords_known, values, points_interp, extrap_fill_value=None
         contains non-finite coordinates, or lacks finite positive spacings.
     TypeError
         If the inputs are not arrays of the required dtypes. Known
-        coordinate vectors must use native float64.
+        coordinate vectors are promoted losslessly to float64.
 
     Notes
     -----
@@ -679,15 +748,15 @@ def _get_interp_linear_3d():
                 c001, c011, c101, c111, wz1 = -0.0, -0.0, -0.0, -0.0, 0.0
 
             if (ex0 | ex1 | ey0 | ey1 | ez0 | ez1) == 0:
-                c00 = c000 * wx0 + c100 * wx1
-                c01 = c001 * wx0 + c101 * wx1
-                c10 = c010 * wx0 + c110 * wx1
-                c11 = c011 * wx0 + c111 * wx1
+                c00 = c000 if c000 == c100 and c000 != 0 else c000 * wx0 + c100 * wx1
+                c01 = c001 if c001 == c101 and c001 != 0 else c001 * wx0 + c101 * wx1
+                c10 = c010 if c010 == c110 and c010 != 0 else c010 * wx0 + c110 * wx1
+                c11 = c011 if c011 == c111 and c011 != 0 else c011 * wx0 + c111 * wx1
 
-                c0 = c00 * wy0 + c10 * wy1
-                c1 = c01 * wy0 + c11 * wy1
+                c0 = c00 if c00 == c10 and c00 != 0 else c00 * wy0 + c10 * wy1
+                c1 = c01 if c01 == c11 and c01 != 0 else c01 * wy0 + c11 * wy1
 
-                result = c0 * wz0 + c1 * wz1
+                result = c0 if c0 == c1 and c0 != 0 else c0 * wz0 + c1 * wz1
             else:
                 c00 = math.ldexp(c000 * wx0, ex0) + math.ldexp(c100 * wx1, ex1)
                 c01 = math.ldexp(c001 * wx0, ex0) + math.ldexp(c101 * wx1, ex1)
@@ -759,13 +828,13 @@ def interp_linear_3d(coords_known, values, points_interp, extrap_fill_value=None
     Interpolate linearly at points on a 3D grid, including uneven spacing.
 
     This function checks the arrays before calling the compiled kernel.
-    Use :func:`interp` for evenly spaced data when you need conversion to
-    float64, product queries, or an error for out-of-bounds points.
+    Use :func:`interp` for evenly spaced data when you need product
+    queries or an error for out-of-bounds points.
 
     Parameters
     ----------
     coords_known : sequence of np.ndarray
-        One 1D float64 coordinate vector per dimension of `values`, in
+        One 1D real coordinate vector per dimension of `values`, in
         dimension order. Each must be finite and strictly ascending, with
         at least two coordinates. Spacing may vary but must be finite in
         float64. A list or tuple can include both read-only and writable
@@ -775,9 +844,8 @@ def interp_linear_3d(coords_known, values, points_interp, extrap_fill_value=None
     points_interp : np.ndarray
         One row per point, with shape ``(n, 3)``. Column ``i`` gives
         the coordinate along dimension ``i`` of `values`.
-        The kernel takes each coordinate as float64, which can round
-        integers beyond ``2**53`` in magnitude. The accuracy in the notes
-        applies at the rounded position. Follow the recentering guidance
+        The kernel takes each coordinate as float64. For large integer
+        coordinates that cannot be represented exactly, follow the guidance
         in :func:`pymedphys.interpolate.interp` to preserve integer offsets
         and avoid unsigned wraparound before converting to float64.
         Both `values` and `points_interp` must have a native boolean,
@@ -800,7 +868,7 @@ def interp_linear_3d(coords_known, values, points_interp, extrap_fill_value=None
         contains non-finite coordinates, or lacks finite positive spacings.
     TypeError
         If the inputs are not arrays of the required dtypes. Known
-        coordinate vectors must use native float64.
+        coordinate vectors are promoted losslessly to float64.
 
     Notes
     -----
@@ -832,11 +900,15 @@ def interp_linear_scipy(
     bounds_error=True,
     extrap_fill_value=None,
 ):
+    coords_known = tuple(
+        _coordinate_vector(c, f"coords_known[{i}]") for i, c in enumerate(coords_known)
+    )
     if coords_interp is not None and points_interp is None:
-        meshgrid = np.meshgrid(*coords_interp, indexing="ij")
-        points_interp = np.column_stack([component.ravel() for component in meshgrid])
+        coords_interp = _cartesian_vectors(coords_known, coords_interp, bounds_error)
+        points_interp = _cartesian_points(coords_interp)
     elif coords_interp is None and points_interp is not None:
-        pass
+        _check_shapes(coords_known, values, points_interp)
+        points_interp = _query_points(coords_known, points_interp, bounds_error)
     else:
         raise ValueError(
             "Exactly one of either `coords_interp` or `points_interp` must be specified"
@@ -929,8 +1001,8 @@ def interp(
         The value to use for points outside the bounds of the input data when
         `bounds_error` is False. Default is None, which results in using np.nan.
     skip_checks : bool, optional
-        If True, skip the bounds check and the copies of known coordinates
-        and values into float64 arrays. Out-of-bounds points then get the
+        If True, skip the bounds check. Float64 arrays can be reused
+        without copying. Out-of-bounds points then get the
         fill value even when ``bounds_error=True``. Shape and coordinate
         checks still apply. Pass float64 arrays. The vectors in a list or
         tuple may differ in memory layout and whether they are read-only.
@@ -970,51 +1042,45 @@ def interp(
     about 9e307 in magnitude can break. These requirements are checked even
     with ``skip_checks=True``.
 
-    With checks enabled, the known coordinates and values are cast to float64.
-    Numba receives the query array in its existing dtype, whether supplied
-    as ``points_interp`` or built from ``coords_interp``. Convert query coordinates
-    in unsupported dtypes, such as float16 or a wider ``numpy.longdouble``,
-    to float64 before calling ``interp``.
-
-    The kernels use each accepted query coordinate as float64. This can
-    round integers beyond ``2**53`` in magnitude. To preserve neighbouring
-    positions, subtract a common origin from the known and query coordinates
-    before conversion. Use integer arithmetic that can represent every
-    difference exactly. For unsigned subtraction, choose a representable
-    origin at or below the minimum known and query coordinate in each
-    dimension.
+    Known coordinates and in-range query positions must be exactly
+    representable in float64. For integers beyond ``2**53`` in magnitude,
+    subtract a common origin from the known and query coordinates before
+    conversion. Use integer arithmetic that can represent every difference
+    exactly. For unsigned subtraction, choose an origin at or below the
+    minimum known and query coordinate in each dimension.
     """
-    if coords_interp is not None and points_interp is None:
-        coords_interp = tuple(np.asarray(vector) for vector in coords_interp)
-        if len(coords_interp) != len(coords_known) or any(
-            vector.ndim != 1 for vector in coords_interp
-        ):
-            raise ValueError("Give one 1D vector in coords_interp per dimension.")
-        meshgrid = np.meshgrid(*coords_interp, indexing="ij")
-        points_interp = np.column_stack([component.ravel() for component in meshgrid])
-    elif coords_interp is None and points_interp is not None:
-        if keep_dims:
-            raise ValueError(
-                "If `keep_dims` is True, `coords_interp` must be specified to determine the shape of the output"
-            )
-    else:
+    coords_known = tuple(coords_known)
+    if (coords_interp is None) == (points_interp is None):
         raise ValueError(
             "Exactly one of either `coords_interp` or `points_interp` must be specified"
         )
-    original_coords = tuple(coords_known)
-    _check_shapes(original_coords, values, points_interp)
-    if skip_checks:
-        coords_known = original_coords
-    else:
-        coords_known = tuple(
-            np.array(coord, dtype=np.float64) for coord in original_coords
+    if keep_dims and coords_interp is None:
+        raise ValueError(
+            "If `keep_dims` is True, `coords_interp` must be specified to determine the shape of the output"
         )
-        values = np.array(values, dtype=np.float64)
 
+    # Check the source before creating a potentially large Cartesian mesh.
+    _check_shapes(
+        coords_known, values, points_interp, cartesian=coords_interp is not None
+    )
+    if np.ma.isMaskedArray(values) or values.dtype.kind not in "biuf":
+        raise TypeError("values must hold unmasked real numbers")
+    if skip_checks:
+        # Preserve the documented check for overflow in the original dtype.
+        for i, coord in enumerate(coords_known):
+            if coord.dtype.kind == "f" and coord.dtype.itemsize < 8:
+                _check_coords((coord,), require_uniform=True)
+    coords_known = tuple(
+        _coordinate_vector(c, f"coords_known[{i}]") for i, c in enumerate(coords_known)
+    )
     _check_coords(coords_known, require_uniform=True)
-    if not skip_checks and bounds_error:
-        # Compare in the input dtype, before any integer rounding to float64.
-        _check_bounds(original_coords, points_interp)
+    values = np.asarray(values, dtype=np.float64)
+    check = bounds_error and not skip_checks
+    if coords_interp is not None:
+        coords_interp = _cartesian_vectors(coords_known, coords_interp, check)
+        points_interp = _cartesian_points(coords_interp)
+    else:
+        points_interp = _query_points(coords_known, points_interp, check)
 
     if extrap_fill_value is None:
         extrap_fill_value = np.nan

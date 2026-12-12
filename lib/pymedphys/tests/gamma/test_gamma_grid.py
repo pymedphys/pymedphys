@@ -15,6 +15,7 @@
 
 """Gamma compares physical locations independently of either grid's layout."""
 
+import sys
 import itertools
 
 from pymedphys._imports import numpy as np
@@ -236,3 +237,57 @@ def test_interpolation_does_not_invent_gamma_counts():
     result = pymedphys.gamma(reference, evaluation, 3, 2, interpolator="scipy")
     assert result.interp(z=2).__class__ is pymedphys.Grid
     assert result.resample_like(reference).__class__ is pymedphys.Grid
+
+
+@pytest.mark.parametrize(
+    "uneven, backend", [(False, "pymedphys"), (False, "scipy"), (True, "scipy")]
+)
+@pytest.mark.parametrize(
+    "value", [np.nextafter(103.0, 0), 103.0, np.nextafter(103.0, np.inf)]
+)
+def test_constant_cell_threshold(uneven, backend, value):
+    # Every zero-radius sample is inside the plateau. The only differing
+    # row has even higher dose, so a search cannot improve on that sample.
+    coords = np.r_[
+        np.arange(-20.0, 20.0), 20.5 if uneven else 20.0, 22.0 if uneven else 21.0
+    ]
+    ref_points = np.arange(-20.0, 20.0) + 0.1
+    reference = pymedphys.Grid(
+        np.full((40, 40), 100.0), {"y": ref_points, "x": ref_points}
+    )
+    values = np.full((42, 42), value, order="F")
+    values[-1] = 110.0
+    grid = pymedphys.Grid(values, {"y": coords, "x": coords})
+    for evaluation in (grid, grid.transpose("x", "y").isel(x=slice(None, None, -1))):
+        result = pymedphys.gamma(reference, evaluation, 3, 2, interpolator=backend)
+        assert result.analysed == 1600
+        assert result.passed == (1600 if value <= 103 else 0)
+        if value == 103:
+            np.testing.assert_array_equal(result.values, 1.0)
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_seven_percent_is_inclusive(dtype):
+    doses = np.array(
+        [np.nextafter(dtype(7), dtype(0)), 7, np.nextafter(dtype(7), dtype(8)), 100],
+        dtype=dtype,
+    )
+    reference = pymedphys.Grid(doses, {"x": np.arange(4.0)})
+    result = pymedphys.gamma(reference, reference, 3, 1, lower_dose_cutoff_percent=7)
+    assert result.settings.lower_dose_cutoff == 7
+    assert result.settings.eligible == result.analysed == 3
+    np.testing.assert_equal(result.values, [np.nan, 0, 0, 0])
+
+
+@pytest.mark.parametrize("dose", [sys.float_info.max, np.nextafter(0.0, 1.0)])
+def test_full_scale_cutoff_at_limits(dose):
+    grid = pymedphys.Grid([dose], {"x": [0]})
+    result = pymedphys.gamma(grid, grid, 3, 1, lower_dose_cutoff_percent=100)
+    assert result.settings.lower_dose_cutoff == dose
+    assert result.passed == 1
+
+
+def test_search_step_must_advance():
+    grid = pymedphys.Grid([100.0, 100.0], {"x": [0, 2]})
+    with pytest.raises(ValueError, match="search_step_fraction"):
+        pymedphys.gamma(grid, grid, 3, 1, search_step_fraction=1e-17)

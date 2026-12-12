@@ -211,3 +211,9 @@ def test_without_random_state_numpys_global_seed_still_applies():
     first = _subset()
     np.random.seed(42)
     np.testing.assert_array_equal(_subset(), first)
+
+
+def test_count_at_one_does_not_narrow_extended_precision():
+    above = np.nextafter(np.longdouble(1), np.longdouble(2))
+    counts = gamma_pass_counts(np.ma.array([1, above, -1], mask=[False, False, True]))
+    assert (counts.passed, counts.analysed) == (1, 2)

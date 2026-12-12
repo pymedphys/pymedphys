@@ -316,3 +316,9 @@ def test_provenance_in_another_order_is_the_same_record():
     assert len({provenance, reordered}) == 1
     assert {provenance: "found"}[reordered] == "found"
     assert list(reordered.versions) == ["scipy", "numpy", "pymedphys"]
+
+
+def test_direct_construction_checks_a_mask_before_conversion():
+    masked = np.ma.array(np.ones((2, 3)), mask=[[True, False, False], [False] * 3])
+    with pytest.raises(TypeError, match="masked"):
+        _result(masked, eligible=5)

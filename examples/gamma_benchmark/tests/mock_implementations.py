@@ -22,9 +22,7 @@ _buffer = None
 def _result(reference, dose_threshold, distance_threshold, controls, value):
     import numpy as np
 
-    cutoff = (
-        controls["lower_percent_dose_cutoff"] / 100 * controls["global_normalisation"]
-    )
+    cutoff = controls["lower_percent_dose_cutoff"]
     selected = reference >= cutoff
     subset = controls.get("random_subset")
     if subset is not None:

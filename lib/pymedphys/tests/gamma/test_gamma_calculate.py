@@ -15,7 +15,9 @@
 """What pymedphys.gamma returns, and the options it accepts."""
 
 import inspect
+import math
 import warnings
+from fractions import Fraction
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
@@ -99,7 +101,7 @@ def test_result_carries_axes_counts_and_resolved_settings():
         assert not np.shares_memory(stored, given)
     assert axes_reference[0].flags.writeable
 
-    eligible = int(np.count_nonzero(reference >= 0.2 * reference.max()))
+    eligible = int(np.count_nonzero(5 * reference >= reference.max()))
     assert result.settings.eligible == result.analysed == eligible
     assert result.analysed == np.count_nonzero(~np.isnan(result.values))
     assert result.passed == np.count_nonzero(result.values <= 1)
@@ -112,7 +114,12 @@ def test_result_carries_axes_counts_and_resolved_settings():
     assert settings.normalisation_dose == reference.max()
     assert settings.normalisation_dose_supplied is False
     assert settings.lower_dose_cutoff_percent == 20
-    assert settings.lower_dose_cutoff == 0.2 * reference.max()
+    exact = Fraction(float(reference.max())) / 5
+    assert (
+        math.nextafter(settings.lower_dose_cutoff, -math.inf)
+        < exact
+        <= settings.lower_dose_cutoff
+    )
     assert settings.gamma_cap is None
     assert settings.method == "shell"
     assert settings.search_step_fraction == 0.1
@@ -454,3 +461,11 @@ def test_gamma_errors_name_grid_values_and_physical_dimensions():
         gamma(missing, grid, 3, 2)
     with pytest.raises(ValueError, match=r"Check reference\.values"):
         gamma(grid.with_values(np.zeros(grid.shape)), grid, 3, 2)
+
+
+def test_search_limits_fail_before_unrepresentable_or_unallocatable_shells():
+    grid = pymedphys.Grid([[1.0, 1.0], [1.0, 1.0]], {"x": [0, 1], "y": [0, 1]})
+    with pytest.raises(ValueError, match="advance"):
+        gamma(grid, grid, 3, 2, search_step_fraction=2.0**-55)
+    with pytest.raises(ValueError, match="memory_budget_bytes"):
+        gamma(grid, grid, 3, 2, memory_budget_bytes=1)

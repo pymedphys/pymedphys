@@ -12,7 +12,10 @@ if __name__ == "__main__":
     reference = pydicom.dcmread(reference_filepath)
     evaluation = pydicom.dcmread(evaluation_filepath)
 
-    # For your own datasets, first check the physical frame, registration,
+    # These teaching files declare different Frame of Reference UIDs. This
+    # example assumes identity alignment. Check the source export against
+    # common landmarks or apply a verified registration before comparing
+    # different frames. For your own datasets also check the physical frame,
     # dose units, dose types, and summations.
     result = pymedphys.gamma(
         pymedphys.dicom.dose_grid(reference),

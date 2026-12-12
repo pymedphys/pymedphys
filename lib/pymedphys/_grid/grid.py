@@ -936,7 +936,7 @@ class Grid:  # pylint: disable=too-many-public-methods
         return sparse_coordinates(self)
 
     def sample(self, /, **positions: object) -> NDArray[Any]:
-        """Linearly interpolate at named, broadcastable positions using SciPy.
+        """Linearly interpolate at named, broadcastable positions.
 
         Parameters
         ----------
@@ -950,7 +950,8 @@ class Grid:  # pylint: disable=too-many-public-methods
         -------
         numpy.ndarray
             Values at the broadcast positions, including a scalar array
-            for a single point.
+            for a single point. Exact subsets retain their dtype. Mixed
+            requests refuse rounding an exact integer sample.
 
         Raises
         ------

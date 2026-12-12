@@ -423,11 +423,10 @@ def test_the_default_interpolator_is_exact_on_nearly_even_coords(grid):
     np.testing.assert_allclose(default.values.ravel(), [exact], atol=5e-10)
 
 
-def test_rounding_can_report_a_gamma_just_above_1_as_passing():
-    # The example in the gamma reference. In exact arithmetic the search can
-    # only overestimate gamma, but the dose interpolated from a constant 4.3
-    # rounds up to 4.300000000000001 at 0.41 mm, so gamma there is reported
-    # as 1.0, though its exact value for these float64 inputs is 1 + 2**-50.
+@pytest.mark.parametrize("interpolator", ["scipy", "pymedphys"])
+def test_constant_dose_keeps_a_failure_just_above_one(interpolator):
+    # Interpolating the flat cell as a weighted sum used to round 4.3
+    # upwards by an ulp, changing this exact failure to a pass.
     axis = np.array([0.0, 1.0, 2.0, 3.0])
     dose = np.full(4, 4.3)
     reference_dose = 5.300000000000001
@@ -445,11 +444,13 @@ def test_rounding_can_report_a_gamma_just_above_1_as_passing():
         1,
         1,
         normalisation_dose=100,
+        interpolator=interpolator,
         lower_dose_cutoff_percent=0,
     )
 
-    np.testing.assert_array_equal(interpolated, [4.300000000000001])
-    np.testing.assert_array_equal(result.values, [1.0])
+    np.testing.assert_array_equal(interpolated, [4.3])
+    np.testing.assert_array_equal(result.values, [exact])
+    assert result.passed == 0
 
 
 def test_a_large_dose_keeps_its_share_near_the_other_end_of_its_cell():

@@ -636,13 +636,8 @@ def test_dimension_specific_functions_require_exactly_one_vector_per_dimension(
     "coord, error, message",
     [
         ([0.0, 1.0], TypeError, "NumPy array"),
-        (np.array([0, 1]), TypeError, "native float64"),
-        (np.array([0, 1], dtype=np.float32), TypeError, "native float64"),
-        (
-            np.array([0, 1], dtype=np.dtype(np.float64).newbyteorder()),
-            TypeError,
-            "native float64",
-        ),
+        (np.array([0.0, 1.0], dtype=complex), TypeError, "real coordinates"),
+        (np.ma.array([0.0, 1.0], mask=[False, True]), TypeError, "unmasked"),
         (np.array([[0.0, 1.0]]), ValueError, "1D"),
         (np.array([]), ValueError, "at least two"),
         (np.array([0.0]), ValueError, "at least two"),
@@ -1437,3 +1432,64 @@ def test_nearly_evenly_spaced_coords_are_interpolated_linearly(
 def test_cartesian_queries_need_one_vector_per_dimension(queries):
     with pytest.raises(ValueError, match="1D vector in coords_interp"):
         interp.interp((np.arange(3.0),), np.ones(3), coords_interp=queries)
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.uint64])
+@pytest.mark.parametrize("paired", [True, False])
+@pytest.mark.parametrize("function", [interp.interp, interp.interp_linear_scipy])
+def test_mixed_query_checks_exact_integer_before_stacking(dtype, paired, function):
+    n = 2**53
+    coords = (np.array([0, n], dtype=dtype), np.array([0.0, 1.0]))
+    values = np.array([[1.0, 2.0], [3.0, 4.0]])
+    if paired:
+        query = {"points_interp": np.array([[n, 1], [n + 1, 1]], dtype=dtype)}
+    else:
+        query = {"coords_interp": (np.array([n, n + 1], dtype=dtype), np.array([1.0]))}
+    with pytest.raises(ValueError, match="must be within"):
+        function(coords, values, **query)
+    np.testing.assert_equal(
+        function(coords, values, **query, bounds_error=False), [4.0, np.nan]
+    )
+    with pytest.raises(ValueError, match="exactly"):
+        function((np.array([0.0, float(n + 2)]), coords[1]), values, **query)
+
+
+@pytest.mark.parametrize("dtype", [np.int32, np.uint32, np.float32, np.dtype(">f8")])
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_dimension_specific_coordinates_promote_exactly(dtype, dimensions):
+    coord = np.array([0, 1, 2], dtype=dtype)
+    values = np.broadcast_to(np.array([1.0, 3.0, 5.0]), (3,) * dimensions)
+    points = np.array([[0.25] * dimensions, [1.5] * dimensions])
+    np.testing.assert_equal(
+        _interp_linear((coord,) * dimensions, values, points), [1.5, 4.0]
+    )
+    if dimensions == 1:
+        alias = {"axis_known": coord}
+        np.testing.assert_equal(
+            interp.interp_linear_1d(values=values, points_interp=points, **alias),
+            [1.5, 4.0],
+        )
+
+
+@pytest.mark.usefixtures("reject_kernel_call")
+@pytest.mark.parametrize("dtype", [np.int64, np.uint64])
+def test_inexact_integer_does_not_reach_the_kernel(dtype):
+    n = 2**53
+    values = np.array([0.0, 1.0])
+    with pytest.raises(ValueError, match="exactly"):
+        interp.interp_linear_1d(
+            np.array([0, n + 1], dtype=dtype), values, np.array([[0.0]])
+        )
+    with pytest.raises(ValueError, match="exactly"):
+        interp.interp_linear_1d(
+            np.array([0, n + 2], dtype=dtype), values, np.array([[n + 1]], dtype=dtype)
+        )
+
+
+def test_cartesian_vector_refuses_precision_loss_within_a_python_list():
+    with pytest.raises((ValueError, TypeError), match="integer"):
+        interp.interp(
+            (np.array([0.0, 2.0**53]),),
+            np.array([1.0, 2.0]),
+            coords_interp=([0.0, 2**53 + 1],),
+        )

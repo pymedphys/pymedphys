@@ -357,7 +357,11 @@ Establish physical alignment and compatible units separately. Passing two
 grids directly to gamma allows the search to use their original samples.
 
 For an array of values at individual points, use ``sample``.
-``sample`` uses SciPy and refuses points outside the grid. Two equal-length
+``sample`` uses multilinear interpolation and refuses points outside the grid.
+An exact hit only uses the value at that coordinate, even beside NaN or
+infinity. Exact subsets retain their dtype. If a mixture of exact and
+interpolated samples would round an exact integer, select those points
+separately with ``sel``. Two equal-length
 vectors specify pairs. Sparse arrays specify a Cartesian product. For
 example, the following positions must lie within the plane.
 

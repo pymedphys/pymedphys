@@ -143,12 +143,12 @@ def test_an_evaluation_of_any_real_dtype_gives_the_result_of_its_float64_cast(
 @pytest.mark.parametrize("normalisation_dose", [None, 7.0])
 def test_a_float32_dose_just_below_the_cutoff_is_not_analysed(normalisation_dose):
     # float32 holds 1.4 as 1.39999997615814..., which is below the cutoff of
-    # 20% of 7.0, or 1.4000000000000001 in float64. That cutoff is the one
+    # 7/5. The first float64 at least that large is the cutoff
     # recorded, and the stored value is the one compared with it, so only
     # the second point is eligible and analysed.
     position = np.array([0.0, 1.0])
     reference = np.array([1.4, 7.0], dtype=np.float32)
-    assert float(reference[0]) < 20 / 100 * 7.0
+    assert float(reference[0]) < 7 / 5
 
     result = gamma_from_arrays(
         position,
@@ -161,7 +161,7 @@ def test_a_float32_dose_just_below_the_cutoff_is_not_analysed(normalisation_dose
     )
 
     assert result.settings.normalisation_dose == 7.0
-    assert result.settings.lower_dose_cutoff == 1.4000000000000001
+    assert result.settings.lower_dose_cutoff == np.nextafter(7 / 5, np.inf)
     assert (result.settings.eligible, result.analysed) == (1, 1)
     np.testing.assert_array_equal(result.values, [np.nan, 0.0])
 

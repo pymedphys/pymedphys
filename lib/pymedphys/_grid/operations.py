@@ -16,8 +16,8 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
-from itertools import product
 from typing import TYPE_CHECKING, Any
 
 from pymedphys._imports import numpy as np
@@ -97,23 +97,83 @@ def _has_flag(value):
     return isinstance(value, (bool, np.bool_))
 
 
-def _needs_missing_corner(missing, vectors, points):
-    """Check the bracketing samples without rounding tiny weights to zero."""
-    neighbours = []
-    for vector, query in zip(vectors, points, strict=True):
-        descending = vector[0] > vector[-1]
-        ordered = vector[::-1] if descending else vector
-        # At an exact sample both indices coincide, excluding adjacent NaNs.
-        lower = np.searchsorted(ordered, query, side="right") - 1
-        upper = np.searchsorted(ordered, query, side="left")
-        if descending:
-            lower, upper = len(vector) - 1 - lower, len(vector) - 1 - upper
-        neighbours.append((lower,) if np.array_equal(lower, upper) else (lower, upper))
+def _brackets(vector, query):
+    """Return indices in ascending physical order, coincident at exact hits."""
+    descending = vector[0] > vector[-1]
+    ordered = vector[::-1] if descending else vector
+    # Callers have checked the bounds. One binary search suffices, even
+    # at a node where the two contributing indices are identical.
+    upper = np.searchsorted(ordered, query, side="left")
+    lower = upper - (ordered[upper] != query)
+    if descending:
+        return len(vector) - 1 - lower, len(vector) - 1 - upper
+    return lower, upper
 
-    needed = np.zeros(points[0].shape, dtype=bool)
-    for corner in product(*neighbours):
-        needed |= missing[corner]
-    return needed
+
+def _blend(a, b, left, right, query):
+    """Blend the two endpoint values, never forming a zero-weight neighbour."""
+    # The interval can exceed the range of float64. Halve only those
+    # intervals, preserving subnormal spacings elsewhere in the batch.
+    wide = (left < 0) & (right > sys.float_info.max + np.minimum(left, 0.0))
+    if np.any(wide):
+        scale = np.where(wide, 0.5, 1.0)
+        left, right, query = left * scale, right * scale, query * scale
+    exact = left == right
+    width = np.where(exact, 1.0, right - left)
+    # Form both distances independently. Subtracting a rounded weight
+    # from one can erase the entire contribution of the far endpoint.
+    wa = (right - query) / width
+    wb = (query - left) / width
+    same = exact | (a == b)
+    # Return the endpoint directly for coincident brackets and flat cells,
+    # including infinity. np.where alone evaluates both branches.
+    result = np.array(a, dtype=np.result_type(a, b, np.float64), copy=True)
+    different = ~same
+    if np.any(different):
+        # A finite contribution can survive even when its weight underflows.
+        def share(value, weight, distance):
+            product = np.zeros_like(result)
+            np.multiply(value, weight, where=different & (weight != 0), out=product)
+            tiny = different & (weight < np.finfo(float).tiny)
+            if np.any(tiny):
+                numerator, exponent = np.frexp(distance)
+                denominator, power = np.frexp(width)
+                factor = np.broadcast_to(numerator / denominator, result.shape)[tiny]
+                shift = np.broadcast_to(exponent - power, result.shape)[tiny]
+                # A mantissa ratio can approach two. Keep the product
+                # in range even when the endpoint is near float64 max.
+                term = value[tiny] * (0.5 * factor)
+                shift += 1
+                if np.iscomplexobj(term):
+                    product[tiny] = np.ldexp(term.real, shift) + 1j * np.ldexp(
+                        term.imag, shift
+                    )
+                else:
+                    product[tiny] = np.ldexp(term, shift)
+            return product
+
+        np.add(
+            share(a, wa, right - query),
+            share(b, wb, query - left),
+            out=result,
+            where=different,
+        )
+    return result
+
+
+def _check_rounding(values):
+    if values.dtype.kind not in "iu" or values.dtype.itemsize < 8:
+        return
+    large = values > 2**53
+    if values.dtype.kind == "i":
+        large |= values < -(2**53)
+    # Python compares a float with the exact unbounded integer. A cast
+    # back into int64 or uint64 is undefined if rounding crossed the limit.
+    if any(int(v) != float(v) for v in values[large]):
+        raise ValueError(
+            "Interpolation would round an exact integer sample. "
+            "Select exact samples separately with sel."
+        )
 
 
 def sample_values(grid: Grid, positions: Mapping[str, object]) -> NDArray[Any]:
@@ -152,25 +212,30 @@ def sample_values(grid: Grid, positions: Mapping[str, object]) -> NDArray[Any]:
         return np.broadcast_to(values, shape).copy()
 
     broadcast = np.broadcast_arrays(*queries)
-    # A fully singleton grid is a point. SciPy's 2D linear fast path can
-    # return NaN for the single point on a 1 x 1 grid.
-    if values.size == 1:
-        dtype = np.result_type(values, float)
-        return np.full(broadcast[0].shape, values.item(), dtype=dtype)
-    from pymedphys._imports import scipy
-
-    points = tuple(broadcast[: len(coords)])
+    points = broadcast[: len(coords)]
     vectors = tuple(coords.values())
-    linear = scipy.interpolate.RegularGridInterpolator
-    missing = np.isnan(values) if values.dtype.kind in "fc" else None
-    if missing is not None and missing.any():
-        # A zero-weight NaN contaminates SciPy's sum even at an exact node.
-        needed = _needs_missing_corner(missing, vectors, points)
-        sampled = linear(vectors, np.where(missing, 0, values))(points)
-        result = np.where(needed, np.nan, sampled)
-    else:
-        result = linear(vectors, values)(points)
-    return np.asarray(result).reshape(broadcast[0].shape)
+    brackets = [_brackets(v, q) for v, q in zip(vectors, points, strict=True)]
+    # Exact requests need no arithmetic. Mixed requests have floating-point
+    # output, so check the coincident integer samples before promotion.
+    exact = np.logical_and.reduce([i == j for i, j in brackets])
+    first = tuple(i for i, _ in brackets)
+    if np.all(exact):
+        return np.asarray(values[first])
+    if values.dtype.kind in "iu" and values.dtype.itemsize > 4:
+        _check_rounding(values[first][exact])
+
+    def evaluate(indices):
+        axis = len(indices)
+        if axis == len(vectors):
+            return np.asarray(values[indices], dtype=np.result_type(values, np.float64))
+        lower, upper = brackets[axis]
+        a = evaluate((*indices, lower))
+        if np.array_equal(lower, upper):
+            return a
+        b = evaluate((*indices, upper))
+        return _blend(a, b, vectors[axis][lower], vectors[axis][upper], points[axis])
+
+    return evaluate(())
 
 
 def uniform_step(points: NDArray[np.float64]) -> float | None:
@@ -280,14 +345,9 @@ def _linear(values, axis, source, target):
             # Avoid 0 * NaN contaminating an exact sample.
             output[i] = planes[j]
             continue
-        left, right = float(source[j - 1]), float(source[j])
-        span = right - left
-        if not np.isfinite(span):
-            raise ValueError("Interpolation interval exceeds the range of float64.")
-        # Subtracting a rounded weight from 1 can erase a small contribution.
-        left_weight = np.float64((right - float(target[i])) / span)
-        right_weight = np.float64((float(target[i]) - left) / span)
-        output[i] = left_weight * planes[j - 1] + right_weight * planes[j]
+        output[i] = _blend(
+            planes[j - 1], planes[j], source[j - 1], source[j], target[i]
+        )
     return np.moveaxis(output, 0, axis)
 
 
@@ -300,16 +360,7 @@ def _check_exact_integers(values, source, targets):
             return
         indices.append(common)
 
-    exact = values[np.ix_(*indices)]
-    # Comparing floats to integers directly can round both operands. Convert
-    # back instead, including when an integer rounds just beyond its range.
-    with np.errstate(invalid="ignore"):
-        restored = exact.astype(np.float64).astype(values.dtype)
-    if not np.array_equal(exact, restored):
-        raise ValueError(
-            "Interpolation would round an exact integer sample. "
-            "Select exact samples separately with sel."
-        )
+    _check_rounding(values[np.ix_(*indices)])
 
 
 def resample_values(

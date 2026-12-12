@@ -171,3 +171,30 @@ def test_sampling_distinguishes_an_exact_plane_from_a_point_just_inside(reverse)
     z = np.array([0, -(2.0**-54)])
     np.testing.assert_equal(grid.sample(z=z, x=2), [6, np.nan])
     assert grid.sample(z=z[1], x=3).item() == pytest.approx(8)
+
+
+@pytest.mark.parametrize("bad", [np.inf, -np.inf, np.nan])
+def test_sample_one_free_dimension_preserves_shape_and_nodes(bad):
+    line = Grid([[bad, 10.0, 30.0]], {"z": [5], "x": [-1, 0, 1]}).isel(z=0)
+    scalar = line.sample(x=0.0)
+    assert scalar.shape == () and scalar.item() == 10.0
+    query = [[0, 0.5], [1.0, 0.25]]
+    np.testing.assert_array_equal(line.sample(x=query), [[10, 20], [30, 15]])
+    np.testing.assert_array_equal(
+        line.sample(x=[0, 1], z=[[5], [5]]), [[10, 30], [10, 30]]
+    )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_sampling_keeps_near_endpoint_and_extreme_span(reverse):
+    for values, coords, query, expected in [
+        ([2**54, 0], [-1.0, 0.0], -(2.0**-54), 1.0),
+        ([10.0, 30.0], [-1.0e308, 1.0e308], 0.0, 20.0),
+        ([103.0, 103.0], [0.0, 1.0], 0.123, 103.0),
+        ([0.0, 1.5 * 2.0**1023], [0.0, 2.0**1023], 3 * 2.0**-100, 4.5 * 2.0**-100),
+    ]:
+        source = Grid(values, {"x": coords})
+        if reverse:
+            source = source.isel(x=slice(None, None, -1))
+        assert source.sample(x=query).item() == expected
+        assert source.interp(x=query).values.item() == expected

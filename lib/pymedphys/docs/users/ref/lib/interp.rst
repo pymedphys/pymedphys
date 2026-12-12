@@ -59,11 +59,16 @@ points in rows, with one column per dimension of the values array.
 From 0.42 the dimension-specific functions check the input arrays before
 calling a compiled kernel. They reject inconsistent shapes, unsupported
 array dtypes, and coordinate vectors that violate the documented
-requirements. In particular, use native float64 arrays for known
-coordinates, with at least two entries and finite, positive spacings.
+requirements. Known coordinates need at least two entries and finite,
+positive spacings. Integer and float32 vectors that convert exactly to
+float64 are accepted. For large integers subtract the same origin from
+both coordinate sets before converting. Python integers avoid unsigned
+wraparound. For example, with ``origin = 2**53``, use
+``np.array([int(x) - origin for x in vector], dtype=float)`` for each
+known and query vector on that dimension.
 Inputs outside these requirements could previously give incorrect results
 or cause reads beyond the array. ``interp(..., skip_checks=True)`` also
-checks shapes, while still skipping the bounds check and float64 copies.
+checks shapes and representability, while skipping the bounds error.
 
 .. autofunction:: pymedphys.interpolate.interp_linear_1d
 

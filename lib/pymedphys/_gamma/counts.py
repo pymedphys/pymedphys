@@ -145,8 +145,13 @@ def gamma_pass_counts(gamma) -> GammaPassCounts:
         )
 
     # Masked values, like NaN, were not analysed.
-    gamma = np.ma.filled(np.ma.asarray(gamma, dtype=float), np.nan)
-    analysed_gamma = gamma[~np.isnan(gamma)]
+    # Compare in the supplied precision. Narrowing longdouble to float64
+    # can turn the next value above one into a pass.
+    array = np.ma.asarray(gamma)
+    if array.dtype.kind not in "biuf":
+        raise TypeError("Gamma values must be real numbers.")
+    unmasked = array.compressed()
+    analysed_gamma = unmasked[~np.isnan(unmasked)]
 
     negative = np.count_nonzero(analysed_gamma < 0)
     if negative:

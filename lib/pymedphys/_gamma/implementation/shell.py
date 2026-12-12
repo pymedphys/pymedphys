@@ -22,19 +22,20 @@ meanings here as in :func:`pymedphys.gamma`.
 """
 
 import logging
+import math
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import cached_property
 from typing import Any, Literal, Optional
 
 from pymedphys._imports import numpy as np
-from pymedphys._imports import scipy
 
 import pymedphys._utilities.createshells
 from pymedphys._interp.interp import _interp_validated
 
 from ..utilities import run_input_checks, warn_caller
-
 from ..utilities.core import check_finite_doses, dose_as_float64
+from .scipy_interp import regular_grid_interpolator
 
 DEFAULT_SEARCH_STEP_FRACTION = 0.1
 DEFAULT_MEMORY_BUDGET_BYTES = int(2**30 * 1.5)  # 1.5 GB
@@ -42,6 +43,21 @@ DEFAULT_MEMORY_BUDGET_BYTES = int(2**30 * 1.5)  # 1.5 GB
 _NORMALISATIONS = ("global", "local")
 
 logger = logging.getLogger(__name__)
+
+
+def _inclusive_cutoff(percent, dose):
+    """Smallest float64 at least as large as the exact percentage of dose.
+
+    Eligibility is a comparison of stored float64 values. Rounding a lower
+    bound down can admit a value below the true threshold. Compute the ratio
+    once per call, without any intermediate underflow or overflow.
+    """
+    exact = Fraction(float(percent)) * Fraction(float(dose)) / 100
+    try:
+        cutoff = float(exact)
+    except OverflowError:
+        cutoff = math.inf if exact > 0 else -math.inf
+    return math.nextafter(cutoff, math.inf) if cutoff < exact else cutoff
 
 
 def calculate_gamma_arrays(
@@ -228,7 +244,12 @@ def _grid_distance_bounds(reference_coords, evaluation_coords):
             )
         )
 
-    return np.linalg.norm(nearest), np.linalg.norm(farthest)
+    bounds = math.hypot(*nearest), math.hypot(*farthest)
+    if not all(map(math.isfinite, bounds)):
+        raise ValueError(
+            "Coordinate distance exceeds float64 range. Rescale the coordinates."
+        )
+    return bounds
 
 
 def _nearest_grid_points(reference_points_by_component, index, evaluation_coords):
@@ -254,11 +275,13 @@ def _distance_outside_grid(reference_points_by_component, index, evaluation_coor
 
     Summed one dimension at a time to limit memory on large grids.
     """
-    squared_distance = np.zeros(len(index))
+    distance = np.zeros(len(index))
     for positions, vector in zip(reference_points_by_component, evaluation_coords):
         selected = positions[index]
-        squared_distance += (selected - np.clip(selected, vector[0], vector[-1])) ** 2
-    return np.sqrt(squared_distance)
+        np.hypot(
+            distance, selected - np.clip(selected, vector[0], vector[-1]), out=distance
+        )
+    return distance
 
 
 def _warn_about_points_outside_the_grid(
@@ -374,16 +397,8 @@ class GammaInternalFixedOptions:
     @cached_property
     def scipy_interpolator(self):
         """Reuse the fixed evaluation grid across every shell and RAM chunk."""
-        # SciPy's 2D kernel depends on whether its input is writable.
-        # A permutation can force a writable contiguous copy. Use a private
-        # view so every layout takes the same path even at gamma = 1.
-        dose = self.free_evaluation_values.view()
-        dose.setflags(write=False)
-        return scipy.interpolate.RegularGridInterpolator(
-            self.free_evaluation_coords,
-            dose,
-            bounds_error=False,
-            fill_value=np.inf,
+        return regular_grid_interpolator(
+            self.free_evaluation_coords, self.free_evaluation_values
         )
 
     @classmethod
@@ -471,7 +486,9 @@ class GammaInternalFixedOptions:
                 f"got {normalisation_dose}."
             )
 
-        lower_dose_cutoff = lower_dose_cutoff_percent / 100 * normalisation_dose
+        lower_dose_cutoff = _inclusive_cutoff(
+            lower_dose_cutoff_percent, normalisation_dose
+        )
 
         # Validates every reference axis; the search itself only moves
         # within the free evaluation axes.
@@ -498,13 +515,16 @@ class GammaInternalFixedOptions:
 
         flat_perpendicular_distance = None
         if len(free_axes) < len(evaluation_coords):
-            squared_distance = np.zeros(reference_points_by_component.shape[1])
+            flat_perpendicular_distance = np.zeros(
+                reference_points_by_component.shape[1]
+            )
             for axis, values in enumerate(evaluation_coords):
                 if axis not in free_axes:
-                    squared_distance += (
-                        reference_points_by_component[axis] - values[0]
-                    ) ** 2
-            flat_perpendicular_distance = np.sqrt(squared_distance)
+                    np.hypot(
+                        flat_perpendicular_distance,
+                        reference_points_by_component[axis] - values[0],
+                        out=flat_perpendicular_distance,
+                    )
 
         reference_points_to_calc = at_or_above_cutoff
         reference_points_to_calc = np.ravel(reference_points_to_calc)
@@ -617,7 +637,11 @@ def _gamma_loop_for_one_distance(
     maximum_test_distance = min(
         distance_criterion_mm * options.gamma_cap, options.maximum_test_distance
     )
-    distance_step_size = distance_criterion_mm * options.search_step_fraction
+    distance_step_size = float(distance_criterion_mm) * options.search_step_fraction
+    if float(distance_criterion_mm) + distance_step_size == distance_criterion_mm:
+        raise ValueError(
+            "search_step_fraction is too small to advance the shell radius."
+        )
 
     still_searching_for_gamma = np.full(current_gamma.shape, True)
     to_be_checked = options.reference_points_to_calc
@@ -663,6 +687,12 @@ def _gamma_loop_for_one_distance(
             ]
         )
 
+        if distance == maximum_test_distance:
+            break
+        if distance + distance_step_size <= distance:
+            raise ValueError(
+                "Increase search_step_fraction so the search radius advances."
+            )
         distance += distance_step_size
         if len(force_search_distances) != 0:
             if distance >= force_search_distances[0]:
@@ -701,7 +731,9 @@ def gamma_at_nearest_grid_points(
 
     num_dimensions = len(options.evaluation_coords)
     estimated_ram_needed = analysed.size * 32 * num_dimensions * 2
-    num_slices = int(estimated_ram_needed // options.memory_budget_bytes) + 1
+    num_slices = min(
+        analysed.size, int(estimated_ram_needed // options.memory_budget_bytes) + 1
+    )
 
     for current_slice in np.array_split(np.arange(analysed.size), num_slices):
         indices = analysed[current_slice]
@@ -790,6 +822,21 @@ def calculate_min_dose_difference(options, distance, to_be_checked, distance_ste
 
     num_dimensions = len(options.free_axes)
 
+    # Splitting reference points cannot make a single shell fit. Check
+    # its coordinate storage before allocating the angular vectors. In
+    # 3D every row has at most the equatorial number of points.
+    if num_dimensions > 1:
+        steps = float(distance) / float(distance_step_size)
+        if not math.isfinite(2 * math.pi * steps):
+            raise ValueError("Increase search_step_fraction to represent the shell.")
+        rows = 1 if num_dimensions == 2 else math.ceil(math.pi * steps) + 1
+        points = rows * (math.ceil(2 * math.pi * steps) + 1)
+        if points * num_dimensions * 8 > options.memory_budget_bytes:
+            raise ValueError(
+                "A search shell exceeds memory_budget_bytes. Increase the budget "
+                "or search_step_fraction, or specify a suitable gamma_cap."
+            )
+
     coordinates_at_distance_shell = (
         pymedphys._utilities.createshells.calculate_coordinates_shell(  # pylint: disable = protected-access
             distance, num_dimensions, distance_step_size
@@ -798,16 +845,10 @@ def calculate_min_dose_difference(options, distance, to_be_checked, distance_ste
 
     num_points_in_shell = np.shape(coordinates_at_distance_shell)[1]
 
-    estimated_ram_needed = (
-        np.uint64(num_points_in_shell)
-        * np.uint64(np.count_nonzero(to_be_checked))
-        * np.uint64(32)
-        * np.uint64(num_dimensions)
-        * np.uint64(2)
-    )
-
-    num_slices = (
-        np.floor(estimated_ram_needed / options.memory_budget_bytes).astype(int) + 1
+    count = int(np.count_nonzero(to_be_checked))
+    estimated_ram_needed = int(num_points_in_shell) * count * 64 * num_dimensions
+    num_slices = min(
+        max(1, count), estimated_ram_needed // options.memory_budget_bytes + 1
     )
 
     logger.debug(
@@ -895,7 +936,7 @@ def interpolate_evaluation_dose(options, all_points):
     if options.interpolator.lower() == "pymedphys":
         evaluation_dose = _run_custom_interp(options, all_points)
     elif options.interpolator.lower() == "scipy":
-        evaluation_dose = _run_interp_with_scipy(options, all_points)
+        evaluation_dose = options.scipy_interpolator(all_points)
     else:
         raise ValueError(
             f"Interpolation algorithm '{options.interpolator}' not recognised"
@@ -915,10 +956,6 @@ def _run_custom_interp(options, all_points):
         points_interp=points,
         extrap_fill_value=np.inf,
     ).reshape(all_points.shape[:-1])
-
-
-def _run_interp_with_scipy(options, all_points):
-    return options.scipy_interpolator(all_points)
 
 
 def add_shells_to_ref_coords(

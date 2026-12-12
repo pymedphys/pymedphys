@@ -76,6 +76,19 @@ Equal-dose planes 10 mm apart give gamma 5 at 2 mm. Only call
 ``result.isel(z=0).counts`` reports that plane's counts while
 ``result.settings.eligible`` describes the original calculation.
 
+The lower dose cutoff includes equality. For example, 7% of 100 includes
+a reference value of 7. The test uses the exact percentage of the supplied
+binary values, rounded upwards only when the threshold falls between two
+representable values. A reported gamma of exactly one passes. The next
+representable value above one fails. Neither decision uses a tolerance.
+
+With ``skip_once_passed=True`` the search can finish before finding the
+minimum at a passing point. A finite ``gamma_cap`` limits the reported
+values. For an unrestricted distribution, leave both options at their
+defaults and omit ``random_subset``. Extremely fine searches can fail if
+the next shell cannot advance or its coordinates exceed the available
+memory budget. Check the physical units and search settings first.
+
 Statistics such as ``result.mean(skipna=True)`` summarise the reported
 values on the current selection. A random subset only represents its
 sampled points. A warning indicates when early stopping or capping could
@@ -207,12 +220,11 @@ the offsets are small relative to the coordinates.
 - In floating point, the interpolated doses and the values found from them
   are also rounded, in either direction, by an amount that grows with the
   magnitude of the doses relative to the dose criterion. So a gamma within
-  that amount of 1 can be reported on either side of 1. For example, with
-  an evaluation dose of 4.3 at 0, 1, 2, and 3 mm, the default interpolator
-  gives 4.300000000000001 at 0.41 mm. Against a reference dose of
-  5.300000000000001 there, at 1%/1 mm with a normalisation dose of 100 and
-  ``lower_dose_cutoff_percent=0``, gamma is reported as 1.0, a pass, though
-  its exact value for these float64 inputs is 1.0000000000000009, a fail.
+  that amount of 1 can be reported on either side of 1. Both interpolators preserve a
+  constant cell exactly. For example, an evaluation dose of 103 at every
+  corner and a reference dose of 100 inside the cell give gamma exactly
+  one at 3% global normalisation to 100. The next larger representable
+  evaluation dose fails. No tolerance is added to the pass threshold.
 - Adding a shell offset to a large reference coordinate can round the
   sampled position even when every input coordinate is exactly representable.
   The search interpolates the dose at the rounded position and uses the
@@ -467,7 +479,7 @@ options had other names.
     * - ``interp_algo``
       - ``interpolator``
       -
-    * - ``max_gamma``
+    * - ``gamma_cap``
       - ``gamma_cap``
       -
     * - ``ram_available``

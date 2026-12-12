@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Literal, Self
 
 from pymedphys._imports import numpy as np
 from pymedphys._grid.grid import Grid
+from pymedphys._grid.arrays import read_only_values
 from pymedphys._grid.rearrangement import Rearrangement
 from pymedphys._version import __version__
 
@@ -68,7 +69,8 @@ class GammaSettings:
         The lower dose cutoff as passed, in percent of ``normalisation_dose``.
     lower_dose_cutoff : float
         The lower dose cutoff that was used, in the dose units of the input.
-        Reference points below it were not analysed.
+        This is the first float64 value at or above the exact percentage
+        of the normalisation dose. Reference points below it were not analysed.
     exclude_nan_reference : bool
         Whether reference points with NaN dose were left out of the analysis.
     gamma_cap : float or None
@@ -172,7 +174,10 @@ class GammaGrid(Grid):
 
     Created by :func:`pymedphys.gamma`. The values are an independent
     read-only result. Counts describe the values held by this grid. Settings
-    and provenance describe the full calculation.
+    and provenance describe the full calculation. Direct construction
+    copies unmasked, non-negative real values, with NaN for unanalysed
+    points. The caller supplies the original settings and provenance.
+    Use a plain Grid for derived values without that calculation record.
     """
 
     __slots__ = ("_settings", "_provenance")
@@ -188,7 +193,16 @@ class GammaGrid(Grid):
         settings: GammaSettings,
         provenance: GammaProvenance,
     ) -> None:
-        owned_values = np.array(values, dtype=np.float64, copy=True, order="C")
+        checked = read_only_values(values)
+        if checked.dtype.kind not in "iuf" or np.any(checked < 0):
+            raise ValueError("Gamma values must be non-negative real numbers or NaN.")
+        if not isinstance(settings, GammaSettings) or not isinstance(
+            provenance, GammaProvenance
+        ):
+            raise TypeError(
+                "Supply GammaSettings and GammaProvenance for this calculation."
+            )
+        owned_values = np.array(checked, copy=True, order="C")
         owned_values.flags.writeable = False
         super().__init__(owned_values, coords, coordinate_system=coordinate_system)
         self.__setstate__((settings, provenance))
