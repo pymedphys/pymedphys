@@ -368,17 +368,57 @@ def create_dvh(structure, structure_dataset, dose_dataset):
     plt.ylabel("Relative Volume (%)")
 
 
+def _plan_references(datasets):
+    """Collect the one plan per PLAN dose (DICOM PS3.3 C.8.8.3)."""
+    if all("ReferencedRTPlanSequence" not in ds for ds in datasets):
+        # Older callers construct datasets for arithmetic alone. Never
+        # invent a plan or retain only a subset of the references.
+        return []
+
+    references = []
+    seen = set()
+    for ds in datasets:
+        items = ds.get("ReferencedRTPlanSequence")
+        if not items or len(items) != 1:
+            raise ValueError(
+                "Each PLAN dose must have one item in ReferencedRTPlanSequence."
+            )
+        item = items[0]
+        uid = item.get("ReferencedSOPInstanceUID")
+        if not uid or item.get("ReferencedSOPClassUID") not in (
+            pydicom.uid.RTPlanStorage,
+            pydicom.uid.RTIonPlanStorage,
+        ):
+            raise ValueError("Each PLAN dose must identify an RT Plan or RT Ion Plan.")
+        if uid in seen:
+            raise ValueError("The PLAN doses must refer to distinct plans.")
+        seen.add(uid)
+        references.append(copy.deepcopy(item))
+
+    return references
+
+
 def sum_doses_in_datasets(
     datasets: Sequence["pydicom.dataset.Dataset"],
 ) -> "pydicom.dataset.Dataset":
-    """Sum two or more DICOM dose grids and save to new DICOM RT
-    Dose dataset"
+    """Sum plan doses at corresponding voxel centres without resampling.
 
     Parameters
     ----------
     datasets : sequence of pydicom.dataset.Dataset
-        A sequence of DICOM RT Dose datasets whose doses are to be
-        summed.
+        PLAN doses for one patient in the same frame of reference.
+        Each dose must reference a distinct plan. A single input retains
+        the PLAN summation type. More than one produces MULTI_PLAN with
+        references to all plans in input order.
+
+        Check that the doses can meaningfully be added, including relative
+        dose scales, fractionation, and any biological models. The output
+        is labelled EFFECTIVE if any input is EFFECTIVE.
+
+        For calculations on incomplete datasets, the function also accepts
+        an omitted FrameOfReferenceUID or ReferencedRTPlanSequence when
+        omitted throughout. The caller must establish the common frame and
+        plan identities. Such results lack information required for export.
 
     Returns
     -------
@@ -386,6 +426,9 @@ def sum_doses_in_datasets(
         A new DICOM RT Dose dataset whose dose is the sum of all doses
         within `datasets`
     """
+    if not datasets:
+        raise ValueError("Supply at least one PLAN dose.")
+
     for ds in datasets:
         ensure_transfer_syntax(ds)
 
@@ -395,6 +438,10 @@ def sum_doses_in_datasets(
     if not patient_ids_in_datasets_are_equal(datasets):
         raise ValueError("Patient ID must match for all datasets")
 
+    frame = datasets[0].get("FrameOfReferenceUID") or None
+    if any((ds.get("FrameOfReferenceUID") or None) != frame for ds in datasets):
+        raise ValueError("FrameOfReferenceUID must match for all datasets.")
+
     if not all(ds.DoseSummationType == "PLAN" for ds in datasets):
         raise ValueError(
             "Only DICOM RT Doses whose DoseSummationTypes are 'PLAN' are supported"
@@ -402,8 +449,15 @@ def sum_doses_in_datasets(
 
     if not all(ds.DoseUnits == datasets[0].DoseUnits for ds in datasets):
         raise ValueError(
-            "All DICOM RT Doses must have the same units ('GY or 'RELATIVE')"
+            "All DICOM RT Doses must have the same units ('GY' or 'RELATIVE')"
         )
+
+    if datasets[0].DoseUnits not in ("GY", "RELATIVE"):
+        raise ValueError("Summation requires GY or RELATIVE dose units.")
+    for ds in datasets:
+        scaling = ds.get("DoseGridScaling")
+        if scaling is None or not np.isfinite(float(scaling)) or float(scaling) <= 0:
+            raise ValueError("Each DoseGridScaling must be positive and finite.")
 
     if not coords_in_datasets_are_equal(datasets):
         raise ValueError(
@@ -416,8 +470,20 @@ def sum_doses_in_datasets(
     ds_summed.BitsAllocated = 32
     ds_summed.BitsStored = 32
     ds_summed.HighBit = 31
-    ds_summed.DoseSummationType = "MULTI_PLAN"
+    ds_summed.DoseSummationType = "PLAN" if len(datasets) == 1 else "MULTI_PLAN"
     ds_summed.DoseComment = "Summed Dose"
+    # A source histogram and its normalisation describe the original
+    # distribution. Recompute them from the sum and the structure set.
+    for keyword in (
+        "DVHSequence",
+        "DVHNormalizationPoint",
+        "DVHNormalizationDoseValue",
+    ):
+        if keyword in ds_summed:
+            delattr(ds_summed, keyword)
+    references = _plan_references(datasets)
+    if references:
+        ds_summed.ReferencedRTPlanSequence = references
 
     if not all(ds.DoseType in ("PHYSICAL", "EFFECTIVE") for ds in datasets):
         raise ValueError(
@@ -432,7 +498,17 @@ def sum_doses_in_datasets(
     doses = np.array([dose_from_dataset(ds) for ds in datasets])
     doses_summed = np.sum(doses, axis=0, dtype=np.float32)
 
-    ds_summed.DoseGridScaling = np.max(doses_summed) / (2 ** int(ds_summed.HighBit))
+    if not np.all(np.isfinite(doses_summed)):
+        raise ValueError("The summed dose must be finite.")
+    # Every positive scale represents zero exactly. Use unity to avoid
+    # dividing by zero when encoding an entirely zero sum.
+    maximum = np.max(doses_summed)
+    if np.min(doses_summed) < 0:
+        raise ValueError("Unsigned pixel data cannot store a negative summed dose.")
+    if maximum == 0:
+        ds_summed.DoseGridScaling = "1"
+    else:
+        ds_summed.DoseGridScaling = maximum / (2 ** int(ds_summed.HighBit))
 
     pixel_array_summed = (doses_summed / ds_summed.DoseGridScaling).astype(np.uint32)
     ds_summed.PixelData = pixel_array_summed.tobytes()

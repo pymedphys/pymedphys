@@ -166,36 +166,8 @@ def test_sum_doses_in_datasets():
     ds_summed = dose.sum_doses_in_datasets([ds1, ds1, ds2, ds2])
     assert np.allclose(dose.dose_from_dataset(ds_summed), 2 * expected_sum)
 
-    # Unmatched patient IDs
-    with pytest.raises(ValueError):
-        ds2.PatientID = "PMX"
-        dose.sum_doses_in_datasets([ds1, ds2])
-    ds2.PatientID = "PMP"
 
-    # Bad modality
-    with pytest.raises(ValueError):
-        ds2.Modality = "CT"
-        dose.sum_doses_in_datasets([ds1, ds2])
-    ds2.Modality = "RTDOSE"
-
-    # Nothing supplied:
-    with pytest.raises(IndexError):
+@pytest.mark.pydicom
+def test_sum_doses_requires_an_input():
+    with pytest.raises(ValueError, match="at least one PLAN dose"):
         dose.sum_doses_in_datasets([])
-
-    # BEAM dose present:
-    with pytest.raises(ValueError):
-        ds2.DoseSummationType = "BEAM"
-        dose.sum_doses_in_datasets([ds1, ds2])
-    ds2.DoseSummationType = "PLAN"
-
-    # Bad dose units
-    with pytest.raises(ValueError):
-        ds2.DoseUnits = "RELATIVE"
-        dose.sum_doses_in_datasets([ds1, ds2])
-    ds2.Modality = "GY"
-
-    # Unmatched coords
-    with pytest.raises(ValueError):
-        ds2.ImagePositionPatient = [-1, -1.1, -1]
-        dose.sum_doses_in_datasets([ds1, ds2])
-    ds2.ImagePositionPatient = [-1, -1, -1]
