@@ -70,7 +70,7 @@ def test_dose_interpretation_survives_selection_and_copy(
         with pytest.raises(AttributeError):
             item.dose_units = "GY"
     mask = plane.with_values(plane.values > 0)
-    assert type(mask) is pymedphys.Grid
+    assert mask.__class__ is pymedphys.Grid
     assert mask.fixed_coords == plane.fixed_coords
 
 

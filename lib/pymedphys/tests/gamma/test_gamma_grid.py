@@ -150,7 +150,7 @@ def test_gamma_keeps_the_separation_of_selected_planes(interpolator):
     assert line.counts.analysed == 4
     assert line.counts.passed == 0
     assert line.settings == result.settings
-    assert type(line.with_values(line.values)) is pymedphys.Grid
+    assert line.with_values(line.values).__class__ is pymedphys.Grid
     coincident = pymedphys.gamma(
         first.drop_fixed("z"), second.drop_fixed("z"), 3, 2, interpolator=interpolator
     )
@@ -174,3 +174,34 @@ def test_numpy_boolean_options_become_python_booleans():
     )
     assert result.settings.skip_once_passed is False
     assert result.settings.exclude_nan_reference is True
+
+
+@pytest.mark.parametrize("interpolator", [None, "scipy"])
+def test_scipy_pass_counts_are_layout_independent_at_threshold(interpolator):
+    points = np.r_[np.arange(-20.0, 20.0), 20.5]
+    samples = np.arange(-20.0, 20.0) + 0.1
+    reference = pymedphys.Grid(np.full((40, 40), 100.0), {"y": samples, "x": samples})
+    results = []
+    for names in ("yx", "xy"):
+        # Independent C arrays exercise both a contiguous input and a copy.
+        field = np.full((41, 41), 103.0)
+        evaluation = pymedphys.Grid(field, {name: points for name in names})
+        options = {} if interpolator is None else {"interpolator": interpolator}
+        result = pymedphys.gamma(reference, evaluation, 3, 2, **options)
+        assert field.flags.writeable
+        assert result.settings.interpolator == "scipy"
+        np.testing.assert_allclose(result.values, 1, rtol=0, atol=3e-14)
+        results.append(result)
+    np.testing.assert_array_equal(results[0].values, results[1].values)
+    assert results[0].counts == results[1].counts
+
+
+@pytest.mark.parametrize("slope,expected", [(-4, 0.60324643), (4, 1.176)])
+def test_narrow_field_example_uses_physical_search_order(slope, expected):
+    reference = pymedphys.Grid([[100.0]], {"y": [0.0], "x": [0.0]})
+    y = np.arange(-2.0, 3.0)
+    field = np.broadcast_to(102.3375 + slope * y[:, None], (5, 2))
+    grid = pymedphys.Grid(field, {"y": y, "x": [-0.01, 0.01]})
+    for evaluation in (grid, grid.transpose("x", "y")):
+        result = pymedphys.gamma(reference, evaluation, 1, 1)
+        assert result.values.item() == pytest.approx(expected, abs=0.0005)

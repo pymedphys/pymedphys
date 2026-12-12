@@ -297,8 +297,9 @@ dose :math:`99.5 - 20x` on a grid at 1 mm spacing over
 exact minimum is 0.510, at the end of the grid. Gamma is reported as 2.480,
 so the point, which passes, is reported as failing.
 
-On a grid narrower than the search step, the order of the evaluation axes
-decides what is found, and neither order avoids the excess in every case.
+On a grid narrower than the search step, the direction of the first
+sample on each shell can affect the result. The named-grid API uses a
+common search order regardless of how either grid is stored.
 Compare a single reference point of dose 100 at the origin with an evaluation
 grid that is 0.02 mm wide along :math:`x`, at :math:`x = \pm 0.01` mm, and
 spans :math:`-2 \le y \le 2` mm at 1 mm spacing, with the dose
@@ -306,18 +307,13 @@ spans :math:`-2 \le y \le 2` mm at 1 mm spacing, with the dose
 :math:`G = 4` and the bound is 0.326. The exact minimum is 0.567, at
 :math:`(0, 0.55)` mm, inside the grid but 0.01 mm from two of its edges.
 
-- With :math:`x` as the first axis of the evaluation grid, gamma is reported
-  as 1.176, an overestimate of 0.609, nearly twice the bound.
-- With :math:`y` as the first axis, gamma is reported as 0.603, within the
-  bound. In two dimensions, the first sample of each shell lies in the
-  positive direction of the first axis with more than one value, here
-  towards the minimum.
-- With the dose :math:`102.3375 + 4y` instead, the minimum is at
-  :math:`(0, -0.55)` mm, and both orders report 1.176.
-- With the steeper dose :math:`122.01375 - 40y` and :math:`x` first, the
-  exact minimum is 0.550 and the bound is 3.163. Gamma is reported as 10.018,
-  an overestimate of nearly three times the bound.
-
+Both storage orders give 0.603. The first sample on each shell points
+in the positive :math:`y` direction, towards the minimum. Reversing the
+gradient to :math:`102.3375 + 4y` puts the minimum at :math:`(0, -0.55)` mm.
+Both layouts then give 1.176, exceeding the exact minimum by 0.609.
+For the steeper dose :math:`122.01375 + 40y`, the exact minimum is 0.550
+and the bound is 3.163. Gamma is reported as 10.018, an overestimate of
+nearly three times the bound.
 
 **************
 What is stable

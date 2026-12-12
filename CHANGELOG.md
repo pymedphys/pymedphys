@@ -12,6 +12,14 @@ This project adheres to
 
 ## Unreleased
 
+**Recheck MetersetMaps made with mixed leaf widths or gantry-angle groups.**
+`metersetmap.calculate` and `Delivery.metersetmap` could assign rows near a
+width transition to the wrong pair. For an open 10 mm pair beside a closed
+5 mm pair, a 1 mm row can change from 0 to the full 10 MU of a 10 MU field.
+Splitting by angle could also omit the entire MU delivered across a group
+boundary. Recalculate affected maps and any comparisons based on them.
+[PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
+
 ### Named grid operations
 
 Select points by name with `grid.isel(z=2)`. The selected position stays in
@@ -230,7 +238,7 @@ Calls that ran in v0.41.0 also change in these ways:
 - A calculation that analyses no reference point warns, because the lower dose cutoff, the normalisation dose, or `random_subset` usually needs changing. Its counts are zero, and `result.percent_passed` raises `ValueError`.
 - Gamma's log messages say "criterion" where they said "threshold", and "normalisation dose" where they said "global normalisation".
 
-The search step is now the distance criterion multiplied by `search_step_fraction`, where v0.41.0 divided it by `interp_fraction`. The two can round differently: `3 * 0.1` is `0.30000000000000004`, not `0.3`. The number of points on a search shell depends on the step, so rounding can also change how many points a shell samples and where. **Gamma values and pass counts can therefore change beyond their last digits, including with the default step.** In a constructed 2D example at 1%/3 mm with the default step, one point's gamma fell from 1.55 to 0.239, so it passed instead of failing; its exact minimum is 0.2387. In 809 test calculations on 1D, 2D, and 3D grids, the largest change was about 3e-13 and no pass count changed; these results describe only that set of calculations. To check a result, compare the percentage passed at several smaller values of `search_step_fraction`, and look at points with gamma near 1: the points sampled change with the step, so the same percentage passed at two steps does not show that it is right. **Recheck results near the pass threshold when the previous search used a different dimension order.** Both grids are now searched in ascending z, y, x order where those names are present, followed by the other names alphabetically. In the layout example in the contributor guide, the former x, y search reported 0.999612, while the fixed y, x search gives 1.000764. A seeded subset also draws points in the new working order. The [gamma reference](https://docs.pymedphys.com/en/latest/users/ref/lib/gamma.html) describes the result classes, what is stable from this release, and how to choose the search step. It also gives a bound on how far the search can overestimate gamma where the minimum lies well inside the evaluation grid, and shows that nearer the grid's edge a passing point can be reported as failing. [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661), [PR #2849](https://github.com/pymedphys/pymedphys/pull/2849), [Issue #2129](https://github.com/pymedphys/pymedphys/issues/2129) · [PR #2865](https://github.com/pymedphys/pymedphys/pull/2865)
+The search step is now the distance criterion multiplied by `search_step_fraction`, where v0.41.0 divided it by `interp_fraction`. The two can round differently: `3 * 0.1` is `0.30000000000000004`, not `0.3`. The number of points on a search shell depends on the step, so rounding can also change how many points a shell samples and where. **Gamma values and pass counts can therefore change beyond their last digits, including with the default step.** In a constructed 2D example at 1%/3 mm with the default step, one point's gamma fell from 1.55 to 0.239, so it passed instead of failing; its exact minimum is 0.2387. In 809 test calculations on 1D, 2D, and 3D grids, the largest change was about 3e-13 and no pass count changed; these results describe only that set of calculations. To check a result, compare the percentage passed at several smaller values of `search_step_fraction`, and look at points with gamma near 1: the points sampled change with the step, so the same percentage passed at two steps does not show that it is right. **Recheck results near the pass threshold when the previous search used a different dimension order.** Both grids are now searched in ascending z, y, x order where those names are present, followed by the other names alphabetically. In the layout example in the contributor guide, the former x, y search reported 0.999612, while the fixed y, x search gives 1.000764. SciPy now takes the same interpolation path for writable and read-only arrays. Rounding differences can change pass counts at gamma equal to 1. A seeded subset also draws points in the new working order. The [gamma reference](https://docs.pymedphys.com/en/latest/users/ref/lib/gamma.html) describes the result classes, what is stable from this release, and how to choose the search step. It also gives a bound on how far the search can overestimate gamma where the minimum lies well inside the evaluation grid, and shows that nearer the grid's edge a passing point can be reported as failing. [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661), [PR #2849](https://github.com/pymedphys/pymedphys/pull/2849), [Issue #2129](https://github.com/pymedphys/pymedphys/issues/2129) · [PR #2865](https://github.com/pymedphys/pymedphys/pull/2865)
 
 ### Gamma with single-slice evaluation doses
 
@@ -867,6 +875,12 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
   [PR #2073](https://github.com/pymedphys/pymedphys/pull/2073)
 
 ### (Potentially) breaking changes
+
+- MetersetMaps use physical leaf edges for mixed widths. Each pair requires
+  one width. Splitting a delivery between angles now raises `ValueError`
+  when the intervening interval delivers MU. Calculate the whole delivery
+  or choose groups separated by beam-off intervals.
+  [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
 
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define one ASYMY and one MLCX device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
