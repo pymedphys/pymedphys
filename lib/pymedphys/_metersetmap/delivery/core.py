@@ -14,6 +14,8 @@
 # limitations under the License.
 
 
+from pymedphys._imports import numpy as np
+
 from pymedphys._base.delivery import DeliveryBase
 from pymedphys._grid.grid import Grid
 from pymedphys._vendor.deprecated import deprecated as _deprecated
@@ -70,6 +72,12 @@ class DeliveryMetersetMap(DeliveryBase):
         With no gantry selection this returns one grid for the delivery.
         With a sequence of angles it returns a tuple of grids in the
         requested order, including a tuple of one for a single angle.
+
+        Raises
+        ------
+        ValueError
+            If the split crosses an interval with delivered MU. Specify
+            separate angles only for fields separated by zero delivered MU.
         """
         grids = tuple(
             calculate_grid(
@@ -95,8 +103,19 @@ class DeliveryMetersetMap(DeliveryBase):
             gantry_angles = tuple(gantry_angles)
 
         filtered_delivery = self._filter_cps()
-        return filtered_delivery._mask_by_gantry(  # pylint: disable = protected-access
+        # Both interfaces split only between fields. Subtracting the first
+        # cumulative MU of a new group would drop a beam-on transition.
+        masks = filtered_delivery._gantry_angle_masks(  # pylint: disable=protected-access
             gantry_angles, gantry_tolerance
+        )
+        delivered = np.diff(filtered_delivery.monitor_units)
+        if any(np.any((mask[1:] != mask[:-1]) & (delivered != 0)) for mask in masks):
+            raise ValueError(
+                "Cannot split gantry angles across an interval with delivered MU."
+            )
+        return tuple(
+            filtered_delivery._apply_mask_to_delivery_data(mask)  # pylint: disable=protected-access
+            for mask in masks
         )
 
     @_deprecated(

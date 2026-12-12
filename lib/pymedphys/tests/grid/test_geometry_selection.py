@@ -64,7 +64,7 @@ def test_exact_and_nearest_selection_keep_the_actual_location():
             source.sel(x=6, method="nearest", tolerance=2.99)
     assert plane.sel(z=2.5).fixed_coords == plane.fixed_coords
     with pytest.raises(ValueError, match="fixed"):
-        plane.sel(z=2, method="nearest")
+        plane.sel(z=2, method="nearest", tolerance=100)
     with pytest.raises(ValueError, match="outside"):
         grid.sel(x=13, method="nearest")
     with pytest.raises(ValueError, match="exact"):
@@ -95,3 +95,10 @@ def test_selection_accepts_names_that_collide_with_options():
 def test_bad_selections(options, error):
     with pytest.raises(error):
         make_grid().sel(**options)
+
+
+def test_uniformity_when_a_step_exceeds_float64():
+    grid = Grid([1, 2], {"x": [1e308, -1e308]})
+    assert grid.is_uniform and grid.spacing == {"x": np.inf}
+    uneven = Grid([1, 2, 3], {"x": [-1e308, 1e308, 1.1e308]})
+    assert not uneven.is_uniform and uneven.spacing == {"x": None}

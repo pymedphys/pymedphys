@@ -433,9 +433,14 @@ class GammaInternalFixedOptions:
     @cached_property
     def scipy_interpolator(self):
         """Reuse the fixed evaluation grid across every shell and RAM chunk."""
+        # SciPy's 2D kernel depends on whether its input is writable.
+        # A permutation can force a writable contiguous copy. Use a private
+        # view so every layout takes the same path even at gamma = 1.
+        dose = self.free_dose_evaluation.view()
+        dose.setflags(write=False)
         return scipy.interpolate.RegularGridInterpolator(
             self.free_axes_evaluation,
-            self.free_dose_evaluation,
+            dose,
             bounds_error=False,
             fill_value=np.inf,
         )

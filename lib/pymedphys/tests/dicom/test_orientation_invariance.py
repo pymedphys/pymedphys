@@ -148,8 +148,10 @@ def test_all_encodings_recover_the_same_physical_grid(orientation, reverse_slice
     np.testing.assert_array_equal(
         stored.values, dataset.pixel_array * DOSE_GRID_SCALING
     )
-    np.testing.assert_array_equal(labelled.reorder_like(stored).values, stored.values)
-    np.testing.assert_array_equal(stored.reorder_like(labelled).values, labelled.values)
+    target = stored.with_values(np.zeros_like(stored.values))
+    np.testing.assert_array_equal(labelled.reorder_like(target).values, stored.values)
+    target = labelled.with_values(np.zeros_like(labelled.values))
+    np.testing.assert_array_equal(stored.reorder_like(target).values, labelled.values)
     positions = voxel_positions(dataset)
     for axis, name in enumerate(("x", "y", "z")):
         points = np.broadcast_to(stored.meshgrid()[name], stored.values.shape)

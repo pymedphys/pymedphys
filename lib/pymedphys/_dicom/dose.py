@@ -23,6 +23,7 @@ from pymedphys._imports import numpy as np
 
 from pymedphys._coordinate_systems.transforms import DICOM_PATIENT
 from pymedphys._grid.grid import Grid
+from pymedphys._grid.operations import _position
 from pymedphys._grid.rearrangement import Rearrangement
 
 from . import orientation
@@ -141,14 +142,29 @@ def _code(item) -> _DoseCode:
     )
 
 
-def _single_item(dataset, tag: int):
-    # pydicom 3.0 predates these RT Dose attributes. Read their numeric tags.
-    if tag not in dataset:
+def _code_sequence(dataset, tag: int, encodings: list[str]):
+    """Decode known SQ tags missing from older dictionaries (PS3.3 C.8.8.3)."""
+    element = dataset.get_item(tag)
+    if element is None:
         return None
+    # A defined-length implicit sequence may still be raw or may already
+    # have been exposed as UN. Never modify pydicom's global dictionary.
+    if element.VR in (None, "UN") and dataset.original_encoding == (True, True):
+        if isinstance(element.value, bytes):
+            return pydicom.values.convert_SQ(element.value, True, True, encodings)
     element = dataset[tag]
-    if element.VR != "SQ" or len(element.value) != 1:
+    if element.VR != "SQ":
+        raise ValueError("Expected an RT Dose code sequence.")
+    return element.value
+
+
+def _single_item(dataset, tag: int, encodings: list[str]):
+    items = _code_sequence(dataset, tag, encodings)
+    if items is None:
+        return None
+    if len(items) != 1:
         raise ValueError("Expected one item in the RT Dose code sequence.")
-    return element.value[0]
+    return items[0]
 
 
 class _DoseMetadata(NamedTuple):
@@ -162,12 +178,16 @@ class _DoseMetadata(NamedTuple):
 
 
 def _dose_metadata(dataset) -> _DoseMetadata:
-    units = _single_item(dataset, 0x30040020)
-    kind = _single_item(dataset, 0x30040021)
-    intent = _single_item(dataset, 0x30040024)
+    encodings = pydicom.charset.convert_encodings(dataset.get("SpecificCharacterSet"))
+    units = _single_item(dataset, 0x30040020, encodings)
+    kind = _single_item(dataset, 0x30040021, encodings)
+    intent = _single_item(dataset, 0x30040024, encodings)
     modifiers = ()
     if kind is not None and 0x30040022 in kind:
-        modifiers = tuple(_code(item) for item in kind[0x30040022].value)
+        items = _code_sequence(kind, 0x30040022, encodings)
+        if not items:
+            raise ValueError("Expected at least one RT Dose type modifier.")
+        modifiers = tuple(_code(item) for item in items)
     return _DoseMetadata(
         _term(dataset, "DoseUnits"),
         _term(dataset, "DoseType"),
@@ -207,9 +227,19 @@ class DoseGrid(Grid):
     def __init__(self, dataset, *, storage_order: bool = False):
         if not isinstance(storage_order, (bool, np.bool_)):
             raise TypeError("storage_order must be a Boolean.")
-        coords, values = _patient_dose_arrays(dataset, storage_order=storage_order)
+        # Slice before copying to avoid copying the cached decoded pixel array.
+        # The slice preserves the original encoding but omits the file meta.
+        snapshot = copy.deepcopy(dataset[:])
+        if hasattr(dataset, "file_meta"):
+            snapshot.file_meta = copy.deepcopy(dataset.file_meta)
+        metadata = _dose_metadata(snapshot)
+        coords, values = _patient_dose_arrays(snapshot, storage_order=storage_order)
+        # DSdecimal scaling produces an object array. Leave the writable
+        # tuple reader unchanged and convert only at the grid boundary.
+        if values.dtype.kind == "O":
+            values = values.astype(np.float64)
         super().__init__(values, coords, coordinate_system=DICOM_PATIENT)
-        self.__setstate__(_dose_metadata(dataset))
+        self.__setstate__(metadata)
 
     @property
     def dose_units(self) -> str | None:
@@ -281,6 +311,8 @@ def dose_grid(dataset, *, storage_order: bool = False) -> DoseGrid:
 
     Notes
     -----
+    Keep the dataset stable while its elements are copied. If another
+    thread can modify it, synchronise access during construction.
     Direction cosines within 1e-4 of a supported cardinal orientation are
     snapped to it. The positional effect grows with the grid extent.
     Rows and columns swap for decubitus orientations, and each descending
@@ -353,15 +385,21 @@ def dicom_dose_interpolate(interp_coords, dicom_dose_dataset):
     Returns
     -------
     numpy.ndarray
-        Dose of shape ``(len(z), len(y), len(x))`` in the requested order.
+        Dose indexed ``[z, y, x]`` of shape ``(len(z), len(y), len(x))``.
 
     Raises
     ------
     ValueError
         If a coordinate is outside the dose grid or a vector is invalid.
+    TypeError
+        If a coordinate vector contains Boolean or non-real positions.
     """
     grid = dose_grid(dicom_dose_dataset)
-    z, y, x = np.ix_(*[np.asarray(vector) for vector in interp_coords])
+    vectors = [
+        _position(name, vector)
+        for name, vector in zip(("z", "y", "x"), interp_coords, strict=True)
+    ]
+    z, y, x = np.ix_(*vectors)
     return grid.sample(z=z, y=y, x=x)
 
 

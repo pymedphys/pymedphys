@@ -298,7 +298,8 @@ Inspect ``grid.shape``, ``grid.ndim``, ``grid.size`` and ``grid.dtype`` directly
 ``grid.bounds`` gives the lowest and highest sample centres for each name,
 including fixed positions. ``grid.spacing`` reports positive steps in coordinate
 units. A step of ``None`` means a singleton or uneven dimension. A uniform grid
-may have different steps along different dimensions.
+may have different steps along different dimensions. Steps exceeding the
+finite range of float64 are reported as positive infinity.
 
 For a physical coordinate, use ``sel``. Exact selection is the default.
 If the z samples are 0, 2.5 and 5 mm, the following selections pick the
@@ -312,7 +313,8 @@ same stored slice.
 
 Nearest selection refuses requests outside the grid. At a tie it chooses
 the lower physical coordinate, even for a descending vector. A tolerance
-limits the distance along each selected dimension separately.
+limits the distance along each selected dimension separately. Fixed positions
+must always match exactly, even with a tolerance.
 
 After checking that both datasets describe the same physical frame and
 quantity, use ``reorder_like`` for pointwise arithmetic. It permutes and

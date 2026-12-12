@@ -419,6 +419,20 @@ def test_transpose_matches_names_by_their_text():
     assert [type(name) for name in transposed.dims] == [str, str]
 
 
+def test_selection_matches_names_by_their_text():
+    grid = Grid([[1, 2], [3, 4]], {"X": [0, 1], "x": [0, 1]})
+    upper = _CaseInsensitive("X")
+    positions = {upper: 0}
+    selections = grid.sel(positions), grid.sel(**positions), grid.isel(**positions)
+    for selected in selections:
+        np.testing.assert_array_equal(selected.values, [1, 2])
+        assert selected.fixed_coords == {"X": 0}
+        assert selected.drop_fixed(upper).fixed_coords == {}
+    assert grid.sel({upper: 0}, x=1).values.item() == 2
+    with pytest.raises(ValueError, match="once"):
+        grid.sel({upper: 0}, X=0)
+
+
 def test_a_string_subclass_name_is_stored_as_str():
     grid = Grid(np.zeros(2), {np.str_("x"): [0, 1]})
 
