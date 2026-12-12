@@ -46,11 +46,12 @@ def test_the_search_takes_no_option_under_a_name_of_its_own():
     # Input geometry and the automatic choice of interpolator are prepared
     # by the public entry point.
     assert search - public == {
-        "axes_reference",
-        "dose_reference",
-        "axes_evaluation",
-        "dose_evaluation",
-        "uneven_axes",
+        "reference_coords",
+        "reference_values",
+        "evaluation_coords",
+        "evaluation_values",
+        "uneven_spacing",
+        "dims",
     }
 
 

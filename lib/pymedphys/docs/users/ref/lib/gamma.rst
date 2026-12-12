@@ -20,7 +20,10 @@ normalisation, and search settings used for the comparison.
     result.values  # gamma on the reference grid; NaN where a point was not analysed
     counts = result.counts
     counts.passed, counts.analysed  # the counts behind the percentage
-    counts.percent_passed  # the percentage of analysed points with gamma <= 1
+    if counts.analysed:
+        print(f"{counts.percent_passed:.1f}% passed")
+    else:
+        print("No points analysed")
     result.settings  # criteria, normalisation, search, and subset selection
 
 For a random subset, the settings record an integer seed you supply.
@@ -41,6 +44,9 @@ For two DICOM dose grids, gamma checks Dose Units and Dose Type, including
 coded quantities and modifiers. It rejects missing terms or incompatible
 quantities. Check the physical frame, summation context, models and relative
 normalisation yourself. A plain grid carries no dose interpretation.
+If either input is a plain ``Grid``, including one created with
+``with_values``, verify that the units, dose types, and scales agree
+before the call.
 
 Gamma refuses to mix an imported ``RELATIVE`` dose of unknown scale with
 one scaled by ``relative_to``. Two imported relative doses still require
@@ -77,7 +83,11 @@ affect the statistic. Use ``result.counts`` for passing and analysed counts.
 An interpolated or projected field cannot supply those counts.
 
 A list for either criterion gives a tuple with one result for each
-combination. Each is exactly what a call with that pair alone returns.
+combination, with the dose criterion varying slowest. A list of one still
+gives a tuple of one. Each pair gives the same values as a separate call
+on the same sampled points. One call shares a sample across all pairs.
+Use the same integer seed to repeat it in separate calls. A generator
+advances between calls.
 
 .. code-block:: python
 
@@ -92,6 +102,9 @@ combination. Each is exactly what a call with that pair alone returns.
         counts = result.counts
         dose = result.settings.dose_criterion_percent
         distance = result.settings.distance_criterion_mm
+        if not counts.analysed:
+            print(f"{dose:g}%/{distance:g} mm has no analysed points")
+            continue
         print(
             f"{dose:g}%/{distance:g} mm: {counts.percent_passed:.1f}% "
             f"({counts.passed} of {counts.analysed})"
@@ -359,7 +372,8 @@ Stable from version 0.42.0:
 - the definition of gamma, and that a point passes when its gamma is at most
   1;
 - NaN in ``result.values`` meaning that a point was not analysed;
-- a call with lists of criteria returning what separate calls return;
+- a list of criteria giving the same results as separate calls on the same
+  sampled points;
 - the documented attributes of the result classes and the options of
   :func:`pymedphys.gamma`.
 
@@ -384,8 +398,9 @@ Moving from versions before 0.42.0
 **********************************
 
 Before version 0.42.0, ``pymedphys.gamma`` returned a NumPy array, or a
-dictionary of arrays keyed by ``(dose, distance)`` when either criterion was
-a list, and several options had other names.
+dictionary of arrays keyed by ``(dose, distance)`` for multiple distinct
+pairs. A single distinct pair gave an array, even in a list. Several
+options had other names.
 
 .. list-table::
     :header-rows: 1
@@ -449,7 +464,7 @@ the names above.
     )
     gamma = result.values
     counts = result.counts
-    percent_passed = counts.percent_passed
+    percent_passed = counts.percent_passed if counts.analysed else None
     print(f"{counts.passed} of {counts.analysed} analysed points passed")
 
     # Before, with lists of criteria
@@ -472,7 +487,7 @@ Use ``result.values`` for NumPy operations or numeric indexing. A
 ``np.asarray`` and ``np.array``. Use a tuple or list to hold several results.
 
 A list of criteria now gives, for each pair, exactly what a separate call
-with that pair gives. Before version 0.42.0 the pairs of a list were searched
+with that pair gives for the same sampled points. Before version 0.42.0 the pairs of a list were searched
 together, at steps finer than a pair with a larger distance criterion gets on
 its own, so those pairs could report lower gamma values and higher pass rates
 from a list than from a separate call.

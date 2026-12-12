@@ -225,7 +225,7 @@ def test_non_finite_dose_is_rejected(value, which):
     evaluation = np.ones(3)
     (reference if which == "reference" else evaluation)[1] = value
 
-    with pytest.raises(ValueError, match=f"dose_{which}.*finite"):
+    with pytest.raises(ValueError, match=rf"{which}\.values.*finite"):
         gamma_from_arrays(axis, reference, axis, evaluation, 3, 3)
 
 

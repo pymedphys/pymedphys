@@ -210,12 +210,15 @@ eligible points, dimension names, and NumPy version. Both
 
 **Every gamma call needs changing when upgrading from v0.41.0.**
 
+An obsolete keyword raises an error with its replacement or removal advice.
+Invalid samples are identified through `reference.values` or `evaluation.values`.
+
 - Construct a `Grid` with each array and its coordinate vectors in that
   array's dimension order. For DICOM dose or MetersetMap, use the grid
   producers. Establish a common physical frame and use matching dose units.
 - Use `result.values` where the returned array was used, and
   `result.percent_passed` with `result.passed` and `result.analysed` for
-  the pass rate. Use `result.values.copy()` for an editable array.
+  the pass rate when at least one point was analysed. Use `result.values.copy()` for an editable array.
 - Sort any unordered coordinates with their values before constructing the
   grid, and resolve repeated coordinates explicitly. Fill excluded
   reference doses with NaN and set `exclude_nan_reference=True`. Crop the
@@ -256,7 +259,10 @@ result = pymedphys.gamma(
 )
 gamma = result.values
 counts = result.counts
-print(f"{counts.percent_passed:.1f}% ({counts.passed} of {counts.analysed} analysed points)")
+if counts.analysed:
+    print(f"{counts.percent_passed:.1f}% ({counts.passed} of {counts.analysed} analysed points)")
+else:
+    print("No points analysed")
 ```
 
 Calls that ran in v0.41.0 also change in these ways:
