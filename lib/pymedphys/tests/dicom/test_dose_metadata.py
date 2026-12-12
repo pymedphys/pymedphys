@@ -52,11 +52,15 @@ def test_dose_interpretation_survives_selection_and_copy(
     assert grid.values.min() == pytest.approx(minimum * DOSE_GRID_SCALING)
     assert grid.values.max() == pytest.approx((minimum + 59) * DOSE_GRID_SCALING)
     plane = grid.isel(z=1).transpose("x", "y").ascending()
+    target = plane.transpose("y", "x").isel(x=slice(None, None, -1))
+    aligned = plane.reorder_like(target.with_values(np.zeros_like(target.values)))
+    assert aligned.dims == target.dims
+    np.testing.assert_array_equal(aligned.values, plane.values[::-1, :].T)
     for item in [
         grid,
         plane,
         plane.drop_fixed("z"),
-        plane.conform_to(plane),
+        aligned,
         copy.copy(plane),
         copy.deepcopy(plane),
         pickle.loads(pickle.dumps(plane)),

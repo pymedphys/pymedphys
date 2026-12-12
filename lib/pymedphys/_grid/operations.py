@@ -171,3 +171,65 @@ def sample_values(grid: Grid, positions: Mapping[str, object]) -> NDArray[Any]:
     else:
         result = linear(vectors, values)(points)
     return np.asarray(result).reshape(broadcast[0].shape)
+
+
+def uniform_step(points: NDArray[np.float64]) -> float | None:
+    """Apply the gamma spacing test in ascending physical order."""
+    if points.size < 2:
+        return None
+    ascending = points if points[0] < points[-1] else points[::-1]
+    with np.errstate(over="ignore"):
+        steps = np.diff(ascending)
+    if not np.all(np.isfinite(steps)):
+        # Halve before subtracting to compare even opposite float64 extremes.
+        scaled = np.diff(ascending * 0.5)
+        if not np.allclose(scaled, scaled[0], rtol=1e-5, atol=5e-9):
+            return None
+        return float(steps[0])
+    return (
+        float(steps[0]) if np.allclose(steps, steps[0], rtol=1e-5, atol=1e-8) else None
+    )
+
+
+def coordinate_indices(
+    grid: Grid, positions: Mapping[str, object], method: str, tolerance: float | None
+) -> dict[str, int]:
+    """Resolve scalar positions before selecting a view with isel."""
+    if not isinstance(method, str) or method not in ("exact", "nearest"):
+        raise ValueError("Select with method='exact' or 'nearest'.")
+    if tolerance is not None and (method != "nearest" or tolerance < 0):
+        raise ValueError(
+            "A non-negative tolerance is only valid with method='nearest'."
+        )
+    coords = grid.coords
+    indices = {}
+    for name, value in positions.items():
+        query = _position(name, value)
+        if query.ndim:
+            raise TypeError(f"Select one scalar position along {name!r}.")
+        target = float(query)
+        if name in grid.fixed_coords:
+            if target != grid.fixed_coords[name]:
+                raise ValueError(f"Cannot change the fixed coordinate {name!r}.")
+            continue
+        if name not in coords:
+            raise ValueError(f"Unknown dimension {name!r}.")
+        v = coords[name]
+        descending = v[0] > v[-1]
+        points = v[::-1] if descending else v
+        if not points[0] <= target <= points[-1]:
+            raise ValueError(
+                f"Requested coordinate along {name!r} is outside the grid."
+            )
+        index = int(np.searchsorted(points, target))
+        if points[index] != target:
+            if method == "exact":
+                raise ValueError(
+                    f"No exact sample at the requested {name!r} coordinate."
+                )
+            if target - float(points[index - 1]) <= float(points[index]) - target:
+                index -= 1
+            if tolerance is not None and abs(float(points[index]) - target) > tolerance:
+                raise ValueError(f"No sample within tolerance along {name!r}.")
+        indices[name] = len(points) - 1 - index if descending else index
+    return indices

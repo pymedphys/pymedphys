@@ -66,7 +66,7 @@ same dataset for both grids.
 .. code-block:: python
 
     stored = pymedphys.dicom.dose_grid(dataset, storage_order=True)
-    in_pixel_order = grid.conform_to(stored).values
+    in_pixel_order = grid.reorder_like(stored).values
 
 Both grids keep a single slice as a length-one dimension. An application
 writing DICOM pixel data must still account for scaling and pixel encoding.
