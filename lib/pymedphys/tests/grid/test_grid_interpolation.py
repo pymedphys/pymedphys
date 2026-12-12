@@ -1,0 +1,112 @@
+# Copyright (C) 2026 Matthew Jennings
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Interpolation over independent coordinate vectors."""
+
+from pymedphys._imports import numpy as np
+from pymedphys._imports import pytest
+
+from pymedphys import Grid
+
+
+def _field():
+    coords = {"z": [-2, 2], "y": [-3, 0, 5], "x": [9, 4, 1, -1]}
+    z, y, x = np.meshgrid(*coords.values(), indexing="ij")
+    return Grid(100 + 10 * z + 2 * y + x, coords, coordinate_system="patient")
+
+
+def test_interp_returns_a_cartesian_product_in_source_order():
+    grid = _field()
+    result = grid.interp(z=1, x=[0, 4], y=[3, -2])
+    assert result.dims == ("y", "x")
+    assert result.fixed_coords == {"z": 1}
+    assert result.coordinate_system == "patient"
+    np.testing.assert_allclose(result.values, [[116, 120], [106, 110]])
+    np.testing.assert_array_equal(result.coords["y"], [3, -2])
+    assert not result.values.flags.writeable
+    point = grid.interp(z=1, y=0, x=4)
+    assert point.shape == ()
+    assert point.values.item() == 114
+    assert point.interp().fixed_coords == {"z": 1, "y": 0, "x": 4}
+    assert grid.interp(z=[1]).shape == (1, 3, 4)
+    assert grid.interp(z=1).shape == (3, 4)
+    assert grid.sample(z=1, x=[0, 4], y=[3, -2]).shape == (2,)
+
+
+def test_resample_like_takes_geometry_only_and_can_restore_singleton_axes():
+    grid = _field()
+    target = Grid(
+        np.zeros((2, 1, 2)),
+        {"x": [-1, 7], "z": [1], "y": [3, -2]},
+        coordinate_system="patient",
+    )
+    plane = grid.resample_like(target.isel(z=0))
+    assert plane.dims == ("x", "y")
+    assert plane.fixed_coords == {"z": 1}
+    np.testing.assert_allclose(plane.values, [[115, 105], [123, 113]])
+    restored = plane.resample_like(target)
+    assert restored.dims == target.dims
+    assert not restored.fixed_coords
+    np.testing.assert_allclose(restored.values, plane.values[:, None, :])
+    np.testing.assert_allclose(grid.resample_like(target).values, restored.values)
+    point = plane.isel(x=0, y=0)
+    np.testing.assert_allclose(grid.resample_like(point).values, 115)
+    assert point.resample_like(target.isel(x=slice(1), y=slice(1))).shape == (1, 1, 1)
+
+
+def test_multilinear_interpolation_on_a_permuted_irregular_grid():
+    source = _field().transpose("x", "z", "y")
+    x, z, y = source.meshgrid().values()
+    grid = source.with_values(x * y * z + y * z + 2 * x)
+    result = grid.interp(x=[-1, 0, 1, 2, 3, 4, 8, 9], z=[0, 1], y=[4, -1])
+    x, z, y = result.meshgrid().values()
+    np.testing.assert_allclose(result.values, x * y * z + y * z + 2 * x, atol=1e-12)
+    np.testing.assert_allclose(
+        grid.sample(**result.meshgrid()), result.values, atol=1e-12
+    )
+
+
+def test_only_contributing_nan_samples_propagate():
+    grid = Grid([4.0, np.nan, 9.0], {"x": [4, 1, -1]})
+    result = grid.interp(x=[-1, 0, 1, 3, 4])
+    np.testing.assert_equal(result.values, [9, np.nan, np.nan, np.nan, 4])
+
+
+@pytest.mark.parametrize(
+    "value", [[], [1, 1], [1, 0, 2], [[1]], [np.nan], -1.01, 10, True, [0, True]]
+)
+def test_invalid_target_coordinates(value):
+    with pytest.raises((ValueError, TypeError)):
+        _field().interp(x=value)
+
+
+def test_resampling_refuses_incompatible_geometry():
+    grid = _field()
+    plane = grid.isel(z=0)
+    with pytest.raises(ValueError, match="coordinate system"):
+        grid.resample_like(Grid(grid.values, grid.coords))
+    with pytest.raises(ValueError, match="names"):
+        grid.resample_like(plane.drop_fixed("z"))
+    with pytest.raises(ValueError, match="outside"):
+        plane.resample_like(grid)
+    with pytest.raises(ValueError, match="outside"):
+        plane.resample_like(grid.isel(z=1))
+    with pytest.raises(ValueError, match="outside"):
+        grid.interp(z=[1]).interp(z=0)
+    with pytest.raises(ValueError, match="Unknown"):
+        grid.interp(unknown=0)
+    with pytest.raises(TypeError):
+        grid.resample_like(grid.values)
+    with pytest.raises(TypeError):
+        Grid(["left", "right"], {"x": [0, 1]}).interp(x=0.5)

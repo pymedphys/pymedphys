@@ -195,3 +195,10 @@ def test_gamma_statistics_count_only_the_current_samples_and_discard_result_stat
     )
     with pytest.warns(UserWarning, match="gamma_cap"):
         assert capped.max(skipna=True) == 2
+
+
+def test_interpolation_does_not_invent_gamma_counts():
+    reference, evaluation = _case()
+    result = pymedphys.gamma(reference, evaluation, 3, 2, interpolator="scipy")
+    assert type(result.interp(z=2)) is pymedphys.Grid
+    assert type(result.resample_like(reference)) is pymedphys.Grid

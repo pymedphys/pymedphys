@@ -20,9 +20,9 @@ Use `sel(z=2.5)` for an exact position or `sel(z=3, method="nearest", tolerance=
 for a nearby sample. Inspect `bounds`, `spacing` and `is_uniform` by name.
 Use `ascending()` to reverse descending dimensions, `reorder_like(other)`
 to align the same samples by name and `with_values(array)` for a derived
-quantity. For linear interpolation use `sample(**positions)`. Supply
-`other.meshgrid()` to sample every point on another grid after checking
-their physical alignment. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+quantity. Use `sample` for individual points, `interp` for combinations of
+coordinates or `resample_like(other)` for another grid's sampling and order.
+All three use linear interpolation within the source bounds. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
 
 Use `min`, `max`, `mean`, `std` and `sum` on the entire grid or along
 named dimensions. They skip NaNs with a warning by default. Pass
