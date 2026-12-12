@@ -22,7 +22,7 @@ from pymedphys._imports import matplotlib, plt, pydicom
 from pymedphys._imports import numpy as np
 
 from pymedphys._coordinate_systems.transforms import DICOM_PATIENT
-from pymedphys._grid.grid import Grid
+from pymedphys._grid.grid import Grid, _real_number
 from pymedphys._grid.rearrangement import Rearrangement
 
 from . import orientation
@@ -159,6 +159,9 @@ class _DoseMetadata(NamedTuple):
     type_code: _DoseCode | None
     modifiers: tuple[_DoseCode, ...]
     intent: _DoseCode | None
+    normalisation_dose: float | None = None
+    normalisation_units: str | None = None
+    normalisation_units_code: _DoseCode | None = None
 
 
 def _dose_metadata(dataset) -> _DoseMetadata:
@@ -199,6 +202,13 @@ class DoseGrid(Grid):
         A supplied code with value, scheme, version and meaning.
     dose_type_modifiers : tuple
         Modifier codes in the interpreted type item, in source order.
+    normalisation_dose : float or None
+        Reference mapped to 1.0 by ``relative_to``. None for imported doses,
+        even when their units are RELATIVE.
+    normalisation_units : str or None
+        Units of the reference before normalisation.
+    normalisation_units_code : named tuple or None
+        Original unit code, if provided for the reference.
     """
 
     __slots__ = ("_metadata",)
@@ -238,6 +248,67 @@ class DoseGrid(Grid):
     @property
     def dose_intent_code(self) -> _DoseCode | None:
         return self._metadata.intent
+
+    @property
+    def normalisation_dose(self) -> float | None:
+        return self._metadata.normalisation_dose
+
+    @property
+    def normalisation_units(self) -> str | None:
+        return self._metadata.normalisation_units
+
+    @property
+    def normalisation_units_code(self) -> _DoseCode | None:
+        return self._metadata.normalisation_units_code
+
+    def relative_to(self, reference: float) -> Self:
+        """Express dose as a fraction of an explicit reference dose.
+
+        Parameters
+        ----------
+        reference : float
+            Positive finite dose in the source units. For example, a
+            reference of 70 Gy maps 35 Gy to 0.5 and 70 Gy to 1.0.
+
+        Returns
+        -------
+        DoseGrid
+            A new grid with RELATIVE units, the original dose type and
+            summation type, and the reference and its units recorded.
+            Signed differences retain their sign. Values may exceed one.
+
+        Raises
+        ------
+        TypeError
+            If the reference is not a real number.
+        ValueError
+            If the reference is non-positive or non-finite, or the input
+            is already relative or lacks known units.
+        """
+        amount = _real_number(reference, "reference")
+        if amount <= 0:
+            raise ValueError("The reference dose must be positive.")
+        if self.dose_units == "RELATIVE":
+            raise ValueError("Cannot normalise dose with DoseUnits RELATIVE again.")
+        if self.dose_units != "GY" and not (
+            self.dose_units == "CODED" and self.dose_units_code is not None
+        ):
+            raise ValueError("Expected DoseUnits GY or CODED with a unit code.")
+        metadata = self._metadata._replace(
+            units="RELATIVE",
+            units_code=None,
+            normalisation_dose=amount,
+            normalisation_units=self.dose_units,
+            normalisation_units_code=self.dose_units_code,
+        )
+        result = self._from_parts(
+            values=np.asarray(self.values / amount),
+            coords=self.coords,
+            fixed_coords=self.fixed_coords,
+            coordinate_system=self.coordinate_system,
+        )
+        result.__setstate__(metadata)
+        return result
 
     def _interpolated(self, values, coords, fixed) -> Self:
         derived = self._from_parts(
@@ -344,6 +415,13 @@ def check_dose_compatibility(reference: DoseGrid, evaluation: DoseGrid) -> None:
             and _code_identity(code) != _code_identity(other_code)
         ):
             raise ValueError(f"Gamma requires matching RT Dose {name} codes.")
+    if (reference.normalisation_dose is None) != (
+        evaluation.normalisation_dose is None
+    ):
+        raise ValueError(
+            "Gamma cannot mix imported relative dose of unknown scale with "
+            "dose explicitly normalised to 1.0."
+        )
     if {_code_identity(c) for c in reference.dose_type_modifiers} != {
         _code_identity(c) for c in evaluation.dose_type_modifiers
     }:

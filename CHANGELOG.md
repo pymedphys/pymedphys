@@ -22,20 +22,27 @@ Use `ascending()` to reverse descending dimensions, `reorder_like(other)`
 to align the same samples by name and `with_values(array)` for a derived
 quantity. Use `sample` for individual points, `interp` for combinations of
 coordinates or `resample_like(other)` for another grid's sampling and order.
-All three use linear interpolation within the source bounds. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+All three use linear interpolation within the source bounds.
+[PR #2863](https://github.com/pymedphys/pymedphys/pull/2863),
+[PR #2866](https://github.com/pymedphys/pymedphys/pull/2866),
+[PR #2868](https://github.com/pymedphys/pymedphys/pull/2868)
 
 Use `min`, `max`, `mean`, `std` and `sum` on the entire grid or along
 named dimensions. They skip NaNs with a warning by default. Pass
 `skipna=True` to skip them silently or `skipna=False` to propagate them.
 `min_point()` and `max_point()` retain the sample's location and metadata.
+[PR #2867](https://github.com/pymedphys/pymedphys/pull/2867)
 
 ### Labelled DICOM dose grids
 
 `pymedphys.dicom.dose_grid(dataset)` returns scaled RT Dose values as a
 `DoseGrid` with ascending z, y and x coordinates in the DICOM patient system.
 Read `dose_units`, `dose_type` and `summation_type` separately. For example,
-a dose difference (`ERROR`) can have units of Gy. Relative doses keep their
-original scale.
+a dose difference (`ERROR`) can have units of Gy. Imported relative doses
+keep their original scale. Use `dose.relative_to(70)` on a grid in Gy to
+map 70 Gy to 1.0 and record the reference. Gamma rejects comparisons of
+such a grid with an imported relative dose of unknown scale.
+
 The result keeps a z dimension for a single slice. Use `grid.coords["x"]`
 to obtain x coordinates and `grid.values.copy()` for editable dose values.
 `zyx_and_dose_from_dataset` continues to return writable arrays.

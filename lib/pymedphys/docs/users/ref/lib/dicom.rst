@@ -50,7 +50,23 @@ For example, a plan can contain physical dose in Gy (``GY``, ``PHYSICAL``,
 before interpreting values as percentages. Check the codes for ``CODED``
 quantities. Absent terms remain ``None``.
 
-Selecting a slice or changing the layout preserves these attributes.
+To express a dose in Gy as a fraction of 70 Gy, use the following.
+
+.. code-block:: python
+
+    relative = grid.relative_to(70)
+    assert relative.dose_units == "RELATIVE"
+    assert relative.normalisation_dose == 70
+    assert relative.normalisation_units == "GY"
+
+The reference always maps to 1.0. A value of 35 Gy becomes 0.5, 105 Gy
+becomes 1.5 and a difference of -7 Gy becomes -0.1. The reference must
+use the input units. A coded unit moves to ``normalisation_units_code``.
+Dose type, modifiers, intent and summation type stay unchanged. An imported
+relative dose keeps its original scale and has no known normalisation dose.
+Calling ``relative_to`` on any already relative grid raises ``ValueError``.
+
+Selection, interpolation and layout changes preserve these attributes.
 ``grid.with_values(mask)`` returns a plain grid, so a mask cannot inherit
 the original dose units.
 
@@ -79,7 +95,7 @@ the Cartesian product returned by ``dicom_dose_interpolate``, pass
 .. autofunction:: pymedphys.dicom.dose_grid
 
 .. autoclass:: pymedphys.dicom.DoseGrid
-    :no-members:
+    :members: relative_to
 
 .. autofunction:: pymedphys.dicom.zyx_and_dose_from_dataset
 
