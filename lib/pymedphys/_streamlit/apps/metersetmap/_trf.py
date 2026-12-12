@@ -166,7 +166,7 @@ def trf_input_method(config, patient_id="", key_namespace="", **_):
         data_paths = []
         individual_identifiers = ["Uploaded TRF file(s)"]
 
-    if import_method == INDEXED_TRF_SEARCH:
+    elif import_method == INDEXED_TRF_SEARCH:
         try:
             indexed_trf_directory = _config.get_indexed_trf_directory(config)
         except KeyError:
@@ -237,6 +237,8 @@ def trf_input_method(config, patient_id="", key_namespace="", **_):
         ]
 
         data_paths = selected_files
+    else:
+        return {}
 
     st.write(
         """

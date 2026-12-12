@@ -283,3 +283,27 @@ def test_run_calculation_without_evaluation_deliveries_asks_for_them():
     utl.widget(app_test.button, "Run Calculation").click().run()
 
     _assert_calculation_asks_for(app_test, "evaluation")
+
+
+def test_empty_monaco_search_does_not_select_a_nonexistent_plan(tmp_path, monkeypatch):
+    from pymedphys._streamlit.apps.metersetmap import _config, _dicom
+
+    monkeypatch.setattr(_dicom.st, "radio", lambda *a, **kw: a[1][1])
+    monkeypatch.setattr(_dicom.st, "text_input", lambda *a, **kw: "")
+    monkeypatch.setattr(_dicom.st, "write", lambda *a, **kw: None)
+    monkeypatch.setattr(_dicom.st_misc, "site_picker", lambda *a, **kw: "site")
+    monkeypatch.setattr(
+        _config, "get_dicom_export_locations", lambda config: {"site": tmp_path}
+    )
+    result = _dicom.dicom_input_method({})
+    assert isinstance(result, dict) and not result
+
+
+def test_invalid_plan_upload_leaves_no_delivery():
+    app_test = _load_file_upload_metersetmap()
+    utl.widget(app_test.file_uploader, "Upload DICOM RT Plan File").set_value(
+        ("invalid.dcm", b"not a plan", "application/dicom")
+    ).run()
+    assert [item.proto.type for item in app_test.exception] == ["WrongFileType"]
+    assert utl.code_values(app_test, "Total MU") == ["0", "0"]
+    assert utl.count_containing(app_test, "Calculating") == 0

@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -25,7 +26,7 @@ from pymedphys._utilities import patient as utl_patient
 
 def load_dicom_file_if_plan(filepath):
     dcm = pydicom.dcmread(str(filepath), force=True, stop_before_pixels=True)
-    if dcm.SOPClassUID == DICOM_PLAN_UID:
+    if dcm.get("SOPClassUID") == DICOM_PLAN_UID:
         return dcm
 
     return None
@@ -60,7 +61,7 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
             st.write(_exceptions.WrongFileType("Does not appear to be a DICOM file"))
             return {}
 
-        if dicom_plan.SOPClassUID != DICOM_PLAN_UID:
+        if dicom_plan.get("SOPClassUID") != DICOM_PLAN_UID:
             st.write(
                 _exceptions.WrongFileType(
                     "The DICOM type needs to be an RT DICOM Plan file"
@@ -70,7 +71,7 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
 
         data_paths = []
 
-    if import_method == MONACO_SEARCH:
+    elif import_method == MONACO_SEARCH:
         try:
             dicom_export_locations = _config.get_dicom_export_locations(config)
         except KeyError:
@@ -107,7 +108,9 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
 
         dicom_plan_options = list(dicom_plans.keys())
 
-        if len(dicom_plan_options) == 0 and patient_id != "":
+        if not dicom_plan_options:
+            if not patient_id:
+                return {}
             st.write(
                 _exceptions.NoRecordsFound(
                     f"No exported DICOM RT plans found for Patient ID {patient_id} "
@@ -129,6 +132,8 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
 
         dicom_plan = dicom_plans[selected_plan]
         data_paths = [monaco_export_directory.joinpath(selected_plan)]
+    else:
+        return {}
 
     patient_id = str(dicom_plan.PatientID)
     st.write(f"Patient ID: `{patient_id}`")
@@ -157,6 +162,10 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
 
         st.write(e)
         st.stop()
+
+    if not deliveries_all_fractions:
+        st.warning("No treatment deliveries were found in the uploaded plan.")
+        return {}
 
     fraction_groups = list(deliveries_all_fractions.keys())
     if len(fraction_groups) == 1:
