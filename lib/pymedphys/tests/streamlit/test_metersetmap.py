@@ -51,20 +51,6 @@ def _load_demo_metersetmap():
     return app_test
 
 
-def _raised_apart_from_missing_imagemagick(app_test) -> list[str]:
-    """What the app raised, leaving out its notice that ImageMagick is missing.
-
-    After a comparison the app converts its report to PDF with ImageMagick.
-    Where that program is not installed, the app shows this one notice in
-    place of the PDF, and the comparison is complete.
-    """
-    return [
-        element.value
-        for element in app_test.exception
-        if "Please install Image Magick" not in element.value
-    ]
-
-
 def _assert_overview(app_test, total_mu: str, patient_name: str) -> None:
     """The reference panel, evaluation panel, and sidebar overview agree."""
     totals = utl.code_values(app_test, "Total MU")
@@ -140,6 +126,11 @@ def test_advanced_mode_offers_the_configured_gamma_options():
     utl.widget(app_test.sidebar.checkbox, "Run in Advanced Mode").check().run()
     utl.assert_no_exception(app_test)
 
+    # A remote session cannot choose a path on the Streamlit host.
+    assert "png output directory" not in [
+        widget.label for widget in app_test.text_input
+    ]
+
     # The demo comparison's 2%, 0.5 mm, local gamma, capped at 5.
     number_inputs = app_test.sidebar.number_input
     assert utl.widget(number_inputs, "MU criterion (%)").value == 2
@@ -159,8 +150,10 @@ def test_running_the_comparison_reports_gamma_with_its_counts():
         ["2020-04-29 07:47:29"]
     ).run()
     utl.widget(app_test.button, "Run Calculation").click().run()
-    raised = _raised_apart_from_missing_imagemagick(app_test)
-    assert not raised, f"The app raised: {raised}"
+    utl.assert_no_exception(app_test)
+    assert any(
+        button.label == "Download PDF" for button in app_test.get("download_button")
+    )
 
     # The demo comparison: 2%, 0.5 mm, local normalisation, a 20% MU cutoff.
     summaries = [

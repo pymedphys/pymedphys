@@ -21,6 +21,7 @@ import pathlib
 import tempfile
 import threading
 import uuid
+from contextlib import ExitStack
 from datetime import datetime
 
 from pymedphys._imports import imageio
@@ -541,11 +542,14 @@ def run_calculation(
 
     png_output_directory.mkdir(exist_ok=True, parents=True)
     escan_directory.mkdir(exist_ok=True, parents=True)
-    with (
-        tempfile.TemporaryDirectory(dir=png_output_directory) as png_stage,
-        tempfile.TemporaryDirectory(dir=escan_directory) as pdf_stage,
-        _PLOT_LOCK,
-    ):
+    with ExitStack() as stack:
+        png_stage = stack.enter_context(
+            tempfile.TemporaryDirectory(dir=png_output_directory)
+        )
+        pdf_stage = stack.enter_context(
+            tempfile.TemporaryDirectory(dir=escan_directory)
+        )
+        stack.enter_context(_PLOT_LOCK)
         images = pathlib.Path(png_stage) / record
         images.mkdir()
         staged_pdf = pathlib.Path(pdf_stage) / pdf_filepath.name
@@ -759,28 +763,14 @@ def main():
     if advanced_mode:
         st.write(escan_directory)
 
-    default_png_output_directory = config["output"]["png_directory"]
-
+    # The administrator controls both destinations. In particular, a
+    # browser session must not choose a path on the Streamlit host.
+    png_output_directory = (
+        pathlib.Path(config["output"]["png_directory"]).expanduser().resolve()
+    )
     if advanced_mode:
-        st.write(
-            """
-            ### Image record
-
-            Path to save the image of the results for posterity
-            """
-        )
-
-        png_output_directory = pathlib.Path(
-            st.text_input("png output directory", default_png_output_directory)
-        )
-        st.write(png_output_directory.resolve())
-
-    else:
-        png_output_directory = pathlib.Path(default_png_output_directory)
-
-    png_output_directory = pathlib.Path(
-        os.path.expanduser(png_output_directory)
-    ).resolve()
+        st.write("### Image record")
+        st.write(png_output_directory)
 
     st.write(
         """

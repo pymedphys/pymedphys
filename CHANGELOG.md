@@ -427,7 +427,8 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   no pass percentage. Reports identify the sample, clipping, and early
   stopping. Each run saves a separate image directory and a matching
   PDF by comparison identifier. Update scripts that used patient-based
-  names. Regenerate any report interrupted by a plotting failure.
+  names. Set the image directory in the server configuration.
+  Regenerate any report interrupted by a plotting failure.
   Demo Data reads the unchanged 4579973 settings in memory. Existing
   files stay intact. Migrate edited settings using the
   [recovery checklist](https://docs.pymedphys.com/en/latest/users/ref/lib/rechecking.html).

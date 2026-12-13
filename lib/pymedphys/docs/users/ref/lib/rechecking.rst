@@ -172,6 +172,10 @@ denominator with the saved report. Other configuration modes require
 current keys. A disabled calculation button means the settings need
 attention.
 
+Configure the image directory with the server's ``output.png_directory``
+setting. Advanced Mode displays the configured path. Browser sessions
+can no longer enter an arbitrary directory on the server.
+
 Each comparison creates a separate ``comparison-<id>`` directory of
 images and a PDF with the same identifier. Update import scripts that
 expect names based on patient or field information. Check the identifier
