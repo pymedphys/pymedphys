@@ -80,6 +80,8 @@ def _show_dose(tmp_path, dose):
                 "BitsStored": 16,
                 "HighBit": 15,
                 "PixelRepresentation": 1,
+                "RescaleSlope": 1,
+                "RescaleIntercept": 0,
                 "PixelData": np.array([-1000, 0, 0, 0, 0, 1000], dtype="<i2").tobytes(),
             }
         )
@@ -297,6 +299,98 @@ def test_invalid_replacement_ct_clears_the_figure(tmp_path):
     assert app.error
     assert not app.get("plotly_chart")
     assert "base_figure" not in app.session_state
+
+
+@pytest.mark.parametrize(
+    "attributes, message",
+    [
+        (
+            {
+                "RescaleType": "EDW",
+                "RescaleSlope": 0.125,
+                "RescaleIntercept": 1,
+                "PixelData": np.ones(6, dtype="<i2").tobytes(),
+            },
+            "RescaleType",
+        ),
+        ({"RescaleType": "HU_MOD"}, "RescaleType"),
+        ({"PhotometricInterpretation": "MONOCHROME1"}, "MONOCHROME2"),
+        ({"MultienergyCTAcquisition": "YES"}, "RescaleType"),
+        ({"RescaleSlope": None}, "RescaleSlope"),
+        ({"RescaleSlope": 0}, "RescaleSlope"),
+        ({"RescaleSlope": "1e308"}, "rescaling"),
+        ({"RescaleIntercept": None}, "RescaleIntercept"),
+        ({"RescaleIntercept": "1e999"}, "RescaleIntercept"),
+        ({"RescaleIntercept": "1e100"}, "window controls"),
+        ({"WindowWidth": 0}, "WindowWidth"),
+        ({"PixelPaddingRangeLimit": 1000}, "PixelPadding"),
+        ({"PixelPaddingValue": 0, "PixelPaddingRangeLimit": -1}, "PixelPadding"),
+        ({"BitsStored": 12, "HighBit": 11, "PixelPaddingValue": 2048}, "PixelPadding"),
+        ({"PixelPaddingValue": -1000, "PixelPaddingRangeLimit": 1000}, "padding"),
+        ({"PixelData": None}, "pixels"),
+    ],
+)
+def test_unsupported_ct_stops_the_whole_display_on_replacement(
+    tmp_path, attributes, message
+):
+    app, _ = _show_dose(tmp_path, _single_frame())
+    # Replace the slice that is not currently shown. The viewer must not
+    # silently omit an unreadable slice or label relative density as HU.
+    path = tmp_path / "ct" / "ct-1.dcm"
+    ct = pydicom.dcmread(path)
+    for name, value in attributes.items():
+        if value is None:
+            delattr(ct, name)
+        elif name.startswith("PixelPadding"):
+            ct.add_new(pydicom.datadict.tag_for_keyword(name), "SS", value)
+        else:
+            setattr(ct, name, value)
+    _write(path, ct, pydicom.uid.CTImageStorage)
+    app.run()
+    utl.assert_no_exception(app)
+    [error] = app.error
+    assert message in error.value
+    assert path.name not in error.value and "EDW" not in error.value
+    assert not app.get("plotly_chart")
+    assert "base_figure" not in app.session_state
+
+
+@pytest.mark.parametrize("use_range", [False, True])
+@pytest.mark.parametrize("signed", [False, True])
+def test_ct_padding_is_excluded_in_stored_units_before_hu_rescaling(
+    tmp_path, use_range, signed
+):
+    app, _ = _show_dose(tmp_path, _single_frame())
+    for path in (tmp_path / "ct").glob("*.dcm"):
+        ct = pydicom.dcmread(path)
+        ct.RescaleSlope = 0.5
+        ct.RescaleIntercept = -1024
+        ct.RescaleType = "HU"
+        ct.MultienergyCTAcquisition = "YES"
+        ct.PixelRepresentation = int(signed)
+        vr = "SS" if signed else "US"
+        start = -1024 if signed else 0
+        ct.add_new(0x00280120, vr, start)
+        if use_range:
+            ct.add_new(0x00280121, vr, start + 2)
+        padding = [start, start + 1, start + 2] if use_range else [start] * 3
+        counts = np.asarray(
+            [*padding, 1026, 2048, 2049], dtype="<i2" if signed else "<u2"
+        )
+        ct.PixelData = counts.tobytes()
+        _write(path, ct, pydicom.uid.CTImageStorage)
+    app.run()
+    utl.assert_no_exception(app)
+    assert not app.error
+    [image, overlay] = app.session_state["base_figure"].data
+    # PS3.3 C.7.5.1.1.2 excludes raw padding including both endpoints.
+    # A measured zero HU must remain visible at stored value 2048.
+    np.testing.assert_array_equal(image.z, [[np.nan] * 3, [-511, 0, 0.5]])
+    assert image.hoverongaps is False
+    assert image.connectgaps is False
+    assert "HU" in image.hovertemplate
+    assert utl.widget(app.sidebar.slider, "Window Level (WL)").min == -511
+    assert overlay.z[0, 2] == 3
 
 
 def test_hover_keeps_small_nonzero_values_visible(tmp_path):

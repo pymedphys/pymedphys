@@ -41,8 +41,9 @@ class CTSlice:
     Rows: int
     Columns: int
     PixelArray: np.ndarray
-    RescaleSlope: float = 1.0
-    RescaleIntercept: float = 0.0
+    RescaleSlope: float
+    RescaleIntercept: float
+    Padding: tuple[int, int] | None = None
     WindowCenter: float = 0
     WindowWidth: float = 500
     BitsStored: int = 16
@@ -62,6 +63,47 @@ def _first_window_value(value):
     return float(np.atleast_1d(value)[0])
 
 
+def _ct_calibration(ds: pydicom.Dataset) -> tuple[float, float]:
+    """Read the required linear transform for conventional CT (PS3.3 C.8.2)."""
+    if (
+        ds.get("SOPClassUID") != pydicom.uid.CTImageStorage
+        or ds.get("PhotometricInterpretation") != "MONOCHROME2"
+    ):
+        raise ValueError("The viewer requires MONOCHROME2 CT Image Storage.")
+    # Rescale Type may be absent only for HU in a single-energy acquisition.
+    multi_energy = ds.get("MultienergyCTAcquisition", "NO")
+    if ds.get("RescaleType", "HU") != "HU" or (
+        multi_energy != "NO" and "RescaleType" not in ds
+    ):
+        raise ValueError("The CT viewer requires RescaleType in Hounsfield units.")
+    try:
+        slope = float(ds.RescaleSlope)
+        intercept = float(ds.RescaleIntercept)
+    except (AttributeError, ValueError, TypeError, OverflowError):
+        raise ValueError("CT requires RescaleSlope and RescaleIntercept.") from None
+    if not np.isfinite(slope) or slope == 0 or not np.isfinite(intercept):
+        raise ValueError("Invalid CT RescaleSlope or RescaleIntercept.")
+    return slope, intercept
+
+
+def _ct_padding(ds: pydicom.Dataset) -> tuple[int, int] | None:
+    """Check the inclusive MONOCHROME2 padding range (PS3.3 C.7.5.1.1.2)."""
+    if "PixelPaddingValue" not in ds and "PixelPaddingRangeLimit" not in ds:
+        return None
+    lower = ds.get("PixelPaddingValue")
+    upper = ds.get("PixelPaddingRangeLimit", lower)
+    signed = ds.PixelRepresentation == 1
+    limit = 1 << (ds.BitsStored - int(signed))
+    minimum = -limit if signed else 0
+    if (
+        not isinstance(lower, int)
+        or not isinstance(upper, int)
+        or not minimum <= lower <= upper < limit
+    ):
+        raise ValueError("Invalid CT PixelPaddingValue or PixelPaddingRangeLimit.")
+    return lower, upper
+
+
 def preprocess_ct_slice_datasets(
     ct_slice_datasets: Sequence[pydicom.dataset.FileDataset],
 ) -> List[CTSlice]:
@@ -75,10 +117,11 @@ def preprocess_ct_slice_datasets(
         List[CTSlice]: A list of CTSlice dataclass instances containing preprocessed CT slice data.
 
     Raises:
-        ValueError: If no valid CT slices are found after preprocessing.
+        ValueError: If any CT slice cannot be read or calibrated.
     """
     preprocessed_data = []
     for idx, ds in enumerate(ct_slice_datasets):
+        slope, intercept = _ct_calibration(ds)
         try:
             preprocessed_slice = CTSlice(
                 SeriesInstanceUID=ds.SeriesInstanceUID,
@@ -88,8 +131,8 @@ def preprocess_ct_slice_datasets(
                 Rows=ds.Rows,
                 Columns=ds.Columns,
                 PixelArray=ds.pixel_array,  # Keep original dtype
-                RescaleSlope=float(getattr(ds, "RescaleSlope", 1.0)),
-                RescaleIntercept=float(getattr(ds, "RescaleIntercept", 0.0)),
+                RescaleSlope=slope,
+                RescaleIntercept=intercept,
                 WindowCenter=_first_window_value(
                     getattr(ds, "WindowCenter", DEFAULT_WINDOW_LEVEL)
                 ),
@@ -99,11 +142,14 @@ def preprocess_ct_slice_datasets(
                 BitsStored=int(getattr(ds, "BitsStored", 16)),
                 FrameOfReferenceUID=getattr(ds, "FrameOfReferenceUID", None),
             )
-            preprocessed_data.append(preprocessed_slice)
         except Exception as error:
             raise ValueError(
                 f"Cannot read the pixels or geometry of CT slice {idx + 1}."
             ) from error
+        if preprocessed_slice.PixelArray.dtype.kind not in "iu":
+            raise ValueError("The viewer requires integer CT pixel data.")
+        preprocessed_slice.Padding = _ct_padding(ds)
+        preprocessed_data.append(preprocessed_slice)
     if not preprocessed_data:
         raise ValueError("No valid CT slices found after preprocessing.")
     return preprocessed_data
@@ -223,13 +269,44 @@ def load_ct_volume(
         (len(preprocessed_data), first_data.Rows, first_data.Columns), dtype=np.float64
     )
     for i, data in enumerate(preprocessed_data):
-        volume[i] = data.PixelArray * data.RescaleSlope + data.RescaleIntercept
-    pixel_min = float(volume.min())
-    pixel_max = float(volume.max())
+        # Identify gaps in stored units. Zero HU is a valid measurement
+        # even on a CT where a stored zero denotes padding.
+        plane = volume[i]
+        plane[:] = data.PixelArray
+        if data.Padding is not None:
+            lower, upper = data.Padding
+            padding = (plane >= lower) & (plane <= upper)
+            if padding.all():
+                raise ValueError("A CT slice contains only padding.")
+            plane[padding] = np.nan
+        with np.errstate(over="ignore"):
+            plane *= data.RescaleSlope
+            plane += data.RescaleIntercept
+    pixel_min = float(np.nanmin(volume))
+    pixel_max = float(np.nanmax(volume))
     if not (np.isfinite(pixel_min) and np.isfinite(pixel_max)):
         raise ValueError("CT rescaling produced non-finite values.")
+    if not (
+        np.isfinite(first_data.WindowCenter)
+        and np.isfinite(first_data.WindowWidth)
+        and first_data.WindowWidth >= 1
+    ):
+        raise ValueError("Invalid CT WindowCenter or WindowWidth.")
     wl_default = int(first_data.WindowCenter)
     ww_default = int(first_data.WindowWidth)
+    # Streamlit serialises the slider limits as JavaScript integers. Reject
+    # unrepresentable limits before a widget error can expose the values.
+    if (
+        max(
+            abs(wl_default) + 1,
+            ww_default,
+            abs(pixel_min),
+            abs(pixel_max),
+            pixel_max - pixel_min,
+        )
+        >= 2**53
+    ):
+        raise ValueError("The CT exceeds the range of the window controls.")
 
     ct_headers = [
         {"ipp": data.ImagePositionPatient, "frame_uid": data.FrameOfReferenceUID}
@@ -543,6 +620,8 @@ def initialize_base_figure(
         # Limit the colours with zmin and zmax. Hover should retain HU
         # even when a voxel is outside the selected window.
         z=slice_image,
+        hoverongaps=False,
+        connectgaps=False,
         colorscale="gray",
         hovertemplate="HU: %{z}<extra></extra>",
         showscale=False,
