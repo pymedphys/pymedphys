@@ -306,6 +306,13 @@ def plot_and_save_results(
 
     largest_metersetmap = np.max([np.max(evaluation_values), np.max(reference_values)])
     largest_diff = np.max(np.abs(diff))
+    # A zero range cannot normalise an image. Use one MU for the display
+    # scale only when every value is zero. This keeps a blank aperture
+    # black and puts zero signed difference at the centre of its colour map.
+    if largest_metersetmap == 0:
+        largest_metersetmap = 1
+    if largest_diff == 0:
+        largest_diff = 1
 
     imageio.imwrite(
         reference_filepath,

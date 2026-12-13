@@ -331,3 +331,17 @@ def test_comparing_report_images_uses_selected_records(tmp_path, monkeypatch):
     )
     assert len(messages) == 4
     assert messages[-1] == "gamma.png images agree: `False`"
+
+
+def test_identical_fields_have_a_neutral_difference_image(tmp_path):
+    pytest.importorskip("streamlit")
+    app = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+    grid = pymedphys.Grid(np.full((2, 3), 100.0), {"jaw": [1, 2], "mlc": [-2, -1, 0]})
+    result = pymedphys.gamma(grid, grid, 2, 1)
+    with np.errstate(divide="raise", invalid="raise"):
+        figure = app.plot_and_save_results(grid, grid, result, tmp_path)
+    try:
+        # The greyscale conversion rounds down halfway between 0 and 255.
+        assert (app.imageio.imread(tmp_path / "diff.png") == 127).all()
+    finally:
+        app.plt.close(figure)
