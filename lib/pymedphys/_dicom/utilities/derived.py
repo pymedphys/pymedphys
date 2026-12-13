@@ -1,0 +1,100 @@
+# Copyright (C) 2026 Matthew Jennings
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+from __future__ import annotations
+
+from pymedphys._imports import pydicom
+
+from pymedphys._dicom.uid import generate_uid
+from pymedphys._version import __version__
+
+
+def identify_derived_instance(dataset: pydicom.Dataset, description: str) -> None:
+    """Identify a new RT series and its creator on an independent copy.
+
+    PS3.3 C.8.8.1 and C.7.5.1 describe the series and producing equipment.
+    Preserve the study, spatial frame, and beam-level treatment equipment.
+    """
+    dataset.SOPInstanceUID = generate_uid()
+    dataset.SeriesInstanceUID = generate_uid()
+    dataset.SeriesDescription = description
+    dataset.SeriesNumber = None
+    dataset.OperatorsName = ""
+    dataset.Manufacturer = "PyMedPhys"
+    dataset.ManufacturerModelName = "PyMedPhys"
+    dataset.SoftwareVersions = __version__
+
+    # Keep the pixel encoding. Leave the implementation version to the
+    # file writer and discard any source station and network identifiers.
+    meta = pydicom.dataset.FileMetaDataset()
+    syntax = getattr(getattr(dataset, "file_meta", None), "TransferSyntaxUID", None)
+    if syntax:
+        meta.TransferSyntaxUID = syntax
+    meta.MediaStorageSOPInstanceUID = dataset.SOPInstanceUID
+    meta.MediaStorageSOPClassUID = dataset.SOPClassUID
+    meta.ImplementationClassUID = pydicom.uid.PYDICOM_IMPLEMENTATION_UID
+    dataset.file_meta = meta
+
+    for keyword in (
+        "SeriesDate",
+        "SeriesTime",
+        "SeriesDescriptionCodeSequence",
+        "OperatorIdentificationSequence",
+        "ReferencedPerformedProcedureStepSequence",
+        "RequestAttributesSequence",
+        "TreatmentSessionUID",
+        "InstitutionName",
+        "InstitutionCodeSequence",
+        "InstitutionAddress",
+        "InstitutionalDepartmentName",
+        "InstitutionalDepartmentTypeCodeSequence",
+        "StationName",
+        "ManufacturerDeviceClassUID",
+        "DeviceSerialNumber",
+        "GantryID",
+        "UDISequence",
+        "DeviceUID",
+        "SpatialResolution",
+        "DateOfManufacture",
+        "DateOfInstallation",
+        "DateOfLastCalibration",
+        "TimeOfLastCalibration",
+        "InstanceCreationDate",
+        "InstanceCreationTime",
+        "InstanceCreatorUID",
+        "InstanceCoercionDateTime",
+        "SOPInstanceStatus",
+        "SOPAuthorizationDateTime",
+        "SOPAuthorizationComment",
+        "AuthorizationEquipmentCertificationNumber",
+    ):
+        if keyword in dataset:
+            delattr(dataset, keyword)
+    _remove_signatures(dataset)
+
+
+def _remove_signatures(dataset: pydicom.Dataset) -> None:
+    """Remove signatures and their MAC parameters from a derived dataset.
+
+    DICOM PS3.3 C.12.1 permits signatures on individual sequence items.
+    The caller must supply the derived copy, leaving the source intact.
+    """
+    for keyword in ("DigitalSignaturesSequence", "MACParametersSequence"):
+        if keyword in dataset:
+            delattr(dataset, keyword)
+    for element in dataset:
+        if element.VR == "SQ":
+            for item in element.value:
+                _remove_signatures(item)

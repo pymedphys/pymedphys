@@ -413,6 +413,7 @@ class DeliveryDicom(DeliveryBase):
             A copy of the template with only that fraction group and its
             beams, holding this delivery's control points and Beam
             Metersets. Each export is a new, unapproved RT Plan instance
+            in a separate series identifying PyMedPhys as its creator
             (PS3.3 C.12.1 and C.8.8.16). It carries no template review or
             digital signatures. A changed gantry path clears surface and
             external contour intersections and distances throughout the

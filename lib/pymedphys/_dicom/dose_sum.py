@@ -32,8 +32,7 @@ from .dose_io import (
     dose_from_dataset,
 )
 from .header import patient_ids_in_datasets_are_equal
-from .uid import generate_uid
-from .utilities.signatures import invalidate_source_credentials
+from .utilities.derived import identify_derived_instance
 
 
 def _plan_references(datasets):
@@ -254,9 +253,6 @@ def _derived_dose(datasets, plans):
     """Keep patient geometry, replace source-only identity and derived data."""
     result = copy.deepcopy(datasets[0])
     result.SOPClassUID = pydicom.uid.RTDoseStorage
-    result.SOPInstanceUID = generate_uid()
-    result.file_meta.MediaStorageSOPClassUID = result.SOPClassUID
-    result.file_meta.MediaStorageSOPInstanceUID = result.SOPInstanceUID
     result.DoseSummationType = "PLAN" if len(datasets) == 1 else "MULTI_PLAN"
     result.DoseComment = "Summed Dose"
 
@@ -297,7 +293,7 @@ def _derived_dose(datasets, plans):
     if plans:
         result.ReferencedRTPlanSequence = plans
     _decode_implicit_dose_metadata(result)
-    invalidate_source_credentials(result)
+    identify_derived_instance(result, "PyMedPhys summed dose")
 
     # PS3.16 CIDs 7220 and 7221. Never attribute a sum to just its first dose.
     result.DerivationCodeSequence = [_dcm_code("121370", "Composed from prior doses")]
@@ -365,7 +361,8 @@ def sum_doses_in_datasets(
     Returns
     -------
     pydicom.dataset.Dataset
-        A new instance with unsigned 32-bit native pixels. One input retains
+        A new instance and series identifying PyMedPhys as the creator, with
+        unsigned 32-bit native pixels. One input retains
         PLAN. Multiple inputs produce MULTI_PLAN in the source plan order.
         Encapsulated input becomes Explicit VR Little Endian. The new dose
         omits source signatures, Image Type, the Common Instance Reference

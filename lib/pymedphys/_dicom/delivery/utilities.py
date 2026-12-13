@@ -19,8 +19,7 @@ import math
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
-from pymedphys._dicom.uid import generate_uid
-from pymedphys._dicom.utilities.signatures import invalidate_source_credentials
+from pymedphys._dicom.utilities.derived import identify_derived_instance
 
 from pymedphys._dicom.compat import format_decimal_string
 
@@ -309,13 +308,7 @@ def finalise_exported_plan(plan, assignments):
     """Invalidate the source metadata once all beams have been assembled."""
     # Finalise once, after copying the fraction group and every beam.
     # An approval of the template cannot certify this delivery.
-    plan.SOPInstanceUID = generate_uid()
-    if not hasattr(plan, "file_meta"):
-        plan.file_meta = pydicom.dataset.FileMetaDataset()
-    plan.file_meta.MediaStorageSOPInstanceUID = plan.SOPInstanceUID
-    plan.file_meta.MediaStorageSOPClassUID = plan.SOPClassUID = (
-        pydicom.uid.RTPlanStorage
-    )
+    plan.SOPClassUID = pydicom.uid.RTPlanStorage
     plan.ApprovalStatus = "UNAPPROVED"
     # PS3.3 C.8.8.9 requires last-modified date and time (Type 2).
     # RT Assertions may attest to QA of the old plan (CID 9584).
@@ -327,7 +320,7 @@ def finalise_exported_plan(plan, assignments):
         if keyword in plan:
             delattr(plan, keyword)
     _discard_template_dose(plan, assignments)
-    invalidate_source_credentials(plan)
+    identify_derived_instance(plan, "PyMedPhys delivery")
 
 
 def _discard_template_dose(plan, assignments):
