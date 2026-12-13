@@ -18,6 +18,10 @@
 import math
 
 from pymedphys._imports import numpy as np
+from pymedphys._imports import pydicom
+from pymedphys._dicom.uid import generate_uid
+from pymedphys._dicom.utilities.signatures import invalidate_source_credentials
+
 from pymedphys._dicom.compat import format_decimal_string
 
 from pymedphys._base.delivery import GANTRY_ANGLE_ROUND_OFF, gantry_separation
@@ -258,3 +262,59 @@ def require_stationary_template_geometry(points):
                 "The template contains unsupported motion outside the recorded "
                 "gantry, collimator, jaw, or leaf positions."
             )
+
+
+def finalise_exported_plan(plan, assignments):
+    """Invalidate the source metadata once all beams have been assembled."""
+    # Finalise once, after copying the fraction group and every beam.
+    # An approval of the template cannot certify this delivery.
+    plan.SOPInstanceUID = generate_uid()
+    if not hasattr(plan, "file_meta"):
+        plan.file_meta = pydicom.dataset.FileMetaDataset()
+    plan.file_meta.MediaStorageSOPInstanceUID = plan.SOPInstanceUID
+    plan.file_meta.MediaStorageSOPClassUID = plan.SOPClassUID = (
+        pydicom.uid.RTPlanStorage
+    )
+    plan.ApprovalStatus = "UNAPPROVED"
+    # PS3.3 C.8.8.9 requires last-modified date and time (Type 2).
+    # RT Assertions may attest to QA of the old plan (CID 9584).
+    plan.RTPlanDate = ""
+    plan.RTPlanTime = ""
+    if 0x00440110 in plan:
+        del plan[0x00440110]  # Also remove implicit VR unknown to pydicom.
+    for keyword in ("ReviewerName", "ReviewDate", "ReviewTime"):
+        if keyword in plan:
+            delattr(plan, keyword)
+    _discard_template_dose(plan, assignments)
+    invalidate_source_credentials(plan)
+
+
+def _discard_template_dose(plan, assignments):
+    """Delivery records MU and positions, not a recalculation of dose."""
+    group = plan.FractionGroupSequence[0]
+    for node in (plan, group):
+        if "ReferencedDoseSequence" in node:
+            del node.ReferencedDoseSequence
+
+    for index in assignments:
+        reference = group.ReferencedBeamSequence[index]
+        for key in (
+            "BeamDose",
+            "BeamDoseType",
+            "AlternateBeamDose",
+            "AlternateBeamDoseType",
+        ):
+            if key in reference:
+                delattr(reference, key)
+        beam = plan.BeamSequence[index]
+        # Beam verification refers to the old control point indices. Keep
+        # the separate prescription and control point coefficient sequences.
+        if "ReferencedDoseReferenceSequence" in beam:
+            del beam.ReferencedDoseReferenceSequence
+        for node in (beam, *beam.ControlPointSequence):
+            if "ReferencedDoseSequence" in node:
+                del node.ReferencedDoseSequence
+    if "BeamDoseMeaning" in group and not any(
+        "BeamDose" in ref for ref in group.ReferencedBeamSequence
+    ):
+        del group.BeamDoseMeaning

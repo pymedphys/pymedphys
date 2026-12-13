@@ -29,7 +29,8 @@ from pymedphys._dicom.compat import ensure_transfer_syntax, format_decimal_strin
 
 
 @pytest.mark.parametrize("sign", [1, -1])
-def test_decimal_string_rounding_to_next_decade(sign, pydicom_behaviour):
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_decimal_string_rounding_to_next_decade(sign):
     """A rounded 10 needs space for the extra digit and any minus sign."""
     text = format_decimal_string(sign * math.nextafter(10, 0))
     assert len(text.encode("ascii")) <= 16

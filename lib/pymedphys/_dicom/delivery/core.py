@@ -30,41 +30,8 @@ from pymedphys._base.delivery import (
 )
 from pymedphys._dicom import rtplan as _pmp_rtplan
 from pymedphys._dicom.delivery import gantry, rotation, utilities
-from pymedphys._dicom.uid import generate_uid
-from pymedphys._dicom.utilities.signatures import invalidate_source_credentials
 
 dicom_path_or_dataset = Union[os.PathLike, "pydicom.Dataset", str]
-
-
-def _discard_template_dose(plan, assignments):
-    """Delivery records MU and positions, not a recalculation of dose."""
-    group = plan.FractionGroupSequence[0]
-    for node in (plan, group):
-        if "ReferencedDoseSequence" in node:
-            del node.ReferencedDoseSequence
-
-    for index in assignments:
-        reference = group.ReferencedBeamSequence[index]
-        for key in (
-            "BeamDose",
-            "BeamDoseType",
-            "AlternateBeamDose",
-            "AlternateBeamDoseType",
-        ):
-            if key in reference:
-                delattr(reference, key)
-        beam = plan.BeamSequence[index]
-        # Beam verification refers to the old control point indices. Keep
-        # the separate prescription and control point coefficient sequences.
-        if "ReferencedDoseReferenceSequence" in beam:
-            del beam.ReferencedDoseReferenceSequence
-        for node in (beam, *beam.ControlPointSequence):
-            if "ReferencedDoseSequence" in node:
-                del node.ReferencedDoseSequence
-    if "BeamDoseMeaning" in group and not any(
-        "BeamDose" in ref for ref in group.ReferencedBeamSequence
-    ):
-        del group.BeamDoseMeaning
 
 
 def _load_dicom_file(filepath: os.PathLike) -> "pydicom.Dataset":
@@ -541,27 +508,7 @@ class DeliveryDicom(DeliveryBase):
                 )
 
         plan = _pmp_rtplan.merge_beam_sequences(single_beam_dicoms)
-        # Finalise once, after copying the fraction group and every beam.
-        # An approval of the template cannot certify this delivery.
-        plan.SOPInstanceUID = generate_uid()
-        if not hasattr(plan, "file_meta"):
-            plan.file_meta = pydicom.dataset.FileMetaDataset()
-        plan.file_meta.MediaStorageSOPInstanceUID = plan.SOPInstanceUID
-        plan.file_meta.MediaStorageSOPClassUID = plan.SOPClassUID = (
-            pydicom.uid.RTPlanStorage
-        )
-        plan.ApprovalStatus = "UNAPPROVED"
-        # PS3.3 C.8.8.9 requires last-modified date and time (Type 2).
-        # RT Assertions may attest to QA of the old plan (CID 9584).
-        plan.RTPlanDate = ""
-        plan.RTPlanTime = ""
-        if 0x00440110 in plan:
-            del plan[0x00440110]  # Also remove implicit VR unknown to pydicom.
-        for keyword in ("ReviewerName", "ReviewDate", "ReviewTime"):
-            if keyword in plan:
-                delattr(plan, keyword)
-        _discard_template_dose(plan, assignments)
-        invalidate_source_credentials(plan)
+        utilities.finalise_exported_plan(plan, assignments)
         return plan
 
     @classmethod

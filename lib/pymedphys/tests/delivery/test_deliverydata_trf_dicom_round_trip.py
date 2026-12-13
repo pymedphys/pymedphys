@@ -160,7 +160,29 @@ def test_round_trip_dcm2dd2dcm(loaded_dicom_dataset):
 
     assert first_mlc_positions(single_fraction_group) == first_mlc_positions(processed)
 
-    assert str(single_fraction_group) == str(processed)
+    # A derived instance cannot inherit the template's identity, approval
+    # or calculated beam doses. Predict every changed field for this file,
+    # then retain the complete comparison for all other plan contents.
+    expected = single_fraction_group
+    assert processed.SOPInstanceUID.is_valid
+    assert processed.SOPInstanceUID != original.SOPInstanceUID
+    expected.SOPInstanceUID = processed.SOPInstanceUID
+    expected.file_meta = pydicom.dataset.FileMetaDataset()
+    expected.file_meta.MediaStorageSOPClassUID = pydicom.uid.RTPlanStorage
+    expected.file_meta.MediaStorageSOPInstanceUID = processed.SOPInstanceUID
+    expected.RTPlanDate = ""
+    expected.RTPlanTime = ""
+    expected.ApprovalStatus = "UNAPPROVED"
+    del expected.InstanceCreationDate
+    del expected.InstanceCreationTime
+    del expected.InstanceCreatorUID
+    del expected.ReviewDate
+    del expected.ReviewTime
+    del expected.ReviewerName
+    for reference in expected.FractionGroupSequence[0].ReferencedBeamSequence:
+        del reference.BeamDose
+
+    assert str(expected) == str(processed)
 
 
 @pytest.mark.pydicom

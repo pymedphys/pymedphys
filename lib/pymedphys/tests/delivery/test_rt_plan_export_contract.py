@@ -19,7 +19,10 @@ from pymedphys._imports import pydicom, pytest
 
 import pymedphys
 
-from ..dicom.conftest import fixture_pydicom_behaviour  # noqa: F401
+from pymedphys.tests.dicom.conftest import (  # pylint: disable=unused-import
+    fixture_pydicom_behaviour,  # noqa: F401
+)
+
 from .test_from_dicom import _field, _plan_referencing
 from .test_to_dicom import _item, _two_control_point_plan
 from .test_to_dicom_gantry_assignment import _write_synthetic_rt_plan
@@ -244,9 +247,8 @@ def test_changing_beam_settings_cannot_be_replayed_from_endpoints(
     )
 
 
-def test_changed_plan_has_independent_identity_and_no_approval(
-    tmp_path, pydicom_behaviour
-):
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_changed_plan_has_independent_identity_and_no_approval(tmp_path):
     active = _field(1, 0, 6, 15)
     setup = _field(2, 90, 6, 15)
     setup.TreatmentDeliveryType = "SETUP"

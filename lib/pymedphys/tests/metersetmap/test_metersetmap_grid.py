@@ -16,6 +16,7 @@
 """Named MetersetMaps follow the geometry used to calculate their values."""
 
 import inspect
+import sys
 import warnings
 
 from pymedphys._imports import numpy as np
@@ -442,5 +443,5 @@ def test_perpendicular_motion_converges_to_ten_mu(steps):
     # over j = 0,...,N-1 underestimates it by 10/(N-1) MU.
     value = _moving_cell(min_step_per_pixel=steps).values[1, 2]
     assert value == pytest.approx(
-        10 - 10 / (steps - 1), abs=60 * steps * np.finfo(float).eps, rel=0
+        10 - 10 / (steps - 1), abs=60 * steps * sys.float_info.epsilon, rel=0
     )
