@@ -10,7 +10,7 @@ usage, see the [documentation](https://docs.pymedphys.com/en/latest/).
 This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.42.0]
+## Unreleased
 
 ### Before upgrading from 0.41.0
 
@@ -1222,7 +1222,6 @@ Shapely 1.7 or later, and toml.
 Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.
 [PR #2714](https://github.com/pymedphys/pymedphys/pull/2714)
 
-[0.42.0]: https://github.com/pymedphys/pymedphys/compare/v0.41.0...v0.42.0
 
 ## [0.41.0]
 
