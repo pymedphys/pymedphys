@@ -43,7 +43,10 @@ scale of individual changes.**
   previous exports with reused UIDs under local procedures. Do not infer
   missing geometry from the old export.
 - **Measured fields.** Re-read native PROFILER 2 and MapCHECK exports
-  before gamma comparison. In the example MapCHECK Dose Interpolated
+  before gamma comparison. In `read_prs`, X positions were 5.2 cm too low
+  and Y positions 5.2 cm too high. The last 26 Y detectors were missing.
+  Check field centres, symmetry, field sizes, and penumbrae. The corrected
+  positions leave the central dose unchanged. In the example MapCHECK Dose Interpolated
   table, 1,802 values were at the wrong position. Against the original
   table, global 3%/3 mm with a 10% cutoff passed 216 of 661 points
   instead of all 661. Convert detector coordinates from cm to mm.
@@ -384,6 +387,8 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   [#2879](https://github.com/pymedphys/pymedphys/pull/2879)
 - **Measured data.** The supported single-frame PROFILER 2 reader gives
   57 X and 83 Y samples at 0.4 cm spacing, centred at X29 and Y42.
+  Earlier versions returned 57 points for each axis. Recheck the positions
+  and the additional Y samples from 6.4 cm to 16.4 cm.
   The MapCHECK Dose Interpolated table returns `dose[i, j]` at
   `(x[i], y[j])` with shape `(len(x), len(y))`. Use
   `pymedphys.Grid(t.dose, {"x": 10*t.x, "y": 10*t.y})` and verify dose
@@ -394,7 +399,8 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   exporting the selected images. Check the re-export instructions above.
   [#2817](https://github.com/pymedphys/pymedphys/pull/2817),
   [#2819](https://github.com/pymedphys/pymedphys/pull/2819)
-- **MetersetMap app.** Provide both deliveries. An empty comparison has
+- **MetersetMap app.** The app identifies which deliveries are missing
+  before starting a comparison. Load both to continue. An empty comparison has
   no pass percentage. Reports identify the sample, clipping, and early
   stopping. Existing demo extractions retain their files. The registered
   demo archive still requires an updated configuration before release.
