@@ -29,6 +29,26 @@ def _source(dataset, number):
     dataset.FrameOfReferenceUID = "2.25.900"
     dataset.SeriesInstanceUID = f"2.25.{800 + number}"
     dataset.SeriesNumber = 5
+    dataset.ClinicalTrialSeriesID = "A"
+    dataset.IssuerOfClinicalTrialSeriesID = "SYNTHETIC"
+    dataset.ClinicalTrialSeriesDescription = "Source series"
+    dataset.DerivationDescription = "Source calculation"
+    series = pydicom.Dataset()
+    series.SeriesInstanceUID = "2.25.112"
+    reference = pydicom.Dataset()
+    reference.ReferencedSOPClassUID = pydicom.uid.RTDoseStorage
+    reference.ReferencedSOPInstanceUID = "2.25.113"
+    series.ReferencedInstanceSequence = [reference]
+    dataset.ReferencedSeriesSequence = [series]
+    icon = pydicom.Dataset()
+    icon.Rows = icon.Columns = 2
+    icon.BitsAllocated = icon.BitsStored = 8
+    icon.HighBit = 7
+    icon.PixelRepresentation = 0
+    icon.PhotometricInterpretation = "MONOCHROME2"
+    icon.SamplesPerPixel = 1
+    icon.PixelData = bytes([1, 2, 3, 4])
+    dataset.IconImageSequence = [icon]
     dataset.SeriesDescription = f"Template {number}"
     dataset.Manufacturer = f"Vendor {number}"
     dataset.ManufacturerModelName = "Original"
@@ -53,7 +73,17 @@ def _check_identity(saved, sources, description):
     assert saved.Manufacturer == "PyMedPhys"
     assert saved.ManufacturerModelName == "PyMedPhys"
     assert saved.SoftwareVersions == pymedphys.__version__
-    for key in ("DeviceSerialNumber", "StationName", "DateOfLastCalibration"):
+    for key in (
+        "DeviceSerialNumber",
+        "StationName",
+        "DateOfLastCalibration",
+        "ClinicalTrialSeriesID",
+        "IssuerOfClinicalTrialSeriesID",
+        "ClinicalTrialSeriesDescription",
+        "ReferencedSeriesSequence",
+        "DerivationDescription",
+        "IconImageSequence",
+    ):
         assert key not in saved
         assert key in first
     assert (

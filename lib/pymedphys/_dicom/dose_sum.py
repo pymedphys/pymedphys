@@ -273,13 +273,6 @@ def _derived_dose(datasets, plans):
         "RTDoseROISequence",
         "ROIContourSequence",
         "PlanOverviewSequence",
-        "ReferencedInstanceSequence",
-        # The optional Common Instance Reference module (C.12.2) would
-        # describe the first input's studies and series only.
-        "ReferencedSeriesSequence",
-        "StudiesContainingOtherReferencedInstancesSequence",
-        "DerivationDescription",
-        "SourceImageSequence",
         "EntityLongLabel",
         "SmallestImagePixelValue",
         "LargestImagePixelValue",

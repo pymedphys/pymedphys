@@ -48,6 +48,21 @@ def identify_derived_instance(dataset: pydicom.Dataset, description: str) -> Non
     dataset.file_meta = meta
 
     for keyword in (
+        # The optional Common Instance Reference hierarchy (C.12.2)
+        # and General Reference module (C.12.4) describe the source.
+        # The dose writer adds direct references after this step.
+        "ReferencedSeriesSequence",
+        "StudiesContainingOtherReferencedInstancesSequence",
+        "ReferencedImageSequence",
+        "ReferencedInstanceSequence",
+        "DerivationDescription",
+        "DerivationCodeSequence",
+        "SourceImageSequence",
+        "SourceInstanceSequence",
+        "IconImageSequence",
+        "ClinicalTrialSeriesID",
+        "IssuerOfClinicalTrialSeriesID",
+        "ClinicalTrialSeriesDescription",
         "SeriesDate",
         "SeriesTime",
         "SeriesDescriptionCodeSequence",
