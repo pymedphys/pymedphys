@@ -194,9 +194,9 @@ class DeliveryMetersetMap(DeliveryBase):
         filtered_delivery = self._filter_cps()
 
         if gantry_angles is None:
-            masked_by_gantry = filtered_delivery._mask_by_gantry(  # pylint: disable = protected-access
-                0, 500
-            )
+            deliveries = [
+                filtered_delivery._apply_mask_to_delivery_data(slice(None))  # pylint: disable = protected-access
+            ]
         else:
             masks = _irradiated_run_masks(
                 filtered_delivery.monitor_units,
@@ -204,13 +204,13 @@ class DeliveryMetersetMap(DeliveryBase):
                 tuple(gantry_angles),
                 gantry_tolerance,
             )
-            masked_by_gantry = [
+            deliveries = [
                 filtered_delivery._apply_mask_to_delivery_data(mask)  # pylint: disable = protected-access
                 for mask in masks
             ]
 
         metersetmaps = []
-        for delivery_data in masked_by_gantry:
+        for delivery_data in deliveries:
             metersetmaps.append(
                 calc_metersetmap(
                     delivery_data.monitor_units,

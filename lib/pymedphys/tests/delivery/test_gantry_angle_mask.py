@@ -80,6 +80,16 @@ def test_metersetmap_keeps_neighbouring_beams_across_180_boundary_separate():
     np.testing.assert_allclose(second_map, expected_second.metersetmap())
 
 
+def test_unfiltered_metersetmap_combines_all_points_at_unwrapped_angles():
+    delivery = _simple_beam_delivery(np.array([540.0, 540.0]), np.array([0.0, 40.0]))
+
+    unfiltered_map = delivery.metersetmap()
+    selected_map = delivery.metersetmap(gantry_angles=[180.0])
+
+    np.testing.assert_allclose(unfiltered_map, selected_map)
+    assert np.max(unfiltered_map) == pytest.approx(40.0)
+
+
 def test_metersetmap_keeps_irradiated_interval_together_for_off_centre_sample():
     # IEC 177 and 181 degrees (bipolar 177 and -179). The 179.5 degree sample
     # ends the 40 -> 80 MU irradiated interval started at 177 degrees. Only
