@@ -167,7 +167,17 @@ def test_round_trip_dcm2dd2dcm(loaded_dicom_dataset):
     assert processed.SOPInstanceUID.is_valid
     assert processed.SOPInstanceUID != original.SOPInstanceUID
     expected.SOPInstanceUID = processed.SOPInstanceUID
+    assert processed.SeriesInstanceUID.is_valid
+    assert processed.SeriesInstanceUID != original.SeriesInstanceUID
+    expected.SeriesInstanceUID = processed.SeriesInstanceUID
+    expected.SeriesNumber = None
+    expected.SeriesDescription = "PyMedPhys delivery"
+    expected.OperatorsName = ""
+    expected.Manufacturer = "PyMedPhys"
+    expected.ManufacturerModelName = "PyMedPhys"
+    expected.SoftwareVersions = pymedphys.__version__
     expected.file_meta = pydicom.dataset.FileMetaDataset()
+    expected.file_meta.ImplementationClassUID = pydicom.uid.PYDICOM_IMPLEMENTATION_UID
     expected.file_meta.MediaStorageSOPClassUID = pydicom.uid.RTPlanStorage
     expected.file_meta.MediaStorageSOPInstanceUID = processed.SOPInstanceUID
     expected.RTPlanDate = ""
