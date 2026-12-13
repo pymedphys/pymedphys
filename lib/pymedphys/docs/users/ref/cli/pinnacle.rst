@@ -33,6 +33,31 @@ To export only RT objects while recovering the original CT, omit
 
 RT objects still require an associated primary image in the Pinnacle data.
 
+Supported RT Plans
+------------------
+
+Plan export is limited to static photon beams with one native control
+point per beam, symmetric jaws, and either an open field or the supported
+80-pair MLC with 5 mm leaves. Wedges, dynamic apertures, and unsupported
+modifiers require the original vendor export. Check the machine version,
+calibration, and dose grid for every beam. The exporter uses the grid at
+the prescription point to derive MU and the machine precision to round
+it. The second DICOM control point inherits the fixed aperture.
+Compare all results with the native plan. These plans are unapproved.
+
+If the plan is unsupported, recover the native objects. For research on
+the dose and contours alone, select only those modalities::
+
+   pymedphys pinnacle export DATA -o OUTPUT -m RTSTRUCT -m RTDOSE
+
+An RT Dose can then reference a plan instance that is absent. Check each
+referenced SOP Instance UID against the files you actually recovered.
+Do not substitute a similarly named vendor plan, or infer that missing
+beam doses are zero. An incomplete or mismatched set cannot establish
+the planned dose or a valid treatment. Inspect the export warnings and
+reconcile missing, zero, or invalid beam contributions at the source.
+
+
 Command options
 ---------------
 

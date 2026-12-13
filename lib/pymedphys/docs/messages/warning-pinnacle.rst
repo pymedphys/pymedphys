@@ -9,7 +9,21 @@
    use the same SOP Instance UID and filename. Export to a clean directory,
    replace affected analysis inputs, clear any cached copies in your
    research tools, and check the files those tools actually load.
+   Version 0.42.0 changes generated RT identifiers to distinguish these
+   corrections from historical exports. The three RT objects share a
+   selection of input files, trial, and ROI filter. When filtering ROIs
+   through Python, export structures first and use the same plan object
+   for the plan and dose. Never mix objects from different runs without
+   checking all references and source identities.
 
+   * **RT Plan.** Recover the original vendor plan. Earlier exports could
+     repeat the final aperture for an entire arc, reverse leaf banks,
+     misplace jaws, use the wrong leaf geometry, and give incorrect or
+     negative MU. Changing trials could reuse identifiers. Compare each
+     control point, energy, machine, jaw, leaf pair, and meterset with the
+     original. A plausible total does not establish correct delivery.
+     Recalculate affected results. Dynamic plans and unverified beam
+     models are now refused.
    * **RT Dose.** Re-export feet-first plans and grids with unequal voxel
      sizes. Earlier versions could reverse frame placement or exchange the
      in-plane spacings. Check the dose at the prescription point, the
