@@ -51,28 +51,25 @@ from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 from pymedphys._data import download
+from pymedphys.tests.pinnacle._static_plans import assert_static_plan
 from pymedphys._utilities import test as pmp_test_utils
-
-working_path = tempfile.mkdtemp()
-data_path = os.path.join(working_path, "data")
 
 
 def get_online_data(filename):
     return download.get_file_within_data_zip("pinnacle_test_data.zip", filename)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def data():
-    zip_ref = ZipFile(get_online_data("pinnacle_16.0_test_data.zip"), "r")
-    zip_ref.extractall(data_path)
-    zip_ref.close()
-
-    return Path(data_path)
+    with tempfile.TemporaryDirectory() as directory:
+        with ZipFile(get_online_data("pinnacle_16.0_test_data.zip")) as archive:
+            archive.extractall(directory)
+        yield Path(directory)
 
 
 @pytest.mark.slow
-def test_pinnacle_cli_output(data):
-    output_path = tempfile.mkdtemp()
+def test_pinnacle_cli_output(data, tmp_path):
+    output_path = str(tmp_path)
 
     for pinn_dir in data.joinpath("Pt1").joinpath("Pinnacle").iterdir():
         command = (
@@ -95,11 +92,24 @@ def test_pinnacle_cli_output(data):
             ]
         )
 
-        subprocess.check_call(command)
+        result = subprocess.run(command, capture_output=True, check=False)
+        assert result.returncode != 0
+        assert b"only static photon beams" in result.stderr
+        assert not list(Path(output_path).iterdir())
 
-    # Just check that the number of output files is what we expect
-    # The output itself is checked in the other function tests
-    assert len(os.listdir(output_path)) == 119
+        # This example is a 180-point dynamic arc. Verify that the other
+        # modalities can still be recovered by explicitly omitting RTPLAN.
+        index = command.index("RTPLAN")
+        del command[index - 1 : index + 1]
+        recovery = subprocess.run(command, capture_output=True, check=False)
+        assert recovery.returncode == 0
+        assert b"Missing referenced RT Plan" in recovery.stdout
+
+    assert Counter(path.name.split(".")[0] for path in Path(output_path).iterdir()) == {
+        "CT": 116,
+        "RD": 1,
+        "RS": 1,
+    }
 
 
 @pytest.mark.slow
@@ -124,8 +134,8 @@ def test_pinnacle_cli_list(data):
 
 
 @pytest.mark.slow
-def test_pinnacle_cli_missing_trial(data):
-    output_path = tempfile.mkdtemp()
+def test_pinnacle_cli_missing_trial(data, tmp_path):
+    output_path = str(tmp_path)
 
     for pinn_dir in data.joinpath("Pt1").joinpath("Pinnacle").iterdir():
         command = (
@@ -140,8 +150,8 @@ def test_pinnacle_cli_missing_trial(data):
 
 @pytest.mark.slow
 @pytest.mark.pydicom
-def test_pinnacle_cli_skip_roi(data):
-    output_path = tempfile.mkdtemp()
+def test_pinnacle_cli_skip_roi(data, tmp_path):
+    output_path = str(tmp_path)
 
     skip_roi_name = "Target"
 
@@ -239,6 +249,7 @@ def test_pinnacle_cli_native_tar(tmp_path):
     assert actual_values.shape == reference_values.shape
     assert np.allclose(actual_values, reference_values, atol=0.01, rtol=0)
 
+    assert_static_plan(exported["RTPLAN"], reference["RTPLAN"])
     actual_beams = exported["RTPLAN"].BeamSequence
     reference_beams = reference["RTPLAN"].BeamSequence
     assert len(actual_beams) == len(reference_beams)

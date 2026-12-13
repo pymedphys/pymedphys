@@ -210,9 +210,16 @@ class PinnacleExport:
             skip_pattern : str, optional
                 A regular expression specifying which ROIs to skip
                 For example: RadCalc|normal_tissue
+
+        Notes
+        -----
+        Export structures first when filtering ROIs. Generate the RT Plan
+        and dose from the same plan object afterwards. A different filter
+        changes all three linked RT identifiers.
         """
 
-        # Export Structures for plan
+        if isinstance(plan, PinnaclePlan):
+            plan.prepare_export(skip_pattern)
         convert_struct(plan, export_path, skip_pattern)
 
     @staticmethod
@@ -226,9 +233,19 @@ class PinnacleExport:
             export_path : str, optional
                 The file system path where the DICOM object should be
                 exported to.
+
+        Notes
+        -----
+        A standalone export refers to the generated plan instance for
+        this trial. If it is missing, do not use the result as a complete
+        DICOM set. Export the same trial with the same UID prefix. Verify
+        the plan SOP Instance UID, study, frame, and patient association.
+        Never substitute an unrelated plan. Empty or zero-filled beam files
+        are skipped with a warning. Check for incomplete contributions.
         """
 
-        # Export dose for plan
+        if isinstance(plan, PinnaclePlan):
+            plan.prepare_export()
         convert_dose(plan, export_path)
 
     @staticmethod
@@ -242,9 +259,23 @@ class PinnacleExport:
             export_path : str, optional
                 The file system path where the DICOM object should be
                 exported to.
+
+        Raises
+        ------
+        ValueError
+            If the machine calibration, dose grids, or static photon beam
+            geometry cannot be established. Only symmetric jaws with an
+            open field or the verified 80-pair, 5 mm MLC are supported.
+
+        Notes
+        -----
+        Experimental. Do not use for treatment. The exported metersets
+        use the same prescription-point normalisation as the RT Dose,
+        rounded to the machine's monitor unit precision.
         """
 
-        # Export rtplan for plan
+        if isinstance(plan, PinnaclePlan):
+            plan.prepare_export()
         convert_plan(plan, export_path)
 
     def export_image(self, image=None, series_uid="", export_path="."):

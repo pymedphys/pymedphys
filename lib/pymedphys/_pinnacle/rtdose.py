@@ -46,6 +46,7 @@ import os
 import re
 import time
 from fractions import Fraction
+from pathlib import Path
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
@@ -57,7 +58,8 @@ from pymedphys._pinnacle.pinnacle_exceptions import (
 
 from pymedphys._dicom.compat import format_decimal_string
 
-from ._geometry import _first_pixel_mm
+from ._geometry import _first_pixel_mm, _patient_position
+from ._uid import _series_uid
 from .constants import (
     GImplementationClassUID,
     GTransferSyntaxUID,
@@ -160,6 +162,77 @@ def _prescription_index(trial, point):
     return indices
 
 
+def _read_beam_data(plan, beam):
+    """Read the dose file referred to by one native beam."""
+    match = re.search(r"\d+", beam["DoseVolume"])
+    if not match:
+        raise ValueError("Missing Pinnacle dose volume number.")
+    name = f"plan.Trial.binary.{match.group().zfill(3)}"
+    return read_binary_data(os.path.join(plan.path, name))
+
+
+def _normalise_beam(plan, beam, binary_data):
+    """Return the dose grid and its calibration at the unique prescription point."""
+    trial_info = plan.trial_info
+    dimensions = tuple(int(trial_info[f"DoseGrid .Dimension .{a}"]) for a in "XYZ")
+    spacing = [float(trial_info[f"DoseGrid .VoxelSize .{a}"]) for a in "XYZ"]
+    if min(dimensions) < 1 or not all(math.isfinite(v) and v > 0 for v in spacing):
+        raise ValueError("Dose dimensions and spacing must be finite and positive.")
+
+    # Missing or ambiguous normalisation data must never silently drop
+    # an irradiating beam from a PLAN dose.
+    prescriptions = [
+        p
+        for p in trial_info["PrescriptionList"]
+        if p["Name"] == beam["PrescriptionName"]
+    ]
+    points = [p for p in plan.points if p["Name"] == beam["PrescriptionPointName"]]
+    if len(prescriptions) != 1 or len(points) != 1:
+        raise ValueError(
+            "Expected one prescription and one prescription point per beam."
+        )
+
+    dose_grid = construct_dose_from_binary(binary_data, np.empty(dimensions))
+    if not np.isfinite(dose_grid).all() or np.any(dose_grid < 0):
+        raise ValueError("Beam dose must be finite and non-negative.")
+    idx = _prescription_index(trial_info, points[0])
+    cgy_mu = trilinear_interpolation(idx, dose_grid)
+    if cgy_mu <= 0:
+        raise ValueError("Dose per MU at the prescription point must be positive.")
+    beam_mu = beam["MonitorUnitInfo"]["PrescriptionDose"] / cgy_mu
+    fractions = prescriptions[0]["NumberOfFractions"]
+    if fractions <= 0 or not math.isfinite(beam_mu) or beam_mu < 0:
+        raise ValueError("Invalid fraction count or monitor units.")
+
+    return dose_grid, beam_mu, fractions, points[0]
+
+
+def _check_referenced_plan(plan, dose, export_path):
+    """Verify an accompanying generated plan by identity, never by name alone."""
+    path = Path(export_path) / f"RP.{plan.plan_inst_uid}.dcm"
+    if not path.is_file():
+        plan.logger.warning(
+            "Missing referenced RT Plan in the output directory. Do not use "
+            "this as a complete set. Export the same trial with RTPLAN and "
+            "verify the referenced SOP Instance UID before combining objects."
+        )
+        return
+    generated = pydicom.dcmread(path, stop_before_pixels=True)
+    expected = {
+        "SOPClassUID": RTPlanSOPClassUID,
+        "SOPInstanceUID": plan.plan_inst_uid,
+        "StudyInstanceUID": dose.StudyInstanceUID,
+        "FrameOfReferenceUID": dose.FrameOfReferenceUID,
+        "PatientID": dose.PatientID,
+    }
+    if (
+        any(generated.get(k) != value for k, value in expected.items())
+        or generated.file_meta.get("MediaStorageSOPInstanceUID") != plan.plan_inst_uid
+        or generated.file_meta.get("MediaStorageSOPClassUID") != RTPlanSOPClassUID
+    ):
+        raise ValueError("RT Plan identity differs from the expected dose reference.")
+
+
 def convert_dose(plan, export_path):
     # Check that the plan has a primary image, as we can't create a meaningful RTDOSE without it:
     if not plan.primary_image:
@@ -173,7 +246,7 @@ def convert_dose(plan, export_path):
     trial_info = plan.trial_info
     image_info = plan.primary_image.image_info[0]
 
-    patient_position = plan.patient_position
+    patient_position = _patient_position(plan)
 
     if patient_position not in supported_orientations:
         raise NotImplementedError(
@@ -228,7 +301,7 @@ def convert_dose(plan, export_path):
     if not all(math.isfinite(value) and value > 0 for value in spacing):
         raise ValueError("Each dose grid spacing must be finite and positive.")
     ds.SliceThickness = format_decimal_string(spacing[2] * 10)
-    ds.SeriesInstanceUID = doseInstanceUID
+    ds.SeriesInstanceUID = _series_uid(plan, doseInstanceUID)
     ds.InstanceNumber = "1"
 
     ds.StudyInstanceUID = image_info["StudyInstanceUID"]
@@ -292,20 +365,17 @@ def convert_dose(plan, export_path):
     for beam in beam_list:
         plan.logger.info("Exporting beam dose.")
 
-        # Get the binary file for this beam
-        binary_id = re.findall("\\d+", beam["DoseVolume"])[0]
-        filled_binary_id = str(binary_id).zfill(3)
-        binary_file = os.path.join(plan.path, f"plan.Trial.binary.{filled_binary_id}")
-
-        # check whether the binary file is non-empty
-        binary_data = read_binary_data(binary_file)
+        binary_data = _read_beam_data(plan, beam)
         if binary_data is None:
             plan.logger.warning("Dose file not found: a beam file is missing.")
             plan.logger.error("Skipping generating RTDOSE")
             return
 
         if binary_data is False:
-            plan.logger.warning("Skipping beam with empty or zero dose.")
+            plan.logger.warning(
+                "Skipping beam with empty or zero dose. This may produce a "
+                "partial dose. Check the source and every beam before use."
+            )
             empty_beams += 1
             if empty_beams == len(beam_list):
                 plan.logger.error(
@@ -314,32 +384,7 @@ def convert_dose(plan, export_path):
                 raise MissingBeamDoseError("All beams in plan are missing dose.")
             continue
 
-        # Missing or ambiguous normalisation data must never silently drop
-        # an irradiating beam from a PLAN dose.
-        prescriptions = [
-            p
-            for p in trial_info["PrescriptionList"]
-            if p["Name"] == beam["PrescriptionName"]
-        ]
-        points = [p for p in plan.points if p["Name"] == beam["PrescriptionPointName"]]
-        if len(prescriptions) != 1 or len(points) != 1:
-            raise ValueError(
-                "Expected one prescription and one prescription point per beam."
-            )
-
-        dose_grid = construct_dose_from_binary(
-            binary_data, np.empty((ds.Columns, ds.Rows, ds.NumberOfFrames))
-        )
-        if not np.isfinite(dose_grid).all() or np.any(dose_grid < 0):
-            raise ValueError("Beam dose must be finite and non-negative.")
-        idx = _prescription_index(trial_info, points[0])
-        cgy_mu = trilinear_interpolation(idx, dose_grid)
-        if cgy_mu <= 0:
-            raise ValueError("Dose per MU at the prescription point must be positive.")
-        beam_mu = beam["MonitorUnitInfo"]["PrescriptionDose"] / cgy_mu
-        fractions = prescriptions[0]["NumberOfFractions"]
-        if fractions <= 0 or not math.isfinite(beam_mu) or beam_mu < 0:
-            raise ValueError("Invalid fraction count or monitor units.")
+        dose_grid, beam_mu, fractions, _ = _normalise_beam(plan, beam, binary_data)
 
         # Convert to DICOM storage order, indexed [slice, row, column].
         frames = dose_grid.transpose(2, 1, 0)
@@ -354,6 +399,7 @@ def convert_dose(plan, export_path):
     counts = np.rint(summed_pixel_values / float(ds.DoseGridScaling))
     ds.PixelData = counts.astype("<u2").tobytes()
 
+    _check_referenced_plan(plan, ds, export_path)
     # Save the RTDose Dicom File
     output_file = os.path.join(export_path, RDfilename)
     plan.logger.info("Creating RT Dose file.")

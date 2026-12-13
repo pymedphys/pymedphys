@@ -44,6 +44,7 @@ import os
 import sys
 import tarfile
 import tempfile
+from pathlib import Path
 
 from .image import _preflight_image
 from .pinnacle import PinnacleExport
@@ -245,19 +246,25 @@ def export_cli(args):
             selected_images.append(primary)
     for image in selected_images:
         _preflight_image(image)
-    for image in selected_images:
-        p.export_image(image=image, export_path=output_directory)
+    # Later failures (for example an unsupported RT Plan) must not leave
+    # a new set of CT or structure files with missing dependent objects.
+    with tempfile.TemporaryDirectory(dir=output_directory) as staging:
+        for image in selected_images:
+            p.export_image(image=image, export_path=staging)
 
-    if "RTSTRUCT" in modality:
-        if roiskip:
-            p.export_struct(
-                plan=plan, export_path=output_directory, skip_pattern=roiskip
-            )
-        else:
-            p.export_struct(plan=plan, export_path=output_directory)
+        if "RTSTRUCT" in modality:
+            if roiskip:
+                p.export_struct(plan=plan, export_path=staging, skip_pattern=roiskip)
+            else:
+                p.export_struct(plan=plan, export_path=staging)
 
-    if "RTPLAN" in modality:
-        p.export_plan(plan=plan, export_path=output_directory)
+        if "RTPLAN" in modality:
+            p.export_plan(plan=plan, export_path=staging)
 
-    if "RTDOSE" in modality:
-        p.export_dose(plan=plan, export_path=output_directory)
+        if "RTDOSE" in modality:
+            p.export_dose(plan=plan, export_path=staging)
+            if not any(Path(staging).glob("RD.*.dcm")):
+                raise ValueError("No output for the requested RT Dose. Export aborted.")
+
+        for path in Path(staging).iterdir():
+            path.replace(Path(output_directory) / path.name)

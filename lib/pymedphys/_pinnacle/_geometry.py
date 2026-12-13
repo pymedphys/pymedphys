@@ -18,6 +18,17 @@ from pymedphys._dicom.compat import format_decimal_string
 from pymedphys._dicom.orientation import IMAGE_ORIENTATION_MAP
 
 
+def _patient_position(plan) -> str:
+    """Never place a plan or dose in a different frame from its landmarks."""
+    position = plan.patient_position
+    header = getattr(plan.primary_image, "image_header", None) or {}
+    if header.get("patient_position") and header["patient_position"] != position:
+        raise ValueError(
+            "Inconsistent patient position in image header and plan setup."
+        )
+    return position
+
+
 def _point_mm(patient_position: str, x: float, y: float, z: float) -> list[float]:
     """Convert native centimetres to patient millimetres without rounding."""
     if patient_position not in ("HFS", "HFP", "FFS", "FFP"):

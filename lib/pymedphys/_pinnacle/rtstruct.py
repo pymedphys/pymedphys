@@ -50,7 +50,8 @@ from pymedphys._pinnacle.pinnacle_exceptions import MissingCTImageError
 
 from pymedphys._dicom.compat import ensure_transfer_syntax, format_decimal_string
 
-from ._geometry import _point_mm
+from ._geometry import _patient_position, _point_mm
+from ._uid import _series_uid
 from .constants import (
     GImplementationClassUID,
     GTransferSyntaxUID,
@@ -378,6 +379,7 @@ def convert_struct(plan, export_path, skip_pattern):
         raise MissingCTImageError("Plan has no primary image associated with it.")
 
     references = _image_references(plan.primary_image.image_info)
+    _patient_position(plan)
     plan.logger.warning(
         "The RT Structure Set references original DICOM images. Verify "
         "that every referenced instance is available before using the set."
@@ -402,7 +404,7 @@ def convert_struct(plan, export_path, skip_pattern):
         struct_filename, {}, file_meta=file_meta, preamble=b"\x00" * 128
     )
 
-    struct_series_instuid = pydicom.uid.generate_uid()
+    struct_series_instuid = _series_uid(plan, struct_sop_instuid)
     ds.ReferencedStudySequence = pydicom.sequence.Sequence()
 
     # not sure what I want here, going off of template dicom file

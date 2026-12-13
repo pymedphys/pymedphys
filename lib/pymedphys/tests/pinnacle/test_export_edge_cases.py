@@ -17,6 +17,8 @@
 
 import logging
 import struct
+from copy import deepcopy
+from pathlib import Path
 from types import MethodType, SimpleNamespace
 
 from pymedphys._imports import numpy as np
@@ -543,9 +545,8 @@ def _stored_components(path, group, element):
     return [float(component) for component in components]
 
 
-def test_saved_contour_decimal_strings_preserve_point_and_polygon(
-    tmp_path, pydicom_behaviour
-):
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_saved_contour_decimal_strings_preserve_point_and_polygon(tmp_path):
     """In HFS, a native y of 0.57 cm maps to -5.7 mm (PS3.5 Table 6.2-1)."""
     plan = _make_oriented_plan(
         tmp_path, "HFS", (0.25, 0.5, 0.375), _field_with_curvature()
@@ -570,7 +571,8 @@ def test_saved_contour_decimal_strings_preserve_point_and_polygon(
     assert polygon.ContourImageSequence[0].ReferencedSOPInstanceUID == "1.2.3.10"
 
 
-def test_saved_feet_first_offsets_fit_decimal_strings(tmp_path, pydicom_behaviour):
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_saved_feet_first_offsets_fit_decimal_strings(tmp_path):
     """A 3.2 mm pitch reaches -9.6 mm along the feet-first normal at slice 3."""
     plan = _make_oriented_plan(
         tmp_path, "FFS", (0.25, 0.5, 0.32), _field_with_curvature()
@@ -580,3 +582,263 @@ def test_saved_feet_first_offsets_fit_decimal_strings(tmp_path, pydicom_behaviou
     assert _stored_components(path, 0x3004, 0x000C) == [0, -3.2, -6.4, -9.6, -12.8, -16]
     assert _stored_components(path, 0x0020, 0x0032) == [15, -40, -30]
     assert _stored_components(path, 0x0028, 0x0030) == [5, 2.5]
+
+
+def _two_trials(path, monkeypatch, orientation="Head First"):
+    """Build two trials in one study with distinct dose and plan instances."""
+    source = _make_plan(path, [VALID_DOSE])
+    source.pinnacle.logger = source.logger
+    source.primary_image.image_header = {"patient_position": "HFS"}
+    source.primary_image.image["ImageSetID"] = 1
+    source.plan_info["PrimaryCTImageSetID"] = 1
+    source.pinnacle.images = [source.primary_image]
+    source.primary_image.image_info[0].update(
+        TablePosition=0, SeriesUID="1.2.3.9", InstanceUID="1.2.3.10"
+    )
+    plan = PinnaclePlan(source.pinnacle, path, source.plan_info)
+    files = {
+        "plan.Points": source.points,
+        "plan.PatientSetup": {"Position": "supine", "Orientation": orientation},
+        "plan.Trial": [deepcopy(source.trial_info), deepcopy(source.trial_info)],
+    }
+    monkeypatch.setattr(
+        "pymedphys._pinnacle.pinnacle_plan.pinn_to_dict",
+        lambda name: files[Path(name).name],
+    )
+    for number, trial in enumerate(files["plan.Trial"], 1):
+        trial["Name"] = f"Trial_{number}"
+        trial["BeamList"][0]["MonitorUnitInfo"]["PrescriptionDose"] = 100 * number
+    plan.active_trial = "Trial_1"
+    return plan
+
+
+def test_trial_instances_and_references_follow_active_trial(tmp_path, monkeypatch):
+    plan = _two_trials(tmp_path, monkeypatch)
+    ids = []
+    for i in (1, 2):
+        plan.active_trial = f"Trial_{i}"
+        ids.append((plan.plan_inst_uid, plan.dose_inst_uid, plan.struct_inst_uid))
+        PinnacleExport.export_dose(plan, tmp_path)
+        dose = pydicom.dcmread(tmp_path / f"RD.{plan.dose_inst_uid}.dcm")
+        np.testing.assert_allclose(
+            dose.pixel_array * dose.DoseGridScaling,
+            i,
+            atol=dose.DoseGridScaling / 2,
+            rtol=0,
+        )
+        assert dose.ReferencedRTPlanSequence[0].ReferencedSOPInstanceUID == ids[-1][0]
+        assert (
+            dose.SOPInstanceUID
+            == dose.file_meta.MediaStorageSOPInstanceUID
+            == ids[-1][1]
+        )
+        assert dose.SeriesInstanceUID not in ids[-1]
+    assert len(set(ids[0] + ids[1])) == 6
+    assert len(list(tmp_path.glob("RD.*.dcm"))) == 2
+    plan.active_trial = "Trial_1"
+    assert (plan.plan_inst_uid, plan.dose_inst_uid, plan.struct_inst_uid) == ids[0]
+
+
+def test_changing_uid_prefix_updates_every_reference(tmp_path, monkeypatch):
+    plan = _two_trials(tmp_path, monkeypatch)
+    before = plan.plan_inst_uid
+    plan.uid_prefix = "1.2.3.4."
+    assert plan.plan_inst_uid != before
+    assert all(
+        uid.startswith(plan.uid_prefix)
+        for uid in (plan.plan_inst_uid, plan.dose_inst_uid, plan.struct_inst_uid)
+    )
+    with pytest.raises(ValueError, match="prefix"):
+        plan.uid_prefix = "not-a-uid."
+
+
+@pytest.mark.parametrize(
+    "exporter",
+    [
+        PinnacleExport.export_plan,
+        PinnacleExport.export_dose,
+        PinnacleExport.export_struct,
+    ],
+)
+def test_reject_conflicting_image_and_patient_setup(tmp_path, exporter, monkeypatch):
+    plan = _two_trials(tmp_path, monkeypatch, "Feet First")
+    with pytest.raises(ValueError, match="position"):
+        exporter(plan, tmp_path)
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+def test_standalone_dose_warns_about_missing_plan_and_partial_sum(tmp_path, caplog):
+    plan = _make_plan(tmp_path, [VALID_DOSE, ZERO_DOSE])
+    PinnacleExport.export_dose(plan, tmp_path)
+    assert "Missing referenced RT Plan" in caplog.text
+    assert "partial dose" in caplog.text
+    assert plan.plan_inst_uid not in caplog.text
+    assert len(list(tmp_path.glob("RD.*.dcm"))) == 1
+
+
+def test_existing_mismatched_plan_cannot_be_linked_to_dose(tmp_path):
+    plan = _make_plan(tmp_path, [VALID_DOSE])
+    wrong = pydicom.dataset.Dataset()
+    wrong.file_meta = pydicom.dataset.FileMetaDataset()
+    wrong.file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+    wrong.SOPClassUID = pydicom.uid.RTPlanStorage
+    wrong.SOPInstanceUID = "1.2.3.99"
+    wrong.save_as(tmp_path / f"RP.{plan.plan_inst_uid}.dcm", enforce_file_format=True)
+    with pytest.raises(ValueError, match="RT Plan identity"):
+        PinnacleExport.export_dose(plan, tmp_path)
+    assert not list(tmp_path.glob("RD.*.dcm"))
+
+
+def _static_plan(path):
+    """An open 10 cm field with 1 cGy/MU at the prescription point."""
+    plan = _make_plan(path, [VALID_DOSE])
+    plan.machine_info.update(
+        Name="Synthetic",
+        VersionTimestamp="version",
+        MonitorUnitDecimalPlaces=1,
+        SAD=100,
+        PhotonEnergyList=[
+            {
+                "Name": "6 MV",
+                "Value": 6,
+                "PhysicsData": {"OutputFactor": {"DosePerMuAtCalibration": 1}},
+            }
+        ],
+    )
+    point = {
+        "Weight": 1,
+        "WedgeContext": {"WedgeName": "No Wedge"},
+        "LeftJawPosition": 5,
+        "RightJawPosition": 5,
+        "TopJawPosition": 5,
+        "BottomJawPosition": 5,
+        "Gantry": 90,
+        "Collimator": 0,
+        "Couch": 0,
+    }
+    beam = plan.trial_info["BeamList"][0]
+    beam.update(
+        FieldID="1",
+        IsocenterName="point",
+        Modality="Photons",
+        MachineNameAndVersion="Synthetic: version",
+        MachineEnergyName="6 MV",
+        SetBeamType="Static",
+        UseMLC=0,
+        DynamicBlocks=0,
+        Compensator={"IsValid": 0},
+        RelyOnBolusNames="",
+        CPManager={"NumberOfControlPoints": 1, "ControlPointList": [point]},
+        MonitorUnitsValid=1,
+        MonitorUnitsApproximate=0,
+        UsePoiForPrescriptionPoint=1,
+        SpecifyDosePerMuAtPrescriptionPoint=0,
+        SSD=90,
+        DoseRate=500,
+    )
+    beam["MonitorUnitInfo"]["NormalizedDose"] = 1
+    return plan
+
+
+def test_static_open_plan_with_valid_calibration(tmp_path):
+    plan = _static_plan(tmp_path)
+    PinnacleExport.export_plan(plan, tmp_path)
+    rp = pydicom.dcmread(next(tmp_path.glob("RP.*.dcm")))
+    beam = rp.FractionGroupSequence[0].ReferencedBeamSequence[0]
+    assert beam.BeamDose == 1
+    assert beam.BeamMeterset == 100
+    assert rp.ApprovalStatus == "UNAPPROVED"
+    first, last = rp.BeamSequence[0].ControlPointSequence
+    assert [first.CumulativeMetersetWeight, last.CumulativeMetersetWeight] == [0, 1]
+    assert list(first.IsocenterPosition) == [5, -5, -5]
+    assert [
+        list(x.LeafJawPositions) for x in first.BeamLimitingDevicePositionSequence
+    ] == [[-50, 50], [-50, 50]]
+    assert rp.SeriesInstanceUID != rp.SOPInstanceUID
+    assert all("ReferencedDoseReferenceSequence" not in p for p in (first, last))
+
+
+@pytest.mark.parametrize("invalid", [0, -1, None, float("inf"), float("nan")])
+def test_invalid_machine_dose_per_mu_aborts_before_export(tmp_path, invalid):
+    plan = _static_plan(tmp_path)
+    energy = plan.machine_info["PhotonEnergyList"][0]
+    energy["PhysicsData"]["OutputFactor"]["DosePerMuAtCalibration"] = invalid
+    with pytest.raises(ValueError, match="machine calibration"):
+        PinnacleExport.export_plan(plan, tmp_path)
+    assert not list(tmp_path.glob("RP.*.dcm"))
+
+
+@pytest.mark.parametrize(
+    "failure", ["unknown", "duplicate", "output", "machine", "normalisation"]
+)
+def test_missing_or_ambiguous_machine_calibration(tmp_path, failure):
+    plan = _static_plan(tmp_path)
+    energies = plan.machine_info["PhotonEnergyList"]
+    if failure == "unknown":
+        energies[0]["Name"] = "another energy"
+    elif failure == "duplicate":
+        energies.append(deepcopy(energies[0]))
+    elif failure == "output":
+        del energies[0]["PhysicsData"]["OutputFactor"]
+    elif failure == "normalisation":
+        plan.trial_info["BeamList"][0]["MonitorUnitInfo"]["NormalizedDose"] = 0
+    else:
+        plan.machine_info.clear()
+    with pytest.raises(ValueError, match="machine calibration"):
+        PinnacleExport.export_plan(plan, tmp_path)
+    assert not list(tmp_path.glob("RP.*.dcm"))
+
+
+@pytest.mark.parametrize(
+    "failure", ["missing grid", "unequal jaws", "wedge", "MLC", "arc", "point"]
+)
+def test_refuse_unsupported_plan_geometry_and_incomplete_input(tmp_path, failure):
+    plan = _static_plan(tmp_path)
+    beam = plan.trial_info["BeamList"][0]
+    cp = beam["CPManager"]["ControlPointList"][0]
+    if failure == "missing grid":
+        beam["DoseVolume"] = "007"
+    elif failure == "unequal jaws":
+        cp["LeftJawPosition"] = 1
+    elif failure == "wedge":
+        cp["WedgeContext"]["WedgeName"] = "EDW"
+    elif failure == "MLC":
+        beam["UseMLC"] = 1
+    elif failure == "arc":
+        beam["SetBeamType"] = "Dynamic Arc"
+    else:
+        beam["IsocenterName"] = "missing"
+    with pytest.raises(ValueError):
+        PinnacleExport.export_plan(plan, tmp_path)
+    assert not list(tmp_path.glob("RP.*.dcm"))
+
+
+def test_generated_instances_follow_trial_content_dose_files_and_filter(
+    tmp_path, monkeypatch
+):
+    plan = _two_trials(tmp_path, monkeypatch)
+
+    def identifiers():
+        return plan.struct_inst_uid, plan.plan_inst_uid, plan.dose_inst_uid
+
+    original = identifiers()
+    PinnacleExport.export_dose(plan, tmp_path)
+    assert identifiers() == original
+    plan.trial_info["BeamList"][0]["MonitorUnitInfo"]["PrescriptionDose"] = 200
+    PinnacleExport.export_dose(plan, tmp_path)
+    revised = identifiers()
+    assert set(revised).isdisjoint(original)
+    (tmp_path / "plan.Trial.binary.001").write_bytes(struct.pack(">8f", *range(1, 9)))
+    PinnacleExport.export_dose(plan, tmp_path)
+    grid_change = identifiers()
+    assert set(grid_change).isdisjoint(revised)
+    plan.prepare_export("exclude")
+    filtered = identifiers()
+    assert set(filtered).isdisjoint(grid_change)
+    PinnacleExport.export_dose(plan, tmp_path)
+    assert identifiers() == filtered
+    dose = pydicom.dcmread(tmp_path / f"RD.{filtered[2]}.dcm")
+    assert dose.ReferencedRTPlanSequence[0].ReferencedSOPInstanceUID == filtered[1]
+    plan.primary_image.image_info[0]["SeriesUID"] = "1.2.3.99"
+    plan.prepare_export()
+    assert set(identifiers()).isdisjoint(filtered)

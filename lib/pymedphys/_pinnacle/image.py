@@ -125,7 +125,10 @@ def _preflight_image(image) -> tuple[dict[Path, str], bool]:
                 != ref.get("ClassUID", pydicom.uid.CTImageStorage)
                 or ds.file_meta.get("MediaStorageSOPInstanceUID") != uid
                 or ds.file_meta.get("MediaStorageSOPClassUID") != ds.SOPClassUID
-                or ds.get("StudyInstanceUID") != ref["StudyInstanceUID"]
+            ):
+                raise ValueError("Invalid or duplicate original DICOM identity.")
+            if (
+                ds.get("StudyInstanceUID") != ref["StudyInstanceUID"]
                 or ds.get("SeriesInstanceUID") != ref["SeriesUID"]
                 or ds.get("FrameOfReferenceUID") != ref["FrameUID"]
             ):
