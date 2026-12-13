@@ -79,6 +79,17 @@ one-cell crop, pass its original cell width explicitly.
     pymedphys.metersetmap.display(cell, spacing=geometry["spacing"])
     plt.show()
 
+Moving apertures
+----------------
+
+``min_step_per_pixel`` is a positive integer. The calculation samples
+both ends of each control-point interval with equal weights. For two
+perpendicular openings varying as *t* and *1 − t* over 60 MU, the
+continuous integral is 10 MU. The ten-sample mean gives 8.889 MU and
+1,000 samples give 9.990 MU. Increase the number of samples and check
+convergence where a decision depends on a moving aperture. This model
+assumes linear motion between recorded positions.
+
 Rechecking historical maps
 --------------------------
 

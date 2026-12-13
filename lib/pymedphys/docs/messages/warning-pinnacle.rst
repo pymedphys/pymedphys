@@ -21,22 +21,27 @@
      and contours, especially for feet-first plans. They could reference
      a different slice even when the point coordinates were correct.
      Off-plane points now have no individual image reference.
-   * **CT reconstructed from raw pixels.** Recheck all series created
-     from ``ImageSet_N.img`` without an ``ImageSet_N.DICOM`` directory.
-     Earlier versions assumed a centred field of view and could misplace
-     pixels even with equal spacing. Unequal pixel sizes could also swap
-     the measured distances along the two axes. For a square matrix,
-     re-export and verify orientation, position, and known distances
-     against original DICOM or an independent reference.
-   * **Rectangular raw CT.** If Rows and Columns differ, recover the
-     original DICOM CT or an independently verified replacement, even if
-     the two pixel spacings are equal. Earlier versions could exchange Rows
-     and Columns. This version refuses to reconstruct a rectangular raw
-     matrix. When the original DICOM series is present, the exporter uses
-     its existing geometry directly.
+   * **CT reconstructed from raw pixels.** Recover the original DICOM for
+     every series reconstructed from an ``ImageSet_N.img`` file. Older
+     exports could exchange rows and columns, displace the origin, or
+     use the wrong rescale intercept. In two Pinnacle 16.0 examples every
+     stored value matched the original, but all reconstructed Hounsfield
+     units were 24 too low. In a 16.2 example even stored values differed.
+     A single offset cannot repair these series. Check stored words,
+     rescale slope and intercept, Hounsfield units, geometry, and orientation
+     against the originals. Raw reconstruction is now refused.
+   * **Original images.** Verify the study, series, frame, and SOP instance
+     references and the patient details in both CT and RT objects. The
+     original image files retain their own demographics. A matching UID
+     alone cannot resolve conflicting patient details. Stop and reconcile
+     discrepancies at the source. An incomplete series can leave structure
+     references to unavailable slices. Recover all missing slices before
+     combining the objects.
 
    Repeat affected contouring, dose calculation, registration,
    measurements, and comparisons only after checking the replacement data.
-   Check privacy before sharing any output. Reconstructed CT now includes
-   Patient's Name and Patient's Birth Date, and RT Structure Sets include
+   Treat the output as sensitive. A CT filename now uses the SHA-256
+   digest of the original instance UID. Anyone with that UID can reproduce
+   the digest. Original images can contain patient information, and
+   RT Structure Sets include
    Referring Physician's Name.

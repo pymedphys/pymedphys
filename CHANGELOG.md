@@ -18,6 +18,11 @@ This project adheres to
 Check the following inputs before reusing a result. The examples give the
 scale of individual changes.**
 
+- **RT Plan identity.** Treat earlier `Delivery.to_dicom` exports as
+  unapproved. A change from 20 to 60 MU could keep the original instance
+  identifier, approval, and beam dose. Separate the original and derived
+  plans, recalculate dose, and obtain a new review.
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **Delivery and apertures.** Re-read plans with setup or zero-MU
   beams. Re-export records that crossed ±180°, moved during a hold, or
   changed device direction. For a collimator moving from 179° to 180°,
@@ -38,8 +43,10 @@ scale of individual changes.**
   CT instances against original images. Recheck unequal spacing,
   feet-first cases, and even square raw CT images. A feet-first marker
   2 cm from the origin could reference a slice 40 mm away. Recover
-  rectangular raw CT geometry from the original DICOM or a verified
-  alternative. Check source byte order and instance identifiers. Replace
+  every raw reconstruction from the original DICOM. Earlier exports
+  could be 24 HU too low at every voxel. Other series also had different
+  stored values, so a single offset cannot repair them. Check source byte
+  order and instance identifiers. Replace
   previous exports with reused UIDs under local procedures. Do not infer
   missing geometry from the old export.
 - **Measured fields.** Re-read native PROFILER 2 and MapCHECK exports
@@ -59,7 +66,9 @@ scale of individual changes.**
   recompute sums at risk of cancellation or overflow from the endpoints
   along each dimension. For integer fields that would lose precision on
   conversion, interpolation keeps exact intermediate values at extra
-  computational cost.
+  computational cost. Signed cancellation can still give 0.25 instead
+  of 0.5 at the centre of `[[2**53, 1], [-2**53, 1]]`. Check small
+  residuals with higher precision.
 - **Summed dose, overlays, and structures.** Recompute earlier sums
   from the source plans. Verify units, source references, instance
   identity, scaling, and medium. Re-export padded dose grids from the
@@ -71,7 +80,10 @@ scale of individual changes.**
   reader. Big Endian 32-bit OW could be interpreted as 1 instead of
   65,536. Regenerate masks on corrected coordinates and recompute DVHs.
   For 99 zero-dose voxels and one at 10 Gy, 1% receive at least 0.05 Gy.
-  A histogram based on bin centres could report 100%.
+  A histogram based on bin centres could report 100%. A contour reversal
+  could select two centres instead of six. The closed rectangle now includes
+  all nine centres on or inside its edges. Recheck registered overlays
+  and the frame of each structure, even when coordinates coincide.
 - **Patient files.** Restrict access to old Streamlit hosts. Check each
   installed Streamlit package for `static/downloads/RD.Summed.dcm`,
   cached URLs, backups, and copies. Review previous errors and logs for
@@ -395,15 +407,31 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   units. Missing and malformed entries in a dose row now raise an error.
   [#2834](https://github.com/pymedphys/pymedphys/pull/2834),
   [#2835](https://github.com/pymedphys/pymedphys/pull/2835)
-- **Pinnacle.** Unsupported raw geometry now raises an error before
-  exporting the selected images. Check the re-export instructions above.
+- **Plan and dose exports.** `Delivery.to_dicom` gives each export a new
+  SOP Instance UID, marks it unapproved, and drops inherited signatures,
+  review data, QA assertions, and invalidated dose results. Summed doses omit source
+  Image Type and DVH metadata. Partially identified sources and coded
+  dose rates in gray raise an error. Structure masks include boundary
+  centres and reject self-intersections. The viewer skips structures
+  without a verified common CT frame.
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **Pinnacle.** CT export requires original DICOM images and uses opaque
+  filenames. Confirm demographics and recover missing planes before
+  using the output. CT reconstruction from raw pixels is unsupported.
+  Check the re-export instructions above.
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880),
   [#2817](https://github.com/pymedphys/pymedphys/pull/2817),
   [#2819](https://github.com/pymedphys/pymedphys/pull/2819)
 - **MetersetMap app.** The app identifies which deliveries are missing
   before starting a comparison. Load both to continue. An empty comparison has
   no pass percentage. Reports identify the sample, clipping, and early
-  stopping. Existing demo extractions retain their files. The registered
-  demo archive still requires an updated configuration before release.
+  stopping. Each run saves a separate image directory and a matching
+  PDF by comparison identifier. Update scripts that used patient-based
+  names. Regenerate any report interrupted by a plotting failure.
+  Demo Data reads the unchanged 4579973 settings in memory. Existing
+  files stay intact. Migrate edited settings using the
+  [recovery checklist](https://docs.pymedphys.com/en/latest/users/ref/lib/rechecking.html).
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880),
   [#2818](https://github.com/pymedphys/pymedphys/pull/2818),
   [#2857](https://github.com/pymedphys/pymedphys/pull/2857)
 

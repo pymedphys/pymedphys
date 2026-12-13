@@ -50,14 +50,21 @@ Dose and gamma
   plane. Even a contour with an exact match can therefore move. The matching
   rule preserves unambiguous exact matches only on unchanged coordinates.
   Supply one closed planar polygon on each consecutive included slice.
-  Split or resolve open, XOR, and multiple contours in a validated tool.
+  Masks include voxel centres on edges and vertices, with 1e-9 mm
+  allowed for numerical round-off. Earlier masks could include six or
+  two centres on reversing a rectangle around nine centres. Recompute
+  affected volume and dose statistics. Resolve open, XOR, multiple,
+  self-intersecting, or retraced contours in a validated tool.
   The cumulative DVH counts equal-volume voxels at or above each threshold.
   It rejects unequal slice spacing and does no partial-volume correction.
 * Verify the viewer against an independent decoder. Check the physical hover
   value, orientation, and matching CT plane. A 32-bit Big Endian OW encoding
   could show 1/65,536 of the dose. Re-export in a supported transfer syntax
   from the original data. Changing the transfer syntax label alone corrupts
-  the interpretation.
+  the interpretation. The viewer draws contours only for ROIs whose
+  frame identifier matches every CT slice. Check for missing overlays
+  and verify registration independently. A dose without a known frame
+  can still be displayed with a warning.
 
 Summed dose and privacy
 -----------------------
@@ -69,7 +76,11 @@ saving. Even when declarations match, confirm that summing the prescriptions
 is appropriate and that no course is counted twice. Read back each saved
 sum in a separate viewer. Check the source references, new instance UID,
 and dose at landmarks against the sum of independently scaled inputs.
-Recompute DVHs and plan summaries from the new dose.
+The summed dose omits the source Image Type and DVH module, including
+its structure reference. Recompute DVHs and plan summaries from the new
+dose. If any source has an instance identifier, every source needs a
+valid, distinct one. Results without any source identifiers are only
+suitable for in-memory calculations.
 
 Use **Download** to save the prepared DICOM in an approved location.
 The app keeps the payload in memory. The file still contains patient
@@ -95,6 +106,15 @@ where the application now omits them from diagnostics.
 Delivery and measured data
 --------------------------
 
+Treat every previous delivery export as unapproved, even if its template
+was approved. Compare its SOP Instance UID and file meta information with
+the template. Keep the original separate and reconcile duplicate identities
+under local procedures. Each new export has its own identity. It removes
+review data, signatures, previous dose links, and calculated beam doses
+and verification points for rewritten beams. Recalculate dose and obtain
+a new review. Check short MU intervals after encoding. Weights rounded to
+a millionth of the final weight can coincide for different MU values.
+
 Regenerate maps from the source control points. Check each beam number,
 energy, meterset, jaw and leaf position, and rotation direction after
 writing and reading back the plan. A correct total can conceal a transfer
@@ -117,7 +137,44 @@ millimetres. Confirm the dose scale separately.
         table.dose, {"x": 10 * table.x, "y": 10 * table.y}
     )
 
+A missing PROFILER reading can shift an auxiliary channel into the last
+Y position. Use a complete TYPE row or a full detector declaration with
+the auxiliary count. For MapCHECK, verify unique coordinates and consecutive
+row numbers. Recover damaged records from the measuring system.
+
 For Pinnacle, follow the :doc:`export guidance </users/ref/cli/pinnacle>`
 and verify CT, structure, and dose landmarks together before repeating any
 analysis. Retain the original source when an export cannot establish the
 geometry.
+
+MetersetMap demo and reports
+----------------------------
+
+Select **Demo Data** to use the archive settings. The app recognises the
+unchanged configuration from Zenodo record 4579973 and translates it in
+memory. It leaves existing files untouched. For a customised extraction,
+back up the entire directory. Update just the ``[gamma]`` table in
+``pymedphys-gui-demo/config.toml`` with your verified criteria and remove
+``quiet``. The original example uses these values.
+
+.. code-block:: toml
+
+    [gamma]
+    dose_criterion_percent = 2
+    distance_criterion_mm = 0.5
+    normalisation = "local"
+    gamma_cap = 5
+    lower_dose_cutoff_percent = 20
+
+Start in a clean directory to recover the unedited demo. Check the
+criteria in Advanced Mode and compare the reported numerator and
+denominator with the saved report. Other configuration modes require
+current keys. A disabled calculation button means the settings need
+attention.
+
+Each comparison creates a separate ``comparison-<id>`` directory of
+images and a PDF with the same identifier. Update import scripts that
+expect names based on patient or field information. Check the identifier
+before pairing files across destinations. Protect both directories and
+manage retention under local procedures. Regenerate earlier reports if
+a plot failed or the component images may come from another calculation.

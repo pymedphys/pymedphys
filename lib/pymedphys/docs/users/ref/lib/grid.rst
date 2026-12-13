@@ -222,6 +222,15 @@ exactly as float64, intermediate interpolation uses fractions. This costs
 time and memory but keeps a small signed difference intact through later
 dimensions. The final interpolated values still round to float64.
 
+The coincident-sample check gives no relative error bound for interpolation
+of signed data. For example, take values ``[[2**53, 1], [-2**53, 1]]``
+with both coordinate vectors ``[0, 1]``. At the centre, each weight is
+one quarter, so the exact answer is 0.5. All four values fit float64,
+but rounding a row average before cancelling the large terms can give
+0.25 with ``sample`` and 0.5 after transposition. This also affects integer
+arrays of exactly representable values. Check small residuals against
+higher precision arithmetic before interpreting their magnitude or sign.
+
 **Every point needs a known position.** Coordinates are first checked for their
 form, as values are, and then as coordinates: along each dimension, they must be
 one-dimensional, real, finite, and strictly ascending or strictly descending,

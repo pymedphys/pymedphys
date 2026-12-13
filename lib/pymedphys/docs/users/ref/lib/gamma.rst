@@ -34,6 +34,13 @@ Gamma orders the coordinates before sampling, so reversing or transposing
 a grid keeps the same physical sample. The memory budget controls how
 the search divides its work and is omitted from the settings.
 
+A seed alone cannot reproduce an older result. For example, reset
+``np.random.seed(42)`` before selecting two eligible points from a constant
+profile on ``x = [5, 4, 3, 2, 1, 0]`` with the global generator. Version
+0.41 selected positions 5 and 4 in storage order. Version 0.42 selects 0
+and 1 in ascending order. Keep the sampled coordinates or repeat the
+comparison on all eligible points.
+
 For other sources, construct each ``Grid`` with the coordinate vectors in
 the order of that array's dimensions. Gamma matches names and searches both
 in a common working order. It returns the reference layout and reports

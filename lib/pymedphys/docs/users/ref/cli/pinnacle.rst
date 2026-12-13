@@ -15,19 +15,16 @@ Selecting image series
 The default modalities include the plan's primary CT. An original
 ``ImageSet_N.DICOM`` directory supplies the image geometry directly.
 
-Without that directory, reconstruction supports square matrices of
-little-endian 16-bit CT pixels (``byte_order = 0``) in HFS, HFP, FFS, or
-FFP orientation.
-The X and Y pixel sizes may differ. The exporter uses
-``x_start_dicom``, ``y_start_dicom``, and each slice's ``TablePosition``
-to locate the pixel centres. If either DICOM start is missing, recover
-the original DICOM series. The other header starts may include shifts.
+CT export requires original DICOM. The exporter cannot establish the
+stored values and calibration from raw pixels, even for a square image
+with equal pixel spacing. It checks the selected series before writing
+the batch. Supply the original series from the same study and frame.
+Check that every referenced slice is present and belongs to the same
+patient. Resolve any warning about incomplete or inconsistent original
+data before using the result. See :doc:`../lib/pinnacle`.
 
-The command checks the selected raw series for supported geometry and
-file length before writing any CT or RT objects. An unsupported raw
-series raises ``ValueError``. Files left by earlier attempts remain, and
-other errors during export can still leave an incomplete set. Use an
-empty directory and check the expected series and objects afterwards.
+Use a new, empty directory. Earlier files remain in place and an error
+during export can still leave an incomplete set.
 
 To export only RT objects while recovering the original CT, omit
 ``--image`` and explicitly select all three RT modalities. For example::

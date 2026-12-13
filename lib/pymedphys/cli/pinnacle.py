@@ -77,7 +77,7 @@ def export_pinnacle(pinnacle_subparsers):
         "--modality",
         action="append",
         default=[],
-        help=("Modalities to export (CT exports the plans primary planning CT)."),
+        help=("Modalities to export (CT requires the original DICOM images)."),
     )
 
     parser.add_argument(
