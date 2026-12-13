@@ -366,3 +366,107 @@ def test_padding_range_without_value_is_rejected():
     dataset.PixelPaddingRangeLimit = 1
     with pytest.raises(ValueError, match="PixelPaddingRangeLimit"):
         dose.dose_grid(dataset)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("image_type", [None, ["ORIGINAL", "PRIMARY"]])
+def test_saved_composition_has_its_own_provenance(image_type):
+    sources = [_plan_dose(1), _plan_dose(2)]
+    for i, source in enumerate(sources, start=1):
+        ref = pydicom.Dataset()
+        ref.ReferencedSOPClassUID = pydicom.uid.RTStructureSetStorage
+        ref.ReferencedSOPInstanceUID = f"2.25.{200 + i}"
+        source.ReferencedStructureSetSequence = [ref]
+        source.DVHSequence = [pydicom.Dataset()]
+        source.DigitalSignaturesSequence = [pydicom.Dataset()]
+        source.MACParametersSequence = [pydicom.Dataset()]
+        if image_type:
+            source.ImageType = image_type
+        source.PixelData = (np.arange(60, dtype="<u4") + i).tobytes()
+        source.DoseGridScaling = "0.01"
+
+    saved = _round_trip(dose.sum_doses_in_datasets(sources))
+    # PS3.3 C.7.6.1.1.2 and C.8.8.4. Keep neither ORIGINAL pixels nor
+    # half of a DVH module. Each source refers to a different structure set.
+    assert "ImageType" not in saved
+    for keyword in (
+        "ReferencedStructureSetSequence",
+        "DVHSequence",
+        "DigitalSignaturesSequence",
+        "MACParametersSequence",
+    ):
+        assert keyword not in saved
+        assert all(keyword in source for source in sources)
+    assert [source.get("ImageType") for source in sources] == [image_type] * 2
+    assert [s.ReferencedSOPInstanceUID for s in saved.ReferencedRTPlanSequence] == [
+        "2.25.1",
+        "2.25.2",
+    ]
+    assert [s.ReferencedSOPInstanceUID for s in saved.ReferencedInstanceSequence] == [
+        "2.25.101",
+        "2.25.102",
+    ]
+    assert saved.DerivationCodeSequence[0].CodeValue == "121370"
+    step = Decimal(str(saved.DoseGridScaling))
+    for i, code in enumerate(np.frombuffer(saved.PixelData, dtype="<u4")):
+        expected = Decimal(2 * i + 3) / 100
+        assert abs(int(code) * step - expected) <= step / 2
+
+
+@pytest.mark.pydicom
+def test_saved_scale_rounding_carry_fits_decimal_string():
+    # A 16-byte input can yield a scale just below 10, rounded to
+    # '10.00000000000000' (17 bytes) by pydicom 3.0.2.
+    ds = _plan_dose(1, pixel_values=np.full((3, 4, 5), 24))
+    ds.DoseGridScaling = "894784853.333333"
+    saved = _round_trip(dose.sum_doses_in_datasets([ds]))
+    raw = saved.get_item(0x3004000E).value
+    assert len(raw) <= 16
+    step = Decimal(raw.decode("ascii"))
+    code = int(np.frombuffer(saved.PixelData, dtype="<u4")[0])
+    assert abs(code * step - Decimal("894784853.333333") * 24) <= step / 2
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("reverse", [False, True])
+def test_sum_refuses_to_drop_all_sources_when_only_one_lacks_an_identifier(reverse):
+    sources = [_plan_dose(1), _plan_dose(2)]
+    del sources[1].SOPInstanceUID
+    with pytest.raises(ValueError, match="SOPInstanceUID"):
+        dose.sum_doses_in_datasets(sources[::-1] if reverse else sources)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("implicit", [True, False])
+def test_sum_preserves_calculation_model_without_inheriting_its_signature(implicit):
+    source = _plan_dose(1)
+    source.file_meta.TransferSyntaxUID = (
+        pydicom.uid.ImplicitVRLittleEndian
+        if implicit
+        else pydicom.uid.ExplicitVRLittleEndian
+    )
+    model = pydicom.Dataset()
+    model.AlgorithmName = "Model"
+    model.MACParametersSequence = [pydicom.Dataset()]
+    model.DigitalSignaturesSequence = [pydicom.Dataset()]
+    source.add_new(0x30040080, "SQ", [model])
+    source.add_new(0x30040084, "CS", "DOSE_TO_MEDIUM")
+    source = _round_trip(source)
+    saved = _round_trip(dose.sum_doses_in_datasets([source]))
+    # pydicom 3.0.2 lacks (3004,0080). Decode the actual implicit SQ
+    # even if it has been read as UN in the older dictionary.
+    for ds, signed in ((source, True), (saved, False)):
+        raw = ds.get_item(0x30040080).value
+        items = (
+            pydicom.values.convert_SQ(raw, True, True)
+            if implicit and isinstance(raw, bytes)
+            else ds[0x30040080].value
+        )
+        (item,) = items
+        assert item.AlgorithmName == "Model"
+        assert ("DigitalSignaturesSequence" in item) == signed
+        assert ("MACParametersSequence" in item) == signed
+        medium = ds.get_item(0x30040084).value
+        if isinstance(medium, bytes):
+            medium = medium.decode("ascii").strip()
+        assert medium == "DOSE_TO_MEDIUM"

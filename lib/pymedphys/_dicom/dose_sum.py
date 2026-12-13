@@ -22,6 +22,7 @@ from typing import Sequence
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
+from .compat import format_decimal_string
 from .coords import _COORDINATE_ACCEPTANCE_TOLERANCE_MM, coords_in_datasets_are_equal
 from .dose_io import (
     _check_dose_encoding,
@@ -32,6 +33,7 @@ from .dose_io import (
 )
 from .header import patient_ids_in_datasets_are_equal
 from .uid import generate_uid
+from .utilities.signatures import remove_signatures
 
 
 def _plan_references(datasets):
@@ -154,7 +156,17 @@ def _validate_doses(datasets):
 
     # Distinct plans cannot make two copies of the same RT Dose instance
     # independent sources. Datasets for arithmetic may lack instance UIDs.
-    identifiers = [ds.SOPInstanceUID for ds in datasets if ds.get("SOPInstanceUID")]
+    identifiers = [
+        ds.get("SOPInstanceUID") for ds in datasets if "SOPInstanceUID" in ds
+    ]
+    if identifiers and (
+        len(identifiers) != len(datasets)
+        or any(
+            not isinstance(uid, pydicom.uid.UID) or not uid.is_valid
+            for uid in identifiers
+        )
+    ):
+        raise ValueError("Each identified source dose requires a valid SOPInstanceUID.")
     if len(identifiers) != len(set(identifiers)):
         raise ValueError("The source RT Dose instances must be distinct.")
     expected = _calculation_context(first)
@@ -179,6 +191,31 @@ def _dcm_code(value, meaning):
     return code
 
 
+def _decode_implicit_dose_metadata(ds):
+    """Expose retained dose sequences before removing nested signatures.
+
+    Older readers leave newer implicit VR attributes as raw bytes. Decode
+    the same attributes checked in the source calculation context, on the
+    derived copy only (PS3.3 C.8.8.3).
+    """
+    if ds.original_encoding != (True, True):
+        return
+    encodings = pydicom.charset.convert_encodings(ds.get("SpecificCharacterSet"))
+    for tag in (0x30040020, 0x30040021, 0x30040023, 0x30040024, 0x30040080):
+        items = _code_sequence(ds, tag, encodings)
+        if items is None:
+            continue
+        ds.add_new(tag, "SQ", items)
+        if tag == 0x30040021:
+            for item in items:
+                modifiers = _code_sequence(item, 0x30040022, encodings)
+                if modifiers is not None:
+                    item.add_new(0x30040022, "SQ", modifiers)
+    medium = _dose_medium(ds)
+    if medium is not None:
+        ds.add_new(0x30040084, "CS", medium)
+
+
 def _derived_dose(datasets, plans):
     """Keep patient geometry, replace source-only identity and derived data."""
     result = copy.deepcopy(datasets[0])
@@ -198,6 +235,11 @@ def _derived_dose(datasets, plans):
         "InstanceCoercionDateTime",
         "ContentDate",
         "ContentTime",
+        # Omit optional source Image Type (PS3.3 C.7.6.1.1.2). The
+        # composition is described by the new derivation and source codes.
+        "ImageType",
+        # Both Type 1 attributes of the optional RT DVH module (C.8.8.4).
+        "ReferencedStructureSetSequence",
         "DVHSequence",
         "DVHNormalizationPoint",
         "DVHNormalizationDoseValue",
@@ -218,6 +260,8 @@ def _derived_dose(datasets, plans):
         del result[0x30040016]  # Recommended Isodose Level Sequence
     if plans:
         result.ReferencedRTPlanSequence = plans
+    _decode_implicit_dose_metadata(result)
+    remove_signatures(result)
 
     # PS3.16 CIDs 7220 and 7221. Never attribute a sum to just its first dose.
     result.DerivationCodeSequence = [_dcm_code("121370", "Composed from prior doses")]
@@ -247,7 +291,7 @@ def _write_pixels(result, values):
     scale = peak / 2**31 if peak else 1.0
     if scale == 0:
         raise ValueError("The summed dose is too small to encode with DoseGridScaling.")
-    result.DoseGridScaling = pydicom.valuerep.format_number_as_ds(scale)
+    result.DoseGridScaling = format_decimal_string(scale)
     pixels = np.rint(values / float(result.DoseGridScaling)).astype("<u4")
 
     result.BitsAllocated = 32
@@ -277,8 +321,8 @@ def sum_doses_in_datasets(
         a distinct plan. Check registration, fractionation, relative scales,
         and biological additivity independently before summation.
 
-        For legacy arithmetic, frame or plan references may be omitted
-        throughout. Such incomplete results are unsuitable for export.
+        For legacy arithmetic, frame, dose instance, or plan identifiers
+        may be omitted throughout. Such incomplete results are unsuitable for export.
         PHYSICAL and EFFECTIVE doses cannot be combined, even for
         in-memory calculations.
 
@@ -287,7 +331,9 @@ def sum_doses_in_datasets(
     pydicom.dataset.Dataset
         A new instance with unsigned 32-bit native pixels. One input retains
         PLAN. Multiple inputs produce MULTI_PLAN in the source plan order.
-        Encapsulated input becomes Explicit VR Little Endian.
+        Encapsulated input becomes Explicit VR Little Endian. The new dose
+        omits source signatures, Image Type, and the RT DVH module, including
+        its structure reference. Recalculate histograms for this dose.
 
     Raises
     ------
