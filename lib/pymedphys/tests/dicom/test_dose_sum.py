@@ -14,6 +14,7 @@
 
 """RT Dose summation boundaries and plan references."""
 
+import copy
 import warnings
 from io import BytesIO
 from decimal import Decimal
@@ -173,6 +174,88 @@ def _round_trip(ds):
     ds.save_as(buffer, enforce_file_format=True)
     buffer.seek(0)
     return pydicom.dcmread(buffer)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("use_lut", [False, True])
+def test_sum_replaces_the_stored_counts_without_reusing_their_mapping(reverse, use_lut):
+    sources = []
+    for index, scale in enumerate(("0.01", "0.001"), start=1):
+        ds = _plan_dose(index)
+        ds.BitsAllocated = ds.BitsStored = 16
+        ds.HighBit = 15
+        ds.DoseGridScaling = scale
+        counts = np.full(60, index - 1, dtype="<u2")
+        if index == 1:
+            counts[-1] = 7000
+        ds.PixelData = counts.tobytes()
+        mapping = pydicom.Dataset()
+        units = pydicom.Dataset()
+        units.CodingSchemeDesignator = "UCUM"
+        units.CodeValue, units.CodeMeaning = (
+            ("1", "unity") if use_lut else ("Gy", "Gray")
+        )
+        mapping.MeasurementUnitsCodeSequence = [units]
+        mapping.LUTLabel = "Test"
+        mapping.LUTExplanation = "Synthetic mapping"
+        mapping.RealWorldValueFirstValueMapped = 0
+        if use_lut:
+            # A different, non-linear quantity also belongs to the input counts.
+            mapping.RealWorldValueLastValueMapped = 2
+            mapping.RealWorldValueLUTData = [0.0, 1.0, 4.0]
+        else:
+            mapping.RealWorldValueLastValueMapped = 65535
+            mapping.RealWorldValueSlope = float(scale)
+            mapping.RealWorldValueIntercept = 0.0
+        ds.RealWorldValueMappingSequence = [mapping]
+        sources.append(_round_trip(ds))
+
+    if reverse:
+        sources.reverse()
+    originals = copy.deepcopy(sources)
+    saved = _round_trip(dose.sum_doses_in_datasets(sources))
+    assert sources == originals
+    assert "RealWorldValueMappingSequence" not in saved
+    step = Decimal(saved.get_item(0x3004000E).value.decode("ascii"))
+    counts = np.frombuffer(saved.PixelData, dtype="<u4")
+    # The highest sum is 70.001 Gy. The other voxels are 0.001 Gy, so
+    # the new stored values still lie inside the old linear mapping's range.
+    assert counts[0] == 30678
+    for count, expected in zip(
+        counts, [Decimal("0.001")] * 59 + [Decimal("70.001")], strict=True
+    ):
+        assert abs(int(count) * step - expected) <= step / 2
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("reverse", [False, True])
+def test_sum_across_studies_drops_the_optional_common_instance_references(reverse):
+    sources = [_plan_dose(1), _plan_dose(2)]
+    for index, ds in enumerate(sources, start=1):
+        ds.StudyInstanceUID = f"2.25.{300 + index}"
+        series = pydicom.Dataset()
+        series.SeriesInstanceUID = f"2.25.{400 + index}"
+        series.ReferencedInstanceSequence = ds.ReferencedRTPlanSequence
+        ds.ReferencedSeriesSequence = [series]
+    if reverse:
+        sources.reverse()
+    # The first dose can also list a reference in another study.
+    other = pydicom.Dataset()
+    other.StudyInstanceUID = sources[1].StudyInstanceUID
+    other.ReferencedSeriesSequence = sources[1].ReferencedSeriesSequence
+    sources[0].StudiesContainingOtherReferencedInstancesSequence = [other]
+    originals = copy.deepcopy(sources)
+    saved = _round_trip(dose.sum_doses_in_datasets(sources))
+    assert originals == sources
+    assert "ReferencedSeriesSequence" not in saved
+    assert "StudiesContainingOtherReferencedInstancesSequence" not in saved
+    assert [p.ReferencedSOPInstanceUID for p in saved.ReferencedRTPlanSequence] == [
+        ds.ReferencedRTPlanSequence[0].ReferencedSOPInstanceUID for ds in sources
+    ]
+    assert [d.ReferencedSOPInstanceUID for d in saved.ReferencedInstanceSequence] == [
+        ds.SOPInstanceUID for ds in sources
+    ]
 
 
 @pytest.mark.pydicom
@@ -438,6 +521,46 @@ def test_sum_refuses_to_drop_all_sources_when_only_one_lacks_an_identifier(rever
         dose.sum_doses_in_datasets(sources[::-1] if reverse else sources)
 
 
+def _only_item(ds, tag):
+    # Decode the actual implicit SQ bytes independently of the dictionary,
+    # which lacks the calculation model and its nested sequences in 3.0.2.
+    raw = ds.get_item(tag).value
+    (item,) = (
+        pydicom.values.convert_SQ(raw, True, True)
+        if ds.original_encoding == (True, True) and isinstance(raw, bytes)
+        else ds[tag].value
+    )
+    return item
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("reverse", [False, True])
+def test_sum_compares_the_same_model_in_different_encodings(reverse):
+    sources = [_plan_dose(1), _plan_dose(2)]
+    sources[0].file_meta.TransferSyntaxUID = pydicom.uid.ImplicitVRLittleEndian
+    sources[1].file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+    for ds in sources:
+        model = pydicom.Dataset()
+        model.add_new(0x3004007F, "LO", "Model")
+        model.add_new(0x30040082, "CS", "COMMISSIONED")
+        algorithm = pydicom.Dataset()
+        algorithm.AlgorithmName = "Algorithm"
+        model.add_new(0x30040081, "SQ", [algorithm])
+        ds.add_new(0x30040080, "SQ", [model])
+    if reverse:
+        sources.reverse()
+    saved = _round_trip(dose.sum_doses_in_datasets([_round_trip(ds) for ds in sources]))
+    assert (
+        _only_item(_only_item(saved, 0x30040080), 0x30040081).AlgorithmName
+        == "Algorithm"
+    )
+
+    changed = sources[0][0x30040080].value[0]
+    changed[0x30040081].value[0].AlgorithmName = "Other"
+    with pytest.raises(ValueError, match="matching dose calculation model"):
+        dose.sum_doses_in_datasets([_round_trip(ds) for ds in sources])
+
+
 @pytest.mark.pydicom
 @pytest.mark.parametrize("implicit", [True, False])
 def test_sum_preserves_calculation_model_without_inheriting_its_signature(implicit):
@@ -449,25 +572,30 @@ def test_sum_preserves_calculation_model_without_inheriting_its_signature(implic
     )
     model = pydicom.Dataset()
     model.AlgorithmName = "Model"
-    model.MACParametersSequence = [pydicom.Dataset()]
-    model.DigitalSignaturesSequence = [pydicom.Dataset()]
+    algorithm = pydicom.Dataset()
+    algorithm.AlgorithmName = "Algorithm"
+    parameter = pydicom.Dataset()
+    parameter.ValueType = "TEXT"
+    parameter.TextValue = "Parameter"
+    model.add_new(0x30040081, "SQ", [algorithm])
+    model.add_new(0x30040083, "SQ", [parameter])
+    for item in (model, algorithm, parameter):
+        item.MACParametersSequence = [pydicom.Dataset()]
+        item.DigitalSignaturesSequence = [pydicom.Dataset()]
     source.add_new(0x30040080, "SQ", [model])
     source.add_new(0x30040084, "CS", "DOSE_TO_MEDIUM")
     source = _round_trip(source)
     saved = _round_trip(dose.sum_doses_in_datasets([source]))
-    # pydicom 3.0.2 lacks (3004,0080). Decode the actual implicit SQ
-    # even if it has been read as UN in the older dictionary.
     for ds, signed in ((source, True), (saved, False)):
-        raw = ds.get_item(0x30040080).value
-        items = (
-            pydicom.values.convert_SQ(raw, True, True)
-            if implicit and isinstance(raw, bytes)
-            else ds[0x30040080].value
-        )
-        (item,) = items
-        assert item.AlgorithmName == "Model"
-        assert ("DigitalSignaturesSequence" in item) == signed
-        assert ("MACParametersSequence" in item) == signed
+        model = _only_item(ds, 0x30040080)
+        algorithm = _only_item(model, 0x30040081)
+        parameter = _only_item(model, 0x30040083)
+        assert model.AlgorithmName == "Model"
+        assert algorithm.AlgorithmName == "Algorithm"
+        assert parameter.TextValue == "Parameter"
+        for item in (model, algorithm, parameter):
+            assert ("DigitalSignaturesSequence" in item) == signed
+            assert ("MACParametersSequence" in item) == signed
         medium = ds.get_item(0x30040084).value
         if isinstance(medium, bytes):
             medium = medium.decode("ascii").strip()

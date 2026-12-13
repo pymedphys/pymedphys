@@ -96,13 +96,43 @@ def _dose_medium(ds):
     return medium
 
 
+def _calculation_models(ds, encodings):
+    """Decode PS3.3 C.36.2.5 before comparing models or removing signatures."""
+    models = _code_sequence(ds, 0x30040080, encodings)
+    if models is None or ds.original_encoding != (True, True):
+        return models
+
+    # Older dictionaries also lack the nested algorithm and parameter
+    # sequences, model name, and commissioning status. Never alter an input
+    # when exposing these elements for comparison with an explicit VR model.
+    models = copy.deepcopy(models)
+    for model in models:
+        for tag in (0x30040081, 0x30040083):
+            items = _code_sequence(model, tag, encodings)
+            if items is not None:
+                model.add_new(tag, "SQ", items)
+        for tag, vr in ((0x3004007F, "LO"), (0x30040082, "CS")):
+            element = model.get_item(tag)
+            if element is None or element.VR not in (None, "UN"):
+                continue
+            raw = element.value
+            if isinstance(raw, bytes):
+                text = (
+                    pydicom.values.convert_text(raw, encodings, vr)
+                    if vr == "LO"
+                    else pydicom.values.convert_string(raw, True)
+                )
+                model.add_new(tag, vr, text)
+    return models
+
+
 def _calculation_context(ds):
     """Require matching declarations before retaining any of them on a sum."""
     info = _dose_metadata(ds)
     encodings = pydicom.charset.convert_encodings(ds.get("SpecificCharacterSet"))
     return {
         "dose calculation medium": _dose_medium(ds),
-        "dose calculation model": _code_sequence(ds, 0x30040080, encodings),
+        "dose calculation model": _calculation_models(ds, encodings),
         "radiobiological interpretation": _code_sequence(ds, 0x30040023, encodings),
         "tissue heterogeneity correction": ds.get("TissueHeterogeneityCorrection"),
         "spatial transform": ds.get("SpatialTransformOfDose"),
@@ -196,12 +226,13 @@ def _decode_implicit_dose_metadata(ds):
 
     Older readers leave newer implicit VR attributes as raw bytes. Decode
     the same attributes checked in the source calculation context, on the
-    derived copy only (PS3.3 C.8.8.3).
+    derived copy only. Include the interpreted type modifiers and the
+    model's algorithm and parameter sequences (PS3.3 C.8.8.3 and C.36.2.5).
     """
     if ds.original_encoding != (True, True):
         return
     encodings = pydicom.charset.convert_encodings(ds.get("SpecificCharacterSet"))
-    for tag in (0x30040020, 0x30040021, 0x30040023, 0x30040024, 0x30040080):
+    for tag in (0x30040020, 0x30040021, 0x30040023, 0x30040024):
         items = _code_sequence(ds, tag, encodings)
         if items is None:
             continue
@@ -211,6 +242,9 @@ def _decode_implicit_dose_metadata(ds):
                 modifiers = _code_sequence(item, 0x30040022, encodings)
                 if modifiers is not None:
                     item.add_new(0x30040022, "SQ", modifiers)
+    models = _calculation_models(ds, encodings)
+    if models is not None:
+        ds.add_new(0x30040080, "SQ", models)
     medium = _dose_medium(ds)
     if medium is not None:
         ds.add_new(0x30040084, "CS", medium)
@@ -244,11 +278,17 @@ def _derived_dose(datasets, plans):
         "ROIContourSequence",
         "PlanOverviewSequence",
         "ReferencedInstanceSequence",
+        # The optional Common Instance Reference module (C.12.2) would
+        # describe the first input's studies and series only.
+        "ReferencedSeriesSequence",
+        "StudiesContainingOtherReferencedInstancesSequence",
         "DerivationDescription",
         "SourceImageSequence",
         "EntityLongLabel",
         "SmallestImagePixelValue",
         "LargestImagePixelValue",
+        # The sum has new stored counts and its own Dose Grid Scaling.
+        "RealWorldValueMappingSequence",
     ):
         if key in result:
             delattr(result, key)
@@ -328,8 +368,10 @@ def sum_doses_in_datasets(
         A new instance with unsigned 32-bit native pixels. One input retains
         PLAN. Multiple inputs produce MULTI_PLAN in the source plan order.
         Encapsulated input becomes Explicit VR Little Endian. The new dose
-        omits source signatures, Image Type, and the RT DVH module, including
-        its structure reference. Recalculate histograms for this dose.
+        omits source signatures, Image Type, the Common Instance Reference
+        module, and the RT DVH module, including its structure reference.
+        Read the new counts with Dose Grid Scaling. The source Real World
+        Value Mapping Sequence is omitted. Recalculate histograms for this dose.
 
     Raises
     ------
