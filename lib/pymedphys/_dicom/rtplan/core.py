@@ -66,6 +66,10 @@ def get_single_value_from_control_points(plan, keyword):
     values = set()
 
     for beam in plan.BeamSequence:
+        # Control point inheritance starts afresh in each beam. In
+        # particular a SETUP beam cannot supply a missing treatment SSD.
+        if not beam.ControlPointSequence or keyword not in beam.ControlPointSequence[0]:
+            raise DICOMEntryMissing(f"{keyword} was not found for every beam")
         for control_point in beam.ControlPointSequence:
             try:
                 value = getattr(control_point, keyword)

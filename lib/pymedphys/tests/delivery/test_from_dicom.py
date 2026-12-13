@@ -729,6 +729,22 @@ def _plan_with_competing_fraction_groups(first_group, second_group):
     return plan
 
 
+def _assert_fixed_energy_and_jaws(beam, energy, jaw, *, rebuilt=True):
+    first, *later = beam.ControlPointSequence
+    assert all(point.NominalBeamEnergy == energy for point in beam.ControlPointSequence)
+    jaws = first.BeamLimitingDevicePositionSequence[0]
+    assert jaws.RTBeamLimitingDeviceType == "ASYMY"
+    assert jaws.LeafJawPositions == [-jaw, jaw]
+    for point in later:
+        if rebuilt:
+            assert "BeamLimitingDevicePositionSequence" not in point
+        else:
+            assert (
+                point.BeamLimitingDevicePositionSequence
+                == first.BeamLimitingDevicePositionSequence
+            )
+
+
 def _field(number, gantry, energy, half_jaw_width):
     beam = _beam(number, gantry, (0.0, 1.0), 1.0)
     for control_point in beam.ControlPointSequence:
@@ -959,12 +975,7 @@ def test_unique_beam_numbers_keep_each_beams_energy_and_jaws(
     assert [float(ref.BeamMeterset) for ref in references] == [40, 60]
     beams = {beam.BeamNumber: beam for beam in written.BeamSequence}
     for number, energy, jaw in [(numbers[0], 6, 20), (numbers[1], 15, 40)]:
-        for point in beams[number].ControlPointSequence:
-            assert point.NominalBeamEnergy == energy
-            assert point.BeamLimitingDevicePositionSequence[0].LeafJawPositions == [
-                -jaw,
-                jaw,
-            ]
+        _assert_fixed_energy_and_jaws(beams[number], energy, jaw)
 
 
 def _plan_with_an_empty_second_group(number_of_beams):

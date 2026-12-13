@@ -114,15 +114,16 @@ def angle_dd2dcm(angle, device="gantry"):
 
     encoded_angles = [decimal_string(value) for value in converted_angle]
 
-    bipolar = np.abs(values) <= 180
+    wrapped = (values >= -180) & (values <= 360)
     equivalent = equivalent_orientations(encoded_angles[:-1], encoded_angles[1:])
-    # Signed endpoints alone cannot distinguish the short crossing from the
-    # long way through zero. Equal orientations are aliases in angle-only
-    # data. The RT Plan reader separately rejects explicit revolutions.
-    if np.any(bipolar[:-1] & bipolar[1:] & (np.abs(diff) > 180) & ~equivalent):
+    # Signed, unsigned, and mixed endpoints can wrap at 180 or zero.
+    # Beyond these ranges the source supplies a continuous trajectory.
+    # PS3.3 C.8.8.14.8 allows at most one revolution per segment.
+    ambiguous = wrapped[:-1] & wrapped[1:] & (np.abs(diff) > 180)
+    if np.any((ambiguous | (np.abs(diff) > 360)) & ~equivalent):
         raise ValueError(
             f"Cannot determine the {device} rotation direction for a step of "
-            "more than 180 degrees between signed angles. Use a continuous "
+            "more than 180 degrees. Use a continuous "
             "angle trajectory from a source that establishes the direction."
         )
 
@@ -216,6 +217,46 @@ def has_motion_during_irradiation(points):
         )
         for first, last in zip(points[:-1], points[1:], strict=True)
     )
+
+
+def finalise_control_points(points, template_gantry):
+    """Apply inheritance after motion has been evaluated on complete points."""
+    # Matching within the assignment tolerance does not establish the
+    # same ray. Delivery contains no patient surface to intersect.
+    if not np.all(
+        equivalent_orientations(template_gantry, [p.GantryAngle for p in points])
+    ):
+        for point in points:
+            for keyword in (
+                "SurfaceEntryPoint",
+                "SourceToSurfaceDistance",
+                "ExternalContourEntryPoint",
+                "SourceToExternalContourDistance",
+            ):
+                if keyword in point:
+                    delattr(point, keyword)
+
+    # PS3.3 C.8.8.14.5. Movement anywhere in the beam (including a
+    # hold) requires a position at every point. Fixed devices inherit.
+    initial = {
+        item.RTBeamLimitingDeviceType: item.LeafJawPositions
+        for item in points[0].BeamLimitingDevicePositionSequence
+    }
+    moving = {
+        item.RTBeamLimitingDeviceType
+        for point in points[1:]
+        for item in point.BeamLimitingDevicePositionSequence
+        if item.LeafJawPositions != initial[item.RTBeamLimitingDeviceType]
+    }
+    for point in points[1:]:
+        if moving:
+            point.BeamLimitingDevicePositionSequence = [
+                item
+                for item in point.BeamLimitingDevicePositionSequence
+                if item.RTBeamLimitingDeviceType in moving
+            ]
+        else:
+            del point.BeamLimitingDevicePositionSequence
 
 
 def require_stationary_template_geometry(points):

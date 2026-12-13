@@ -128,7 +128,18 @@ A direction on the last template point can apply to intermediate
 written intervals. Clear it only after verifying that the device was
 stationary. Use constant nominal energy and dose rate within each
 template beam. The recorded positions do not establish when either
-of these settings changed.
+of these settings changed. Fixed devices appear at the first control
+point. Read their positions as inherited thereafter. Devices that move,
+even only during a hold, appear at every point.
+
+A match within the assignment window need not give the same central axis.
+If the gantry orientation changes, export removes the surface and external
+contour entry points and distances throughout that beam. Redetermine them
+from the patient geometry before sampling depth doses or profiles. Recheck
+older exports for template coordinates. Export refuses to rebuild a beam
+with a Beam Delivery Duration Limit. Have the responsible planning team
+reassess the limit, including holds and mechanical travel. Do not bypass
+the limit by deleting it.
 
 Rotation directions
 -------------------
@@ -138,9 +149,11 @@ isocentre towards the gantry, and ``CC`` for the collimator, viewed from the
 radiation source (DICOM PS3.3 C.8.8.14). For example, a collimator move
 from 179 to 180 degrees is ``CC``.
 
-A pair of signed endpoints does not always identify the path. A step
+Two angle readings can correspond to different paths. A step
 from 179 to -179 degrees could describe a 2 degree crossing or a 358
-degree turn through zero. Export refuses such jumps and irradiating
+degree turn through zero. Likewise, 359.9 to 0.1 could be 0.2 or 359.8
+degrees. Export refuses steps over 180 degrees between distinct orientations
+in the signed or unsigned ranges, including during holds, and irradiating
 collimator half-turns. Supply continuous angles such as 179 and 181
 only when the source establishes the trajectory.
 

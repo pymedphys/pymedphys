@@ -18,6 +18,7 @@ from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 import pymedphys
+from pymedphys.tests.dicom._synthetic_rtdose import rtdose
 
 from pymedphys.tests.dicom.conftest import (  # pylint: disable=unused-import
     fixture_pydicom_behaviour,  # noqa: F401
@@ -75,11 +76,20 @@ def test_unused_beam_keeps_its_original_unit(tmp_path, setup):
     if setup:
         other.TreatmentDeliveryType = "SETUP"
     original = _plan_referencing((active, 60), (other, 10 if setup else 0))
+    original.FractionGroupSequence[0].ReferencedBeamSequence[
+        1
+    ].BeamDeliveryDurationLimit = 5
     template = _save_and_read(original, tmp_path / "template.dcm")
     delivery = pymedphys.Delivery.from_dicom(template)
     np.testing.assert_array_equal(delivery.mu, [0, 60])
     reread = _save_and_read(delivery.to_dicom(template), tmp_path / "written.dcm")
     assert reread.BeamSequence[1] == template.BeamSequence[1]
+    assert (
+        reread.FractionGroupSequence[0]
+        .ReferencedBeamSequence[1]
+        .BeamDeliveryDurationLimit
+        == 5
+    )
 
 
 @pytest.mark.parametrize("declare", [False, True])
@@ -125,12 +135,15 @@ def test_beam_type_matches_written_control_points(
         first.BeamLimitingDevicePositionSequence[1].LeafJawPositions
         == [-15] * 4 + [15] * 4
     )
-    width = 10 if source_moves else 15
-    assert (
-        last.BeamLimitingDevicePositionSequence[1].LeafJawPositions
-        == [-width] * 4 + [width] * 4
+    if source_moves:
+        (leaves,) = last.BeamLimitingDevicePositionSequence
+        assert leaves.RTBeamLimitingDeviceType == "MLCX"
+        assert leaves.LeafJawPositions == [-10] * 4 + [10] * 4
+    else:
+        assert "BeamLimitingDevicePositionSequence" not in last
+    assert pymedphys.Delivery.from_dicom(reread) == pymedphys.Delivery.from_dicom(
+        source
     )
-    np.testing.assert_array_equal(pymedphys.Delivery.from_dicom(reread).mu, [0, 60])
 
 
 @pytest.mark.parametrize(
@@ -410,3 +423,97 @@ def test_unencodable_short_irradiation_is_not_written_as_a_hold():
     )
     with pytest.raises(ValueError, match="irradiation interval"):
         delivery.to_dicom(_template(meterset=120))
+
+
+def test_duration_limit_requires_independent_reassessment(tmp_path):
+    plan = _template()
+    plan.FractionGroupSequence[0].ReferencedBeamSequence[
+        0
+    ].BeamDeliveryDurationLimit = 3
+    plan.BeamSequence[0].ControlPointSequence[0].DoseRateSet = 600
+    template = _save_and_read(plan, tmp_path / "limited.dcm")
+    # 120 MU at 600 MU/min takes 12 seconds even without holds.
+    with pytest.raises(ValueError, match="BeamDeliveryDurationLimit"):
+        pymedphys.Delivery.from_dicom(_template(120)).to_dicom(template)
+    assert (
+        template.FractionGroupSequence[0]
+        .ReferencedBeamSequence[0]
+        .BeamDeliveryDurationLimit
+        == 3
+    )
+
+
+@pytest.mark.parametrize("gantry", [0, 360])
+@pytest.mark.parametrize("setup", [False, True])
+def test_changed_axis_cannot_reuse_a_template_surface(tmp_path, gantry, setup):
+    active = _field(1, 2.290610042639, 6, 15)
+    other = _field(2, 0, 6, 15)
+    other.TreatmentDeliveryType = "SETUP"
+    for beam, x, distance in ((active, 4, 899.920032), (other, 6, 900)):
+        beam.SourceAxisDistance = 1000
+        for point in beam.ControlPointSequence:
+            point.IsocenterPosition = [0, 0, 0]
+            point.SurfaceEntryPoint = [x, -100, 0]
+            point.SourceToSurfaceDistance = distance
+            point.ExternalContourEntryPoint = [x, -100, 0]
+            point.SourceToExternalContourDistance = distance
+    beams = [(active, 20)]
+    if setup:
+        beams.append((other, 0))
+    template = _save_and_read(_plan_referencing(*beams), tmp_path / "angled.dcm")
+    delivery = pymedphys.Delivery.from_dicom(
+        _plan_referencing((_field(1, 0, 6, 15), 20))
+    )
+    written = delivery._replace(gantry=(gantry, gantry)).to_dicom(template)
+    saved = _save_and_read(written, tmp_path / "changed.dcm")
+    # The plane y=-100 intersects the old axis at x=100 tan(theta)=4.
+    # At zero degrees x=0, so D=1+0.05x Gy should give 1 Gy, not 1.2.
+    shape = (2, 3, 5)
+    dose = rtdose(
+        "HFS",
+        position=(0, -100, 0),
+        shape=shape,
+        pixel_spacing=(10, 2),
+        pixel_values=np.broadcast_to(10000 + 1000 * np.arange(5), shape),
+    )
+    with pytest.raises(ValueError, match="SourceToSurfaceDistance"):
+        pymedphys.dicom.depth_dose([10], dose, saved)
+    with pytest.raises(ValueError, match="SourceToSurfaceDistance"):
+        pymedphys.dicom.profile([0], 10, "crossplane", dose, saved)
+    for point in saved.BeamSequence[0].ControlPointSequence:
+        for key in (
+            "SurfaceEntryPoint",
+            "ExternalContourEntryPoint",
+            "SourceToSurfaceDistance",
+            "SourceToExternalContourDistance",
+        ):
+            assert key not in point
+    assert template.BeamSequence[0].ControlPointSequence[0].SurfaceEntryPoint == [
+        4,
+        -100,
+        0,
+    ]
+    if setup:
+        assert saved.BeamSequence[1].ControlPointSequence[0].SurfaceEntryPoint == [
+            6,
+            -100,
+            0,
+        ]
+    else:
+        first = saved.BeamSequence[0].ControlPointSequence[0]
+        first.SurfaceEntryPoint = [0, -100, 0]
+        first.SourceToSurfaceDistance = 900
+        assert pymedphys.dicom.depth_dose([10], dose, saved) == 1
+        assert pymedphys.dicom.profile([0], 10, "crossplane", dose, saved) == 1
+
+
+def test_equivalent_gantry_retains_surface(tmp_path):
+    plan = _template()
+    first = plan.BeamSequence[0].ControlPointSequence[0]
+    first.SurfaceEntryPoint = [0, -100, 0]
+    first.SourceToSurfaceDistance = 900
+    delivery = pymedphys.Delivery.from_dicom(plan)._replace(gantry=(360, 360))
+    saved = _save_and_read(delivery.to_dicom(plan), tmp_path / "alias.dcm")
+    point = saved.BeamSequence[0].ControlPointSequence[0]
+    assert point.SurfaceEntryPoint == [0, -100, 0]
+    assert point.SourceToSurfaceDistance == 900

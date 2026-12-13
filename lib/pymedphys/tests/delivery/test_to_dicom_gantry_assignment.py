@@ -23,6 +23,7 @@ from pymedphys._imports import pydicom, pytest
 import pymedphys
 
 from .test_from_dicom import (
+    _assert_fixed_energy_and_jaws,
     _beam,
     _field,
     _plan_referencing,
@@ -360,12 +361,7 @@ def test_to_dicom_compares_competing_fields_across_the_signed_boundary(
     for beam, (energy, jaw) in zip(
         written.BeamSequence, [(6, 20), (15, 40)], strict=True
     ):
-        for point in beam.ControlPointSequence:
-            assert point.NominalBeamEnergy == energy
-            assert point.BeamLimitingDevicePositionSequence[0].LeafJawPositions == [
-                -jaw,
-                jaw,
-            ]
+        _assert_fixed_energy_and_jaws(beam, energy, jaw)
 
 
 def _static_field(number, gantry, energy, half_jaw_width):
@@ -383,13 +379,8 @@ def _assert_each_field_keeps_its_meterset_energy_and_jaws(written, fields):
     assert [float(reference.BeamMeterset) for reference in references] == [
         meterset for meterset, _, _ in fields
     ]
-    for beam, (_, energy, jaw) in zip(written.BeamSequence, fields, strict=True):
-        for point in beam.ControlPointSequence:
-            assert point.NominalBeamEnergy == energy
-            assert point.BeamLimitingDevicePositionSequence[0].LeafJawPositions == [
-                -jaw,
-                jaw,
-            ]
+    for beam, (mu, energy, jaw) in zip(written.BeamSequence, fields, strict=True):
+        _assert_fixed_energy_and_jaws(beam, energy, jaw, rebuilt=mu > 0)
 
 
 @pytest.mark.parametrize(
@@ -578,7 +569,7 @@ def test_circular_template_spacing_protects_beam_identity(
             assert actual.BeamLimitingDeviceRotationDirection == "NONE"
             assert actual.GantryAngle == original.ControlPointSequence[0].GantryAngle
             assert (
-                actual.BeamLimitingDevicePositionSequence
+                beam.ControlPointSequence[0].BeamLimitingDevicePositionSequence
                 == expected.BeamLimitingDevicePositionSequence
             )
 

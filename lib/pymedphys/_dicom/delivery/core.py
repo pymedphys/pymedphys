@@ -414,8 +414,9 @@ class DeliveryDicom(DeliveryBase):
             beams, holding this delivery's control points and Beam
             Metersets. Each export is a new, unapproved RT Plan instance
             (PS3.3 C.12.1 and C.8.8.16). It carries no template review or
-            digital signatures. Recalculate dose and review the new plan
-            before use.
+            digital signatures. A changed gantry path clears surface and
+            external contour intersections and distances throughout the
+            beam. Recalculate geometry and dose and review before use.
 
         Raises
         ------
@@ -431,15 +432,17 @@ class DeliveryDicom(DeliveryBase):
             or non-finite Beam Meterset. The template and delivery must
             agree on the number of jaw and leaf pairs. Additional
             limiting devices, other dosimeter units, and unsupported
-            template motion are refused. An irradiating collimator
-            half-turn or a step over 180 degrees between signed angles cannot
+            template motion are refused. Rebuilding a beam with a Beam
+            Delivery Duration Limit requires independent reassessment and
+            is refused. An irradiating collimator half-turn or a step over
+            180 degrees between wrapped angles (signed or unsigned) cannot
             establish an unambiguous rotation direction.
 
         Notes
         -----
-        Every control point is written with ASYMY and MLCX positions,
-        in whatever order the template lists the devices, including
-        where a template control point leaves a device out. Cumulative
+        The first control point lists both ASYMY and MLCX positions in
+        template order. Later points list only devices that move anywhere
+        in that beam, including during holds (PS3.3 C.8.8.14.5). Cumulative
         Meterset Weights are written on the scale of the template beam's
         Final Cumulative Meterset Weight, which the weight at the end of
         the beam equals (PS3.3 C.8.8.14); a beam without one is given a
@@ -626,6 +629,16 @@ class DeliveryDicom(DeliveryBase):
 
     def _to_dicom_beam(self, dicom_template, beam_index, fraction_index):
         created_dicom = deepcopy(dicom_template)
+        reference = created_dicom.FractionGroupSequence[
+            fraction_index
+        ].ReferencedBeamSequence[beam_index]
+        # PS3.3 C.8.8.13, note 7. MU and nominal dose rate alone cannot
+        # validate a protective time limit, particularly across holds.
+        if "BeamDeliveryDurationLimit" in reference:
+            raise ValueError(
+                "BeamDeliveryDurationLimit requires independent reassessment "
+                "before rebuilding this beam."
+            )
         data_converted = self._coordinate_convert()
 
         beam = created_dicom.BeamSequence[beam_index]
@@ -685,6 +698,7 @@ class DeliveryDicom(DeliveryBase):
         else:
             beam.BeamType = "STATIC"
 
+        utilities.finalise_control_points(all_control_points, initial_cp.GantryAngle)
         total = float(data_converted["monitor_units"][-1])
         beam_meterset = f"{total:.6f}"
         # Preserve the traditional spelling when the Decimal String carries

@@ -226,11 +226,15 @@ def _assert_positions_are_the_deliverys(written):
         for control_point, (_, mlc) in zip(
             beam.ControlPointSequence, DELIVERED["control_points"], strict=True
         ):
-            assert len(control_point.BeamLimitingDevicePositionSequence) == 2
-            assert _positions_by_device(control_point) == {
-                "ASYMY": DELIVERED["jaw"],
-                "MLCX": mlc,
-            }
+            # Leaves move only during the hold, so they appear at every
+            # point. The fixed jaw positions are inherited from CP0.
+            expected = {"MLCX": mlc}
+            if control_point.ControlPointIndex == 0:
+                expected["ASYMY"] = DELIVERED["jaw"]
+            assert len(control_point.BeamLimitingDevicePositionSequence) == len(
+                expected
+            )
+            assert _positions_by_device(control_point) == expected
 
 
 def _assert_reads_back_as(written, delivery):

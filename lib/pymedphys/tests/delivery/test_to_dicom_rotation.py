@@ -499,3 +499,35 @@ def test_signed_crossing_through_180_needs_a_known_direction():
         ValueError, match="Cannot determine the gantry rotation direction"
     ):
         delivery.to_dicom(template)
+
+
+@pytest.mark.parametrize("device", ["gantry", "collimator"])
+@pytest.mark.parametrize("start,end", [(359.9, 0.1), (0.1, 359.9), (-0.1, 359.8)])
+@pytest.mark.parametrize("hold", [False, True])
+def test_crossing_zero_requires_a_known_direction(device, start, end, hold):
+    angles = [start, start, end, end] if hold else [start, end]
+    mu = [0, 10, 10, 20] if hold else [0, 20]
+    fixed = [0] * len(mu)
+    delivery = _one_beam_delivery(
+        mu,
+        angles if device == "gantry" else fixed,
+        angles if device == "collimator" else fixed,
+    )
+    with pytest.raises(ValueError, match=f"Cannot determine the {device} rotation"):
+        delivery.to_dicom(_two_control_point_plan((0, 0), (0, 0)))
+
+
+@pytest.mark.parametrize("angles", [(-0.1, 0.1), (359.9, 360.1)])
+def test_continuous_crossing_preserves_the_recorded_motion(tmp_path, angles):
+    delivery = _one_beam_delivery([0, 20], angles, angles)
+    plan = delivery.to_dicom(_two_control_point_plan((0, 0), (0, 0)))
+    _write_synthetic_rt_plan(plan, tmp_path / "continuous.dcm")
+    first, last = (
+        pydicom.dcmread(tmp_path / "continuous.dcm")
+        .BeamSequence[0]
+        .ControlPointSequence
+    )
+    assert first.GantryRotationDirection == "CW"
+    assert first.BeamLimitingDeviceRotationDirection == "CC"
+    for keyword in ("GantryAngle", "BeamLimitingDeviceAngle"):
+        assert (last.get(keyword) - first.get(keyword)) % 360 == pytest.approx(0.2)
