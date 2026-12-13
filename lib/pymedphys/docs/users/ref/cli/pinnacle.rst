@@ -56,10 +56,15 @@ the dose and contours alone, select only those modalities::
 
 An RT Dose can then reference a plan instance that is absent. Check each
 referenced SOP Instance UID against the files you actually recovered.
-Do not substitute a similarly named vendor plan, or infer that missing
-beam doses are zero. An incomplete or mismatched set cannot establish
-the planned dose or a valid treatment. Inspect the export warnings and
-reconcile missing, zero, or invalid beam contributions at the source.
+Do not substitute a similarly named vendor plan. An incomplete or
+mismatched set cannot establish a valid treatment.
+
+An RT Dose labelled ``PLAN`` must include every beam in the trial.
+Even without ``RTPLAN``, a missing, empty, zero-filled, or truncated
+beam grid stops the export. An all-zero grid cannot establish the dose
+per monitor unit at the prescription point. Restore the complete trial
+from the source and retry in a clean directory. Check the exit status
+and compare the dose with the original vendor export.
 
 
 Command options

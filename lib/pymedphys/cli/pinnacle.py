@@ -77,7 +77,10 @@ def export_pinnacle(pinnacle_subparsers):
         "--modality",
         action="append",
         default=[],
-        help=("Modalities to export (CT requires the original DICOM images)."),
+        help=(
+            "Modalities to export. CT requires the original DICOM images. "
+            "RTDOSE requires a valid dose grid for every beam, even without RTPLAN."
+        ),
     )
 
     parser.add_argument(

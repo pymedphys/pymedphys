@@ -240,8 +240,12 @@ class PinnacleExport:
         this trial. If it is missing, do not use the result as a complete
         DICOM set. Export the same trial with the same UID prefix. Verify
         the plan SOP Instance UID, study, frame, and patient association.
-        Never substitute an unrelated plan. Empty or zero-filled beam files
-        are skipped with a warning. Check for incomplete contributions.
+        Never substitute an unrelated plan.
+
+        PLAN requires every beam contribution. A missing beam file logs
+        an error and stops export. An empty or zero-filled file raises
+        MissingBeamDoseError. Neither writes a new dose. Recover the
+        complete source and retry in a clean directory.
         """
 
         if isinstance(plan, PinnaclePlan):

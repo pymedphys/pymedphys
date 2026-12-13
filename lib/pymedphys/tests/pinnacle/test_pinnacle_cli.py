@@ -41,6 +41,7 @@
 # pylint: disable = redefined-outer-name
 
 import os
+import shutil
 import subprocess
 import tempfile
 from collections import Counter
@@ -110,6 +111,45 @@ def test_pinnacle_cli_output(data, tmp_path):
         "RD": 1,
         "RS": 1,
     }
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("include_plan", [False, True])
+@pytest.mark.parametrize("fault", ["empty", "missing"])
+def test_pinnacle_cli_refuses_partial_beam_sum(data, tmp_path, include_plan, fault):
+    """Damage the second of two prescribed beam grids in the 16.0 control."""
+    (source,) = (data / "Pt2" / "Pinnacle").iterdir()
+    with tempfile.TemporaryDirectory() as directory:
+        patient = shutil.copytree(source, Path(directory) / "input")
+        # The selected trial uses dose volumes 5 and 19 (Zenodo 3940117).
+        (second,) = patient.rglob("plan.Trial.binary.019")
+        assert second.stat().st_size > 0
+        if fault == "empty":
+            second.write_bytes(b"")
+        else:
+            second.unlink()
+        command = [
+            str(pmp_test_utils.get_executable_even_when_embedded()),
+            "-m",
+            "pymedphys",
+            "pinnacle",
+            "export",
+            str(patient),
+            "-o",
+            str(tmp_path),
+            "-m",
+            "RTSTRUCT",
+            "-m",
+            "RTDOSE",
+        ]
+        if include_plan:
+            command.extend(["-m", "RTPLAN"])
+        result = subprocess.run(command, capture_output=True, check=False)
+
+    # Do not include command output containing source identifiers in failures.
+    if result.returncode == 0 or fault.encode() not in result.stdout + result.stderr:
+        pytest.fail(f"The CLI did not refuse the {fault} beam grid")
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.slow

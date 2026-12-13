@@ -90,9 +90,8 @@ def read_binary_data(binary_file):
     -------
     bytes, False, or None
         The file contents if any byte is nonzero, False for empty or
-        zero-filled files, and None if the file does not exist. Missing
-        files must abort the export rather than omit a potentially valid
-        beam's contribution to the summed dose.
+        zero-filled files, and None if the file does not exist. Neither
+        sentinel establishes a zero beam contribution.
     """
     if not os.path.isfile(binary_file):
         return None
@@ -168,7 +167,15 @@ def _read_beam_data(plan, beam):
     if not match:
         raise ValueError("Missing Pinnacle dose volume number.")
     name = f"plan.Trial.binary.{match.group().zfill(3)}"
-    return read_binary_data(os.path.join(plan.path, name))
+    data = read_binary_data(os.path.join(plan.path, name))
+    if data is False:
+        # PLAN represents the entire delivery (PS3.3 C.8.8.3). A grid of
+        # zeros cannot establish a dose per MU at the prescription point.
+        raise MissingBeamDoseError(
+            "A beam dose grid is empty or zero-filled. Restore the complete "
+            "grid for every beam before exporting this trial."
+        )
+    return data
 
 
 def _normalise_beam(plan, beam, binary_data):
@@ -361,7 +368,6 @@ def convert_dose(plan, export_path):
         plan.logger.warning("No Beams found in Trial. Unable to generate RTDOSE.")
         raise MissingTrialBeamsError("No Beams found in Trial.")
 
-    empty_beams = 0
     for beam in beam_list:
         plan.logger.info("Exporting beam dose.")
 
@@ -370,19 +376,6 @@ def convert_dose(plan, export_path):
             plan.logger.warning("Dose file not found: a beam file is missing.")
             plan.logger.error("Skipping generating RTDOSE")
             return
-
-        if binary_data is False:
-            plan.logger.warning(
-                "Skipping beam with empty or zero dose. This may produce a "
-                "partial dose. Check the source and every beam before use."
-            )
-            empty_beams += 1
-            if empty_beams == len(beam_list):
-                plan.logger.error(
-                    "All beams in plan are missing dose. Unable to generate RTDOSE."
-                )
-                raise MissingBeamDoseError("All beams in plan are missing dose.")
-            continue
 
         dose_grid, beam_mu, fractions, _ = _normalise_beam(plan, beam, binary_data)
 
@@ -403,4 +396,4 @@ def convert_dose(plan, export_path):
     # Save the RTDose Dicom File
     output_file = os.path.join(export_path, RDfilename)
     plan.logger.info("Creating RT Dose file.")
-    ds.save_as(output_file)
+    ds.save_as(output_file, enforce_file_format=True)

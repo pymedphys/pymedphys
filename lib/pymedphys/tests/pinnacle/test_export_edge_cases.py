@@ -127,11 +127,6 @@ def _make_plan(path, payloads):
     [
         pytest.param([VALID_DOSE], 1, id="one-valid"),
         pytest.param([VALID_DOSE, VALID_DOSE], 2, id="two-valid"),
-        pytest.param([b"", VALID_DOSE], 1, id="empty-first"),
-        pytest.param([VALID_DOSE, b""], 1, id="empty-last"),
-        pytest.param([ZERO_DOSE, VALID_DOSE], 1, id="zero-first"),
-        pytest.param([VALID_DOSE, ZERO_DOSE], 1, id="zero-last"),
-        pytest.param([b"", VALID_DOSE, ZERO_DOSE, VALID_DOSE, b""], 2, id="mixed"),
     ],
 )
 def test_export_dose_preserves_valid_beam_sum(tmp_path, payloads, expected_dose):
@@ -155,13 +150,61 @@ def test_export_dose_preserves_valid_beam_sum(tmp_path, payloads, expected_dose)
     )
 
 
-@pytest.mark.parametrize("payloads", [[b""], [ZERO_DOSE], [b"", ZERO_DOSE]])
-def test_export_dose_rejects_all_empty_beams(tmp_path, payloads):
-    plan = _make_plan(tmp_path, payloads)
+@pytest.mark.parametrize("second_cgy, expected_gy", [(50, 3), (0, 2)])
+def test_two_fraction_plan_dose(tmp_path, second_cgy, expected_gy):
+    """Two fractions of 100 + 50 cGy give 3 Gy. Only a prescribed zero
+    with a verifiable normalisation grid reduces the total to 2 Gy.
+    """
+    plan = _make_plan(tmp_path, [VALID_DOSE, VALID_DOSE])
+    plan.trial_info["PrescriptionList"][0]["NumberOfFractions"] = 2
+    plan.trial_info["BeamList"][1]["MonitorUnitInfo"]["PrescriptionDose"] = second_cgy
 
-    with pytest.raises(MissingBeamDoseError, match="All beams"):
+    PinnacleExport.export_dose(plan, tmp_path)
+
+    dose = pydicom.dcmread(next(tmp_path.glob("RD.*.dcm")))
+    assert dose.DoseSummationType == "PLAN"
+    np.testing.assert_array_equal(dose.pixel_array * dose.DoseGridScaling, expected_gy)
+
+
+@pytest.mark.parametrize(
+    "payloads",
+    [
+        [b""],
+        [ZERO_DOSE],
+        [b"", ZERO_DOSE],
+        [b"", VALID_DOSE],
+        [VALID_DOSE, b""],
+        [ZERO_DOSE, VALID_DOSE],
+        [VALID_DOSE, ZERO_DOSE],
+        [VALID_DOSE, b"\0"],
+        [b"", VALID_DOSE, ZERO_DOSE, VALID_DOSE, b""],
+    ],
+)
+def test_export_dose_rejects_unverified_beam(tmp_path, payloads):
+    plan = _make_plan(tmp_path, payloads)
+    plan.trial_info["PrescriptionList"][0]["NumberOfFractions"] = 2
+    if len(payloads) == 2:
+        plan.trial_info["BeamList"][1]["MonitorUnitInfo"]["PrescriptionDose"] = 50
+
+    with pytest.raises(MissingBeamDoseError, match="empty or zero-filled"):
         PinnacleExport.export_dose(plan, export_path=tmp_path)
 
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.parametrize(
+    "second_grid, reason",
+    [
+        (VALID_DOSE[:-1], "Binary dose size"),
+        (struct.pack(">8f", *([-0.0] * 8)), "prescription point must be positive"),
+    ],
+)
+def test_invalid_grid_with_nonzero_bytes_aborts_plan_dose(
+    tmp_path, second_grid, reason
+):
+    plan = _make_plan(tmp_path, [VALID_DOSE, second_grid])
+    with pytest.raises(ValueError, match=reason):
+        PinnacleExport.export_dose(plan, tmp_path)
     assert not list(tmp_path.glob("*.dcm"))
 
 
@@ -667,11 +710,10 @@ def test_reject_conflicting_image_and_patient_setup(tmp_path, exporter, monkeypa
     assert not list(tmp_path.glob("*.dcm"))
 
 
-def test_standalone_dose_warns_about_missing_plan_and_partial_sum(tmp_path, caplog):
-    plan = _make_plan(tmp_path, [VALID_DOSE, ZERO_DOSE])
+def test_standalone_dose_warns_about_missing_plan(tmp_path, caplog):
+    plan = _make_plan(tmp_path, [VALID_DOSE])
     PinnacleExport.export_dose(plan, tmp_path)
     assert "Missing referenced RT Plan" in caplog.text
-    assert "partial dose" in caplog.text
     assert plan.plan_inst_uid not in caplog.text
     assert len(list(tmp_path.glob("RD.*.dcm"))) == 1
 
@@ -739,6 +781,37 @@ def _static_plan(path):
     )
     beam["MonitorUnitInfo"]["NormalizedDose"] = 1
     return plan
+
+
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_generated_rt_file_headers(tmp_path):
+    """Inspect the actual Part 10 group length and version bytes (PS3.10 §7)."""
+    plan = _static_plan(tmp_path)
+    plan.primary_image.image_header = {"patient_position": "HFS"}
+    plan.primary_image.image_info[0].update(
+        TablePosition=0.5, SeriesUID="1.2.3.9", InstanceUID="1.2.3.10"
+    )
+    plan.points[0]["Color"] = "red"
+    plan.convert_point = MethodType(PinnaclePlan.convert_point, plan)
+    plan.pinnacle.patient_info["ReferringPhysician"] = ""
+    (tmp_path / "plan.roi").write_text("")
+    PinnacleExport.export_struct(plan, tmp_path)
+    PinnacleExport.export_plan(plan, tmp_path)
+    PinnacleExport.export_dose(plan, tmp_path)
+
+    for prefix in ("RS", "RP", "RD"):
+        (path,) = tmp_path.glob(f"{prefix}.*.dcm")
+        data = path.read_bytes()
+        assert data[128:132] == b"DICM"
+        assert data[132:140] == struct.pack("<HH2sH", 2, 0, b"UL", 4)
+        (length,) = struct.unpack_from("<I", data, 140)
+        assert data[144:158] == struct.pack("<HH2sHI2s", 2, 1, b"OB", 0, 2, b"\x00\x01")
+        # Group length counts from the end of (0002,0000) to the first
+        # dataset element, which is in group 0008 for these three objects.
+        assert struct.unpack_from("<H", data, 144 + length) == (8,)
+        ds = pydicom.dcmread(path)
+        assert ds.file_meta.MediaStorageSOPInstanceUID == ds.SOPInstanceUID
+        assert ds.file_meta.MediaStorageSOPClassUID == ds.SOPClassUID
 
 
 def test_static_open_plan_with_valid_calibration(tmp_path):

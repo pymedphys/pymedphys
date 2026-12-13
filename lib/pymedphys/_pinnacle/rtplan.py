@@ -200,9 +200,9 @@ def _aperture(machine: dict, beam: dict, cp: dict):
 def _beam_meterset(plan, beam, machine):
     """Use the dose's binary normalisation and the native machine precision."""
     data = _read_beam_data(plan, beam)
-    if not data:
+    if data is None:
         raise ValueError(
-            "RT Plan export requires a non-empty dose grid for every beam."
+            "A beam dose file is missing. RT Plan export requires every beam grid."
         )
     _, mu, fractions, _ = _normalise_beam(plan, beam, data)
     # NormalizedDose times DosePerMuAtCalibration can disagree with the

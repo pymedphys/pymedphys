@@ -29,8 +29,15 @@
      in-plane spacings. Check the dose at the prescription point, the
      signed frame offsets, and the coordinates of known landmarks against
      the CT. Check every beam, particularly for points near a grid boundary.
-     Resolve invalid or ambiguous prescription points in the source
-     before retrying.
+     Resolve invalid or ambiguous prescription points at the source.
+     Earlier exports could also omit beams with empty or zero-filled
+     dose files and still label the result ``PLAN``. This can understate
+     the total dose. Recover the full trial, verify each beam grid and
+     prescription, and repeat affected analyses. Export now stops if any
+     beam grid is missing, empty, or zero-filled, even when exporting
+     without the RT Plan. If a reader rejected an earlier dose file,
+     re-export it with the required DICOM file meta group length and
+     version.
    * **RT Structure Set.** Re-export and verify CT references for markers
      and contours, especially for feet-first plans. They could reference
      a different slice even when the point coordinates were correct.
