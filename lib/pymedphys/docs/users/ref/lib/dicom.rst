@@ -160,6 +160,10 @@ establish registration. For head-first supine data with the
 gantry at zero, depth runs along positive patient y. When the plan
 omits the surface point, the surface y position is isocentre y plus
 source-to-surface distance minus source-to-axis distance, all in mm.
+Each beam must supply the geometry used for the calculation. A setup
+beam cannot establish a treatment beam's missing surface or distances.
+After a gantry change, determine the new intersection independently
+before repeating the query.
 
 .. autofunction:: pymedphys.dicom.depth_dose
 

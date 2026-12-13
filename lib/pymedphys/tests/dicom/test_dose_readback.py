@@ -259,3 +259,18 @@ def test_conflicting_patient_or_frame_identifiers_prevent_sampling(keyword):
 
     setattr(plan, keyword, "2.25.10")
     assert pymedphys.dicom.depth_dose([0], dose, plan).item() == pytest.approx(0.0022)
+
+
+def test_surface_fallback_cannot_borrow_a_setup_source_distance():
+    plan = _surface_plan()
+    setup = _surface_plan().BeamSequence[0]
+    setup.TreatmentDeliveryType = "SETUP"
+    setup.SourceAxisDistance = 1000
+    plan.BeamSequence.append(setup)
+    for beam in plan.BeamSequence:
+        first = beam.ControlPointSequence[0]
+        del first.SurfaceEntryPoint
+        first.IsocenterPosition = [106, -100, 302.5]
+        first.SourceToSurfaceDistance = 900
+    with pytest.raises(ValueError, match="SourceAxisDistance"):
+        pymedphys.dicom.depth_dose([0], rtdose("HFS"), plan)

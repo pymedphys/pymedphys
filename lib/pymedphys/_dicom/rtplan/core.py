@@ -59,8 +59,7 @@ def get_surface_entry_point_with_fallback(plan) -> Point:
 def get_single_value_from_control_points(plan, keyword):
     """Get a named keyword from all control points.
 
-    Raises an error if all values are not the same as each other. Raises an
-    error if no value is found.
+    Require one consistent value, present from the start of every beam.
     """
 
     values = set()
@@ -93,17 +92,15 @@ def get_single_value_from_control_points(plan, keyword):
 def get_single_value_from_beams(plan, keyword):
     """Get a named keyword from all beams.
 
-    Raises an error if all values are not the same as each other. Raises an
-    error if no value is found.
+    Require one consistent value, present from the start of every beam.
     """
 
     values = set()
 
     for beam in plan.BeamSequence:
-        try:
-            value = getattr(beam, keyword)
-        except AttributeError:
-            continue
+        if beam.get(keyword) is None:
+            raise DICOMEntryMissing(f"{keyword} was not found for every beam")
+        value = getattr(beam, keyword)
 
         try:
             values.add(value)
