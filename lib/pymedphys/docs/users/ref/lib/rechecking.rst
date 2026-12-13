@@ -113,7 +113,9 @@ under local procedures. Each new export has its own identity. It removes
 review data, signatures, previous dose links, and calculated beam doses
 and verification points for rewritten beams. Recalculate dose and obtain
 a new review. Check short MU intervals after encoding. Weights rounded to
-a millionth of the final weight can coincide for different MU values.
+a millionth of the final weight could coincide for different MU values,
+turning irradiation into a hold. The exporter retries with additional
+precision and rejects any interval it still cannot distinguish.
 
 Regenerate maps from the source control points. Check each beam number,
 energy, meterset, jaw and leaf position, and rotation direction after

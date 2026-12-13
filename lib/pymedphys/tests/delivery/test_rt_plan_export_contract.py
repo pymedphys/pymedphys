@@ -376,3 +376,37 @@ def test_rewritten_beam_discards_calculated_doses_but_keeps_prescription(tmp_pat
     ):
         assert key not in written
         assert key in template.FractionGroupSequence[0].ReferencedBeamSequence[0]
+
+
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_short_irradiation_and_hold_stay_distinct_on_disk(tmp_path):
+    template = _template(meterset=120)
+    template.BeamSequence[0].FinalCumulativeMetersetWeight = 1
+    shape = pymedphys.Delivery.from_dicom(_template())
+    # A collimator moves across 0.00001 MU, then returns during a hold.
+    mu = [0, 60, 60.00001, 60.00001, 120]
+    delivery = pymedphys.Delivery(
+        mu, [0] * 5, [0, 0, 1, 0, 0], [shape.mlc[0]] * 5, [shape.jaw[0]] * 5
+    )
+    saved = _save_and_read(delivery.to_dicom(template), tmp_path / "short.dcm")
+    beam = saved.BeamSequence[0]
+    weights = [
+        float(point.CumulativeMetersetWeight) for point in beam.ControlPointSequence
+    ]
+    assert weights[1] < weights[2] == weights[3]
+    assert beam.BeamType == "DYNAMIC"
+    # A DS near 0.5 has up to 14 fractional digits plus "0.".
+    np.testing.assert_allclose(np.array(weights) * 120, mu, rtol=0, atol=120 * 1e-14)
+
+
+def test_unencodable_short_irradiation_is_not_written_as_a_hold():
+    shape = pymedphys.Delivery.from_dicom(_template())
+    delivery = pymedphys.Delivery(
+        [0, 60, np.nextafter(60.0, 61.0), 120],
+        [0] * 4,
+        [0, 0, 1, 1],
+        [shape.mlc[0]] * 4,
+        [shape.jaw[0]] * 4,
+    )
+    with pytest.raises(ValueError, match="irradiation interval"):
+        delivery.to_dicom(_template(meterset=120))

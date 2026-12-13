@@ -447,7 +447,10 @@ class DeliveryDicom(DeliveryBase):
         within a millionth of the final weight, whatever that scale is:
         with six decimal places, with more where the final weight is
         below 1, and with seven significant figures where those do not
-        fit the 16 characters of a Decimal String. After the first
+        fit the 16 characters of a Decimal String. If rounding would turn
+        an irradiation interval into a hold, the exporter retries with
+        additional precision and refuses any remaining collapse.
+        After the first
         control point, whose Cumulative Dose Reference Coefficients
         PS3.3 C.8.8.14.7 defines as zero, the coefficients in each
         Referenced Dose Reference Sequence are left empty, because they
