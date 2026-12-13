@@ -47,6 +47,8 @@ def read_prs(file_name):
     detectors, 0.4 cm apart, with X29 and Y42 on the central axis. It takes
     the 140 samples of the file's last ``Data:`` row by column position.
     Supplied detector labels, spacing, and layout must match this geometry.
+    Without a TYPE row, Detectors must declare the complete layout,
+    including the number of trailing auxiliary channels.
     Sun Nuclear also uses the ``.prs`` extension for IC PROFILER files with
     63 X and 65 Y detectors 0.5 cm apart plus diagonals. Both IC PROFILER
     and files with more than one frame are unsupported.
@@ -87,12 +89,26 @@ def read_prs(file_name):
         rows = _records(stream)
 
     labels = [f"X{i}" for i in range(1, 58)] + [f"Y{i}" for i in range(1, 84)]
-    layout = rows.get("Detectors:", ["83", "57"])[:2]
+    # A missing Y reading can otherwise pull a trailing Z channel into Y83.
+    # Check the full record width against independent column information.
+    layout = rows.get("Detectors:")
+    columns = rows.get("TYPE")
+    if layout is not None and layout not in (
+        ["83", "57"],
+        ["83", "57", "0", "0"],
+        ["83", "57", "0", "4"],
+    ):
+        raise ValueError("Expected the single-frame PROFILER 2 detector layout.")
+    if layout is not None and len(layout) == 4:
+        width = 4 + len(labels) + int(layout[3])
+    elif columns is not None:
+        width = len(columns)
+    else:
+        raise ValueError("Incomplete PROFILER 2 detector layout.")
     spacing = float(rows.get("Detector Spacing:", ["0.4"])[0])
     multi_frame = rows.get("Multi Frame:", ["false"])[0].lower()
     if (
-        ("TYPE" in rows and rows["TYPE"][4:144] != labels)
-        or layout != ["83", "57"]
+        (columns is not None and (columns[4:144] != labels or len(columns) != width))
         or spacing != 0.4
         or multi_frame != "false"
     ):
@@ -105,11 +121,7 @@ def read_prs(file_name):
         raise ValueError(
             "PROFILER 2 measurement or calibration record missing."
         ) from error
-    if (
-        len(calibration) != 140
-        or len(samples) != 140
-        or ("TYPE" in rows and len(rows["Data:"]) != len(rows["TYPE"]))
-    ):
+    if len(calibration) != 140 or len(samples) != 140 or len(rows["Data:"]) != width:
         raise ValueError("Expected 140 calibration factors and 140 detector counts.")
     if not np.isfinite(dose_per_count) or dose_per_count <= 0:
         raise ValueError("Dose Per Count must be positive and finite.")

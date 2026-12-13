@@ -229,3 +229,26 @@ def test_missing_detector_cannot_move_later_columns(tmp_path, remove_column):
     path.write_text("\n".join(rows))
     with pytest.raises(ValueError):
         read_prs(path)
+
+
+@pytest.mark.parametrize("labelled", [True, False])
+def test_declared_auxiliary_channels_cannot_replace_a_missing_y_detector(
+    tmp_path, labelled
+):
+    path = _write_prs(tmp_path, omit=() if labelled else ("TYPE",))
+    rows = ["Detectors:\t83\t57\t0\t4", *path.read_text().splitlines()]
+    fields = rows[-1].split("\t")
+    fields[-4] = "99000"
+    rows[-1] = "\t".join(fields)
+    path.write_text("\n".join(rows))
+    np.testing.assert_allclose(np.array(read_prs(path).y)[:, 1], Y_DOSES_CGY)
+    del fields[5 + 57 + 75]  # Delete Y76 including its delimiter.
+    rows[-1] = "\t".join(fields)
+    path.write_text("\n".join(rows))
+    with pytest.raises(ValueError):
+        read_prs(path)
+
+
+def test_unlabelled_tail_requires_a_detector_count(tmp_path):
+    with pytest.raises(ValueError, match="layout"):
+        read_prs(_write_prs(tmp_path, omit=("TYPE",)))

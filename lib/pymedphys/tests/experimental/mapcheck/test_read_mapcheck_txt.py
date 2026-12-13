@@ -178,3 +178,17 @@ def test_invalid_coordinate_or_row_number_within_the_table(tmp_path, row):
     )
     with pytest.raises(ValueError, match="line 4"):
         read_mapcheck(path)
+
+
+@pytest.mark.parametrize("heading", ["", "Ycm\tROW\n"])
+@pytest.mark.parametrize(
+    "row",
+    ["1\t\t10", "\t2\t10", "bad\t2\t10", "1\t2.5\t10", "1\t1\t10", "1\tCOL\t10", ""],
+)
+def test_do_not_silently_lose_measurements(tmp_path, heading, row):
+    path = tmp_path / "incomplete.txt"
+    path.write_text(
+        f"Dose Interpolated\n{heading}2\t3\t20\n{row}\n0\t1\t0\n\tCOL\t1\n\tXcm\t0\n"
+    )
+    with pytest.raises(ValueError):
+        read_mapcheck(path)

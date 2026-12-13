@@ -52,6 +52,7 @@ def read_mapcheck_txt(file_name):
     ValueError
         | If the table is missing, a coordinate is invalid, or a line does
           not have one finite numeric dose per x column. The
+          row numbers must be consecutive integers. The
           coordinate pairing above holds for rectangular tables, so a line
           with a different number of doses is rejected instead of shifting
           values into the neighbouring line. Square and non-square tables
@@ -83,28 +84,28 @@ def read_mapcheck_txt(file_name):
     y_coord = []
     doses = []
     in_table = False
+    row_numbers = []
     for number, row in enumerate(rows, start=start + 1):
-        if not row:
-            continue
-        if row[:2] == ["Ycm", "ROW"]:
+        if row[:2] == ["Ycm", "ROW"] and not in_table:
             in_table = True
             continue
-        if len(row) > 1 and row[1] in ("COL", "Xcm"):
-            in_table = False
+        if row[:2] in (["", "COL"], ["", "Xcm"]):
+            break
+        if not in_table and not row:
             continue
         try:
             y = float(row[0])
-            row_index = float(row[1])
+            row_index = int(row[1])
         except (ValueError, IndexError):
-            if in_table:
-                raise ValueError(
-                    f"Invalid coordinate or row number on line {number}."
-                ) from None
-            # Some exports omit the ROW heading. Read recognisable numeric
-            # rows, but ignore text records and the trailing checksum.
-            continue
-        if not np.isfinite([y, row_index]).all():
+            raise ValueError(
+                f"Invalid coordinate or row number on line {number}."
+            ) from None
+        # Some files omit the heading. Once a row starts, never skip a
+        # damaged record or bridge a gap between two row numbers.
+        in_table = True
+        if not np.isfinite(y):
             raise ValueError(f"Invalid coordinate or row number on line {number}.")
+        row_numbers.append(row_index)
         if len(row) - 2 != len(x_coord):
             raise ValueError(
                 f"Dose count on line {number} differs from the number of x columns."
@@ -120,6 +121,14 @@ def read_mapcheck_txt(file_name):
 
     if not doses:
         raise ValueError("No dose rows in Dose Interpolated table.")
+    if len(row_numbers) > 1:
+        step = row_numbers[1] - row_numbers[0]
+        if abs(step) != 1 or any(
+            value != row_numbers[0] + i * step for i, value in enumerate(row_numbers)
+        ):
+            raise ValueError("Expected consecutive MapCHECK row numbers.")
+    if len(set(y_coord)) != len(y_coord) or len(set(x_coord)) != len(x_coord):
+        raise ValueError("Expected distinct MapCHECK coordinates on each axis.")
     # File rows vary in y, columns in x. Reverse the rows together with
     # their coordinates before returning the released [x, y] array layout.
     return Mapcheck(x_coord, np.asarray(y_coord)[::-1], np.asarray(doses)[::-1].T)
