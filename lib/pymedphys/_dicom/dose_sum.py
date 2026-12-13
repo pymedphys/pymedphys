@@ -33,7 +33,7 @@ from .dose_io import (
 )
 from .header import patient_ids_in_datasets_are_equal
 from .uid import generate_uid
-from .utilities.signatures import remove_signatures
+from .utilities.signatures import invalidate_source_credentials
 
 
 def _plan_references(datasets):
@@ -229,10 +229,6 @@ def _derived_dose(datasets, plans):
     # The new distribution has its own source references. Histograms,
     # isodose levels, point doses, and normalisations require recalculation.
     for key in (
-        "InstanceCreationDate",
-        "InstanceCreationTime",
-        "InstanceCreatorUID",
-        "InstanceCoercionDateTime",
         "ContentDate",
         "ContentTime",
         # Omit optional source Image Type (PS3.3 C.7.6.1.1.2). The
@@ -261,7 +257,7 @@ def _derived_dose(datasets, plans):
     if plans:
         result.ReferencedRTPlanSequence = plans
     _decode_implicit_dose_metadata(result)
-    remove_signatures(result)
+    invalidate_source_credentials(result)
 
     # PS3.16 CIDs 7220 and 7221. Never attribute a sum to just its first dose.
     result.DerivationCodeSequence = [_dcm_code("121370", "Composed from prior doses")]

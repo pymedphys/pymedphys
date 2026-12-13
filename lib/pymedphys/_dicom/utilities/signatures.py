@@ -18,7 +18,24 @@ from __future__ import annotations
 from pymedphys._imports import pydicom
 
 
-def remove_signatures(dataset: pydicom.Dataset) -> None:
+def invalidate_source_credentials(dataset: pydicom.Dataset) -> None:
+    """Discard creation and authorisation details specific to a prior SOP instance."""
+    for keyword in (
+        "InstanceCreationDate",
+        "InstanceCreationTime",
+        "InstanceCreatorUID",
+        "InstanceCoercionDateTime",
+        "SOPInstanceStatus",
+        "SOPAuthorizationDateTime",
+        "SOPAuthorizationComment",
+        "AuthorizationEquipmentCertificationNumber",
+    ):
+        if keyword in dataset:
+            delattr(dataset, keyword)
+    _remove_signatures(dataset)
+
+
+def _remove_signatures(dataset: pydicom.Dataset) -> None:
     """Remove signatures and their MAC parameters from a derived dataset.
 
     DICOM PS3.3 C.12.1 permits signatures on individual sequence items.
@@ -30,4 +47,4 @@ def remove_signatures(dataset: pydicom.Dataset) -> None:
     for element in dataset:
         if element.VR == "SQ":
             for item in element.value:
-                remove_signatures(item)
+                _remove_signatures(item)

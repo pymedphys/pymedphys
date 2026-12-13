@@ -31,7 +31,7 @@ from pymedphys._base.delivery import (
 from pymedphys._dicom import rtplan as _pmp_rtplan
 from pymedphys._dicom.delivery import gantry, rotation, utilities
 from pymedphys._dicom.uid import generate_uid
-from pymedphys._dicom.utilities.signatures import remove_signatures
+from pymedphys._dicom.utilities.signatures import invalidate_source_credentials
 
 dicom_path_or_dataset = Union[os.PathLike, "pydicom.Dataset", str]
 
@@ -551,11 +551,17 @@ class DeliveryDicom(DeliveryBase):
             pydicom.uid.RTPlanStorage
         )
         plan.ApprovalStatus = "UNAPPROVED"
+        # PS3.3 C.8.8.9 requires last-modified date and time (Type 2).
+        # RT Assertions may attest to QA of the old plan (CID 9584).
+        plan.RTPlanDate = ""
+        plan.RTPlanTime = ""
+        if 0x00440110 in plan:
+            del plan[0x00440110]  # Also remove implicit VR unknown to pydicom.
         for keyword in ("ReviewerName", "ReviewDate", "ReviewTime"):
             if keyword in plan:
                 delattr(plan, keyword)
         _discard_template_dose(plan, assignments)
-        remove_signatures(plan)
+        invalidate_source_credentials(plan)
         return plan
 
     @classmethod

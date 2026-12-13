@@ -378,6 +378,7 @@ def test_saved_composition_has_its_own_provenance(image_type):
         ref.ReferencedSOPInstanceUID = f"2.25.{200 + i}"
         source.ReferencedStructureSetSequence = [ref]
         source.DVHSequence = [pydicom.Dataset()]
+        source.SOPInstanceStatus = "AO"
         source.DigitalSignaturesSequence = [pydicom.Dataset()]
         source.MACParametersSequence = [pydicom.Dataset()]
         if image_type:
@@ -392,6 +393,7 @@ def test_saved_composition_has_its_own_provenance(image_type):
     for keyword in (
         "ReferencedStructureSetSequence",
         "DVHSequence",
+        "SOPInstanceStatus",
         "DigitalSignaturesSequence",
         "MACParametersSequence",
     ):

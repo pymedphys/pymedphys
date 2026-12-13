@@ -252,6 +252,25 @@ def test_changed_plan_has_independent_identity_and_no_approval(
     setup.TreatmentDeliveryType = "SETUP"
     plan = _plan_referencing((active, 20), (setup, 0))
     plan.ApprovalStatus = "APPROVED"
+    plan.RTPlanDate = plan.InstanceCreationDate = "20260101"
+    plan.RTPlanTime = plan.InstanceCreationTime = "120000"
+    plan.SOPInstanceStatus = "AO"
+    plan.SOPAuthorizationDateTime = "20260101120000"
+    plan.SOPAuthorizationComment = "Synthetic"
+    plan.AuthorizationEquipmentCertificationNumber = "42"
+    assertion = _item()
+    assertion.add_new(
+        0x00440101,
+        "SQ",
+        [
+            _item(
+                CodeValue="131316",
+                CodingSchemeDesignator="DCM",
+                CodeMeaning="Plan QA passed",
+            )
+        ],
+    )
+    plan.add_new(0x00440110, "SQ", [assertion])
     plan.ReviewerName = "Synthetic"
     plan.ReviewDate = "20260101"
     plan.ReviewTime = "120000"
@@ -278,7 +297,19 @@ def test_changed_plan_has_independent_identity_and_no_approval(
         == result.SOPInstanceUID
     )
     assert saved.ApprovalStatus == "UNAPPROVED"
-    for key in ("ReviewerName", "ReviewDate", "ReviewTime"):
+    assert 0x00440110 not in saved
+    assert not saved.RTPlanDate and not saved.RTPlanTime
+    for key in (
+        "ReviewerName",
+        "ReviewDate",
+        "ReviewTime",
+        "InstanceCreationDate",
+        "InstanceCreationTime",
+        "SOPInstanceStatus",
+        "SOPAuthorizationDateTime",
+        "SOPAuthorizationComment",
+        "AuthorizationEquipmentCertificationNumber",
+    ):
         assert key not in saved
     assert not any(
         elem.keyword in {"DigitalSignaturesSequence", "MACParametersSequence"}
