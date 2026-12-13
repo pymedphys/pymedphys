@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -43,6 +44,7 @@ import re
 
 from pymedphys._imports import pydicom
 
+from ._geometry import _point_mm
 from .pinn_yaml import pinn_to_dict
 from .rtstruct import find_iso_center
 
@@ -407,43 +409,31 @@ class PinnaclePlan:
         return self._struct_inst_uid
 
     # Convert the point from the pinnacle plan format to dicom
-    def convert_point(self, point):
-        """Convert a point from Pinnacle coordinates to DICOM coordinates.
+    def convert_point(self, point: dict) -> list[float]:
+        """Convert a Pinnacle point in cm to DICOM patient coordinates in mm.
 
         Parameters
         ----------
-            point : list
-                The point to convert.
+        point : dict
+            Native XCoord, YCoord, and ZCoord. The result is also stored
+            in the point's ``refpoint`` field.
 
         Returns
         -------
-            The converted point.
+        list of float
+            Patient (x, y, z) in mm. Decimal String rounding is applied
+            only when writing a DICOM attribute.
 
+        Raises
+        ------
+        ValueError
+            If the image position is outside HFS, HFP, FFS, and FFP.
         """
-
-        image_header = self.primary_image.image_header
-
-        refpoint = [point["XCoord"] * 10, point["YCoord"] * 10, point["ZCoord"] * 10]
-        if (
-            image_header["patient_position"] == "HFP"
-            or image_header["patient_position"] == "FFS"
-        ):
-            refpoint[0] = -refpoint[0]
-        if (
-            image_header["patient_position"] == "HFS"
-            or image_header["patient_position"] == "FFS"
-        ):
-            refpoint[1] = -(refpoint[1])
-        if (
-            image_header["patient_position"] == "HFS"
-            or image_header["patient_position"] == "HFP"
-        ):
-            refpoint[2] = -(refpoint[2])
-
+        refpoint = _point_mm(
+            self.primary_image.image_header["patient_position"],
+            float(point["XCoord"]),
+            float(point["YCoord"]),
+            float(point["ZCoord"]),
+        )
         point["refpoint"] = refpoint
-
-        refpoint[0] = round(refpoint[0], 5)
-        refpoint[1] = round(refpoint[1], 5)
-        refpoint[2] = round(refpoint[2], 5)
-
         return refpoint

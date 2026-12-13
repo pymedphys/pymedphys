@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -47,6 +48,8 @@ from pymedphys._pinnacle.pinnacle_exceptions import (
     MissingCTImageError,
     MissingTrialBeamsError,
 )
+
+from pymedphys._dicom.compat import format_decimal_string
 
 from .constants import (
     GImplementationClassUID,
@@ -228,11 +231,9 @@ def convert_plan(plan, export_path):
             plan.logger.debug("No dose reference point, setting to isocenter")
             doserefpt = plan.iso_center
 
-        plan.logger.debug("Dose reference point: %s", doserefpt)
-
         ds.FractionGroupSequence[0].ReferencedBeamSequence[
             beam_count - 1
-        ].BeamDoseSpecificationPoint = doserefpt
+        ].BeamDoseSpecificationPoint = [format_decimal_string(v) for v in doserefpt]
 
         ds.BeamSequence[
             beam_count - 1
@@ -257,13 +258,13 @@ def convert_plan(plan, export_path):
             metersetweight.append(cp["Weight"])
 
             if x1 == "":
-                x1 = -cp["LeftJawPosition"] * 10
+                x1 = format_decimal_string(-cp["LeftJawPosition"] * 10)
             if x2 == "":
-                x2 = cp["RightJawPosition"] * 10
+                x2 = format_decimal_string(cp["RightJawPosition"] * 10)
             if y2 == "":
-                y2 = cp["TopJawPosition"] * 10
+                y2 = format_decimal_string(cp["TopJawPosition"] * 10)
             if y1 == "":
-                y1 = -cp["BottomJawPosition"] * 10
+                y1 = format_decimal_string(-cp["BottomJawPosition"] * 10)
 
             points = cp["MLCLeafPositions"]["RawData"]["Points[]"].split(",")
             p_count = 0
@@ -272,9 +273,9 @@ def convert_plan(plan, export_path):
             for p in points:
                 leafpoint = float(p.strip())
                 if p_count % 2 == 0:
-                    leafpositions1.append(-leafpoint * 10)
+                    leafpositions1.append(format_decimal_string(-leafpoint * 10))
                 else:
-                    leafpositions2.append(leafpoint * 10)
+                    leafpositions2.append(format_decimal_string(leafpoint * 10))
                 p_count += 1
 
                 if p_count == len(points):
@@ -393,10 +394,12 @@ def convert_plan(plan, export_path):
         else:
             ds.FractionGroupSequence[0].ReferencedBeamSequence[
                 beam_count - 1
-            ].BeamDose = prescripdose / 100
+            ].BeamDose = format_decimal_string(prescripdose / 100)
             ds.FractionGroupSequence[0].ReferencedBeamSequence[
                 beam_count - 1
-            ].BeamMeterset = prescripdose / (normdose * dose_per_mu_at_cal)
+            ].BeamMeterset = format_decimal_string(
+                prescripdose / (normdose * dose_per_mu_at_cal)
+            )
 
         gantryrotdir = "NONE"
         if (
@@ -426,7 +429,9 @@ def convert_plan(plan, export_path):
             plan.logger.debug("Using Step & Shoot")
 
             ds.BeamSequence[beam_count - 1].NumberOfControlPoints = numctrlpts * 2
-            ds.BeamSequence[beam_count - 1].SourceToSurfaceDistance = beam["SSD"] * 10
+            ds.BeamSequence[
+                beam_count - 1
+            ].SourceToSurfaceDistance = format_decimal_string(beam["SSD"] * 10)
 
             if numwedges > 0:
                 ds.BeamSequence[
@@ -471,12 +476,14 @@ def convert_plan(plan, export_path):
 
                 ds.BeamSequence[beam_count - 1].ControlPointSequence[
                     j
-                ].CumulativeMetersetWeight = currentmeterset
+                ].CumulativeMetersetWeight = format_decimal_string(currentmeterset)
                 ds.BeamSequence[beam_count - 1].ControlPointSequence[
                     j
                 ].ReferencedDoseReferenceSequence[
                     0
-                ].CumulativeDoseReferenceCoefficient = currentmeterset
+                ].CumulativeDoseReferenceCoefficient = format_decimal_string(
+                    currentmeterset
+                )
                 ds.BeamSequence[beam_count - 1].ControlPointSequence[
                     j
                 ].ReferencedDoseReferenceSequence[0].ReferencedDoseReferenceNumber = "1"
@@ -484,26 +491,26 @@ def convert_plan(plan, export_path):
                 if j == 0:  # first control point beam meterset always zero
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].NominalBeamEnergy = beam_energy
+                    ].NominalBeamEnergy = format_decimal_string(beam_energy)
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].DoseRateSet = doserate
+                    ].DoseRateSet = format_decimal_string(doserate)
 
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].GantryRotationDirection = "NONE"
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].GantryAngle = gantryangle
+                    ].GantryAngle = format_decimal_string(gantryangle)
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].BeamLimitingDeviceAngle = colangle
+                    ].BeamLimitingDeviceAngle = format_decimal_string(colangle)
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].BeamLimitingDeviceRotationDirection = "NONE"
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].SourceToSurfaceDistance = beam["SSD"] * 10
+                    ].SourceToSurfaceDistance = format_decimal_string(beam["SSD"] * 10)
 
                     if numwedges > 0:
                         ds.BeamSequence[beam_count - 1].ControlPointSequence[
@@ -563,19 +570,21 @@ def convert_plan(plan, export_path):
                     ].LeafJawPositions = leafpositions
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].SourceToSurfaceDistance = beam["SSD"] * 10
+                    ].SourceToSurfaceDistance = format_decimal_string(beam["SSD"] * 10)
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].BeamLimitingDeviceRotationDirection = "NONE"
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].PatientSupportAngle = psupportangle
+                    ].PatientSupportAngle = format_decimal_string(psupportangle)
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].PatientSupportRotationDirection = "NONE"
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].IsocenterPosition = plan.iso_center
+                    ].IsocenterPosition = [
+                        format_decimal_string(v) for v in plan.iso_center
+                    ]
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].GantryRotationDirection = gantryrotdir
@@ -704,7 +713,9 @@ def convert_plan(plan, export_path):
         else:
             plan.logger.debug("Not using Step & Shoot")
             ds.BeamSequence[beam_count - 1].NumberOfControlPoints = numctrlpts + 1
-            ds.BeamSequence[beam_count - 1].SourceToSurfaceDistance = beam["SSD"] * 10
+            ds.BeamSequence[
+                beam_count - 1
+            ].SourceToSurfaceDistance = format_decimal_string(beam["SSD"] * 10)
             if numwedges > 0:
                 ds.BeamSequence[
                     beam_count - 1
@@ -741,27 +752,27 @@ def convert_plan(plan, export_path):
                 ].ReferencedDoseReferenceSequence.append(pydicom.dataset.Dataset())
                 ds.BeamSequence[beam_count - 1].ControlPointSequence[
                     j
-                ].CumulativeMetersetWeight = metersetweight[j]
+                ].CumulativeMetersetWeight = format_decimal_string(metersetweight[j])
                 if j == 0:  # first control point beam meterset always zero
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].NominalBeamEnergy = beam_energy
+                    ].NominalBeamEnergy = format_decimal_string(beam_energy)
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].DoseRateSet = doserate
+                    ].DoseRateSet = format_decimal_string(doserate)
 
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].GantryRotationDirection = "NONE"
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].GantryAngle = gantryangle
+                    ].GantryAngle = format_decimal_string(gantryangle)
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].BeamLimitingDeviceAngle = colangle
+                    ].BeamLimitingDeviceAngle = format_decimal_string(colangle)
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].SourceToSurfaceDistance = beam["SSD"] * 10
+                    ].SourceToSurfaceDistance = format_decimal_string(beam["SSD"] * 10)
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].ReferencedDoseReferenceSequence[
@@ -829,19 +840,21 @@ def convert_plan(plan, export_path):
                     ].LeafJawPositions = leafpositions
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].SourceToSurfaceDistance = beam["SSD"] * 10
+                    ].SourceToSurfaceDistance = format_decimal_string(beam["SSD"] * 10)
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].BeamLimitingDeviceRotationDirection = "NONE"
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].PatientSupportAngle = psupportangle
+                    ].PatientSupportAngle = format_decimal_string(psupportangle)
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].PatientSupportRotationDirection = "NONE"
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
-                    ].IsocenterPosition = plan.iso_center
+                    ].IsocenterPosition = [
+                        format_decimal_string(v) for v in plan.iso_center
+                    ]
                     ds.BeamSequence[beam_count - 1].ControlPointSequence[
                         j
                     ].GantryRotationDirection = gantryrotdir
@@ -995,5 +1008,5 @@ def convert_plan(plan, export_path):
 
     # Save the RTPlan Dicom File
     output_file = os.path.join(export_path, RPfilename)
-    plan.logger.info("Creating Plan file: %s", output_file)
+    plan.logger.info("Creating RT Plan file.")
     ds.save_as(output_file, enforce_file_format=True)

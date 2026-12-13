@@ -40,216 +40,139 @@
 # SOFTWARE.
 
 
+import hashlib
 import math
-import os
+import shutil
+from pathlib import Path
 
-from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
-from ._geometry import _ds, _first_pixel_mm
-from .constants import GImplementationClassUID, GTransferSyntaxUID
+
+def _image_references(image_info):
+    """Index one source series by its unique SOP Instance UIDs."""
+    if not image_info:
+        raise ValueError("Missing Pinnacle image references.")
+    keys = ("StudyInstanceUID", "SeriesUID", "FrameUID")
+    first = image_info[0]
+    if not all(first.get(key) for key in keys):
+        raise ValueError("Missing Pinnacle study, series, or frame reference.")
+    references = {}
+    for info in image_info:
+        uid = info.get("InstanceUID")
+        if (
+            not uid
+            or uid in references
+            or any(info.get(key) != first[key] for key in keys)
+        ):
+            raise ValueError("Inconsistent or duplicate Pinnacle image references.")
+        references[uid] = info
+    return references
 
 
-def check_square_image(x_dim: int, y_dim: int) -> None:
-    """Refuse an image set whose X and Y dimensions differ.
+def _check_original_ct(ds):
+    """Refuse missing calibration or invalid geometry without rewriting the CT."""
+    if (
+        ds.get("Modality") != "CT"
+        or not ds.get("RescaleSlope")
+        or ds.get("RescaleIntercept") is None
+        or not math.isfinite(ds.RescaleSlope)
+        or not math.isfinite(ds.RescaleIntercept)
+    ):
+        raise ValueError("Missing or invalid calibration in the original DICOM CT.")
+    for name, size in (
+        ("ImagePositionPatient", 3),
+        ("ImageOrientationPatient", 6),
+        ("PixelSpacing", 2),
+    ):
+        values = ds.get(name)
+        if (
+            values is None
+            or ds.data_element(name).VM != size
+            or any(not math.isfinite(value) or len(str(value)) > 16 for value in values)
+        ):
+            raise ValueError("Invalid coordinates in the original DICOM CT.")
 
-    No test data yet shows how Pinnacle orders the pixel values of such an
-    image set, so the Rows and Columns of the CT files created from it
-    cannot be checked.
 
-    Parameters
-    ----------
-    x_dim, y_dim : int
-        Numbers of columns and rows in the raw image set.
+def _preflight_image(image) -> tuple[dict[Path, str], bool]:
+    """Require matching DICOM originals before exporting any selected series.
+
+    An ImageSet header and raw words do not establish the rescale slope
+    and intercept, or even whether the original stored values were changed.
+    A guessed intercept can shift the whole volume by 24 HU. Never write
+    different pixels under the original SOP Instance UID.
     """
-    if x_dim != y_dim:
+    directory = Path(image.path) / f"ImageSet_{image.image['ImageSetID']}.DICOM"
+    files = {}
+    mismatch = False
+    if directory.is_dir():
+        refs = _image_references(image.image_info)
+        seen = set()
+        patient = image.pinnacle.patient_info
+        for path in directory.iterdir():
+            if not path.is_file():
+                continue
+            # Inspect the metadata and pixel data tag without loading a volume.
+            ds = pydicom.dcmread(path, force=True, defer_size=1024)
+            uid = ds.get("SOPInstanceUID")
+            if not uid and path.suffix.lower() != ".dcm":
+                # Native backups may include non-image files.
+                continue
+            ref = refs.get(uid)
+            if (
+                not ref
+                or uid in seen
+                or ds.get("SOPClassUID")
+                != ref.get("ClassUID", pydicom.uid.CTImageStorage)
+                or ds.file_meta.get("MediaStorageSOPInstanceUID") != uid
+                or ds.file_meta.get("MediaStorageSOPClassUID") != ds.SOPClassUID
+                or ds.get("StudyInstanceUID") != ref["StudyInstanceUID"]
+                or ds.get("SeriesInstanceUID") != ref["SeriesUID"]
+                or ds.get("FrameOfReferenceUID") != ref["FrameUID"]
+            ):
+                raise ValueError(
+                    "Original DICOM identity differs from the Pinnacle image references."
+                )
+            if "PixelData" not in ds:
+                raise ValueError("Missing pixel data in the original DICOM image.")
+            if ds.SOPClassUID == pydicom.uid.CTImageStorage:
+                _check_original_ct(ds)
+
+            # Some backups have different demographics in the original CT
+            # and Pinnacle despite matching instance, series, and frame UIDs.
+            if (
+                str(ds.get("PatientName", "")).rstrip("^")
+                != patient["FullName"].rstrip("^")
+                or ds.get("PatientID", "") != patient["MedicalRecordNumber"]
+                or ds.get("PatientBirthDate", "") != patient["DOB"]
+            ):
+                mismatch = True
+            seen.add(uid)
+            digest = hashlib.sha256(uid.encode("ascii")).hexdigest()
+            prefix = "CT" if ds.get("Modality") == "CT" else "IM"
+            files[path] = f"{prefix}.{digest}.dcm"
+
+    if not files:
         raise ValueError(
-            "Images where the X and Y dimensions are not equal are not "
-            "currently supported. Use the original DICOM CT series or an "
-            "independently verified replacement."
+            "Cannot establish CT calibration from Pinnacle raw pixels. "
+            "Supply the original DICOM series or export only RT objects."
         )
-
-
-def _raw_geometry(header, image_info):
-    """Validate the entire series before writing any raw CT slice."""
-    try:
-        columns, rows, slices = (int(header[f"{axis}_dim"]) for axis in "xyz")
-        spacing = [float(header[f"{axis}_pixdim"]) for axis in "xyz"]
-        # These native centres can be far from a centred field of view.
-        # x_start and y_start can include unrelated shifts in the same file.
-        x, y = (float(header[f"{axis}_start_dicom"]) for axis in "xy")
-        if (
-            min(columns, rows, slices) < 1
-            or len(image_info) != slices
-            or not np.isfinite(spacing).all()
-            or min(spacing) <= 0
-        ):
-            raise ValueError
-        if (
-            header.get("modality", "CT") != "CT"
-            or int(header["byte_order"]) != 0
-            or int(header.get("bytes_pix", 2)) != 2
-        ):
-            raise ValueError
-        planes = [
-            _first_pixel_mm(
-                header["patient_position"],
-                x,
-                y,
-                float(info["TablePosition"]),
-                rows,
-                spacing[1],
-            )
-            for info in image_info
-        ]
-    except (ValueError, TypeError, KeyError, OverflowError) as error:
-        raise ValueError(
-            "Cannot locate or decode the raw CT. Check x_start_dicom, "
-            "y_start_dicom, TablePosition, dimensions, spacing, little-endian "
-            "16-bit pixels, and HFS, HFP, FFS, or FFP orientation. "
-            "Use the original DICOM CT series if available."
-        ) from error
-    return (slices, rows, columns), spacing, planes
-
-
-def _validated_raw_ct(image):
-    """Check the geometry and raw file length before any slice is written."""
-    image_header = image.image_header
-    if not image_header:
-        raise ValueError("Missing image header. Use the original DICOM CT series.")
-    shape, spacing, planes = _raw_geometry(image_header, image.image_info)
-    check_square_image(shape[2], shape[1])
-    img_file = os.path.join(image.path, f"ImageSet_{image.image['ImageSetID']}.img")
-    if not os.path.isfile(img_file) or os.path.getsize(img_file) != 2 * math.prod(
-        shape
-    ):
-        raise ValueError(
-            "Raw CT file missing or size differs from the declared dimensions. "
-            "Use the original DICOM CT series."
-        )
-    return img_file, shape, spacing, planes
-
-
-def _dicom_directory(image):
-    return os.path.join(image.path, f"ImageSet_{image.image['ImageSetID']}.DICOM")
-
-
-def _preflight_image(image):
-    """Native DICOM files already contain their own geometry."""
-    if not os.path.isdir(_dicom_directory(image)):
-        _validated_raw_ct(image)
-
-
-def create_image_files(image, export_path):
-    """Reconstruct native Pinnacle CT slices when DICOM files are missing."""
-    patient_info = image.pinnacle.patient_info
-    image_header = image.image_header
-    image_info = image.image_info
-    image_set = image.image_set
-    img_file, shape, spacing, planes = _validated_raw_ct(image)
-    pixels = np.memmap(img_file, mode="r", dtype="<i2", shape=shape)
-    modality = "CT"
-    for info, frame, (orientation, position) in zip(
-        image_info, pixels, planes, strict=True
-    ):
-        instuid = info["InstanceUID"]
-        classuid = info["ClassUID"]
-        slicenum = info["SliceNumber"]
-
-        dateofscan = image_set["scan_date"]
-        timeofscan = image_set["scan_time"]
-
-        file_meta = pydicom.dataset.FileMetaDataset()
-        file_meta.MediaStorageSOPClassUID = classuid
-        file_meta.MediaStorageSOPInstanceUID = instuid
-        file_meta.TransferSyntaxUID = GTransferSyntaxUID
-        # this value remains static since implementation for creating
-        # file is the same
-        file_meta.ImplementationClassUID = GImplementationClassUID
-
-        image_file_name = f"{modality}.{instuid}.dcm"
-        ds = pydicom.dataset.FileDataset(
-            image_file_name, {}, file_meta=file_meta, preamble=b"\x00" * 128
-        )
-
-        ds.SpecificCharacterSet = "ISO_IR 100"
-        ds.ImageType = ["ORIGINAL", "PRIMARY", "AXIAL"]
-        ds.AccessionNumber = ""
-        ds.SOPClassUID = classuid
-        ds.SOPInstanceUID = instuid
-        ds.StudyDate = dateofscan
-        ds.SeriesDate = dateofscan
-        ds.AcquisitionDate = dateofscan
-        ds.ContentDate = dateofscan
-        ds.AcquisitionTime = timeofscan
-        ds.Modality = modality
-        # This should come from Manufacturer in header, but for some
-        # patients it isn't set??
-        ds.Manufacturer = ""
-        ds.StationName = modality
-        ds.PatientName = patient_info["FullName"]
-        ds.PatientID = patient_info["MedicalRecordNumber"]
-        ds.PatientBirthDate = patient_info["DOB"]
-        ds.BitsAllocated = 16
-        ds.BitsStored = 16
-        ds.HighBit = 15
-        ds.PixelRepresentation = 1
-        ds.RescaleIntercept = -1024
-        ds.RescaleSlope = 1.0
-        # ds.kvp = ?? This should be peak kilovoltage output of x ray
-        # generator used
-        ds.PatientPosition = image_header["patient_position"]
-        ds.SliceThickness = _ds(spacing[2] * 10)
-        ds.NumberOfSlices = shape[0]
-        ds.FrameOfReferenceUID = info["FrameUID"]
-        ds.StudyInstanceUID = info["StudyInstanceUID"]
-        ds.SeriesInstanceUID = info["SeriesUID"]
-        ds.InstanceNumber = slicenum
-        ds.ImagePositionPatient = position
-        ds.ImageOrientationPatient = orientation
-        ds.PositionReferenceIndicator = ""
-        ds.SliceLocation = position[2]
-        ds.SamplesPerPixel = 1
-        ds.PhotometricInterpretation = "MONOCHROME2"
-        # Image Orientation (Patient) puts each row along x, so Columns is
-        # the number of X pixels in a row and Rows the number of Y pixels, as
-        # in the RT Dose export. Pixel Spacing is the spacing between
-        # adjacent rows (Y) and then between adjacent columns (X) (DICOM
-        # PS3.3 C.7.6.2.1.1 and 10.7.1.3).
-        ds.Rows, ds.Columns = shape[1:]
-        ds.PixelSpacing = [_ds(spacing[1] * 10), _ds(spacing[0] * 10)]
-        ds.PixelData = frame.tobytes()
-
-        output_file = os.path.join(export_path, image_file_name)
-        image.logger.info("Creating CT slice.")
-        ds.save_as(output_file)
+    return files, mismatch
 
 
 def convert_image(image, export_path):
-    image.logger.debug(
-        "Converting image patient name, birthdate and id to match pinnacle"
-    )
-
-    dicom_directory = _dicom_directory(image)
-    if not os.path.isdir(dicom_directory):
-        image.logger.info("Dicom Image files do not exist. Creating image files")
-        create_image_files(image, export_path)
-        return
-
-    for file in os.listdir(dicom_directory):
-        imageds = pydicom.dcmread(os.path.join(dicom_directory, file), force=True)
-
-        imageds.PatientName = image.pinnacle.patient_info["FullName"]
-        imageds.PatientID = image.pinnacle.patient_info["MedicalRecordNumber"]
-        imageds.PatientBirthDate = image.pinnacle.patient_info["DOB"]
-
-        if "SOPInstanceUID" not in imageds:
-            image.logger.warning("Unable to process image without a SOP Instance UID.")
-            continue
-
-        output_file = os.path.join(
-            export_path, f"{image.image['Modality']}.{imageds.SOPInstanceUID}.dcm"
+    """Preserve the original DICOM bytes, including any digital signatures."""
+    files, mismatch = _preflight_image(image)
+    if mismatch:
+        image.logger.warning(
+            "Patient details differ between original DICOM images and "
+            "Pinnacle. Do not use or combine these images and RT objects "
+            "until you have checked and reconciled the discrepancy."
         )
-
-        imageds.save_as(output_file, enforce_file_format=True)
+    if len(files) != len(image.image_info):
+        image.logger.warning(
+            "Incomplete original DICOM series. Missing images will not be "
+            "reconstructed. Recover them before using the image references."
+        )
+    for path, name in files.items():
+        shutil.copyfile(path, Path(export_path) / name)
         image.logger.info("Exported original DICOM image.")

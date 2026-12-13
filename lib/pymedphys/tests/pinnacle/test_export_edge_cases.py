@@ -31,6 +31,9 @@ from pymedphys._pinnacle.pinnacle_plan import PinnaclePlan
 from pymedphys._pinnacle.rtstruct import _set_image_reference
 from pymedphys.dicom import zyx_and_dose_from_dataset
 from pymedphys.pinnacle import PinnacleExport
+from pymedphys.tests.dicom.conftest import (  # pylint: disable=unused-import
+    fixture_pydicom_behaviour,
+)
 
 pytestmark = pytest.mark.pydicom
 
@@ -520,3 +523,60 @@ def test_ambiguous_image_reference_is_refused():
     ]
     with pytest.raises(ValueError, match="Multiple CT planes"):
         _set_image_reference(pydicom.dataset.Dataset(), info, 1)
+
+
+def _stored_components(path, group, element):
+    """Read implicit VR Little Endian values without decoding through pydicom."""
+    data = path.read_bytes()
+    tag = struct.pack("<HH", group, element)
+    # The Frame Increment Pointer also contains the offset vector's tag.
+    # Skip this first occurrence, which precedes the actual data element.
+    offset = data.index(tag) + 4 if (group, element) == (0x3004, 0x000C) else 0
+    components = []
+    while (offset := data.find(tag, offset)) != -1:
+        (length,) = struct.unpack_from("<I", data, offset + 4)
+        offset += 8
+        components.extend(data[offset : offset + length].rstrip(b" ").split(b"\\"))
+        offset += length
+    assert components
+    assert all(1 <= len(component) <= 16 for component in components)
+    return [float(component) for component in components]
+
+
+def test_saved_contour_decimal_strings_preserve_point_and_polygon(
+    tmp_path, pydicom_behaviour
+):
+    """In HFS, a native y of 0.57 cm maps to -5.7 mm (PS3.5 Table 6.2-1)."""
+    plan = _make_oriented_plan(
+        tmp_path, "HFS", (0.25, 0.5, 0.375), _field_with_curvature()
+    )
+    plan.pinnacle.patient_info["ReferringPhysician"] = ""
+    plan.points[0].update(Color="red", XCoord=0.1000004, YCoord=0.57, ZCoord=2)
+    plan.primary_image.image_info[0].update(
+        TablePosition=1, SeriesUID="1.2.3.9", InstanceUID="1.2.3.10"
+    )
+    (tmp_path / "plan.roi").write_text(
+        "//  Beginning of ROI: Triangle\n//  Curve 1\nnum_points = 3;\npoints={\n"
+        "0.1000004 0 1\n0 0.57 1\n0 0 1\n };  // End of points for curve 1\n}; // End of ROI\n"
+    )
+    PinnacleExport.export_struct(plan, export_path=tmp_path)
+    (path,) = tmp_path.glob("RS.*.dcm")
+    expected = [1.000004, -5.7, -20, 1.000004, 0, -10, 0, -5.7, -10, 0, 0, -10]
+    assert _stored_components(path, 0x3006, 0x0050) == expected
+    ds = pydicom.dcmread(path)
+    marker, polygon = (item.ContourSequence[0] for item in ds.ROIContourSequence)
+    assert list(marker.ContourData) + list(polygon.ContourData) == expected
+    assert "ContourImageSequence" not in marker
+    assert polygon.ContourImageSequence[0].ReferencedSOPInstanceUID == "1.2.3.10"
+
+
+def test_saved_feet_first_offsets_fit_decimal_strings(tmp_path, pydicom_behaviour):
+    """A 3.2 mm pitch reaches -9.6 mm along the feet-first normal at slice 3."""
+    plan = _make_oriented_plan(
+        tmp_path, "FFS", (0.25, 0.5, 0.32), _field_with_curvature()
+    )
+    PinnacleExport.export_dose(plan, export_path=tmp_path)
+    (path,) = tmp_path.glob("RD.*.dcm")
+    assert _stored_components(path, 0x3004, 0x000C) == [0, -3.2, -6.4, -9.6, -12.8, -16]
+    assert _stored_components(path, 0x0020, 0x0032) == [15, -40, -30]
+    assert _stored_components(path, 0x0028, 0x0030) == [5, 2.5]

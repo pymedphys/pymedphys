@@ -224,7 +224,7 @@ def export_cli(args):
             sys.exit()
         plan.uid_prefix = uid_prefix
 
-    # Check every selected raw image set before saving the first CT. A
+    # Check each selected series for DICOM originals before the first CT. A
     # rejected later series must not leave earlier CT files without RT data.
     selected_images = []
     if image_series == "all":

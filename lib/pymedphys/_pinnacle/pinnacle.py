@@ -263,10 +263,19 @@ class PinnacleExport:
         Raises
         ------
             ValueError
-                If a series without original DICOM data has unequal X and
-                Y dimensions, missing DICOM origins, unsupported raw pixel
-                encoding or orientation, or inconsistent size or spacing.
-                Supply the original DICOM CT series when possible.
+                If original DICOM images are unavailable, conflict with the
+                series references, or lack CT rescale information. Pinnacle
+                raw pixels alone cannot establish Hounsfield units.
+
+        Notes
+        -----
+        Only the available original DICOM images are exported. A partial
+        series produces a warning. Recover missing images before relying
+        on any RT Structure Set references. The exporter copies the original
+        DICOM files unchanged and uses a digest of the instance UID in each
+        filename. If the patient details differ from those in Pinnacle,
+        it warns. Reconcile the difference before using or combining the
+        images and RT objects.
         """
 
         if not image and not series_uid:

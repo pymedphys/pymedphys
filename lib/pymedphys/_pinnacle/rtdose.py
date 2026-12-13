@@ -55,7 +55,9 @@ from pymedphys._pinnacle.pinnacle_exceptions import (
     MissingTrialBeamsError,
 )
 
-from ._geometry import _ds, _first_pixel_mm
+from pymedphys._dicom.compat import format_decimal_string
+
+from ._geometry import _first_pixel_mm
 from .constants import (
     GImplementationClassUID,
     GTransferSyntaxUID,
@@ -225,7 +227,7 @@ def convert_dose(plan, export_path):
     spacing = [float(trial_info[f"DoseGrid .VoxelSize .{axis}"]) for axis in "XYZ"]
     if not all(math.isfinite(value) and value > 0 for value in spacing):
         raise ValueError("Each dose grid spacing must be finite and positive.")
-    ds.SliceThickness = _ds(spacing[2] * 10)
+    ds.SliceThickness = format_decimal_string(spacing[2] * 10)
     ds.SeriesInstanceUID = doseInstanceUID
     ds.InstanceNumber = "1"
 
@@ -236,7 +238,10 @@ def convert_dose(plan, export_path):
     ds.Columns, ds.Rows, ds.NumberOfFrames = (
         int(trial_info[f"DoseGrid .Dimension .{axis}"]) for axis in "XYZ"
     )
-    ds.PixelSpacing = [_ds(spacing[1] * 10), _ds(spacing[0] * 10)]
+    ds.PixelSpacing = [
+        format_decimal_string(spacing[1] * 10),
+        format_decimal_string(spacing[0] * 10),
+    ]
     x, y, z = [float(trial_info[f"DoseGrid .Origin .{axis}"]) for axis in "XYZ"]
     # DICOM frames run from inferior to superior for all four orientations.
     # The most inferior plane is the highest native z for head first only.
@@ -269,7 +274,7 @@ def convert_dose(plan, export_path):
     # points inferiorly for feet first orientations, so their offsets decrease.
     slice_direction = -1 if patient_position in ("FFS", "FFP") else 1
     ds.GridFrameOffsetVector = [
-        _ds(slice_direction * frame * spacing[2] * 10)
+        format_decimal_string(slice_direction * frame * spacing[2] * 10)
         for frame in range(ds.NumberOfFrames)
     ]
     ds.FrameIncrementPointer = ds.data_element("GridFrameOffsetVector").tag
@@ -345,7 +350,7 @@ def convert_dose(plan, export_path):
     # Keep the existing peak count. Quantise with the actual DS written,
     # which may differ from the computed scale after the 16-character limit.
     peak = float(summed_pixel_values.max())
-    ds.DoseGridScaling = _ds(peak / 16384 if peak else 1)
+    ds.DoseGridScaling = format_decimal_string(peak / 16384 if peak else 1)
     counts = np.rint(summed_pixel_values / float(ds.DoseGridScaling))
     ds.PixelData = counts.astype("<u2").tobytes()
 

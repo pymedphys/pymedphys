@@ -12,30 +12,32 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Geometry shared by the Pinnacle raw image and dose exporters."""
+"""Map native Pinnacle positions to DICOM patient coordinates."""
 
-from pymedphys._imports import pydicom
-
+from pymedphys._dicom.compat import format_decimal_string
 from pymedphys._dicom.orientation import IMAGE_ORIENTATION_MAP
 
 
-def _ds(value):
-    """Return a DICOM decimal string of at most 16 characters."""
-    return pydicom.valuerep.format_number_as_ds(float(value))
-
-
-def _first_pixel_mm(patient_position, x, y, z, rows, row_spacing):
-    """Map a Pinnacle plane in cm to its DICOM orientation and first centre.
-
-    Pinnacle gives the lowest x and y centres. Stored columns increase in
-    native x, and rows decrease in native y. Thus the first row starts at
-    the highest y centre. Native z increases towards the feet. Its patient
-    direction is opposite to the DICOM slice normal in all four positions.
-    """
+def _point_mm(patient_position: str, x: float, y: float, z: float) -> list[float]:
+    """Convert native centimetres to patient millimetres without rounding."""
     if patient_position not in ("HFS", "HFP", "FFS", "FFP"):
         raise ValueError("Pinnacle export supports HFS, HFP, FFS, and FFP only.")
     orientation = IMAGE_ORIENTATION_MAP[patient_position]
+    # Native x follows the first direction cosine vector, native y opposes
+    # the second, and native z opposes their cross product.
     x_sign, y_sign = orientation[0], orientation[4]
+    return [10 * x_sign * x, -10 * y_sign * y, -10 * x_sign * y_sign * z]
+
+
+def _first_pixel_mm(patient_position, x, y, z, rows, row_spacing):
+    """Map a Pinnacle dose plane in cm to its DICOM orientation and first centre.
+
+    Pinnacle gives the lowest x and y centres. Stored columns increase in
+    native x, and rows decrease in native y. Thus the first row starts at
+    the highest y centre.
+    """
     top_y = y + (rows - 1) * row_spacing
-    position = [x_sign * x, -y_sign * top_y, -x_sign * y_sign * z]
-    return orientation, [_ds(10 * component) for component in position]
+    position = _point_mm(patient_position, x, top_y, z)
+    return IMAGE_ORIENTATION_MAP[patient_position], [
+        format_decimal_string(component) for component in position
+    ]
