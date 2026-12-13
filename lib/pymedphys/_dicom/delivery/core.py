@@ -30,6 +30,8 @@ from pymedphys._base.delivery import (
 )
 from pymedphys._dicom import rtplan as _pmp_rtplan
 from pymedphys._dicom.delivery import gantry, rotation, utilities
+from pymedphys._dicom.uid import generate_uid
+from pymedphys._dicom.utilities.signatures import remove_signatures
 
 dicom_path_or_dataset = Union[os.PathLike, "pydicom.Dataset", str]
 
@@ -412,7 +414,10 @@ class DeliveryDicom(DeliveryBase):
         pydicom.Dataset
             A copy of the template with only that fraction group and its
             beams, holding this delivery's control points and Beam
-            Metersets.
+            Metersets. Each export is a new, unapproved RT Plan instance
+            (PS3.3 C.12.1 and C.8.8.16). It carries no template review or
+            digital signatures. Recalculate dose and review the new plan
+            before use.
 
         Raises
         ------
@@ -501,7 +506,22 @@ class DeliveryDicom(DeliveryBase):
                     )
                 )
 
-        return _pmp_rtplan.merge_beam_sequences(single_beam_dicoms)
+        plan = _pmp_rtplan.merge_beam_sequences(single_beam_dicoms)
+        # Finalise once, after copying the fraction group and every beam.
+        # An approval of the template cannot certify this delivery.
+        plan.SOPInstanceUID = generate_uid()
+        if not hasattr(plan, "file_meta"):
+            plan.file_meta = pydicom.dataset.FileMetaDataset()
+        plan.file_meta.MediaStorageSOPInstanceUID = plan.SOPInstanceUID
+        plan.file_meta.MediaStorageSOPClassUID = plan.SOPClassUID = (
+            pydicom.uid.RTPlanStorage
+        )
+        plan.ApprovalStatus = "UNAPPROVED"
+        for keyword in ("ReviewerName", "ReviewDate", "ReviewTime"):
+            if keyword in plan:
+                delattr(plan, keyword)
+        remove_signatures(plan)
+        return plan
 
     @classmethod
     def _load_all_fraction_groups_from_file(cls, filepath):

@@ -19,6 +19,7 @@ from pymedphys._imports import pydicom, pytest
 
 import pymedphys
 
+from ..dicom.conftest import fixture_pydicom_behaviour  # noqa: F401
 from .test_from_dicom import _field, _plan_referencing
 from .test_to_dicom import _item, _two_control_point_plan
 from .test_to_dicom_gantry_assignment import _write_synthetic_rt_plan
@@ -241,3 +242,51 @@ def test_changing_beam_settings_cannot_be_replayed_from_endpoints(
     assert all(
         point.get(attribute, first) == first for point in beam.ControlPointSequence
     )
+
+
+def test_changed_plan_has_independent_identity_and_no_approval(
+    tmp_path, pydicom_behaviour
+):
+    active = _field(1, 0, 6, 15)
+    setup = _field(2, 90, 6, 15)
+    setup.TreatmentDeliveryType = "SETUP"
+    plan = _plan_referencing((active, 20), (setup, 0))
+    plan.ApprovalStatus = "APPROVED"
+    plan.ReviewerName = "Synthetic"
+    plan.ReviewDate = "20260101"
+    plan.ReviewTime = "120000"
+    for item in (plan, setup, active.ControlPointSequence[0]):
+        item.DigitalSignaturesSequence = [_item(MACIDNumber=1)]
+        item.MACParametersSequence = [_item(MACIDNumber=1)]
+
+    template = _save_and_read(plan, tmp_path / "template.dcm")
+    uid = template.SOPInstanceUID
+    delivery = pymedphys.Delivery.from_dicom(
+        _plan_referencing((_field(1, 0, 6, 15), 60))
+    )
+    result = delivery.to_dicom(template)
+    assert result.SOPInstanceUID != uid
+    assert result.SOPInstanceUID != delivery.to_dicom(template).SOPInstanceUID
+    assert result.file_meta.MediaStorageSOPInstanceUID == result.SOPInstanceUID
+    assert result.file_meta.MediaStorageSOPClassUID == pydicom.uid.RTPlanStorage
+    # Save directly. The synthetic input writer would replace the very IDs under test.
+    result.save_as(tmp_path / "result.dcm", enforce_file_format=True)
+    saved = pydicom.dcmread(tmp_path / "result.dcm")
+    assert (
+        saved.SOPInstanceUID
+        == saved.file_meta.MediaStorageSOPInstanceUID
+        == result.SOPInstanceUID
+    )
+    assert saved.ApprovalStatus == "UNAPPROVED"
+    for key in ("ReviewerName", "ReviewDate", "ReviewTime"):
+        assert key not in saved
+    assert not any(
+        elem.keyword in {"DigitalSignaturesSequence", "MACParametersSequence"}
+        for elem in saved.iterall()
+    )
+    assert [
+        beam.BeamMeterset
+        for beam in saved.FractionGroupSequence[0].ReferencedBeamSequence
+    ] == [60, 0]
+    assert template == pydicom.dcmread(tmp_path / "template.dcm")
+    assert template.file_meta.MediaStorageSOPInstanceUID == uid
