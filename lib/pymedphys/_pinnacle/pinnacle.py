@@ -258,6 +258,13 @@ class PinnacleExport:
             export_path : str, optional
                 The file system path where the DICOM objects should be
                 exported to.
+
+        Raises
+        ------
+            ValueError
+                If the Pinnacle data has no DICOM files for the image, so
+                that its CT files are created from its pixel data, and the
+                image's X and Y dimensions differ.
         """
 
         if not image and not series_uid:

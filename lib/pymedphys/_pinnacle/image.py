@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -45,6 +46,24 @@ from pymedphys._imports import pydicom
 
 from .constants import GImplementationClassUID, GTransferSyntaxUID
 
+
+def check_square_image(x_dim, y_dim):
+    """Refuse an image set whose X and Y dimensions differ.
+
+    No test data yet shows how Pinnacle orders the pixel values of such an
+    image set, so the Rows and Columns of the CT files created from it
+    cannot be checked.
+    """
+    if x_dim != y_dim:
+        raise ValueError(
+            "Images where the X and Y dimensions are not equal are not "
+            "currently supported. Please create a test dataset that reproduces "
+            "this error, without patient data, and submit an issue at "
+            "https://github.com/pymedphys/pymedphys/issues to have such images "
+            "supported."
+        )
+
+
 # This function will create dicom image files for each slice using the
 # condensed pixel data from file ImageSet_%s.img
 
@@ -55,6 +74,7 @@ def create_image_files(image, export_path):
 
     patient_info = image.pinnacle.patient_info
     image_header = image.image_header
+    check_square_image(int(image_header["x_dim"]), int(image_header["y_dim"]))
     image_info = image.image_info
     image_set = image.image_set
     currentpatientposition = image_header["patient_position"]
@@ -119,9 +139,9 @@ def create_image_files(image, export_path):
         # patients it isn't set??
         ds.Manufacturer = ""
         ds.StationName = modality
-        ds.PatientsName = patient_info["FullName"]
+        ds.PatientName = patient_info["FullName"]
         ds.PatientID = patient_info["MedicalRecordNumber"]
-        ds.PatientsBirthDate = patient_info["DOB"]
+        ds.PatientBirthDate = patient_info["DOB"]
         ds.BitsAllocated = 16
         ds.BitsStored = 16
         ds.HighBit = 15
@@ -169,11 +189,16 @@ def create_image_files(image, export_path):
         ds.SliceLocation = sliceloc
         ds.SamplesPerPixel = 1
         ds.PhotometricInterpretation = "MONOCHROME2"
-        ds.Rows = int(image_header["x_dim"])
-        ds.Columns = int(image_header["y_dim"])
+        # Image Orientation (Patient) puts each row along x, so Columns is
+        # the number of X pixels in a row and Rows the number of Y pixels, as
+        # in the RT Dose export. Pixel Spacing is the spacing between
+        # adjacent rows (Y) and then between adjacent columns (X) (DICOM
+        # PS3.3 C.7.6.2.1.1 and 10.7.1.3).
+        ds.Rows = int(image_header["y_dim"])
+        ds.Columns = int(image_header["x_dim"])
         ds.PixelSpacing = [
-            float(image_header["x_pixdim"]) * 10,
             float(image_header["y_pixdim"]) * 10,
+            float(image_header["x_pixdim"]) * 10,
         ]
 
         ds.PixelData = allframeslist[curframe].tobytes()
