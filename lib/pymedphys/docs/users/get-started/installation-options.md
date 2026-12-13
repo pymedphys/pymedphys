@@ -3,7 +3,10 @@
 This page explains what the different ways of installing PyMedPhys give you.
 For almost everyone, the answer is `pymedphys[user]`.
 
-PyMedPhys currently supports Python 3.12, 3.13, and 3.14.
+The 0.42 development branch supports Python 3.12, 3.13, and 3.14.
+The latest documentation can describe changes ahead of the stable
+release on PyPI. Check your installed version and its Python requirements
+before following the migration examples.
 
 ## Recommended approach
 

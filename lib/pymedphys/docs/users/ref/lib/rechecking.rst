@@ -64,7 +64,11 @@ Dose and gamma
   the interpretation. The viewer draws contours only for ROIs whose
   frame identifier matches every CT slice. Check for missing overlays
   and verify registration independently. A dose without a known frame
-  can still be displayed with a warning.
+  can still be displayed with a warning. Check CT Rescale Type before
+  interpreting a value as HU. A relative electron density of 1.125 was
+  previously labelled as HU. The viewer now rejects unsupported units
+  and masks stored padding before rescaling. Recheck the window limits
+  and hover values on the measured pixels.
 
 Summed dose and privacy
 -----------------------
@@ -76,6 +80,15 @@ saving. Even when declarations match, confirm that summing the prescriptions
 is appropriate and that no course is counted twice. Read back each saved
 sum in a separate viewer. Check the source references, new instance UID,
 and dose at landmarks against the sum of independently scaled inputs.
+An older sum can have two incompatible calibrations. A count of 30,678
+at the new grid scale can represent about 0.001 Gy while an inherited
+0.01 Gy/count mapping gives 306.78 Gy. Regenerate these files. The new
+sum uses Dose Grid Scaling and drops the old Real World Value Mapping
+and optional Common Instance Reference hierarchy. Verify the direct
+plan and dose links, including across studies. The new series identifies
+PyMedPhys as its creator. Source signatures within decoded calculation
+model and algorithm items are removed.
+
 The summed dose omits the source Image Type and DVH module, including
 its structure reference. Recompute DVHs and plan summaries from the new
 dose. If any source has an instance identifier, every source needs a
@@ -117,6 +130,14 @@ a millionth of the final weight could coincide for different MU values,
 turning irradiation into a hold. The exporter retries with additional
 precision and rejects any interval it still cannot distinguish.
 
+Check the surface intersection and distances against the actual gantry
+path. A 4 mm shift on a 0.05 Gy/mm gradient changes the sampled dose by
+0.20 Gy. Reconstruct the geometry independently before repeating affected
+profiles or depth doses. Verify the recorded direction of crossings at
+zero and at 180 degrees, including during holds. Have the planning team
+reassess any beam time limit. A 3 s limit would interrupt 120 MU at
+600 MU/min even before accounting for any holds.
+
 Regenerate maps from the source control points. Check each beam number,
 energy, meterset, jaw and leaf position, and rotation direction after
 writing and reading back the plan. A correct total can conceal a transfer
@@ -147,7 +168,10 @@ row numbers. Recover damaged records from the measuring system.
 For Pinnacle, follow the :doc:`export guidance </users/ref/cli/pinnacle>`
 and verify CT, structure, and dose landmarks together before repeating any
 analysis. Retain the original source when an export cannot establish the
-geometry.
+geometry. Verify every prescribed beam against its original dose grid.
+A previous PLAN export could omit a contribution without warning the
+recipient. Restore every missing or damaged grid, export to a fresh
+directory, and repeat dependent calculations.
 
 MetersetMap demo and reports
 ----------------------------

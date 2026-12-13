@@ -24,9 +24,11 @@ scale of individual changes.**
   plans, recalculate dose, and obtain a new review. Check that short
   irradiation intervals survived rounding. Export now retries with
   additional precision and refuses remaining collapsed intervals.
+  Each derived plan or summed dose has a separate series identifying
+  PyMedPhys as its creator. The treatment machine stays with the beam.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **Delivery and apertures.** Re-read plans with setup or zero-MU
-  beams. Re-export records that crossed ±180°, moved during a hold, or
+  beams. Recheck records that crossed 0° or ±180°, moved during a hold, or
   changed device direction. For a collimator moving from 179° to 180°,
   a saved plan could say CW instead of CC. Check the direction of each
   device, the beam energy, the positions, and the MU at every control
@@ -50,7 +52,12 @@ scale of individual changes.**
   stored values, so a single offset cannot repair them. Check source byte
   order and instance identifiers. Replace
   previous exports with reused UIDs under local procedures. Do not infer
-  missing geometry from the old export.
+  missing geometry from the old export. Check every beam contribution
+  against the original trial. A PLAN dose could omit a beam with an
+  empty or zero-filled grid. In a two-beam example this reduced the
+  peak from 32.10 to 22.16 Gy. Recover all grids and repeat the export
+  in a clean directory. New dose files include the required Part 10
+  file meta information group length and version.
 - **Pinnacle RT Plans.** Compare every earlier export with the native
   plan before reuse. The last aperture could replace the entire arc.
   Static exports could place leaves on the wrong bank, encode the wrong
@@ -80,7 +87,11 @@ scale of individual changes.**
   residuals with higher precision.
 - **Summed dose, overlays, and structures.** Recompute earlier sums
   from the source plans. Verify units, source references, instance
-  identity, scaling, and medium. Re-export padded dose grids from the
+  identity, scaling, and medium. A source Real World Value Mapping
+  could report 306.78 Gy for a summed voxel close to 0.001 Gy. Sums
+  now omit that mapping and the source study and series hierarchy.
+  Check direct plan and dose references and read the new counts with
+  Dose Grid Scaling. Re-export padded dose grids from the
   original system without padding. In a 1 Gy versus 2 Gy comparison,
   one common padding value of 65,535 at 0.01 Gy per count raised
   normalisation to 655.35 Gy. Only that point was analysed, giving
@@ -157,6 +168,15 @@ delivery cannot reconstruct changes in those settings. A stationary gap between 
 during a beam hold do not count as irradiation. Device positions must
 be finite. Decimal strings fit the 16-byte DICOM limit, including when
 the source is single precision.
+
+The first control point gives all device positions. Subsequent points
+give only the devices that move anywhere in that beam. Supply a verified
+continuous trajectory for ambiguous steps such as 359.9° to 0.1°, even
+during a hold. A changed gantry path invalidates the template surface
+and external contour intersections and distances. Re-establish these
+before repeating depth doses or profiles. The exporter refuses to rebuild
+beams with a Beam Delivery Duration Limit. Have the planning team
+reassess the protective limit for the new delivery.
 
 ### Corrected DICOM RT Dose coordinates
 
@@ -491,7 +511,7 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   [PR #2092](https://github.com/pymedphys/pymedphys/pull/2092)
 - The `user` extra no longer installs `anthropic` or lists `trio` as a direct dependency. Both are now in a new `ai` extra, with `httpx2`. Only the experimental Mosaiq chat app in the GUI needs them; install them with `pip install "pymedphys[user,ai]"`. The app sends questions and query results to Anthropic's API, so it is now opt-in. Without the extra the rest of the GUI still loads, and the chat app says how to install it; before, a missing AI package stopped the whole GUI from loading. The `all` extra includes the `ai` packages. `anthropic` is no longer pinned to 0.29.0. [PR #1961](https://github.com/pymedphys/pymedphys/pull/1961), [PR #2091](https://github.com/pymedphys/pymedphys/pull/2091)
 - The `all`, `dicom`, `tests`, and `user` extras and the `docs` dependency group require `pydicom>=3.0.2`. Update any older pin. In 0.41.0, extras that used pydicom required `>=2.0.0`. PyMedPhys uses `dcmwrite(..., enforce_file_format=True)` introduced in pydicom 3.0. The patch release 3.0.2 fixes CVE-2026-32711, a path traversal flaw when reading DICOMDIR files in 3.0.0 and 3.0.1. [PR #2067](https://github.com/pymedphys/pymedphys/pull/2067), [PR #2195](https://github.com/pymedphys/pymedphys/pull/2195)
-- Pinnacle RTPLAN, RTDOSE, and RTSTRUCT exports now raise `MissingCTImageError` when the plan has no primary CT image. RTPLAN and RTDOSE exports raise `MissingTrialBeamsError` when the trial has no beams, and RTDOSE export raises `MissingBeamDoseError` when every beam dose file is empty or zero-filled. Previously a plan without a primary CT image or a trial without beams was logged and skipped, and `pymedphys pinnacle export` went on with its other exports; it now stops at the first of these failures. The exceptions are not yet exported from `pymedphys.pinnacle`; they are defined in the private module `pymedphys._pinnacle.pinnacle_exceptions`. Code that must continue a batch export past these failures needs to catch them. [PR #1960](https://github.com/pymedphys/pymedphys/pull/1960), [PR #2057](https://github.com/pymedphys/pymedphys/pull/2057)
+- Pinnacle RTPLAN, RTDOSE, and RTSTRUCT exports now raise `MissingCTImageError` when the plan has no primary CT image. RTPLAN and RTDOSE exports raise `MissingTrialBeamsError` when the trial has no beams, and rebuilding either object raises `MissingBeamDoseError` when any beam dose file is empty or zero-filled. Previously a plan without a primary CT image or a trial without beams was logged and skipped, and `pymedphys pinnacle export` went on with its other exports; it now stops at the first of these failures. The exceptions are not yet exported from `pymedphys.pinnacle`; they are defined in the private module `pymedphys._pinnacle.pinnacle_exceptions`. Code that must continue a batch export past these failures needs to catch them. [PR #1960](https://github.com/pymedphys/pymedphys/pull/1960), [PR #2057](https://github.com/pymedphys/pymedphys/pull/2057)
 - The `url` argument of `pymedphys.data_path` and `pymedphys.zip_data_paths`
   now accepts only `http`, `https`, and `file` URLs and raises `ValueError` for
   any other scheme. Previously every scheme that `urllib` supports, including
@@ -592,7 +612,7 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   `is_anonymised_*` confirms anonymisation, and they state which files and
   attributes are processed. This is not a deprecation.
   [PR #2078](https://github.com/pymedphys/pymedphys/pull/2078), [PR #2086](https://github.com/pymedphys/pymedphys/pull/2086)
-- An experimental DICOM RT viewer displays a CT series with its RT Structure Set and, optionally, its RT Dose, with controls for slice, window level, and window width, and a toggle for each structure. It reads the files from paths on the local file system and skips, with a warning, CT slices that it cannot read. It is not part of `pymedphys gui`: run `streamlit run` on `pymedphys/_experimental/dicomrtvisualisation/visualise.py` in the installed package. [PR #1885](https://github.com/pymedphys/pymedphys/pull/1885), [PR #1907](https://github.com/pymedphys/pymedphys/pull/1907)
+- An experimental DICOM RT viewer displays a CT series with its RT Structure Set and, optionally, its RT Dose, with controls for slice, window level, and window width, and a toggle for each structure. It reads the files from paths on the local file system and stops on unreadable or unsupported CT slices. It requires conventional MONOCHROME2 CT in HU and excludes stored padding from display limits and hover values. Recheck earlier displays against the original units and padding range. It is not part of `pymedphys gui`: run `streamlit run` on `pymedphys/_experimental/dicomrtvisualisation/visualise.py` in the installed package. [PR #1885](https://github.com/pymedphys/pymedphys/pull/1885), [PR #1907](https://github.com/pymedphys/pymedphys/pull/1907)
 
 ### Head & neck DVH constraint library
 
@@ -728,7 +748,7 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   the GUI always used Streamlit's default port. A port that is not an integer
   is now rejected.
   [PR #2080](https://github.com/pymedphys/pymedphys/pull/2080)
-- Pinnacle RTDOSE export no longer fails when a beam dose file is empty: empty and zero-filled beam dose files are skipped, and the dose from the other beams is exported. A missing beam dose file still stops RTDOSE export rather than exporting an incomplete sum. [PR #1960](https://github.com/pymedphys/pymedphys/pull/1960), [PR #2057](https://github.com/pymedphys/pymedphys/pull/2057)
+- Pinnacle RTDOSE export stops if any beam grid is missing, empty, zero-filled, or truncated, including when RTPLAN is omitted. [PR #1960](https://github.com/pymedphys/pymedphys/pull/1960), [PR #2057](https://github.com/pymedphys/pymedphys/pull/2057)
 - Pinnacle RTPLAN, RTDOSE, and RTSTRUCT exports no longer fail with a `KeyError` when the plan has no `ToolType`; Manufacturer's Model Name is then left empty. RTPLAN and RTSTRUCT exports now write Manufacturer's Model Name, which a misspelt attribute name had left out of them. [PR #1956](https://github.com/pymedphys/pymedphys/pull/1956)
 - PyMedPhys now works with pydicom 3. With pydicom 3, v0.41.0 failed in code that called the removed `pydicom.read_file` and `pydicom.write_file`, including the `pymedphys dicom adjust-machine-name`, `adjust-RED`, `adjust-RED-by-structure-name`, `merge-contours`, `listen`, and `send` commands, Pinnacle image export, and DICOM input in the MetersetMap app. Datasets that PyMedPhys constructs now declare a Transfer Syntax UID, defaulting to Implicit VR Little Endian, because pydicom 3 needs one to decode pixel data and uses it to choose the encoding when writing. `pymedphys.dicom.zyx_and_dose_from_dataset` no longer overwrites a dataset's Transfer Syntax UID with Implicit VR Little Endian; it sets one only when none is present. [PR #1959](https://github.com/pymedphys/pymedphys/pull/1959), [PR #1964](https://github.com/pymedphys/pymedphys/pull/1964)
 - RT Dose conversion accepts rounded cardinal orientations and valid single-slice files, and rejects inconsistent geometry. See the illustrated guide above. [PR #2066](https://github.com/pymedphys/pymedphys/pull/2066)

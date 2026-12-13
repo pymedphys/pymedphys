@@ -292,6 +292,13 @@ the offsets are small relative to the coordinates.
   bounds on what that search would return, not its minima. Values of 1 or
   more come from a complete search.
 
+For a result near gamma 1, repeat the search at progressively smaller
+step fractions with early stopping disabled. Keep the criteria, grids,
+normalisation, and sampled points fixed. A continuous minimum just below
+one can fall between search points and appear to fail at the default
+step. Check whether both the values and the pass decisions converge.
+See the `search accuracy discussion <https://github.com/pymedphys/pymedphys/issues/2664>`_.
+
 .. _gamma-search-bound:
 
 The bound on the overestimate
