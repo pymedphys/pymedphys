@@ -213,3 +213,121 @@ def test_cache_includes_geometry_and_every_grid_value(monkeypatch):
     c = a.with_values(changed)
     assert _grid_key(a) == _grid_key(b)
     assert _grid_key(a) != _grid_key(c)
+
+
+def test_histogram_and_labels_around_rounding_boundaries(tmp_path):
+    pytest.importorskip("streamlit")
+    main = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+    reference = pymedphys.Grid(
+        np.full((2, 3), 100.0), {"jaw": [1, 2], "mlc": [-2, -1, 0]}
+    )
+    evaluation = reference.with_values(reference.values + 3)
+    cap = float(np.nextafter(1.0, 2.0))
+    result = pymedphys.gamma(reference, evaluation, 2, 1, gamma_cap=cap)
+    assert result.counts.passed == 0
+    summary = main.gamma_summary(result)
+    assert f"Gamma capped at {cap}" in summary
+    assert f"Reported gamma maximum {cap}" in summary
+    figure = main.plot_and_save_results(reference, evaluation, result, tmp_path)
+    try:
+        assert summary in [ax.get_title() for ax in figure.axes]
+    finally:
+        main.plt.close(figure)
+
+
+def test_failed_report_cannot_mix_two_results(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    app = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+    messages = []
+    monkeypatch.setattr(app.st, "write", messages.append)
+    monkeypatch.setattr(app.st, "pyplot", lambda fig: None)
+    monkeypatch.setattr(app.st, "download_button", lambda *a, **kw: None)
+    png, pdf = tmp_path / "png", tmp_path / "pdf"
+    pdf.mkdir()
+
+    def results(mu):
+        delivery = pymedphys.Delivery(
+            (0.0, mu),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            [[(10.8, 8.0)] * 80] * 2,
+            [(3.0, 4.0)] * 2,
+        )
+        return {
+            "deliveries": [delivery],
+            "patient_id": "synthetic",
+            "identifier": "field",
+            "data_paths": [],
+        }
+
+    def run(total):
+        app.run_calculation(
+            results(100),
+            results(total),
+            dict(
+                dose_criterion_percent=2,
+                distance_criterion_mm=0.5,
+                normalisation="local",
+                lower_dose_cutoff_percent=20,
+                gamma_cap=5,
+            ),
+            pdf,
+            png,
+        )
+
+    def outputs():
+        return {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+
+    run(104)
+    first = outputs()
+    assert any("60 of 140" in str(message) for message in messages)
+    run(100.03)
+    assert any("140 of 140" in str(message) for message in messages)
+    complete = outputs()
+    assert all(complete[path] == content for path, content in first.items())
+    assert len(list(png.iterdir())) == 2
+    for directory in png.iterdir():
+        assert {p.name for p in directory.iterdir()} == {
+            "reference.png",
+            "evaluation.png",
+            "diff.png",
+            "gamma.png",
+            "report.png",
+        }
+        assert (pdf / f"{directory.name}.pdf").read_bytes().startswith(b"%PDF-")
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("plot failed")
+
+    monkeypatch.setattr(app, "plot_gamma_hist", fail)
+    with pytest.raises(RuntimeError, match="plot failed"):
+        run(101)
+    assert outputs() == complete
+    assert len(list(png.iterdir())) == 2
+
+
+def test_comparing_report_images_uses_selected_records(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    app = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+    root = tmp_path / "png"
+    for name in ("legacy", "comparison-test"):
+        directory = root / name
+        directory.mkdir(parents=True)
+        (directory / "report.png").touch()
+        for component in ("reference", "evaluation", "diff", "gamma"):
+            data = np.zeros((3, 4), dtype=np.uint8)
+            if name == "legacy" and component == "gamma":
+                data[1, 2] = 1
+            app.imageio.imwrite(directory / f"{component}.png", data)
+    messages = []
+    monkeypatch.setattr(app.st, "write", messages.append)
+    monkeypatch.setattr(app.st.sidebar, "markdown", lambda *a: None)
+    monkeypatch.setattr(
+        app.st.sidebar, "selectbox", lambda label, items, **kw: items[-1]
+    )
+    monkeypatch.setattr(app.st.sidebar, "button", lambda label, disabled: not disabled)
+    app.advanced_debugging(
+        {"debug": {"baseline_directory": tmp_path}, "output": {"png_directory": root}}
+    )
+    assert len(messages) == 4
+    assert messages[-1] == "gamma.png images agree: `False`"
