@@ -25,6 +25,7 @@ import streamlit as st
 
 from pymedphys._dicom.coords import xyz_axes_from_dataset
 from pymedphys._dicom.dose_io import _check_dose_encoding
+from pymedphys._dicom.structure.contours import get_contour_data
 from pymedphys.dicom import dose_grid
 
 DEFAULT_WINDOW_LEVEL: int = 0
@@ -238,12 +239,16 @@ def load_ct_volume(
 
 
 @st.cache_data(show_spinner=True, max_entries=1)
-def load_rt_structures(content: bytes) -> Dict[str, Dict[str, Any]]:
+def load_rt_structures(
+    content: bytes, ct_frame_uid: str | None
+) -> Dict[str, Dict[str, Any]]:
     """
     Load RT structures from a RTSTRUCT DICOM file and cache the results.
 
     Args:
         content (bytes): RTSTRUCT DICOM file.
+        ct_frame_uid (str or None): Common frame of all CT slices. If
+            unavailable, the viewer cannot place the contours.
 
     Returns:
         Dict[str, Dict[str, Any]]: Dictionary containing structures with their contours and display information.
@@ -267,35 +272,56 @@ def load_rt_structures(content: bytes) -> Dict[str, Dict[str, Any]]:
             raise ValueError(f"RTSTRUCT file is missing the required {seq}.")
 
     structures = {}
-    roi_nums_to_names = {}
+    # A single RT Structure Set can define ROIs in different frames.
+    # The contour's reference is by number, independent of sequence order
+    # and of the ROI's display name (PS3.3 C.8.8.5 and C.8.8.6).
+    regions = {}
     try:
         for roi in ds.StructureSetROISequence:
-            roi_num = getattr(roi, "ROINumber", None)
-            roi_name = getattr(roi, "ROIName", "Unknown")
-            if roi_num is not None:
-                roi_nums_to_names[roi_num] = roi_name
-            else:
-                st.warning("Found ROI without ROINumber. Skipping this ROI.")
-    except Exception as e:
-        raise ValueError("Error processing StructureSetROISequence.") from e
+            number = roi.get("ROINumber")
+            if number is not None:
+                # A duplicate number cannot identify a unique frame.
+                regions[number] = None if number in regions else roi
+    except (TypeError, ValueError, AttributeError) as error:
+        raise ValueError("Error processing StructureSetROISequence.") from error
 
     try:
         for roi_contour in ds.ROIContourSequence:
-            if not hasattr(roi_contour, "ContourSequence"):
+            if not roi_contour.get("ContourSequence"):
                 continue
-            roi_num = getattr(roi_contour, "ReferencedROINumber", None)
-            roi_name = roi_nums_to_names.get(roi_num, "Unknown")
+            roi_num = roi_contour.get("ReferencedROINumber")
+            region = regions.get(roi_num)
+            if region is None:
+                st.warning(
+                    "Cannot identify a unique ROI by ReferencedROINumber. Skipping this ROI."
+                )
+                continue
+            frame = region.get("ReferencedFrameOfReferenceUID")
+            if (
+                not isinstance(frame, pydicom.uid.UID)
+                or not frame.is_valid
+                or frame != ct_frame_uid
+            ):
+                st.warning(
+                    "Cannot match the ROI's ReferencedFrameOfReferenceUID to "
+                    "every CT slice. Skipping this ROI."
+                )
+                continue
+            roi_name = region.get("ROIName") or "Unknown"
+            if roi_name in structures:
+                st.warning("Duplicate ROI name. Skipping this ROI.")
+                continue
 
             contours = []
-            for contour_seq in roi_contour.ContourSequence:
-                contour_data = getattr(contour_seq, "ContourData", None)
-                if contour_data is None:
-                    continue
+            for contour in roi_contour.ContourSequence:
                 try:
-                    points = np.array(contour_data, dtype=float).reshape(-1, 3)
-                    contours.append(points)
-                except (TypeError, ValueError):
-                    st.warning("Invalid ContourData. Skipping this contour.")
+                    points = _contour_line(contour)
+                except (KeyError, TypeError, ValueError):
+                    st.warning(
+                        "Invalid or unsupported transverse contour. Skipping this contour."
+                    )
+                    continue
+                contours.append(points)
 
             if contours:
                 try:
@@ -317,6 +343,23 @@ def load_rt_structures(content: bytes) -> Dict[str, Dict[str, Any]]:
     return structures
 
 
+def _contour_line(contour: pydicom.Dataset) -> np.ndarray:
+    """Draw the connections specified by C.8.8.6.1 on one axial plane."""
+    kind = contour.get("ContourGeometricType")
+    closed = kind in ("CLOSED_PLANAR", "CLOSEDPLANAR_XOR")
+    if not closed and kind != "OPEN_PLANAR":
+        raise ValueError("Expected a planar line or polygon.")
+    points = np.asarray(get_contour_data(contour), dtype=float).reshape(-1, 3)
+    if (
+        len(points) < (3 if closed else 2)
+        or len(points) != contour.get("NumberOfContourPoints")
+        or not np.isfinite(points).all()
+        or not np.all(points[:, 2] == points[0, 2])
+    ):
+        raise ValueError("Expected a transverse planar contour.")
+    return np.vstack([points, points[:1]]) if closed else points
+
+
 def preprocess_contours(
     structures: Dict[str, Dict[str, Any]],
 ) -> Dict[float, List[Tuple[str, np.ndarray]]]:
@@ -332,12 +375,8 @@ def preprocess_contours(
     contour_map: Dict[float, List[Tuple[str, np.ndarray]]] = {}
     for structure_name, structure_data in structures.items():
         for contour in structure_data["Contours"]:
-            contour_z = contour[:, 2]
-            unique_z = np.unique(contour_z)
-            for z in unique_z:
-                if z not in contour_map:
-                    contour_map[z] = []
-                contour_map[z].append((structure_name, contour))
+            z = float(contour[0, 2])
+            contour_map.setdefault(z, []).append((structure_name, contour))
     return contour_map
 
 
@@ -697,7 +736,11 @@ def _run_viewer():
         ) = load_ct_volume(
             tuple(_read_input(path) for path in sorted(dicom_path.glob("*.dcm")))
         )
-        structures = load_rt_structures(_read_input(rtstruct_path))
+        ct_frames = {header["frame_uid"] for header in ct_headers}
+        structures = load_rt_structures(
+            _read_input(rtstruct_path),
+            ct_frames.pop() if len(ct_frames) == 1 else None,
+        )
         contour_map = preprocess_contours(structures)
         st.sidebar.success("CT and RTSTRUCT files loaded successfully.")
     except ValueError as error:

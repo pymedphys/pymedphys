@@ -94,6 +94,7 @@ def _write_ct_series(directory, orientation):
                 "SOPClassUID": CT_IMAGE_STORAGE,
                 "SOPInstanceUID": _uid("ct", str(index)),
                 "SeriesInstanceUID": _uid("ct series"),
+                "FrameOfReferenceUID": _uid("frame"),
                 "ImagePositionPatient": [*CT_POSITION_XY, z],
                 "ImageOrientationPatient": list(ORIENTATIONS[orientation]),
                 "PixelSpacing": list(CT_PIXEL_SPACING),
@@ -123,18 +124,26 @@ def _write_structure_set(path):
             "Modality": "RTSTRUCT",
             "SOPClassUID": RT_STRUCTURE_SET_STORAGE,
             "SOPInstanceUID": _uid("structure set"),
-            "StructureSetROISequence": [{"ROINumber": 1, "ROIName": "Target"}],
+            "StructureSetROISequence": [
+                {
+                    "ROINumber": 1,
+                    "ROIName": "Target",
+                    "ReferencedFrameOfReferenceUID": _uid("frame"),
+                }
+            ],
             "ROIContourSequence": [
                 {
                     "ReferencedROINumber": 1,
                     "ROIDisplayColor": [255, 0, 0],
                     "ContourSequence": [
                         {
+                            "ContourGeometricType": "CLOSED_PLANAR",
+                            "NumberOfContourPoints": 3,
                             "ContourData": [
                                 *(-95.0, -45.0, 0.0),
                                 *(-90.0, -45.0, 0.0),
                                 *(-90.0, -40.0, 0.0),
-                            ]
+                            ],
                         }
                     ],
                 }
@@ -157,6 +166,7 @@ def _dose(orientation, position_z, slice_offsets):
         slice_offsets=slice_offsets,
         pixel_values=pixel_values,
     )
+    ds.FrameOfReferenceUID = _uid("frame")
     ds.SOPClassUID = RT_DOSE_STORAGE
     ds.SOPInstanceUID = _uid("dose")
 
@@ -275,6 +285,9 @@ def test_ct_and_dose_pixels_are_drawn_at_their_dicom_positions(tmp_path, orienta
     # It draws the CT image first.
     figure = _figure(app_test)
     ct_image = figure["data"][0]
+    [outline] = [trace for trace in figure["data"] if trace.get("name") == "Target"]
+    assert outline["x"] == [-95, -90, -90, -95, None]
+    assert outline["y"] == [-45, -45, -40, -45, None]
     [dose_overlay] = _dose_overlays(figure)
 
     np.testing.assert_array_equal(
@@ -427,3 +440,32 @@ def test_a_multi_slice_dose_without_offsets_is_refused_without_assuming_one_slic
         element.value for element in app_test.warning if "Assuming" in element.value
     ]
     assert not _dose_overlays(_figure(app_test))
+
+
+@pytest.mark.pydicom
+def test_display_only_draws_defined_connections_on_the_matching_ct_slice(tmp_path):
+    dose = _dose("HFS", 0.0, [0.0, 5.0, 10.0])
+    app, _ = _open_viewer(tmp_path, "HFS", dose)
+    path = tmp_path / "rtstruct.dcm"
+    ds = pydicom.dcmread(path)
+    contour = ds.ROIContourSequence[0].ContourSequence[0]
+    contour.ContourGeometricType = "OPEN_PLANAR"
+    ds.save_as(path, enforce_file_format=True)
+    app.run()
+    [trace] = [item for item in _figure(app)["data"] if item.get("name") == "Target"]
+    assert trace["x"] == [-95, -90, -90, None]
+    assert trace["y"] == [-45, -45, -40, None]
+
+    contour.ContourData[-1] = 5
+    ds.save_as(path, enforce_file_format=True)
+    for index in (MIDDLE_SLICE, MIDDLE_SLICE + 1):
+        app.slider(key="slice_slider").set_value(index).run()
+        assert all(item.get("name") != "Target" for item in _figure(app)["data"])
+        assert any("contour" in item.value for item in app.warning)
+
+    contour.ContourData[-1] = 0
+    ds.StructureSetROISequence.append(ds.StructureSetROISequence[0])
+    ds.save_as(path, enforce_file_format=True)
+    app.slider(key="slice_slider").set_value(MIDDLE_SLICE).run()
+    assert all(item.get("name") != "Target" for item in _figure(app)["data"])
+    assert any("ReferencedROINumber" in item.value for item in app.warning)

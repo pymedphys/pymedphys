@@ -306,3 +306,81 @@ def test_hover_keeps_small_nonzero_values_visible(tmp_path):
     assert not app.error
     assert overlay.z[0, 0] == 8e-9
     assert "%{z:.9g} GY" in overlay.hovertemplate
+
+
+def test_structure_overlay_checks_each_referenced_frame_on_rerun(tmp_path):
+    app, _ = _show_dose(tmp_path, _single_frame())
+    path = tmp_path / "structures.dcm"
+    other = "1.2.3.9"
+    structures = pydicom.dcmread(path)
+    for number, frame, name in ((3, FRAME_UID, "In frame"), (7, other, "Unregistered")):
+        roi = pydicom.Dataset()
+        roi.ROINumber = number
+        roi.ROIName = name
+        roi.ReferencedFrameOfReferenceUID = frame
+        structures.StructureSetROISequence.append(roi)
+        contour = pydicom.Dataset()
+        contour.ContourGeometricType = "CLOSED_PLANAR"
+        contour.NumberOfContourPoints = 3
+        contour.ContourData = [0, 0, 0, 2, 0, 0, 1, 1, 0]
+        item = pydicom.Dataset()
+        item.ReferencedROINumber = number
+        item.ROIDisplayColor = [255, 0, 0]
+        item.ContourSequence = [contour]
+        # The ROI definitions and contours need not be in the same order.
+        structures.ROIContourSequence.insert(0, item)
+
+    _write(path, structures, pydicom.uid.RTStructureSetStorage)
+    app.run()
+    utl.assert_no_exception(app)
+    traces = app.session_state["base_figure"].data
+    assert [trace.name for trace in traces] == [None, "In frame", "Dose Overlay"]
+    # CLOSED_PLANAR connects its last point to its first (PS3.3 C.8.8.6.1).
+    assert tuple(traces[1].x) == (0, 2, 1, 0, None)
+    assert tuple(traces[1].y) == (0, 0, 1, 0, None)
+    assert any("ReferencedFrameOfReferenceUID" in w.value for w in app.warning)
+    assert all(
+        other not in w.value and "Unregistered" not in w.value for w in app.warning
+    )
+
+    # Replace the structure set at the same path, retaining numbers and
+    # names, but moving the second ROI into the CT frame and losing the first.
+    del structures.StructureSetROISequence[0].ReferencedFrameOfReferenceUID
+    structures.StructureSetROISequence[1].ReferencedFrameOfReferenceUID = FRAME_UID
+    _write(path, structures, pydicom.uid.RTStructureSetStorage)
+    app.run()
+    utl.assert_no_exception(app)
+    traces = app.session_state["base_figure"].data
+    assert [trace.name for trace in traces] == [None, "Unregistered", "Dose Overlay"]
+    assert any("ReferencedFrameOfReferenceUID" in w.value for w in app.warning)
+
+    # Change the selected CT, leaving the structure bytes untouched.
+    ct_path = tmp_path / "ct" / "ct0.dcm"
+    ct = pydicom.dcmread(ct_path)
+    del ct.FrameOfReferenceUID
+    _write(ct_path, ct, pydicom.uid.CTImageStorage)
+    app.run()
+    utl.assert_no_exception(app)
+    assert all(
+        trace.type != "scatter" for trace in app.session_state["base_figure"].data
+    )
+    assert any("ReferencedFrameOfReferenceUID" in w.value for w in app.warning)
+
+
+@pytest.mark.parametrize("code", ["Gy", "cGy"])
+def test_coded_gray_never_displays_a_dose_rate(tmp_path, code):
+    dose = _single_frame()
+    dose.DoseType = dose.DoseUnits = "CODED"
+    _set_unit_code(dose, code)
+    for tag, value, meaning in (
+        (0x30040021, "131401", "Dose Rate"),
+        (0x30040024, "131405", "For verification"),
+    ):
+        item = pydicom.Dataset()
+        item.CodeValue = value
+        item.CodeMeaning = meaning
+        item.CodingSchemeDesignator = "DCM"
+        dose.add_new(tag, "SQ", [item])
+    app, overlays = _show_dose(tmp_path, dose)
+    assert any("DoseUnits" in error.value for error in app.error)
+    assert not overlays
