@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import io
+import math
 import warnings
 
 import pytest
@@ -24,7 +25,21 @@ from pydicom.uid import (
     ImplicitVRLittleEndian,
 )
 
-from pymedphys._dicom.compat import ensure_transfer_syntax
+from pymedphys._dicom.compat import ensure_transfer_syntax, format_decimal_string
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_decimal_string_rounding_to_next_decade(sign, pydicom_behaviour):
+    """A rounded 10 needs space for the extra digit and any minus sign."""
+    text = format_decimal_string(sign * math.nextafter(10, 0))
+    assert len(text.encode("ascii")) <= 16
+    assert float(text) == sign * 10
+
+
+@pytest.mark.parametrize("value", [math.inf, -math.inf, math.nan])
+def test_decimal_string_refuses_non_finite_values(value):
+    with pytest.raises(ValueError, match="finite"):
+        format_decimal_string(value)
 
 
 def test_creates_file_meta_and_defaults_when_missing():

@@ -18,7 +18,7 @@
 import math
 
 from pymedphys._imports import numpy as np
-from pymedphys._imports import pydicom
+from pymedphys._dicom.compat import format_decimal_string
 
 from pymedphys._base.delivery import GANTRY_ANGLE_ROUND_OFF, gantry_separation
 
@@ -31,11 +31,7 @@ def decimal_string(value):
         raise ValueError("DICOM delivery values must be finite.")
     text = str(value)
     if len(text) > 16:
-        text = pydicom.valuerep.format_number_as_ds(float(value))
-        if len(text) > 16 or not math.isfinite(float(text)):
-            raise ValueError(
-                "The value cannot be written as a finite DICOM Decimal String."
-            )
+        return format_decimal_string(value)
     return text
 
 
