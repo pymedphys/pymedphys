@@ -409,3 +409,38 @@ def test_only_mudensity_display_warns():
         )
     finally:
         plt.close(figure)
+
+
+def _moving_cell(**changes):
+    # The perpendicular open fractions are t and 1-t at the centre.
+    inputs = dict(
+        mu=[0, 60],
+        mlc=[[[0.5, -0.5]], [[0.5, 0.5]]],
+        jaw=[[0.5, 0.5], [0.5, -0.5]],
+        max_leaf_gap=4,
+        leaf_pair_widths=[1],
+    )
+    return pymedphys.metersetmap.calculate_grid(**(inputs | changes))
+
+
+@pytest.mark.parametrize("steps", [0, -1, 10.5, True, np.timedelta64(7, "ns")])
+def test_step_count_is_a_positive_integer(steps):
+    with pytest.raises((TypeError, ValueError), match="min_step_per_pixel"):
+        _moving_cell(min_step_per_pixel=steps)
+
+
+def test_no_silent_conversion_of_time_or_missing_leaf_positions():
+    with pytest.raises(TypeError, match="Monitor units"):
+        _moving_cell(mu=np.array([0, 60], dtype="timedelta64[s]"))
+    with pytest.raises(TypeError, match="MLC"):
+        _moving_cell(mlc=[np.ma.array([[0.5, -0.5]], mask=[[0, 1]]), [[0.5, 0.5]]])
+
+
+@pytest.mark.parametrize("steps", [10, 100, 1000])
+def test_perpendicular_motion_converges_to_ten_mu(steps):
+    # 60 times the integral of t(1-t) is 10. Averaging j/(N-1)*(1-j/(N-1))
+    # over j = 0,...,N-1 underestimates it by 10/(N-1) MU.
+    value = _moving_cell(min_step_per_pixel=steps).values[1, 2]
+    assert value == pytest.approx(
+        10 - 10 / (steps - 1), abs=60 * steps * np.finfo(float).eps, rel=0
+    )

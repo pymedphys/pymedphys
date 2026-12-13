@@ -104,7 +104,12 @@ def calculate_grid(
     min_step_per_pixel : int, optional
         Number of time steps per cell of maximum device travel, rounded
         up to whole cells. Each interval uses at least ten steps.
-        Defaults to ten steps per cell.
+        Supply a positive integer. The default is ten steps per cell.
+        Each interval includes both endpoints with equal weights.
+        For example, if perpendicular open fractions change linearly
+        from 0 to 1 and 1 to 0 over 60 MU, the continuous integral
+        is 10 MU. Ten samples give 8.889 MU. Increase the step count
+        and check convergence for moving apertures.
 
     Returns
     -------
@@ -257,10 +262,26 @@ def _geometry(max_leaf_gap, spacing, widths):
     return gap, spacing, _check_leaf_widths(widths, spacing)
 
 
+def _contains_mask(values):
+    if isinstance(values, (list, tuple)):
+        return any(_contains_mask(item) for item in values)
+    return np.ma.isMaskedArray(values)
+
+
+def _step_count(value):
+    if isinstance(value, (bool, np.timedelta64)) or not isinstance(
+        value, numbers.Integral
+    ):
+        raise TypeError("min_step_per_pixel must be a positive integer.")
+    if value < 1:
+        raise ValueError("min_step_per_pixel must be a positive integer.")
+    return int(value)
+
+
 def _as_finite_float(values, name):
     # Promote before abs, negation and subtraction. In particular a 200 mm
     # change in two valid int8 positions would otherwise wrap to -56 mm.
-    if np.ma.isMaskedArray(values) or np.iscomplexobj(values):
+    if _contains_mask(values) or np.asarray(values).dtype.kind in "cMm":
         raise TypeError(f"{name} must be unmasked real numbers.")
     result = np.asarray(values, dtype=float)
     if not np.all(np.isfinite(result)):
@@ -282,6 +303,7 @@ def _calculate_metersetmap(
 
     if min_step_per_pixel is None:
         min_step_per_pixel = __DEFAULT_MIN_STEP_PER_PIXEL
+    min_step_per_pixel = _step_count(min_step_per_pixel)
 
     max_leaf_gap, spacing, leaf_pair_widths = _geometry(
         max_leaf_gap, spacing, leaf_pair_widths
@@ -389,7 +411,7 @@ def calc_single_control_point(
         _as_finite_float(delivered_mu, "Delivered MU"),
         widths,
         spacing,
-        min_step_per_pixel,
+        _step_count(min_step_per_pixel),
     )
 
 
