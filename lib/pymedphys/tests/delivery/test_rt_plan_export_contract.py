@@ -290,3 +290,56 @@ def test_changed_plan_has_independent_identity_and_no_approval(
     ] == [60, 0]
     assert template == pydicom.dcmread(tmp_path / "template.dcm")
     assert template.file_meta.MediaStorageSOPInstanceUID == uid
+
+
+def test_rewritten_beam_discards_calculated_doses_but_keeps_prescription(tmp_path):
+    from .test_from_dicom import _beam
+
+    beam = _beam(1, 0, (0, 0.25, 0.25, 1), 1)
+    plan = _plan_referencing((beam, 80))
+    group = plan.FractionGroupSequence[0]
+    group.BeamDoseMeaning = "BEAM_LEVEL"
+    reference = group.ReferencedBeamSequence[0]
+    reference.BeamDose = 0.8
+    reference.BeamDoseType = "PHYSICAL"
+    reference.AlternateBeamDose = 0.88
+    reference.AlternateBeamDoseType = "EFFECTIVE"
+    for node in (plan, group, beam, *beam.ControlPointSequence):
+        node.ReferencedDoseSequence = [
+            _item(
+                ReferencedSOPClassUID=pydicom.uid.RTDoseStorage,
+                ReferencedSOPInstanceUID="2.25.8",
+            )
+        ]
+    plan.DoseReferenceSequence = [
+        _item(DoseReferenceNumber=1, TargetPrescriptionDose=2)
+    ]
+    beam.ReferencedDoseReferenceSequence = [
+        _item(
+            ReferencedDoseReferenceNumber=1,
+            BeamDoseVerificationControlPointSequence=[
+                _item(ReferencedControlPointIndex=i) for i in (0, 3)
+            ],
+        )
+    ]
+    template = _save_and_read(plan, tmp_path / "plan.dcm")
+    delivery = pymedphys.Delivery.from_dicom(
+        _plan_referencing((_field(1, 0, 6, 15), 120))
+    )
+    exported = delivery.to_dicom(template)
+    exported.save_as(tmp_path / "out.dcm", enforce_file_format=True)
+    saved = pydicom.dcmread(tmp_path / "out.dcm")
+    assert saved.DoseReferenceSequence == template.DoseReferenceSequence
+    assert saved.BeamSequence[0].NumberOfControlPoints == 2
+    assert "ReferencedDoseReferenceSequence" not in saved.BeamSequence[0]
+    assert not any(elem.keyword == "ReferencedDoseSequence" for elem in saved.iterall())
+    written = saved.FractionGroupSequence[0].ReferencedBeamSequence[0]
+    assert written.BeamMeterset == 120
+    for key in (
+        "BeamDose",
+        "BeamDoseType",
+        "AlternateBeamDose",
+        "AlternateBeamDoseType",
+    ):
+        assert key not in written
+        assert key in template.FractionGroupSequence[0].ReferencedBeamSequence[0]

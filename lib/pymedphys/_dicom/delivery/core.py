@@ -36,6 +36,37 @@ from pymedphys._dicom.utilities.signatures import remove_signatures
 dicom_path_or_dataset = Union[os.PathLike, "pydicom.Dataset", str]
 
 
+def _discard_template_dose(plan, assignments):
+    """Delivery records MU and positions, not a recalculation of dose."""
+    group = plan.FractionGroupSequence[0]
+    for node in (plan, group):
+        if "ReferencedDoseSequence" in node:
+            del node.ReferencedDoseSequence
+
+    for index in assignments:
+        reference = group.ReferencedBeamSequence[index]
+        for key in (
+            "BeamDose",
+            "BeamDoseType",
+            "AlternateBeamDose",
+            "AlternateBeamDoseType",
+        ):
+            if key in reference:
+                delattr(reference, key)
+        beam = plan.BeamSequence[index]
+        # Beam verification refers to the old control point indices. Keep
+        # the separate prescription and control point coefficient sequences.
+        if "ReferencedDoseReferenceSequence" in beam:
+            del beam.ReferencedDoseReferenceSequence
+        for node in (beam, *beam.ControlPointSequence):
+            if "ReferencedDoseSequence" in node:
+                del node.ReferencedDoseSequence
+    if "BeamDoseMeaning" in group and not any(
+        "BeamDose" in ref for ref in group.ReferencedBeamSequence
+    ):
+        del group.BeamDoseMeaning
+
+
 def _load_dicom_file(filepath: os.PathLike) -> "pydicom.Dataset":
     dicom_dataset = pydicom.dcmread(filepath, force=True, stop_before_pixels=True)
 
@@ -454,7 +485,10 @@ class DeliveryDicom(DeliveryBase):
         PS3.3 C.8.8.14.7 defines as zero, the coefficients in each
         Referenced Dose Reference Sequence are left empty, because they
         come from the dose calculated for the template, which a delivery
-        does not record. Other control point attributes are copied from
+        does not record. Rewritten beams lose their calculated doses and
+        dose verification points. References to previous RT Dose instances
+        are removed from the plan, fraction group, rewritten beams, and
+        their control points. Other control point attributes are copied from
         the template's first control point for the first, and from its
         last control point for the rest. Use constant nominal energy
         and dose rate within each template beam. Unrecorded motion
@@ -520,6 +554,7 @@ class DeliveryDicom(DeliveryBase):
         for keyword in ("ReviewerName", "ReviewDate", "ReviewTime"):
             if keyword in plan:
                 delattr(plan, keyword)
+        _discard_template_dose(plan, assignments)
         remove_signatures(plan)
         return plan
 
