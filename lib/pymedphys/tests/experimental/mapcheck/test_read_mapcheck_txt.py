@@ -192,3 +192,21 @@ def test_do_not_silently_lose_measurements(tmp_path, heading, row):
     )
     with pytest.raises(ValueError):
         read_mapcheck(path)
+
+
+@pytest.mark.parametrize("marker", ["\tCOL\t1", "\tXcm\t4", "\tCOL\t1\n\tXcm\t4"])
+def test_premature_footer_cannot_hide_rows(tmp_path, marker):
+    path = tmp_path / "truncated.txt"
+    path.write_text(
+        f"Dose Interpolated\nYcm\tROW\n2\t3\t20\n1\t2\t10\n{marker}\n0\t1\t0\n"
+        "\tCOL\t1\n\tXcm\t0\n12345\n"
+    )
+    with pytest.raises(ValueError):
+        read_mapcheck(path)
+
+
+def test_samples_after_x_coordinates_are_not_a_checksum(tmp_path):
+    path = tmp_path / "extra.txt"
+    path.write_text("Dose Interpolated\n1\t2\t10\n\tXcm\t0\n0\t1\t0\n")
+    with pytest.raises(ValueError):
+        read_mapcheck(path)

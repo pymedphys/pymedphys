@@ -71,8 +71,19 @@ def read_mapcheck_txt(file_name):
         raise ValueError("No Dose Interpolated table found.")
     start = starts[-1] + 1
     rows = list(csv.reader(lines[start:], delimiter="\t"))
-    x_row = next((row for row in rows if len(row) > 1 and row[1] == "Xcm"), None)
-    if not x_row or len(x_row) <= 2:
+    positions = [i for i, row in enumerate(rows) if row[:2] == ["", "Xcm"]]
+    if len(positions) != 1:
+        raise ValueError("Expected exactly one Xcm row in Dose Interpolated table.")
+    end = positions[0]
+    x_row = rows[end]
+    # A premature footer must never hide later samples. Some instruments
+    # append a single checksum field after the coordinates.
+    columns = [i for i, row in enumerate(rows) if row[:2] == ["", "COL"]]
+    if columns and columns != [end - 1]:
+        raise ValueError("Expected a single COL row immediately before Xcm.")
+    if any(len(row) > 1 for row in rows[end + 1 :]):
+        raise ValueError("Unexpected record after Xcm coordinates.")
+    if len(x_row) <= 2:
         raise ValueError("Missing Xcm coordinates in Dose Interpolated table.")
     try:
         x_coord = np.asarray(x_row[2:], dtype=float)

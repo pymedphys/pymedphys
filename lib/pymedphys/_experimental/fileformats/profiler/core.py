@@ -123,6 +123,10 @@ def read_prs(file_name):
         ) from error
     if len(calibration) != 140 or len(samples) != 140 or len(rows["Data:"]) != width:
         raise ValueError("Expected 140 calibration factors and 140 detector counts.")
+    # A compensating trailing tab can preserve width while shifting a Z
+    # channel into the Y profile. All declared counts must be present.
+    if not np.isfinite(np.asarray(rows["Data:"][144:], dtype=float)).all():
+        raise ValueError("Expected finite auxiliary detector counts.")
     if not np.isfinite(dose_per_count) or dose_per_count <= 0:
         raise ValueError("Dose Per Count must be positive and finite.")
     dose = (
