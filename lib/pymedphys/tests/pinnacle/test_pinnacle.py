@@ -275,7 +275,9 @@ def test_plan(pinn, data, tmp_path):
         assert pinn_plan.RTPlanName == exported_plan.RTPlanName
         assert pinn_plan.RTPlanLabel == exported_plan.RTPlanLabel
 
-        assert_static_plan(exported_plan, pinn_plan)
+        p.export_struct(export_plan, export_path)
+        structure = pydicom.dcmread(next(export_path.glob("RS.*.dcm")))
+        assert_static_plan(exported_plan, pinn_plan, structure)
 
 
 @pytest.mark.slow
@@ -732,4 +734,6 @@ def test_static_plans_against_vendor(
     # The native DICOM BeamDose and the corresponding trial prescription
     # differ by 1 or 2 microgray for three 16.2 beams. The dose exporter
     # is normalised to the trial prescription. Check that source exactly.
-    assert_static_plan(actual, reference, source.trial_info["BeamList"])
+    orientation_pinn.export_struct(source, tmp_path)
+    structure = pydicom.dcmread(next(tmp_path.glob("RS.*.dcm")))
+    assert_static_plan(actual, reference, structure, source.trial_info["BeamList"])

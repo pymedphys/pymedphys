@@ -24,7 +24,32 @@ from decimal import Decimal
 from pymedphys._imports import numpy as np
 
 
-def assert_static_plan(actual, reference, sources=None):
+def _check_prescription_marker(structure, native, point_name):
+    names = {roi.ROINumber: roi.ROIName for roi in structure.StructureSetROISequence}
+    markers = {
+        roi.ReferencedROINumber
+        for roi in structure.RTROIObservationsSequence
+        if roi.RTROIInterpretedType == "MARKER"
+    }
+    candidates = [
+        contour.ContourData
+        for roi in structure.ROIContourSequence
+        if roi.ReferencedROINumber in markers
+        and (point_name is None or names[roi.ReferencedROINumber] == point_name)
+        for contour in roi.ContourSequence
+        if contour.ContourGeometricType == "POINT"
+    ]
+    if point_name is not None:
+        assert len(candidates) == 1
+    # Native points round to 0.000001 cm and the vendor DICOM rounds to
+    # 0.00001 mm. Half a unit in each representation gives 0.00001 mm.
+    assert any(
+        np.allclose(xyz, native.BeamDoseSpecificationPoint, atol=1e-5, rtol=0)
+        for xyz in candidates
+    )
+
+
+def assert_static_plan(actual, reference, structure, sources=None):
     """Compare all supported static beam apertures with the native DICOM."""
     (group,) = actual.FractionGroupSequence
     (native_group,) = reference.FractionGroupSequence
@@ -42,14 +67,14 @@ def assert_static_plan(actual, reference, sources=None):
         else:
             prescription_cgy = sources[i]["MonitorUnitInfo"]["PrescriptionDose"]
             assert Decimal(str(item.BeamDose)) == Decimal(str(prescription_cgy)) / 100
-        # The reference rounds points to 0.00001 mm and native point
-        # coordinates to 0.000001 cm. Compare at their combined precision.
-        np.testing.assert_allclose(
-            item.BeamDoseSpecificationPoint,
-            native.BeamDoseSpecificationPoint,
-            atol=1e-5,
-            rtol=0,
+        assert "BeamDoseSpecificationPoint" not in item
+        assert "ReferencedDoseReferenceUID" not in item
+        assert (
+            actual.ReferencedStructureSetSequence[0].ReferencedSOPInstanceUID
+            == structure.SOPInstanceUID
         )
+        name = None if sources is None else sources[i]["PrescriptionPointName"]
+        _check_prescription_marker(structure, native, name)
     for beam, original in zip(actual.BeamSequence, reference.BeamSequence, strict=True):
         assert beam.BeamType == original.BeamType == "STATIC"
         first, last = beam.ControlPointSequence

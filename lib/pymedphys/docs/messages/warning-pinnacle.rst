@@ -57,5 +57,7 @@
    Treat the output as sensitive. A CT filename now uses the SHA-256
    digest of the original instance UID. Anyone with that UID can reproduce
    the digest. Original images can contain patient information, and
-   RT Structure Sets include
-   Referring Physician's Name.
+   RT Plan, RT Dose, and RT Structure Set can include Referring
+   Physician's Name. Keep the source directory and loaded patient
+   records unchanged during export. Reload the entire backup after
+   source edits and verify the complete replacement set.

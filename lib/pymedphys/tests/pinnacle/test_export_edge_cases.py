@@ -734,6 +734,7 @@ def _static_plan(path):
         UsePoiForPrescriptionPoint=1,
         SpecifyDosePerMuAtPrescriptionPoint=0,
         SSD=90,
+        SSDValid=1,
         DoseRate=500,
     )
     beam["MonitorUnitInfo"]["NormalizedDose"] = 1
@@ -745,6 +746,13 @@ def test_static_open_plan_with_valid_calibration(tmp_path):
     PinnacleExport.export_plan(plan, tmp_path)
     rp = pydicom.dcmread(next(tmp_path.glob("RP.*.dcm")))
     beam = rp.FractionGroupSequence[0].ReferencedBeamSequence[0]
+    PinnacleExport.export_dose(plan, tmp_path)
+    rd = pydicom.dcmread(next(tmp_path.glob("RD.*.dcm")))
+    for dataset in (rp, rd):
+        assert "ReferringPhysicianName" in dataset
+        assert "SeriesNumber" in dataset
+    assert "BeamDoseSpecificationPoint" not in beam
+    assert "ReferencedDoseReferenceUID" not in beam
     assert beam.BeamDose == 1
     assert beam.BeamMeterset == 100
     assert rp.ApprovalStatus == "UNAPPROVED"
@@ -842,3 +850,50 @@ def test_generated_instances_follow_trial_content_dose_files_and_filter(
     plan.primary_image.image_info[0]["SeriesUID"] = "1.2.3.99"
     plan.prepare_export()
     assert set(identifiers()).isdisjoint(filtered)
+
+
+@pytest.mark.parametrize(
+    "key", ["StudyInstanceUID", "FrameUID", "SeriesUID", "InstanceUID"]
+)
+@pytest.mark.parametrize(
+    "writer", [PinnacleExport.export_plan, PinnacleExport.export_dose]
+)
+def test_invalid_image_uid_cannot_be_inherited(tmp_path, key, writer):
+    plan = _static_plan(tmp_path)
+    plan.primary_image.image_info[0][key] = "1.02.4"
+    with pytest.raises(ValueError, match=key):
+        writer(plan, tmp_path)
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.parametrize(
+    "label, expected",
+    [("Unknown", ""), ("Other", "O"), ("", ""), ("Female", "F"), ("M", "M")],
+)
+def test_read_back_study_attributes(tmp_path, label, expected):
+    plan = _static_plan(tmp_path)
+    plan.pinnacle.patient_info["Gender"] = label
+    PinnacleExport.export_plan(plan, tmp_path)
+    PinnacleExport.export_dose(plan, tmp_path)
+    for path in tmp_path.glob("*.dcm"):
+        ds = pydicom.dcmread(path)
+        assert ds.PatientSex == expected
+        assert ds.OperatorsName == ""
+        assert ds.SeriesNumber is None
+
+
+def test_ssd_must_be_verified_before_plan_export(tmp_path):
+    plan = _static_plan(tmp_path)
+    plan.trial_info["BeamList"][0]["SSDValid"] = 0
+    with pytest.raises(ValueError, match="source distance"):
+        PinnacleExport.export_plan(plan, tmp_path)
+
+
+def test_revised_point_cannot_reuse_instance_uids(tmp_path, monkeypatch):
+    plan = _two_trials(tmp_path, monkeypatch)
+    before = {plan.struct_inst_uid, plan.plan_inst_uid, plan.dose_inst_uid}
+    plan.points[0]["XCoord"] = 1.0
+    PinnacleExport.export_dose(plan, tmp_path)
+    assert before.isdisjoint(
+        {plan.struct_inst_uid, plan.plan_inst_uid, plan.dose_inst_uid}
+    )

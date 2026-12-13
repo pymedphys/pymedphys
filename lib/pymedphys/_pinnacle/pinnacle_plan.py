@@ -45,7 +45,7 @@ import re
 from pymedphys._imports import pydicom
 
 from ._geometry import _patient_position, _point_mm
-from ._uid import _export_digest
+from ._metadata import _export_digest
 from .pinn_yaml import pinn_to_dict
 from .rtstruct import find_iso_center
 

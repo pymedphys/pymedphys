@@ -59,7 +59,7 @@ from pymedphys._pinnacle.pinnacle_exceptions import (
 from pymedphys._dicom.compat import format_decimal_string
 
 from ._geometry import _first_pixel_mm, _patient_position
-from ._uid import _series_uid
+from ._metadata import _check_image_uids, _set_study_attributes, _series_uid
 from .constants import (
     GImplementationClassUID,
     GTransferSyntaxUID,
@@ -244,6 +244,7 @@ def convert_dose(plan, export_path):
     patient_info = plan.pinnacle.patient_info
     plan_info = plan.plan_info
     trial_info = plan.trial_info
+    _check_image_uids(plan.primary_image.image_info)
     image_info = plan.primary_image.image_info[0]
 
     patient_position = _patient_position(plan)
@@ -288,14 +289,13 @@ def convert_dose(plan, export_path):
     ds.AccessionNumber = ""
     ds.Modality = RTDOSEModality
     ds.Manufacturer = Manufacturer
-    ds.OperatorsName = ""
     ds.ManufacturerModelName = plan_info.get("ToolType", "")
     ds.SoftwareVersions = [plan_info["PinnacleVersionDescription"]]
     ds.PhysiciansOfRecord = patient_info["RadiationOncologist"]
     ds.PatientName = patient_info["FullName"]
     ds.PatientBirthDate = patient_info["DOB"]
     ds.PatientID = patient_info["MedicalRecordNumber"]
-    ds.PatientSex = patient_info["Gender"][0]
+    _set_study_attributes(ds, patient_info)
 
     spacing = [float(trial_info[f"DoseGrid .VoxelSize .{axis}"]) for axis in "XYZ"]
     if not all(math.isfinite(value) and value > 0 for value in spacing):

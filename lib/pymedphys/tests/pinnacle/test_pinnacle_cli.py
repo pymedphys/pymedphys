@@ -249,7 +249,7 @@ def test_pinnacle_cli_native_tar(tmp_path):
     assert actual_values.shape == reference_values.shape
     assert np.allclose(actual_values, reference_values, atol=0.01, rtol=0)
 
-    assert_static_plan(exported["RTPLAN"], reference["RTPLAN"])
+    assert_static_plan(exported["RTPLAN"], reference["RTPLAN"], exported["RTSTRUCT"])
     actual_beams = exported["RTPLAN"].BeamSequence
     reference_beams = reference["RTPLAN"].BeamSequence
     assert len(actual_beams) == len(reference_beams)

@@ -48,6 +48,9 @@ from pathlib import Path
 from pymedphys._imports import pydicom
 
 
+from ._metadata import _check_image_uids
+
+
 def _image_references(image_info):
     """Index one source series by its unique SOP Instance UIDs."""
     if not image_info:
@@ -56,6 +59,7 @@ def _image_references(image_info):
     first = image_info[0]
     if not all(first.get(key) for key in keys):
         raise ValueError("Missing Pinnacle study, series, or frame reference.")
+    _check_image_uids(image_info)
     references = {}
     for info in image_info:
         uid = info.get("InstanceUID")

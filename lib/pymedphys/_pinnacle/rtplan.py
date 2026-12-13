@@ -52,7 +52,7 @@ from pymedphys._pinnacle.pinnacle_exceptions import (
 from pymedphys._dicom.compat import format_decimal_string
 
 from ._geometry import _patient_position
-from ._uid import _series_uid
+from ._metadata import _check_image_uids, _set_study_attributes, _series_uid
 from .constants import (
     GImplementationClassUID,
     GTransferSyntaxUID,
@@ -204,7 +204,7 @@ def _beam_meterset(plan, beam, machine):
         raise ValueError(
             "RT Plan export requires a non-empty dose grid for every beam."
         )
-    _, mu, fractions, point = _normalise_beam(plan, beam, data)
+    _, mu, fractions, _ = _normalise_beam(plan, beam, data)
     # NormalizedDose times DosePerMuAtCalibration can disagree with the
     # actual dose per MU at the prescription point. Use the same physics
     # as the dose export first, then round to the machine's MU precision.
@@ -214,17 +214,19 @@ def _beam_meterset(plan, beam, machine):
     meterset = round(float(mu), int(places))
     if meterset <= 0:
         raise ValueError("Expected a positive beam meterset.")
-    return meterset, fractions, point
+    return meterset, fractions
 
 
 def _add_static_beam(plan, ds, beam, machine, number: int) -> int:
     energy = _calibrated_energy(machine, beam)
     cp = _static_point(beam)
     devices = _aperture(machine, beam, cp)
-    meterset, fractions, point = _beam_meterset(plan, beam, machine)
+    meterset, fractions = _beam_meterset(plan, beam, machine)
     centres = [p for p in plan.points if p["Name"] == beam["IsocenterName"]]
     if len(centres) != 1:
         raise ValueError("Expected a unique Pinnacle isocentre.")
+    if beam.get("SSDValid") != 1:
+        raise ValueError("Missing or unverified Pinnacle source distance.")
     if not all(
         _positive(value) for value in (machine["SAD"], beam["SSD"], beam["DoseRate"])
     ):
@@ -237,9 +239,9 @@ def _add_static_beam(plan, ds, beam, machine, number: int) -> int:
 
     ref = pydicom.dataset.Dataset()
     ref.ReferencedBeamNumber = number
-    ref.BeamDoseSpecificationPoint = [
-        format_decimal_string(v) for v in plan.convert_point(point)
-    ]
+    # PS3.3 C.8.8.13 retired Beam Dose Specification Point. A Pinnacle
+    # prescription marker determines the MU but does not establish a
+    # clinical TARGET. Its coordinates are preserved in the RTSTRUCT.
     ref.BeamDose = format_decimal_string(
         beam["MonitorUnitInfo"]["PrescriptionDose"] / 100
     )
@@ -302,6 +304,7 @@ def convert_plan(plan, export_path):
     patient_info = plan.pinnacle.patient_info
     plan_info = plan.plan_info
     trial_info = plan.trial_info
+    _check_image_uids(plan.primary_image.image_info)
     image_info = plan.primary_image.image_info[0]
 
     patient_position = _patient_position(plan)
@@ -351,14 +354,13 @@ def convert_plan(plan, export_path):
     ds.AccessionNumber = ""
     ds.Modality = RTPLANModality
     ds.Manufacturer = Manufacturer
-    ds.OperatorsName = ""
     ds.ManufacturerModelName = plan_info.get("ToolType", "")
     ds.SoftwareVersions = [plan_info["PinnacleVersionDescription"]]
     ds.PhysiciansOfRecord = patient_info["RadiationOncologist"]
     ds.PatientName = patient_info["FullName"]
     ds.PatientBirthDate = patient_info["DOB"]
     ds.PatientID = patient_info["MedicalRecordNumber"]
-    ds.PatientSex = patient_info["Gender"][0]
+    _set_study_attributes(ds, patient_info)
 
     ds.StudyInstanceUID = image_info["StudyInstanceUID"]
     ds.SeriesInstanceUID = _series_uid(plan, planInstanceUID)

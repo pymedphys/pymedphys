@@ -51,7 +51,7 @@ from pymedphys._pinnacle.pinnacle_exceptions import MissingCTImageError
 from pymedphys._dicom.compat import ensure_transfer_syntax, format_decimal_string
 
 from ._geometry import _patient_position, _point_mm
-from ._uid import _series_uid
+from ._metadata import _set_study_attributes, _series_uid
 from .constants import (
     GImplementationClassUID,
     GTransferSyntaxUID,
@@ -431,10 +431,9 @@ def convert_struct(plan, export_path, skip_pattern):
     ds.SeriesInstanceUID = struct_series_instuid
 
     ds.PatientID = patient_info["MedicalRecordNumber"]
-    ds.ReferringPhysicianName = patient_info["ReferringPhysician"]
     ds.PhysiciansOfRecord = patient_info["RadiationOncologist"]
     ds.StudyDescription = patient_info["Comment"]
-    ds.PatientSex = patient_info["Gender"][0]
+    _set_study_attributes(ds, patient_info)
     ds.PatientBirthDate = patient_info["DOB"]
     ds.StructureSetLabel = plan.plan_info["PlanName"]
     ds.StudyID = plan.primary_image.image["StudyID"]

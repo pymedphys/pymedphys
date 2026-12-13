@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Generate a distinct series for each exported Pinnacle RT object."""
+"""Identify the input data and derived objects of a Pinnacle RT export."""
 
 import hashlib
 import json
@@ -20,6 +20,37 @@ import re
 from pathlib import Path
 
 from pymedphys._imports import pydicom
+
+
+def _check_image_uids(image_info):
+    """Check the syntax of all identifiers provided by the source series."""
+    for frame in image_info:
+        for key in (
+            "StudyInstanceUID",
+            "FrameUID",
+            "SeriesUID",
+            "InstanceUID",
+            "ClassUID",
+        ):
+            if key not in frame and key not in ("StudyInstanceUID", "FrameUID"):
+                continue
+            value = frame.get(key)
+            if (
+                not isinstance(value, str)
+                or len(value) > 64
+                or not re.fullmatch(pydicom.uid.RE_VALID_UID, value)
+            ):
+                raise ValueError(f"Missing or invalid Pinnacle {key}.")
+
+
+def _set_study_attributes(ds, patient_info):
+    """Supply the Type 2 fields without guessing unknown demographics."""
+    codes = {"F": "F", "FEMALE": "F", "M": "M", "MALE": "M", "O": "O", "OTHER": "O"}
+    label = str(patient_info.get("Gender", "")).strip().upper()
+    ds.PatientSex = codes.get(label, "")
+    ds.ReferringPhysicianName = patient_info.get("ReferringPhysician", "")
+    ds.OperatorsName = ""
+    ds.SeriesNumber = ""
 
 
 def _series_uid(plan, instance_uid: str) -> str:
@@ -39,12 +70,21 @@ def _export_digest(plan, skip_pattern: str) -> str:
     """
     source = {
         "format": "pymedphys.pinnacle.0.42.0",
-        "patient": plan.pinnacle.patient_info["MedicalRecordNumber"],
-        "plan": plan.plan_info["PlanName"],
+        "patient": plan.pinnacle.patient_info,
+        "plan": plan.plan_info,
+        # Include the parsed inputs used in the calculation. Callers can
+        # modify them in memory without changing the corresponding files.
+        # RTSTRUCT adds a derived refpoint to each marker on first use.
+        "points": [
+            {k: v for k, v in point.items() if k != "refpoint"} for point in plan.points
+        ],
+        "position": plan.patient_position,
         "trial": plan.trial_info,
         "image_references": plan.primary_image.image_info if plan.primary_image else [],
         "excluded_rois": skip_pattern,
     }
+    if (Path(plan.path) / "plan.Pinnacle.Machines").is_file():
+        source["machine"] = plan.machine_info
     paths = {"plan.roi", "plan.PatientSetup", "plan.Points", "plan.Pinnacle.Machines"}
     for beam in plan.trial_info.get("BeamList") or []:
         match = re.search(r"\d+", str(beam.get("DoseVolume", "")))

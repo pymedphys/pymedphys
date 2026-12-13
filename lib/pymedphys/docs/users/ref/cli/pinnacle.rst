@@ -43,7 +43,11 @@ modifiers require the original vendor export. Check the machine version,
 calibration, and dose grid for every beam. The exporter uses the grid at
 the prescription point to derive MU and the machine precision to round
 it. The second DICOM control point inherits the fixed aperture.
-Compare all results with the native plan. These plans are unapproved.
+The RT Structure Set retains the prescription marker at its patient
+coordinates. The RT Plan omits the retired Beam Dose Specification Point.
+A normalisation point alone cannot establish a target volume. Verify the
+marker, beam MU, dose, and structure references together against the
+original export. These plans are unapproved.
 
 If the plan is unsupported, recover the native objects. For research on
 the dose and contours alone, select only those modalities::
