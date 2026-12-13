@@ -47,14 +47,16 @@ def _boolean(value, name: str) -> bool:
 
 
 def _real_number(value, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+    if isinstance(value, (bool, np.timedelta64)) or not isinstance(value, numbers.Real):
         raise TypeError(f"{name} must be a number, not {value!r}.")
 
     return float(value)
 
 
 def _whole_number(value, name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, numbers.Integral):
+    if isinstance(value, (bool, np.timedelta64)) or not isinstance(
+        value, numbers.Integral
+    ):
         raise TypeError(f"{name} must be a whole number, not {value!r}.")
 
     return int(value)
@@ -103,7 +105,7 @@ def _random_record(random_subset, random_state):
     is_generator = isinstance(random_state, np.random.Generator)
     seed = None
     if random_state is not None and not is_generator:
-        if isinstance(random_state, bool) or not isinstance(
+        if isinstance(random_state, (bool, np.timedelta64)) or not isinstance(
             random_state, numbers.Integral
         ):
             raise TypeError(

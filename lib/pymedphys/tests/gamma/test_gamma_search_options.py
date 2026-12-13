@@ -196,3 +196,20 @@ def test_the_rounding_of_the_step_can_change_which_points_a_shell_samples():
     )
     assert gamma[0] >= minimum
     assert (result.analysed, result.passed) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        "normalisation_dose",
+        "gamma_cap",
+        "memory_budget_bytes",
+        "random_subset",
+        "random_state",
+        "lower_dose_cutoff_percent",
+    ],
+)
+def test_durations_are_not_gamma_settings(option):
+    field = pymedphys.Grid([10.0], {"x": [0]})
+    with pytest.raises(TypeError, match=option):
+        pymedphys.gamma(field, field, 3, 1, **{option: np.timedelta64(7, "ns")})
