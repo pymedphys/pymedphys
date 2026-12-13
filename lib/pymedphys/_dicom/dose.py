@@ -19,7 +19,7 @@
 import copy
 from typing import Self
 
-from pymedphys._imports import matplotlib, plt, pydicom
+from pymedphys._imports import plt, pydicom, shapely
 from pymedphys._imports import numpy as np
 
 from pymedphys._coordinate_systems.transforms import DICOM_PATIENT
@@ -36,6 +36,7 @@ from .coords import (
 from .dose_io import (
     _code_identity,
     _dose_metadata,
+    _is_gray_unit,
     _DoseCode,
     _DoseMetadata,
     dose_from_dataset,
@@ -322,8 +323,7 @@ def dose_grid(dataset, *, storage_order: bool = False) -> DoseGrid:
 def _reference_quantity(grid: DoseGrid) -> tuple[str | None, object]:
     """Recognise common scales of gray only after division in each source unit."""
     code = grid.normalisation_units_code
-    scales = {"Gy", "cGy", "mGy", "uGy"}
-    if code is not None and code.scheme == "UCUM" and code.value in scales:
+    if _is_gray_unit(code):
         return "GY", None
     return grid.normalisation_units, _code_identity(code)
 
@@ -594,8 +594,8 @@ def _closed_contours(structure_name, structure_dataset, dose_dataset):
 
     polygons = []
     for contour in items[0].ContourSequence:
-        # PS3.3 C.8.8.6.1. Matplotlib implicitly closes an open path,
-        # so checking only the vertex positions would invent a volume.
+        # Only explicitly closed polygons define a region (PS3.3 C.8.8.6.1).
+        # Connecting the ends of an open path would invent a volume.
         if contour.get("ContourGeometricType") != "CLOSED_PLANAR":
             raise ValueError(
                 "Only explicitly declared CLOSED_PLANAR contours are supported."
@@ -613,11 +613,6 @@ def _closed_contours(structure_name, structure_dataset, dose_dataset):
             raise ValueError("Expected finite contour coordinates.")
         if not np.all(vertices[:, 2] == vertices[0, 2]):
             raise ValueError("Only one z value per contour supported")
-        # An exactly flat path has no interior. Subtract one vertex before
-        # taking the signed area so a distant origin cannot dominate it.
-        x, y = (vertices[:, :2] - vertices[0, :2]).T
-        if np.sum(x[:-1] * y[1:] - y[:-1] * x[1:]) == 0:
-            raise ValueError("The contour must enclose a non-zero area.")
         polygons.append(vertices)
     return polygons
 
@@ -649,6 +644,43 @@ def _contour_slices(polygons, z_dose):
     return indices
 
 
+def _polygon_mask(vertices, xx, yy):
+    """Include interior and boundary centres in the original pixel layout."""
+    polygon = shapely.geometry.Polygon(vertices[:, :2])
+    if polygon.area == 0:
+        raise ValueError("The contour must enclose a non-zero area.")
+    if not polygon.is_valid:
+        raise ValueError("The contour must be a simple polygon without crossings.")
+
+    # Distance to a closed polygon is zero inside and on its boundary.
+    # Recover coincident centres where IPP + index * spacing rounds just
+    # outside the polygon. Use the same numerical allowance as z matching.
+    tol = _NUMERICAL_TOLERANCE_MM
+    left, bottom, right, top = polygon.bounds
+    candidates = (
+        (xx >= left - tol)
+        & (xx <= right + tol)
+        & (yy >= bottom - tol)
+        & (yy <= top + tol)
+    )
+    x, y = xx[candidates], yy[candidates]
+    if getattr(shapely, "geos_version", ()) >= (3, 10):
+        shapely.prepare(polygon)
+        inside = shapely.dwithin(polygon, shapely.points(x, y), tol)
+    else:
+        # Shapely 1.x and GEOS before 3.10 lack vectorised dwithin.
+        inside = np.fromiter(
+            (
+                polygon.distance(shapely.geometry.Point(a, b)) <= tol
+                for a, b in zip(x, y, strict=True)
+            ),
+            dtype=bool,
+        )
+    mask = np.zeros_like(candidates)
+    mask[candidates] = inside
+    return mask
+
+
 def get_dose_grid_structure_mask(
     structure_name: str,
     structure_dataset: "pydicom.Dataset",
@@ -660,8 +692,10 @@ def get_dose_grid_structure_mask(
     Each contour must be an explicitly declared CLOSED_PLANAR polygon on
     exactly one transverse dose slice. Positions within 1e-9 mm agree for
     round-off. Matching must give one contour per consecutive slice, in any
-    order. There is no interpolation between contours. Points, open paths,
-    XOR contours and mixtures are unsupported.
+    order. Include voxel centres inside the polygon or on an edge or
+    vertex, with the same 1e-9 mm numerical allowance. There is no
+    interpolation between contours. Points, open paths, self-intersections,
+    XOR contours, and mixtures are unsupported.
 
     Parameters
     ----------
@@ -700,12 +734,10 @@ def get_dose_grid_structure_mask(
         (x_dose, y_dose, z_dose[:1]), geometry.xyz_to_pixel_dimensions
     )[:, 0]
     rows, columns = xx.shape
-    points = np.column_stack((xx.ravel(), yy.ravel()))
 
     mask = np.zeros((len(z_dose), rows, columns), dtype=bool)
     for polygon, index in zip(polygons, indices, strict=True):
-        path = matplotlib.path.Path(polygon[:, :2])
-        mask[index] = path.contains_points(points).reshape(rows, columns)
+        mask[index] = _polygon_mask(polygon, xx, yy)
 
     return mask
 

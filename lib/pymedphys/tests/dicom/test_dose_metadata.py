@@ -395,3 +395,36 @@ def test_one_relative_scale_in_percent_and_another_unspecified():
     for pair in ((implicit, percent), (percent, implicit)):
         with pytest.raises(ValueError, match="DoseUnits"):
             pymedphys.gamma(*pair, 3, 2)
+
+
+@pytest.mark.parametrize("units", ["GY", "Gy", "cGy", "mGy", "uGy"])
+def test_coded_dose_rate_needs_rate_units(units):
+    # DICOM PS3.16 CIDs 9586, 9587 and 9589.
+    ds = _known_dose()
+    ds.DoseType = "CODED"
+    for tag, code, meaning in (
+        (0x30040021, "131401", "Dose Rate"),
+        (0x30040024, "131405", "For verification"),
+    ):
+        item = _item(code)
+        item.CodingSchemeDesignator = "DCM"
+        item.CodeMeaning = meaning
+        ds.add_new(tag, "SQ", [item])
+
+    unit = _item("Gy/s")
+    unit.CodingSchemeDesignator = "UCUM"
+    unit.CodeMeaning = "Gray/second"
+    ds.DoseUnits = "CODED"
+    ds.add_new(0x30040020, "SQ", [unit])
+    rate = pymedphys.dicom.dose_grid(ds)
+    assert rate.dose_units_code.value == "Gy/s"
+    assert rate.dose_type_code.value == "131401"
+
+    if units == "GY":
+        ds.DoseUnits = "GY"
+        del ds[0x30040020]
+    else:
+        unit.CodeValue = units
+        unit.CodeMeaning = "Dose"
+    with pytest.raises(ValueError, match="DoseType"):
+        pymedphys.dicom.dose_grid(ds)

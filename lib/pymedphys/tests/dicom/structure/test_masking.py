@@ -30,10 +30,6 @@ from pymedphys._dicom.dose import (
 
 from .._synthetic_rtdose import DOSE_GRID_SCALING, rtdose
 
-# The structure mask is private and uses matplotlib, which no public DICOM
-# function needs, so the dicom extra's CI job skips this file.
-pytest.importorskip("matplotlib")
-
 
 @pytest.mark.pydicom
 def test_structure_dose_mask():

@@ -126,6 +126,15 @@ class _DoseMetadata(NamedTuple):
     normalisation_units_code: _DoseCode | None = None
 
 
+def _is_gray_unit(code: _DoseCode | None) -> bool:
+    """Recognise the UCUM scales of gray supported for normalisation."""
+    return (
+        code is not None
+        and code.scheme == "UCUM"
+        and code.value in {"Gy", "cGy", "mGy", "uGy"}
+    )
+
+
 def _dose_metadata(dataset) -> _DoseMetadata:
     encodings = pydicom.charset.convert_encodings(dataset.get("SpecificCharacterSet"))
     units = _single_item(dataset, 0x30040020, encodings)
@@ -161,7 +170,11 @@ def _dose_metadata(dataset) -> _DoseMetadata:
     # measured in Gy or describe an ordinary physical or effective dose.
     if (
         kind_code
-        and (metadata.units == "GY" or metadata.kind in ("PHYSICAL", "EFFECTIVE"))
+        and (
+            metadata.units == "GY"
+            or _is_gray_unit(unit)
+            or metadata.kind in ("PHYSICAL", "EFFECTIVE")
+        )
         and (kind_code.scheme, kind_code.value)
         in {
             ("DCM", "131401"),

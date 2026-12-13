@@ -127,8 +127,8 @@ def _skip_without_other_feature(module):
     """Skip where a package that DICOM itself does not need is missing.
 
     CI runs these tests with only the dicom extra. Gamma's default
-    interpolation needs numba, from the gamma extra, and the private structure
-    mask uses matplotlib, which no public DICOM function needs.
+    interpolation needs numba, from the gamma extra, and the private DVH
+    plot uses matplotlib, which no public DICOM function needs.
     """
     pytest.importorskip(module)
 
@@ -343,7 +343,6 @@ def test_dicom_interpolation_uses_physical_coordinates(orientation):
 @pytest.mark.parametrize("square", [False, True])
 @pytest.mark.parametrize("reverse_slices", [False, True])
 def test_structure_mask_matches_raw_dose(orientation, square, reverse_slices):
-    _skip_without_other_feature("matplotlib")
     axes, pixels = _physical_grid()
     if square:
         axes = (*axes[:2], axes[2][:-1])
@@ -384,7 +383,6 @@ def test_structure_mask_matches_raw_dose(orientation, square, reverse_slices):
 def test_structure_mask_applies_each_contour_to_its_own_slice(
     orientation, reverse_slices, contour_order
 ):
-    _skip_without_other_feature("matplotlib")
     axes, pixels = _physical_grid()
     dataset = _encode_grid(orientation, axes, pixels, reverse_slices)
     structure = _box_structure(
@@ -412,7 +410,6 @@ def test_structure_mask_applies_each_contour_to_its_own_slice(
 @pytest.mark.pydicom
 @pytest.mark.parametrize("orientation", sorted(STORAGE_ORDER))
 def test_structure_mask_and_dose_on_a_single_slice(orientation):
-    _skip_without_other_feature("matplotlib")
     axes, pixels = _physical_grid()
     axes = (axes[0][1:2], *axes[1:])
     pixels = pixels[1:2]
@@ -703,6 +700,81 @@ def test_absolute_positions_preserve_every_sample_on_irregular_slices():
 def test_zero_area_closed_contour_cannot_enclose_dose():
     contour = _box_contour(300, (105, 105, -201, -190))
     with pytest.raises(ValueError, match="non-zero area"):
+        dose.get_dose_grid_structure_mask(
+            "box", _box_structure([contour]), rtdose("HFS")
+        )
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("orientation", sorted(STORAGE_ORDER))
+@pytest.mark.parametrize("reverse_slices", [False, True])
+def test_closed_polygon_includes_edges_and_vertices(orientation, reverse_slices):
+    axes, pixels = _physical_grid()
+    ds = _encode_grid(orientation, axes, pixels, reverse_slices)
+    # x = 97, 100, 103, 106, 109 and y = -213, -211, -209, -207.
+    # Include the 3 x 3 block on the first slice, with eight boundary
+    # centres and one interior centre. Every centre has a distinct dose.
+    vertices = [(100, -213), (106, -213), (106, -209), (100, -209)]
+    expected = np.zeros_like(pixels)
+    expected[0, :3, 1:4] = 1
+    stored = _encode_grid(orientation, axes, expected, reverse_slices)
+    for order in (vertices, vertices[::-1]):
+        for start in range(4):
+            contour = _box_contour(311, (100, 106, -213, -209))
+            contour["ContourData"] = [
+                value for x, y in order[start:] + order[:start] for value in (x, y, 311)
+            ]
+            structure = _box_structure([contour])
+            mask = dose.get_dose_grid_structure_mask("box", structure, ds)
+            np.testing.assert_array_equal(mask, stored.pixel_array.astype(bool))
+            samples = dose.find_dose_within_structure("box", structure, ds)
+            np.testing.assert_array_equal(
+                np.sort(samples), np.sort(pixels[expected > 0]) * DOSE_GRID_SCALING
+            )
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("reverse", [False, True])
+def test_dvh_includes_boundary_centres_in_both_directions(reverse):
+    _skip_without_other_feature("matplotlib")
+    ds = rtdose("HFS", position=(7, -2, 11), shape=(1, 3, 4), pixel_spacing=(3, 2))
+    ds.DoseGridScaling = 1
+    contour = _box_contour(11, (7, 11, -2, 4))
+    if reverse:
+        contour["ContourData"] = (
+            np.reshape(contour["ContourData"], (-1, 3))[::-1].ravel().tolist()
+        )
+    figure = dose.plt.figure()
+    try:
+        dose.create_dvh("box", _box_structure([contour]), ds)
+        x, y = figure.axes[0].lines[0].get_data()
+        # Pixel counts 0 through 11 in row order, excluding the last column.
+        np.testing.assert_array_equal(x[1::2], [0, 1, 2, 4, 5, 6, 8, 9, 10])
+        np.testing.assert_array_equal(y[1::2], np.arange(9, 0, -1) / 9 * 100)
+    finally:
+        dose.plt.close(figure)
+
+
+@pytest.mark.pydicom
+def test_polygon_boundary_is_stable_against_decimal_round_off():
+    # -150.3 + 22.5 rounds to -127.80000000000001. The first two
+    # columns are outside, the last is on x = -127.8.
+    ds = rtdose(
+        "HFS", position=(-150.3, 0, 1), shape=(1, 2, 3), pixel_spacing=(2, 11.25)
+    )
+    for left, hit in [(-127.8, True), (-127.799999, False)]:
+        structure = _box_structure([_box_contour(1, (left, -124, -1, 1))])
+        mask = dose.get_dose_grid_structure_mask("box", structure, ds)
+        np.testing.assert_array_equal(
+            mask, [[[False, False, hit], [False, False, False]]]
+        )
+
+
+@pytest.mark.pydicom
+def test_self_intersection_with_nonzero_signed_area_is_refused():
+    contour = _box_contour(300, (0, 3, 0, 2))
+    contour["ContourData"] = [0, 0, 300, 3, 2, 300, 0, 2, 300, 2, 0, 300]
+    with pytest.raises(ValueError, match="simple"):
         dose.get_dose_grid_structure_mask(
             "box", _box_structure([contour]), rtdose("HFS")
         )
