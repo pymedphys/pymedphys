@@ -23,6 +23,7 @@ from pymedphys._imports import pytest, pydicom
 import pymedphys
 from pymedphys._icom import delivery as icom
 
+from .test_from_dicom import _field, _plan_referencing
 from .test_to_dicom_gantry_assignment import _write_synthetic_rt_plan
 from .test_to_dicom import (
     ONE_BEAM_TEMPLATE,
@@ -531,3 +532,102 @@ def test_continuous_crossing_preserves_the_recorded_motion(tmp_path, angles):
     assert first.BeamLimitingDeviceRotationDirection == "CC"
     for keyword in ("GantryAngle", "BeamLimitingDeviceAngle"):
         assert (last.get(keyword) - first.get(keyword)) % 360 == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("device", ["gantry", "collimator"])
+@pytest.mark.parametrize(
+    "centre, path",
+    [
+        (0, [-0.1, 359.95, 0.1]),  # Mixed signed and unsigned readings.
+        (0, [0, 360, 1]),  # The alias of zero precedes a 359-degree jump.
+        (180, [179.9, -180, 180.1]),
+        (0, [361, 2, 362]),  # A 359-degree rewind followed by a stationary alias.
+    ],
+)
+def test_hold_cannot_hide_a_rotation_step(device, centre, path):
+    moving = [path[0], *path, path[-1]]
+    delivery = _one_beam_delivery(
+        [0, 10, 10, 10, 20],
+        moving if device == "gantry" else [centre] * 5,
+        moving if device == "collimator" else [0] * 5,
+    )
+    template = _two_control_point_plan((centre, centre), (0, 0))
+    with pytest.raises(ValueError, match=f"recorded beam-off {device} path"):
+        delivery.to_dicom(template)
+
+
+@pytest.mark.parametrize(
+    "path, gantry, collimator",
+    [
+        ([-0.1, 0, 0.1], "CW", "CC"),
+        ([360.1, 360, 359.9], "CC", "CW"),
+        ([0, 360, 0, 1], "CW", "CC"),
+        ([0, 360, 0], "NONE", "NONE"),
+    ],
+)
+def test_continuous_hold_and_stationary_aliases_survive_export(
+    tmp_path, path, gantry, collimator
+):
+    angles = [path[0], *path, path[-1]]
+    mu = [0, *([10] * len(path)), 20]
+    delivery = _one_beam_delivery(mu, angles, angles)
+    written = delivery.to_dicom(_two_control_point_plan((0, 0), (0, 0)))
+    _write_synthetic_rt_plan(written, tmp_path / "hold.dcm")
+    saved = pydicom.dcmread(tmp_path / "hold.dcm")
+    assert _metersets(saved) == [[0, 10, 10, 20]]
+    points = saved.BeamSequence[0].ControlPointSequence
+    assert points[1].GantryRotationDirection == gantry
+    assert points[1].BeamLimitingDeviceRotationDirection == collimator
+
+
+def test_no_rotation_segment_is_written_between_distinct_beams():
+    delivery = _one_beam_delivery(
+        [0, 10, 10, 10, 20], [0, 0, 360, 90, 90], [0, 0, 360, 1, 1]
+    )
+    written = delivery.to_dicom(_plan({**ONE_BEAM_TEMPLATE, "metersets": [10, 10]}))
+    assert _metersets(written) == [[0, 10], [0, 10]]
+    for beam in written.BeamSequence:
+        for point in beam.ControlPointSequence:
+            assert point.GantryRotationDirection == "NONE"
+            assert point.BeamLimitingDeviceRotationDirection == "NONE"
+
+
+def _icom_sample(mu, gantry, collimator):
+    def field(tag, value):
+        data = str(value).encode("ascii")
+        return b"0" + tag + b"DS\x00R" + len(data).to_bytes(4, "little") + data + b"\n"
+
+    leaf = field(b"\x1c\x01", "1.0")
+    return (
+        b"\x00" * 8
+        + b"2026-01-0100:00:00\n"
+        + field(b"2\x00", mu)
+        + field(b"\x1e\x01", gantry)
+        + field(b" \x01", collimator)
+        + field(b"\xb8\x00", "MLCX")
+        + leaf * 160
+        + field(b"\xb8\x00", "ASYMY")
+        + leaf * 2
+    )
+
+
+@pytest.mark.parametrize("device", ["gantry", "collimator"])
+def test_icom_ambiguous_step_is_refused_even_with_an_extra_hold_sample(device):
+    template = _plan_referencing((_field(1, 0, 6, 10), 20))
+    for angles, mu in (
+        ([0, 360, 1, 1], [0, 10, 10, 20]),
+        ([0, 0, 360, 1, 1], [0, 10, 10, 10, 20]),
+    ):
+        stream = b"".join(
+            _icom_sample(
+                reading,
+                angle if device == "gantry" else 0,
+                angle if device == "collimator" else 0,
+            )
+            for reading, angle in zip(mu, angles, strict=True)
+        )
+        delivery = pymedphys.Delivery.from_icom(stream)
+        assert getattr(delivery, device) == tuple(angles)
+        assert delivery.mu == tuple(mu)
+        with pytest.raises(ValueError, match=f"Cannot determine the {device} rotation"):
+            delivery.to_dicom(template)

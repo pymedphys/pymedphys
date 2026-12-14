@@ -169,11 +169,26 @@ def refuse_lost_waypoints(recorded, beam_by_control_point):
     for index in np.flatnonzero(gaps):
         start, end = retained[index : index + 2]
         for device in ("gantry", "collimator"):
-            path = np.asarray(getattr(recorded, device)[start : end + 1], dtype=float)
-            sign = 1 if path[-1] >= path[0] else -1
-            progress = np.remainder((path - path[0]) * sign, 360)
-            progress[utilities.equivalent_orientations(path, path[0])] = 0
-            if not np.all(np.isfinite(progress)) or np.any(np.diff(progress) < 0):
+            path = np.asarray(getattr(recorded, device)[start : end + 1])
+            # Apply exactly the writer's ambiguity and stationary alias
+            # rules to each step before comparing it with the proposed
+            # replacement. Modulo progress alone can hide a long rewind.
+            try:
+                _, directions = utilities.angle_dd2dcm(path, device)
+                _, replacement = utilities.angle_dd2dcm(path[[0, -1]], device)
+            except ValueError as error:
+                raise ValueError(
+                    f"Cannot reduce the recorded beam-off {device} path. {error}"
+                ) from error
+
+            # Both lists end in NONE. Any other direction must agree,
+            # and the combined travel cannot include an extra revolution.
+            moving = np.asarray(directions[:-1]) != "NONE"
+            steps = np.diff(path.astype(float))
+            if (
+                set(directions) != set(replacement)
+                or np.sum(np.abs(steps[moving])) >= 360
+            ):
                 raise ValueError(
                     f"Writing only the retained control points would change the "
                     f"recorded beam-off {device} path."
