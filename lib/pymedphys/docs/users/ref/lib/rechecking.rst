@@ -206,9 +206,11 @@ directory, and repeat dependent calculations.
 MetersetMap demo and reports
 ----------------------------
 
-Select **Demo Data** to use the archive settings. The app recognises the
-unchanged configuration from Zenodo record 4579973 and translates it in
-memory. It leaves existing files untouched. For a customised extraction,
+Select **Demo Data** in a fresh directory to use the current settings from
+`Zenodo record 25195154 <https://doi.org/10.5281/zenodo.25195154>`_.
+In an existing directory, the app translates the unedited configuration
+from record 4579973 in memory and leaves the files untouched.
+For a customised extraction,
 back up the entire directory. Update just the ``[gamma]`` table in
 ``pymedphys-gui-demo/config.toml`` with your verified criteria and remove
 ``quiet``. The original example uses these values.

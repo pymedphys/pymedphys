@@ -25,6 +25,7 @@ need no download.
 
 import io
 import re
+import tomllib
 
 from pymedphys._imports import pydicom, pytest
 
@@ -41,6 +42,18 @@ GAMMA_SUMMARY = re.compile(
     r"Local Gamma \(2% MU / 0\.5 mm, 20% MU cutoff\)\s+Passed (?P<percent>[\d.]+)% "
     r"\((?P<passed>\d+) of (?P<analysed>\d+) analysed points\)"
 )
+
+
+def test_downloaded_demo_has_current_gamma_settings(demo_directory):
+    """Check the archive before the app can translate a legacy configuration."""
+    with (demo_directory / "config.toml").open("rb") as config:
+        assert tomllib.load(config)["gamma"] == {
+            "dose_criterion_percent": 2,
+            "distance_criterion_mm": 0.5,
+            "normalisation": "local",
+            "gamma_cap": 5,
+            "lower_dose_cutoff_percent": 20,
+        }
 
 
 def _load_demo_metersetmap():
