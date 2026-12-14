@@ -15,18 +15,28 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from pymedphys._imports import pydicom
 
 from pymedphys._dicom.uid import generate_uid
 from pymedphys._version import __version__
 
+from .qualification import set_derived_qualification
 
-def identify_derived_instance(dataset: pydicom.Dataset, description: str) -> None:
+
+def identify_derived_instance(
+    dataset: pydicom.Dataset,
+    description: str,
+    *,
+    sources: Sequence[pydicom.Dataset] | None = None,
+) -> None:
     """Identify a new RT series and its creator on an independent copy.
 
     PS3.3 C.8.8.1 and C.7.5.1 describe the series and producing equipment.
     Preserve the study, spatial frame, and beam-level treatment equipment.
     """
+    set_derived_qualification(dataset, sources)
     dataset.SOPInstanceUID = generate_uid()
     dataset.SeriesInstanceUID = generate_uid()
     dataset.SeriesDescription = description

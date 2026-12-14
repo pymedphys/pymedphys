@@ -33,6 +33,7 @@ from .dose_io import (
 )
 from .header import patient_ids_in_datasets_are_equal
 from .utilities.derived import identify_derived_instance
+from .utilities.qualification import set_summed_image_qualification
 
 
 def _plan_references(datasets):
@@ -255,12 +256,17 @@ def _derived_dose(datasets, plans):
     result.SOPClassUID = pydicom.uid.RTDoseStorage
     result.DoseSummationType = "PLAN" if len(datasets) == 1 else "MULTI_PLAN"
     result.DoseComment = "Summed Dose"
+    set_summed_image_qualification(result, datasets)
 
     # The new distribution has its own source references. Histograms,
     # isodose levels, point doses, and normalisations require recalculation.
     for key in (
         "ContentDate",
         "ContentTime",
+        "ImageComments",
+        "BurnedInAnnotation",
+        "LossyImageCompressionMethod",
+        "LossyImageCompressionRatio",
         # Omit optional source Image Type (PS3.3 C.7.6.1.1.2). The
         # composition is described by the new derivation and source codes.
         "ImageType",
@@ -286,7 +292,7 @@ def _derived_dose(datasets, plans):
     if plans:
         result.ReferencedRTPlanSequence = plans
     _decode_implicit_dose_metadata(result)
-    identify_derived_instance(result, "PyMedPhys summed dose")
+    identify_derived_instance(result, "PyMedPhys summed dose", sources=datasets)
 
     # PS3.16 CIDs 7220 and 7221. Never attribute a sum to just its first dose.
     result.DerivationCodeSequence = [_dcm_code("121370", "Composed from prior doses")]
@@ -363,11 +369,19 @@ def sum_doses_in_datasets(
         Read the new counts with Dose Grid Scaling. The source Real World
         Value Mapping Sequence is omitted. Recalculate histograms for this dose.
 
+        Any synthetic contribution sets Synthetic Data to YES. NO requires
+        unanimous declarations. RESEARCH or SERVICE restrictions carry over
+        to the sum. Source PRODUCT status cannot qualify the new operation.
+        The sum retains warnings about lossy compression and recognisable
+        features without asserting that the new pixels are free of them.
+
     Raises
     ------
     ValueError
         If doses have incompatible quantities, calculation metadata or
         coordinates, use Big Endian, or yield a negative or non-finite sum.
+        Also for invalid content labels, mixed RESEARCH and SERVICE doses,
+        burned-in annotation, or disagreement about declared phantom content.
     """
     plans = _validate_doses(datasets)
     try:

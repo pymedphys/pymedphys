@@ -600,3 +600,132 @@ def test_sum_preserves_calculation_model_without_inheriting_its_signature(implic
         if isinstance(medium, bytes):
             medium = medium.decode("ascii").strip()
         assert medium == "DOSE_TO_MEDIUM"
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "attribute, left, right, expected",
+    [
+        ("ContentQualification", "PRODUCT", "PRODUCT", None),
+        ("ContentQualification", "PRODUCT", None, None),
+        ("ContentQualification", "PRODUCT", "RESEARCH", "RESEARCH"),
+        ("ContentQualification", "PRODUCT", "SERVICE", "SERVICE"),
+        ("ContentQualification", "RESEARCH", None, "RESEARCH"),
+        ("ContentQualification", "SERVICE", "", "SERVICE"),
+        ("ContentQualification", "RESEARCH", "RESEARCH", "RESEARCH"),
+        ("ContentQualification", "SERVICE", "SERVICE", "SERVICE"),
+        ("ContentQualification", None, None, None),
+        ("SyntheticData", "YES", "NO", "YES"),
+        ("SyntheticData", "YES", "YES", "YES"),
+        ("SyntheticData", "YES", None, "YES"),
+        ("SyntheticData", "NO", "NO", "NO"),
+        ("SyntheticData", "NO", None, None),
+        ("SyntheticData", "NO", "", None),
+        ("SyntheticData", None, None, None),
+    ],
+)
+def test_sum_qualifies_the_new_content_in_either_order(
+    attribute, left, right, expected
+):
+    sources = [_plan_dose(1), _plan_dose(2)]
+    for source, value in zip(sources, (left, right), strict=True):
+        if value is not None:
+            setattr(source, attribute, value)
+    originals = copy.deepcopy(sources)
+    for ordered in (sources, sources[::-1]):
+        summed = dose.sum_doses_in_datasets(ordered)
+        for result in (summed, _round_trip(summed)):
+            if expected is None:
+                assert attribute not in result
+            else:
+                assert result[attribute].VR == "CS"
+                assert result.get(attribute) == expected
+        assert sources == originals
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "attribute, left, right",
+    [
+        ("ContentQualification", "RESEARCH", "SERVICE"),
+        ("ContentQualification", "RESEARCH", "UNKNOWN"),
+        ("ContentQualification", "SERVICE", ["RESEARCH", "PRODUCT"]),
+        ("SyntheticData", "YES", "UNKNOWN"),
+        ("SyntheticData", "YES", ["NO", "YES"]),
+    ],
+)
+def test_sum_refuses_ambiguous_content_labels(attribute, left, right):
+    first, second = _plan_dose(1), _plan_dose(2)
+    setattr(first, attribute, left)
+    setattr(second, attribute, right)
+    for ordered in ([first, second], [second, first]):
+        with pytest.raises(ValueError, match=attribute):
+            dose.sum_doses_in_datasets(ordered)
+
+
+@pytest.mark.pydicom
+def test_only_a_middle_source_declares_restrictions_and_lossy_history():
+    sources = [_plan_dose(n) for n in (1, 2, 3)]
+    for source in sources:
+        source.ContentQualification = "PRODUCT"
+        source.SyntheticData = "NO"
+        source.LossyImageCompression = "00"
+        source.BurnedInAnnotation = "NO"
+        source.RecognizableVisualFeatures = "NO"
+        source.ImageComments = "Original dose"
+    middle = sources[1]
+    middle.ContentQualification = "SERVICE"
+    middle.SyntheticData = "YES"
+    middle.LossyImageCompression = "01"
+    middle.LossyImageCompressionRatio = 5
+    middle.LossyImageCompressionMethod = "ISO_10918_1"
+    middle.RecognizableVisualFeatures = "YES"
+    for start in range(3):
+        ordered = sources[start:] + sources[:start]
+        saved = _round_trip(dose.sum_doses_in_datasets(ordered))
+        assert saved.SyntheticData == "YES"
+        assert saved.ContentQualification == "SERVICE"
+        assert saved.LossyImageCompression == "01"
+        assert saved.RecognizableVisualFeatures == "YES"
+        assert "BurnedInAnnotation" not in saved
+        assert "LossyImageCompressionRatio" not in saved
+        assert "LossyImageCompressionMethod" not in saved
+        assert "ImageComments" not in saved
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "attribute, value",
+    [("QualityControlImage", "YES"), ("BurnedInAnnotation", "YES")],
+)
+def test_sum_rejects_incompatible_image_content(attribute, value):
+    first, second = _plan_dose(1), _plan_dose(2)
+    setattr(first, attribute, "NO")
+    setattr(second, attribute, value)
+    for ordered in ([first, second], [second, first]):
+        with pytest.raises(ValueError, match=attribute):
+            dose.sum_doses_in_datasets(ordered)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("control", ["NO", "YES", "BOTH"])
+def test_sum_preserves_matching_quality_control_declarations(control):
+    sources = [_plan_dose(1), _plan_dose(2)]
+    for ds in sources:
+        ds.QualityControlImage = control
+    assert dose.sum_doses_in_datasets(sources).QualityControlImage == control
+    del sources[1].QualityControlImage
+    for ordered in (sources, sources[::-1]):
+        if control == "NO":
+            assert "QualityControlImage" not in dose.sum_doses_in_datasets(ordered)
+        else:
+            with pytest.raises(ValueError, match="QualityControlImage"):
+                dose.sum_doses_in_datasets(ordered)
+
+
+@pytest.mark.pydicom
+def test_sum_rejects_invalid_qualification_vr():
+    first, second = _plan_dose(1), _plan_dose(2)
+    second.add_new(0x00189004, "LO", "RESEARCH")
+    with pytest.raises(ValueError, match="ContentQualification"):
+        dose.sum_doses_in_datasets([first, second])

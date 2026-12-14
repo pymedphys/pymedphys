@@ -175,3 +175,17 @@ def test_part_10_after_ordinary_and_enforced_save(tmp_path, kind, implicit, enfo
     )
     assert saved.SOPInstanceUID != source.SOPInstanceUID
     assert meta.ImplementationClassUID == pydicom.uid.PYDICOM_IMPLEMENTATION_UID
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("qualification", ["PRODUCT", "SERVICE", "RESEARCH"])
+@pytest.mark.parametrize("synthetic", ["YES", "NO"])
+def test_reconstructed_plan_does_not_claim_source_approval(qualification, synthetic):
+    template = _input("plan", True)
+    template.ContentQualification = qualification
+    template.SyntheticData = synthetic
+    saved = _round_trip(_derive(_round_trip(template)))
+    assert saved.get("ContentQualification") == (
+        None if qualification == "PRODUCT" else qualification
+    )
+    assert saved.get("SyntheticData") == ("YES" if synthetic == "YES" else None)

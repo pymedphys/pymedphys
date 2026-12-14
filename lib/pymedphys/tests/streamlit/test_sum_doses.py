@@ -260,3 +260,51 @@ def test_export_requires_identified_compatible_doses(attribute, value, message):
         pytest.raises(ValueError, match=message),
     ):
         sum_doses._load_and_check_files_valid([object(), object()])
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("implicit", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("qualification", ["RESEARCH", "SERVICE", None])
+def test_download_qualifies_all_contributing_doses(implicit, reverse, qualification):
+    syntax = (
+        pydicom.uid.ImplicitVRLittleEndian
+        if implicit
+        else pydicom.uid.ExplicitVRLittleEndian
+    )
+    uploads = []
+    for index, ds in enumerate(_datasets(0.0), start=1):
+        _file_format(ds)
+        ds.file_meta.TransferSyntaxUID = syntax
+        ds.FrameOfReferenceUID = "2.25.900"
+        plan = pydicom.Dataset()
+        plan.ReferencedSOPClassUID = pydicom.uid.RTPlanStorage
+        plan.ReferencedSOPInstanceUID = f"2.25.{index}"
+        ds.ReferencedRTPlanSequence = [plan]
+        if index == 1:
+            ds.SyntheticData = "NO"
+            ds.ContentQualification = "PRODUCT"
+        elif qualification:
+            ds.SyntheticData = "YES"
+            ds.ContentQualification = qualification
+        stream = io.BytesIO()
+        ds.save_as(stream, enforce_file_format=True)
+        stream.seek(0)
+        uploads.append(stream)
+
+    with mock.patch.object(sum_doses, "st") as st:
+        st.columns.return_value = (mock.MagicMock(), mock.MagicMock())
+        st.file_uploader.return_value = uploads[::-1] if reverse else uploads
+        st.button.return_value = True
+        sum_doses.main()
+        st.download_button.assert_called_once()
+        payload = st.download_button.call_args.kwargs["data"]
+
+    saved = pydicom.dcmread(io.BytesIO(payload))
+    assert saved.file_meta.TransferSyntaxUID == syntax
+    if qualification:
+        assert saved.ContentQualification == qualification
+        assert saved.SyntheticData == "YES"
+    else:
+        assert "ContentQualification" not in saved
+        assert "SyntheticData" not in saved
