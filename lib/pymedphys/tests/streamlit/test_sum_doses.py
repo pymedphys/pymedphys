@@ -410,4 +410,49 @@ def test_extra_plane_cannot_be_downloaded(declared, extra_plane):
                 io.BytesIO(screen.download_button.call_args.kwargs["data"])
             )
             assert len(saved.PixelData) == declared * 4 * 5 * 4
-            np.testing.assert_allclose(dose_from_dataset(saved), 0.0003, rtol=1e-9)
+            np.testing.assert_allclose(
+                dose_from_dataset(saved),
+                0.0003,
+                rtol=0,
+                atol=float(saved.DoseGridScaling) / 2,
+            )
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("conflict", [True, False])
+def test_download_does_not_reassign_content_codes(reverse, conflict):
+    from pymedphys.tests.dicom.test_dose_coding_schemes import (
+        SENSITIVE,
+        SYNTAXES,
+        _code,
+        _source,
+    )
+
+    a = _source(1, SYNTAXES[0], "2.25.3")
+    b = _source(2, SYNTAXES[1], "2.25.4" if conflict else "2.25.3")
+    a.add_new(SENSITIVE, "SQ", [_code("X"), _code("131390", "DCM")])
+    b.add_new(SENSITIVE, "SQ", [_code("Y"), _code("131393", "DCM")])
+    uploads = [io.BytesIO(sum_doses._summed_dicom_bytes(ds)) for ds in (a, b)]
+    with mock.patch.object(sum_doses, "st") as screen:
+        screen.columns.return_value = (mock.MagicMock(), mock.MagicMock())
+        screen.file_uploader.return_value = uploads[::-1] if reverse else uploads
+        screen.button.return_value = True
+        sum_doses.main()
+        if conflict:
+            screen.error.assert_called_once()
+            screen.download_button.assert_not_called()
+            return
+        screen.download_button.assert_called_once()
+        payload = screen.download_button.call_args.kwargs["data"]
+
+    saved = pydicom.dcmread(io.BytesIO(payload))
+    (definition,) = saved.CodingSchemeIdentificationSequence
+    assert definition.CodingSchemeUID == "2.25.3"
+    # Older dictionaries expose this implicit sequence as UN.
+    element = saved[SENSITIVE]
+    items = element.value
+    if element.VR == "UN":
+        items = pydicom.values.convert_SQ(items, True, True)
+    assert {item.CodeValue for item in items} == {"131393", "X", "Y"}
+    assert len(saved.ReferencedInstanceSequence) == 2

@@ -16,12 +16,14 @@
 
 """Shared RT Dose decoding, scaling and quantity declarations."""
 
+from functools import cache
 from typing import NamedTuple
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
 from .compat import ensure_transfer_syntax
+from .deidentify.codes import load_coding_schemes
 from .utilities.derived import decode_implicit_sequence
 
 
@@ -115,6 +117,70 @@ def _single_item(dataset, tag: int, encodings: list[str]):
     return items[0]
 
 
+class _Scheme(NamedTuple):
+    designator: str
+    version: str | None
+    uid: str | None
+    registry: str | None
+    external_id: str | None
+
+
+@cache
+def _standard_schemes():
+    return {s.designator: s.uid for s in load_coding_schemes().rows if s.uid}
+
+
+def _coding_schemes(ds):
+    """Read the instance-wide dictionary in PS3.3 Table C.12-1."""
+    definitions = {}
+    for entry in ds.get("CodingSchemeIdentificationSequence", ()):
+        name = _term(entry, "CodingSchemeDesignator")
+        uid = _term(entry, "CodingSchemeUID")
+        if not name:
+            raise ValueError("Missing coding scheme designator.")
+        if uid and not pydicom.uid.UID(uid).is_valid:
+            raise ValueError("Invalid coding scheme UID.")
+        if name in _standard_schemes() and uid != _standard_schemes()[name]:
+            raise ValueError("Explicit coding scheme conflicts with DICOM PS3.16.")
+        # A registered UID identifies the scheme even when only one
+        # source provides the optional registry details.
+        scheme = _Scheme(
+            name,
+            _term(entry, "CodingSchemeVersion"),
+            uid,
+            None if uid else _term(entry, "CodingSchemeRegistry"),
+            None if uid else _term(entry, "CodingSchemeExternalID"),
+        )
+        if name in definitions and definitions[name][0] != scheme:
+            raise ValueError("Conflicting coding scheme definitions.")
+        definitions[name] = (scheme, entry)
+    return definitions
+
+
+def _local_scheme(definitions, code):
+    if code.scheme not in definitions:
+        return None
+    scheme, _ = definitions[code.scheme]
+    if scheme.version and code.version and scheme.version != code.version:
+        raise ValueError("Conflicting coding scheme versions.")
+    if not scheme.uid and not (scheme.registry and scheme.external_id):
+        raise ValueError("Cannot verify the referenced local coding scheme.")
+    if scheme.designator in _standard_schemes():
+        return None
+    return scheme
+
+
+def _used_schemes(ds, codes):
+    # Preserve the public four-field code tuple. Keep only immutable
+    # identities for the dictionaries actually used by this quantity.
+    definitions = _coding_schemes(ds)
+    return frozenset(
+        scheme
+        for code in codes
+        if code is not None and (scheme := _local_scheme(definitions, code)) is not None
+    )
+
+
 class _DoseMetadata(NamedTuple):
     units: str | None
     kind: str | None
@@ -126,6 +192,7 @@ class _DoseMetadata(NamedTuple):
     normalisation_dose: float | None = None
     normalisation_units: str | None = None
     normalisation_units_code: _DoseCode | None = None
+    schemes: frozenset[_Scheme] = frozenset()
 
 
 def _is_gray_unit(code: _DoseCode | None) -> bool:
@@ -193,7 +260,8 @@ def _dose_metadata(dataset) -> _DoseMetadata:
             raise ValueError("DoseType CODED requires an interpreted type code.")
         if metadata.intent is None:
             raise ValueError("DoseType CODED requires an intent code.")
-    return metadata
+    codes = (metadata.units_code, metadata.type_code, metadata.intent, *modifiers)
+    return metadata._replace(schemes=_used_schemes(dataset, codes))
 
 
 def _code_identity(code: _DoseCode | None):

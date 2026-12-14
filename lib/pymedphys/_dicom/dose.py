@@ -332,6 +332,9 @@ def _reference_quantity(grid: DoseGrid) -> tuple[str | None, object]:
 
 def check_dose_compatibility(reference: DoseGrid, evaluation: DoseGrid) -> None:
     """Fail before comparing incompatible RT Dose quantities (PS3.3 C.8.8.3)."""
+    # These identifiers are internal to the grid and survive relative_to.
+    if reference._metadata.schemes != evaluation._metadata.schemes:  # pylint: disable=protected-access
+        raise ValueError("Gamma requires matching RT Dose coding scheme identities.")
     for name, term, other, code, other_code in (
         (
             "DoseUnits",

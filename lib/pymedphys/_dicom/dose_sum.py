@@ -27,9 +27,13 @@ from .compat import format_decimal_string
 from .coords import _COORDINATE_ACCEPTANCE_TOLERANCE_MM, dose_grid_alignment
 from .dose_io import (
     _check_dose_encoding,
+    _code,
+    _coding_schemes,
     _code_identity,
     _code_sequence,
     _dose_metadata,
+    _local_scheme,
+    _used_schemes,
     dose_from_dataset,
 )
 from .header import patient_ids_in_datasets_are_equal
@@ -127,14 +131,27 @@ def _calculation_models(ds, encodings):
     return models
 
 
+def _nested_codes(items):
+    for item in items or ():
+        if "CodingSchemeDesignator" in item:
+            yield _code(item)
+        for element in item:
+            if element.VR == "SQ":
+                yield from _nested_codes(element.value)
+
+
 def _calculation_context(ds):
     """Require matching declarations before retaining any of them on a sum."""
     info = _dose_metadata(ds)
     encodings = pydicom.charset.convert_encodings(ds.get("SpecificCharacterSet"))
+    models = _calculation_models(ds, encodings)
+    interpretation = _code_sequence(ds, 0x30040023, encodings)
+    codes = (*_nested_codes(models), *_nested_codes(interpretation))
     return {
+        "coding scheme": info.schemes | _used_schemes(ds, codes),
         "dose calculation medium": _dose_medium(ds),
-        "dose calculation model": _calculation_models(ds, encodings),
-        "radiobiological interpretation": _code_sequence(ds, 0x30040023, encodings),
+        "dose calculation model": models,
+        "radiobiological interpretation": interpretation,
         "tissue heterogeneity correction": ds.get("TissueHeterogeneityCorrection"),
         "spatial transform": ds.get("SpatialTransformOfDose"),
         "spatial registration": ds.get("ReferencedSpatialRegistrationSequence"),
@@ -252,23 +269,62 @@ def _decode_implicit_dose_metadata(ds):
         ds.add_new(0x30040084, "CS", medium)
 
 
+def _import_code_definitions(result, codes, dictionaries):
+    # A designator has a single meaning throughout the instance. Never
+    # bind an existing local code to a newly imported dictionary.
+    retained = _coding_schemes(result)
+    for code, source in codes:
+        name = code.scheme
+        identity = _local_scheme(source, code)
+        if any(
+            name in other and _local_scheme(other, code) != identity
+            for other in dictionaries
+        ):
+            raise ValueError("Conflicting coding scheme for sensitive content.")
+        if identity is None or name in retained:
+            continue
+        if any(e.tag == 0x00080102 and e.value == name for e in result.iterall()):
+            raise ValueError("Cannot redefine an existing local coding scheme.")
+        retained[name] = source[name]
+    if retained:
+        result.CodingSchemeIdentificationSequence = [
+            copy.deepcopy(entry) for _, entry in retained.values()
+        ]
+
+
 def _combine_sensitivity(result, datasets):
-    # PS3.3 C.12.1.1.11. Multiple local categories may apply. None
-    # cancels another, and the order of the items is immaterial.
+    # PS3.3 C.12.1.1.11. A negative assessment of one source cannot
+    # qualify a new instance. Keep positive categories and their mappings.
     tag = 0x0008001D
     if not any(tag in ds for ds in datasets):
         return
     encodings = pydicom.charset.convert_encodings(result.get("SpecificCharacterSet"))
+    if any(
+        pydicom.charset.convert_encodings(ds.get("SpecificCharacterSet")) != encodings
+        for ds in datasets
+    ):
+        raise ValueError("Use a common character set for sensitive content codes.")
+
+    dictionaries = [_coding_schemes(ds) for ds in datasets]
+    imported = []
     items = []
-    for ds in datasets:
-        if (
-            pydicom.charset.convert_encodings(ds.get("SpecificCharacterSet"))
-            != encodings
-        ):
-            raise ValueError("Use a common character set for sensitive content codes.")
+    identifying = False
+    for ds, definitions in zip(datasets, dictionaries, strict=True):
         for item in _code_sequence(ds, tag, encodings) or ():
+            # PS3.3 Table 8.8-1 permits equivalent codes inside the item.
+            codes = [_code(item), *map(_code, item.get("EquivalentCodeSequence", ()))]
+            dcm = {c.value for c in codes if c.scheme == "DCM"}
+            if "131390" in dcm:
+                if len(dcm) > 1:
+                    raise ValueError("Conflicting sensitive content assessments.")
+                continue
+            identifying |= "131393" in dcm
+            imported.extend((code, definitions) for code in codes)
             if item not in items:
                 items.append(copy.deepcopy(item))
+    _import_code_definitions(result, imported, dictionaries)
+    if result.get("RecognizableVisualFeatures") == "YES" and not identifying:
+        items.append(_dcm_code("131393", "Identifying Content"))
     if items:
         result.add_new(tag, "SQ", items)
     elif tag in result:
@@ -282,7 +338,6 @@ def _derived_dose(datasets, plans):
     result.DoseSummationType = "PLAN" if len(datasets) == 1 else "MULTI_PLAN"
     result.DoseComment = "Summed Dose"
     set_summed_image_qualification(result, datasets)
-    _combine_sensitivity(result, datasets)
 
     # The new distribution has its own source references. Histograms,
     # isodose levels, point doses, and normalisations require recalculation.
@@ -319,6 +374,7 @@ def _derived_dose(datasets, plans):
     if plans:
         result.ReferencedRTPlanSequence = plans
     _decode_implicit_dose_metadata(result)
+    _combine_sensitivity(result, datasets)
     identify_derived_instance(result, "PyMedPhys summed dose", sources=datasets)
 
     # PS3.16 CIDs 7220 and 7221. Never attribute a sum to just its first dose.
