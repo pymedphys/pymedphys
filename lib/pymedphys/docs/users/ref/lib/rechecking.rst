@@ -224,7 +224,11 @@ delivery import, complexity scoring, map calculation, and export.
 The readers require at least two points per participating beam and check
 the count, zero-based index order, and cumulative weights. A file with
 points removed and the count and indices rewritten consistently can still
-pass. Compare positions and weights with the planning system.
+pass. Compare positions and weights with the planning system. Check
+short intervals across beam boundaries and any assignment involving
+a moving zero-MU template beam. Rounding could turn exposure into a
+hold. Use the original decimal strings when checking the source. Digits
+already lost to rounded input cannot be recovered.
 
 Regenerate maps from the source control points. Check each beam number,
 energy, meterset, jaw and leaf position, and rotation direction after

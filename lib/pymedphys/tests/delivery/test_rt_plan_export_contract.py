@@ -616,3 +616,22 @@ def test_asymmetric_jaw_requires_exactly_one_pair(positions):
         point.BeamLimitingDevicePositionSequence[0].LeafJawPositions = positions
     with pytest.raises(ValueError, match="jaw pair"):
         pymedphys.Delivery.from_dicom(plan)
+
+
+def test_decimal_final_weight_does_not_require_implicit_float_comparison(tmp_path):
+    from decimal import FloatOperation, localcontext
+
+    path = tmp_path / "template.dcm"
+    _write_synthetic_rt_plan(_template(), path)
+    previous = pydicom.config.use_DS_decimal
+    try:
+        pydicom.config.DS_decimal(True)
+        template = pydicom.dcmread(path)
+        delivery = pymedphys.Delivery.from_dicom(template)
+        with localcontext(prec=3) as context:
+            context.traps[FloatOperation] = True
+            written = delivery.to_dicom(template)
+        saved = _save_and_read(written, tmp_path / "derived.dcm")
+        assert pymedphys.Delivery.from_dicom(saved).mu == delivery.mu
+    finally:
+        pydicom.config.DS_decimal(previous)

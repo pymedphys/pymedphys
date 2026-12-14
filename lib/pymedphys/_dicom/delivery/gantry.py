@@ -42,31 +42,21 @@ def zero_meterset_gantry_steps(beam):
     return tuple(zip(angles[:-1], angles[1:], directions, strict=True))
 
 
-def possible_irradiation_steps(points, steps):
+def possible_irradiation_steps(beam, steps):
     """Use increases in cumulative meterset weight to locate irradiation."""
     if not steps:
         return steps
 
     try:
-        weights = np.asarray(
-            [point.get("CumulativeMetersetWeight") for point in points], dtype=float
-        )
+        weights = utilities.meterset_from_weights(beam, 1.0)
     except (TypeError, ValueError):
+        # Missing, inconsistent or indistinguishable weights cannot exclude
+        # an interval from the set of possible irradiation angles.
         return steps
 
-    changes = np.diff(weights)
-    if (
-        np.all(np.isfinite(weights))
-        and weights[0] == 0
-        and np.all(changes >= 0)
-        and np.any(changes > 0)
-    ):
-        return tuple(
-            step for step, change in zip(steps, changes, strict=True) if change > 0
-        )
-
-    # Empty, invalid, or constant weights cannot locate an irradiating step.
-    return steps
+    return tuple(
+        step for step, change in zip(steps, np.diff(weights), strict=True) if change > 0
+    )
 
 
 def same_orientation(first, last):

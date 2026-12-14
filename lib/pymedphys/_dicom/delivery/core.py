@@ -365,7 +365,17 @@ class DeliveryDicom(DeliveryBase):
         if not delivery_data_by_beam_sequence:
             return None
 
-        return cls.combine(*delivery_data_by_beam_sequence)
+        combined = cls.combine(*delivery_data_by_beam_sequence)
+        # A small step representable within one beam can disappear when
+        # added to the cumulative meterset of previous beams.
+        irradiation = np.concatenate(
+            [np.diff(beam.mu, prepend=0) > 0 for beam in delivery_data_by_beam_sequence]
+        )
+        if not np.all(np.isfinite(combined.mu)) or not np.array_equal(
+            np.diff(combined.mu, prepend=0) > 0, irradiation
+        ):
+            raise ValueError("Cannot preserve meterset intervals when combining beams.")
+        return combined
 
     def to_dicom(self, dicom_template, fraction_group_number=None):
         """Write this delivery into a copy of an RT Plan template.
@@ -680,7 +690,7 @@ class DeliveryDicom(DeliveryBase):
         final_cumulative_meterset_weight = beam.FinalCumulativeMetersetWeight
         if not (
             math.isfinite(final_cumulative_meterset_weight)
-            and final_cumulative_meterset_weight >= sys.float_info.min
+            and float(final_cumulative_meterset_weight) >= sys.float_info.min
         ):
             raise ValueError(
                 "Delivery.to_dicom needs each template beam's Final "
@@ -755,9 +765,7 @@ class DeliveryDicom(DeliveryBase):
             steps = gantry.zero_meterset_gantry_steps(beam)
             angle = gantry.static_gantry_angle(steps)
             if angle is None:
-                irradiation = gantry.possible_irradiation_steps(
-                    beam.get("ControlPointSequence"), steps
-                )
+                irradiation = gantry.possible_irradiation_steps(beam, steps)
                 uncertain_coverage |= gantry.possible_gantry_overlap(
                     irradiation, measured_angles
                 )

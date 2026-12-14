@@ -593,3 +593,23 @@ def test_angle_only_data_cannot_choose_a_fraction_group_from_a_signed_jump():
     _assert_each_field_keeps_its_meterset_energy_and_jaws(
         written, [(40, 6, 20), (40, 15, 40)]
     )
+
+
+@pytest.mark.parametrize("last_digit", ["0", "1", "2"])
+def test_zero_meterset_beam_cannot_lose_an_irradiating_step(last_digit):
+    narrow = _field(1, 20, 6, 20)
+    moving = _prepositioned_field(0, 0, 20)
+    first, start, end = moving.ControlPointSequence
+    first.GantryRotationDirection = "NONE"
+    start.CumulativeMetersetWeight = "9999990000000000"
+    end.CumulativeMetersetWeight = "999999000000000" + last_digit
+    moving.FinalCumulativeMetersetWeight = end.CumulativeMetersetWeight
+    plan = _plan_referencing((narrow, 40.0), (moving, 0.0))
+    measured = pymedphys.Delivery.from_dicom(plan)
+    if last_digit == "0":
+        # A genuine hold during motion. Only the stationary field could match.
+        written = measured.to_dicom(plan, fraction_group_number=1)
+        assert written.BeamSequence[1] == moving
+    else:
+        with pytest.raises(ValueError, match="zero-meterset template beam received"):
+            measured.to_dicom(plan, fraction_group_number=1)

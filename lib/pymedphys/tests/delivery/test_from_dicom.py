@@ -1078,3 +1078,16 @@ def test_a_small_step_near_the_final_weight_cannot_become_a_hold(middle):
     beam = _beam(1, 0, ["0", middle, final], final)
     with pytest.raises(ValueError, match="Cumulative Meterset Weights"):
         pymedphys.Delivery.from_dicom(_plan_referencing((beam, 100)))
+
+
+def test_combining_beams_cannot_turn_irradiation_into_a_hold():
+    first = _beam(1, 0, (0, 1), 1)
+    second = _beam(2, 20, (0, "1e-17", 1), 1)
+    # Alone the first step is positive, but adding 1e-15 MU to 100 rounds
+    # back to 100 in float64.
+    single = pymedphys.Delivery.from_dicom(_plan_referencing((second, 100.0)))
+    assert single.mu[1] > 0
+    with pytest.raises(ValueError, match="combining beams"):
+        pymedphys.Delivery.from_dicom(
+            _plan_referencing((first, 100.0), (second, 100.0))
+        )
