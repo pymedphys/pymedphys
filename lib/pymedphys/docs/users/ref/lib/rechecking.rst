@@ -138,6 +138,13 @@ zero and at 180 degrees, including during holds. Have the planning team
 reassess any beam time limit. A 3 s limit would interrupt 120 MU at
 600 MU/min even before accounting for any holds.
 
+Repeat **unselected** maps too if the recorded angles fell outside
+±500 degrees and assertions were off or their status is unknown. With
+``python -O``, two identical fields at 0 and 540 degrees delivering
+40 MU each could give 40 MU at the centre instead of 80 MU. Check both
+fields separately against the treatment record, and regenerate any
+comparisons and reports that used the partial map.
+
 Regenerate maps from the source control points. Check each beam number,
 energy, meterset, jaw and leaf position, and rotation direction after
 writing and reading back the plan. A correct total can conceal a transfer

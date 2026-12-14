@@ -138,7 +138,11 @@ scale of individual changes.**
   below. Recheck low-precision dose percentages too. [PR #2848](https://github.com/pymedphys/pymedphys/pull/2848), [PR #2850](https://github.com/pymedphys/pymedphys/pull/2850)
 - **MetersetMaps.** Recalculate `metersetmap.calculate` and
   `Delivery.metersetmap` maps made with mixed leaf widths or gantry-angle
-  groups. One row could lose the entire 10 MU of a 10 MU field. A split
+  groups. Also recalculate integrated maps made without an angle selection
+  if readings fell outside ±500° and assertions were disabled (for example,
+  `python -O`). A field at 540° could be silently lost, leaving 40 MU of
+  80 MU at the centre. [PR #2765](https://github.com/pymedphys/pymedphys/pull/2765)
+  One row could lose the entire 10 MU of a 10 MU field. A split
   could omit all the MU delivered across the angle boundary. [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
 - **Mosaiq.** Recheck session counts and offsets, including treatments
   exactly three hours apart. Two same-day treatments at 08:00 and 11:00

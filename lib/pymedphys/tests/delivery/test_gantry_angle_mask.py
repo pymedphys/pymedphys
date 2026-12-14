@@ -214,6 +214,44 @@ def test_metersetmap_keeps_run_reaching_binary_float_tolerance_boundary(
     assert np.max(second_map) == pytest.approx(40.0)
 
 
+@pytest.mark.parametrize("angle", [180.0, 540.0, -540.0])
+def test_integrated_map_keeps_both_fields_without_an_angular_window(angle):
+    _check_integrated_map(angle)
+
+
+def _check_integrated_map(angle):
+    delivery = _simple_beam_delivery([0, 0, angle, angle], [0, 40, 40, 80])
+    # Each field irradiates 40 mm x 50 mm at 40 MU. A map with a surviving
+    # 40 MU field but the other field missing can look plausible.
+    selected = delivery.metersetmap(gantry_angles=[0, 180])
+    for field in selected:
+        np.testing.assert_equal(field.max(), 40)
+        np.testing.assert_equal(field.sum(), 80000)
+    for integrated in (delivery.metersetmap(), delivery.metersetmap_grid().values):
+        np.testing.assert_equal(integrated.max(), 80)
+        np.testing.assert_equal(integrated.sum(), 160000)
+        np.testing.assert_array_equal(integrated, selected[0] + selected[1])
+
+
+def test_integrated_map_keeps_both_fields_under_python_optimise():
+    # np.testing checks still run with assertions disabled.
+    probe = textwrap.dedent(
+        """
+        from pymedphys.tests.delivery.test_gantry_angle_mask import _check_integrated_map
+
+        for angle in (180., 540., -540.):
+            _check_integrated_map(angle)
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-O", "-c", probe],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_metersetmap_keeps_overlapping_runs_separate_under_python_optimise():
     # Under python -O, main skipped its overlap assert and counted both 40 MU
     # runs in both masks (80/80 MU).

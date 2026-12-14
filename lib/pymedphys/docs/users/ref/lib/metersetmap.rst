@@ -124,6 +124,17 @@ permitted travel, and the uncertainty of its position measurements.
         largest_crossing = max(0.0, -openings.min())
         print(device, largest_crossing, "mm")
 
+Migrating integrated maps
+-------------------------
+
+An integrated map uses the entire delivery. Before 0.42, omitting
+``gantry_angles`` applied a window of ±500 degrees. With Python assertions
+disabled, a field outside that window could disappear from an otherwise
+plausible map. Recalculate from the original measurements if a reading was
+outside this range and you used ``python -O``, set ``PYTHONOPTIMIZE``, or
+cannot establish how Python was run. Check the peak and integrated MU
+against independently calculated fields, then repeat downstream comparisons.
+
 Select fields by gantry angle
 =============================
 
