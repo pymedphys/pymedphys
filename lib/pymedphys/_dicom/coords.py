@@ -215,6 +215,13 @@ class _DoseGridGeometry:
             encoded_basis,
         )
 
+    def check_pixel_shape(self, pixels):
+        """Each decoded plane needs its own physical position (C.8.8.3)."""
+        shape = tuple(axis.size for axis in self.local_axes[::-1])
+        # pydicom drops the frame axis of single-frame monochrome data.
+        if pixels.shape != shape and not (shape[0] == 1 and pixels.shape == shape[1:]):
+            raise ValueError("Decoded pixels do not match the RT Dose grid dimensions.")
+
     @property
     def xyz_to_pixel_dimensions(self):
         """Pixel array dimension corresponding to each patient x, y, z axis."""
@@ -450,13 +457,12 @@ def coords_in_datasets_are_equal(datasets: Sequence["pydicom.dataset.Dataset"]) 
 
 def dose_grid_alignment(datasets) -> tuple[bool, str | None]:
     """Return the decision and its own optional geometry diagnostic."""
-    # Quick shape (sanity) check
-    if not all(
-        ds.pixel_array.shape == datasets[0].pixel_array.shape for ds in datasets
-    ):
+    geometries = [_DoseGridGeometry.from_dataset(ds) for ds in datasets]
+    for ds, geometry in zip(datasets, geometries, strict=True):
+        geometry.check_pixel_shape(ds.pixel_array)
+    if any(ds.pixel_array.shape != datasets[0].pixel_array.shape for ds in datasets):
         return False, None
 
-    geometries = [_DoseGridGeometry.from_dataset(ds) for ds in datasets]
     maximum = max(
         (
             left.maximum_voxel_displacement(right)

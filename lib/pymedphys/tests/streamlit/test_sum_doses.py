@@ -376,3 +376,38 @@ def test_deferred_parser_diagnostic_is_not_an_alignment_message():
     with mock.patch.object(sum_doses, "st") as screen:
         sum_doses._sum_doses_showing_warnings([reopened, _plan_dose(2)])
     screen.warning.assert_not_called()
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("declared", [1, 3, 4])
+@pytest.mark.parametrize("extra_plane", [True, False])
+def test_extra_plane_cannot_be_downloaded(declared, extra_plane):
+    from pymedphys.tests.dicom.test_dose_sum import _plan_dose
+
+    uploads = []
+    for number in (1, 2):
+        ds = _plan_dose(number)
+        ds.NumberOfFrames = declared
+        if declared > 1:
+            ds.GridFrameOffsetVector = list(range(declared))
+        else:
+            del ds.GridFrameOffsetVector
+        ds.PixelData = np.full(
+            (declared + extra_plane, 4, 5), number, dtype="<u4"
+        ).tobytes()
+        uploads.append(io.BytesIO(sum_doses._summed_dicom_bytes(ds)))
+    with mock.patch.object(sum_doses, "st") as screen:
+        screen.columns.return_value = (mock.MagicMock(), mock.MagicMock())
+        screen.file_uploader.return_value = uploads
+        screen.button.return_value = True
+        sum_doses.main()
+        if extra_plane:
+            screen.error.assert_called_once()
+            screen.download_button.assert_not_called()
+        else:
+            screen.download_button.assert_called_once()
+            saved = pydicom.dcmread(
+                io.BytesIO(screen.download_button.call_args.kwargs["data"])
+            )
+            assert len(saved.PixelData) == declared * 4 * 5 * 4
+            np.testing.assert_allclose(dose_from_dataset(saved), 0.0003, rtol=1e-9)

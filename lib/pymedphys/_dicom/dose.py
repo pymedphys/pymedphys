@@ -53,6 +53,7 @@ def _patient_dose_arrays(dataset, *, storage_order=False):
     geometry = _DoseGridGeometry.from_dataset(dataset)
     x, y, z = geometry.dicom_axes()
     dose = dose_from_dataset(dataset)
+    geometry.check_pixel_shape(dose)
     # pydicom drops the slice dimension of a single-slice pixel array.
     slices = geometry.local_axes[2].size
     dose = dose.reshape(slices, int(dataset.Rows), int(dataset.Columns))
