@@ -102,6 +102,8 @@ def test_results_are_rejected_in_favour_of_their_arrays(function):
         function(results)
     with pytest.raises(TypeError, match=r"result\.values"):
         function(results[0])
+    with pytest.raises(TypeError, match=r"result\.values"):
+        function([[results[0]]])
     assert gamma_percent_passed(results[0].values) == pytest.approx(100)
 
 
@@ -217,3 +219,32 @@ def test_count_at_one_does_not_narrow_extended_precision():
     above = np.nextafter(np.longdouble(1), np.longdouble(2))
     counts = gamma_pass_counts(np.ma.array([1, above, -1], mask=[False, False, True]))
     assert (counts.passed, counts.analysed) == (1, 2)
+
+
+@pytest.mark.parametrize("mask,passed", [([True, False], 0), ([False, True], 1)])
+def test_hidden_pass_or_failure_stays_hidden_at_any_depth(mask, passed):
+    values = np.ma.array([0.5, 2.0], mask=mask)
+    for data in (values, [values], [[values]], (([values],),), np.ma.stack([values])):
+        assert gamma_pass_counts(data) == GammaPassCounts(passed, 1)
+        assert gamma_percent_passed(data) == 100 * passed
+
+
+def test_nested_masks_mix_with_arrays_and_retain_extended_precision():
+    above = np.nextafter(np.longdouble(1), np.longdouble(2))
+    hidden = np.ma.array([-1, above, 1], mask=[True, False, False])
+    data = [(hidden,), ([np.inf, np.nan, 0.5],)]
+    assert gamma_pass_counts(data) == GammaPassCounts(2, 4)
+    assert gamma_percent_passed(data) == 50
+    assert gamma_pass_counts([[np.ma.masked, 1]]) == GammaPassCounts(1, 1)
+
+
+def test_all_nested_values_excluded():
+    values = [[np.ma.array([0.5, 2], mask=True)]]
+    assert gamma_pass_counts(values) == GammaPassCounts(0, 0)
+    with pytest.raises(ValueError, match="No reference point was analysed"):
+        gamma_percent_passed(values)
+
+
+def test_ragged_masked_arrays_cannot_lose_their_masks():
+    with pytest.raises(ValueError):
+        gamma_pass_counts([[np.ma.array([0.5, 2], mask=[True, False])], [[1]]])

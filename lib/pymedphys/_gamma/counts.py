@@ -21,7 +21,7 @@ which as passing, so that a percentage always agrees with its counts.
 from __future__ import annotations
 
 import numbers
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from pymedphys._imports import numpy as np
@@ -91,6 +91,24 @@ class GammaPassCounts:
         return 100 * int(self.passed) / int(self.analysed)
 
 
+def _preserve_masks(values):
+    """Stack from the inside out before NumPy can discard an inner mask."""
+    if isinstance(values, Grid):
+        raise TypeError(RESULT_IS_NOT_AN_ARRAY)
+    if isinstance(values, Mapping):
+        raise TypeError(
+            "gamma is a mapping, not an array of gamma values. Pass one array "
+            "at a time, for example each of its values."
+        )
+    if isinstance(values, Sequence) and not isinstance(
+        values, (str, bytes, memoryview)
+    ):
+        parts = [_preserve_masks(item) for item in values]
+        if any(np.ma.isMaskedArray(item) for item in parts):
+            return np.ma.stack(parts)
+    return values
+
+
 def gamma_pass_counts(gamma) -> GammaPassCounts:
     """Count the analysed reference points of a gamma array and those that pass.
 
@@ -98,8 +116,8 @@ def gamma_pass_counts(gamma) -> GammaPassCounts:
     that :func:`pymedphys.gamma` did not analyse (below the lower dose
     cutoff, not selected by ``random_subset``, or with NaN dose left out by
     ``exclude_nan_reference``), so they are left out of both counts, as are
-    the masked values of a masked array. Positive infinity is an analysed
-    point that fails.
+    the masked values of a masked array, including arrays nested in lists
+    and tuples. Positive infinity is an analysed point that fails.
 
     Every NaN is taken to mark a point that was not analysed. Gamma from other
     software, or from :func:`pymedphys.gamma` before version 0.42.0, can also
@@ -132,22 +150,10 @@ def gamma_pass_counts(gamma) -> GammaPassCounts:
     --------
     pymedphys.gamma_percent_passed : The percentage alone.
     """
-    if isinstance(gamma, Grid) or (
-        isinstance(gamma, (list, tuple))
-        and any(isinstance(item, Grid) for item in gamma)
-    ):
-        raise TypeError(RESULT_IS_NOT_AN_ARRAY)
-
-    if isinstance(gamma, Mapping):
-        raise TypeError(
-            "gamma is a mapping, not an array of gamma values. Pass one array "
-            "at a time, for example each of its values."
-        )
-
     # Masked values, like NaN, were not analysed.
     # Compare in the supplied precision. Narrowing longdouble to float64
     # can turn the next value above one into a pass.
-    array = np.ma.asarray(gamma)
+    array = np.ma.asarray(_preserve_masks(gamma))
     if array.dtype.kind not in "biuf":
         raise TypeError("Gamma values must be real numbers.")
     unmasked = array.compressed()
