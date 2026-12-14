@@ -189,3 +189,64 @@ def test_reconstructed_plan_does_not_claim_source_approval(qualification, synthe
         None if qualification == "PRODUCT" else qualification
     )
     assert saved.get("SyntheticData") == ("YES" if synthetic == "YES" else None)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("kind", ["plan", "dose"])
+@pytest.mark.parametrize("implicit", [True, False])
+@pytest.mark.parametrize("exposed", [True, False])
+def test_nested_standard_items_do_not_keep_signatures(
+    tmp_path, kind, implicit, exposed
+):
+    source = _input(kind, implicit)
+    source.SpecificCharacterSet = "ISO_IR 192"
+    tags = (0x0008001D, 0x00081301)
+    for tag in tags:
+        item = pydicom.Dataset()
+        item.CodeMeaning = "Résumé"
+        item.CodeValue = "1"
+        item.CodingSchemeDesignator = "99TEST"
+        item.DigitalSignaturesSequence = [pydicom.Dataset()]
+        item.MACParametersSequence = [pydicom.Dataset()]
+        source.add_new(tag, "SQ", [item])
+    source = _round_trip(source)
+    if exposed:
+        for tag in tags:
+            _ = source[tag].value
+    derived = _derive(source)
+    path = tmp_path / "clean.dcm"
+    derived.save_as(path)
+    data = path.read_bytes()
+    # Both tags are little endian in either encoding. Empty marker items
+    # test removal only, without claiming cryptographic validity.
+    assert b"\xfa\xff\xfa\xff" not in data
+    assert b"\xfe\x4f\x01\x00" not in data
+    for tag in tags:
+        assert derived[tag].VR == "SQ"
+        assert derived[tag].value[0].CodeMeaning == "Résumé"
+    source.save_as(path)
+    assert path.read_bytes().count(b"\xfa\xff\xfa\xff") == 2
+    assert path.read_bytes().count(b"\xfe\x4f\x01\x00") == 2
+
+
+@pytest.mark.pydicom
+def test_known_sequence_requires_complete_items_and_private_bytes_stay_opaque():
+    source = _input("plan", False)
+    opaque = b"\xfe\xff\x00\xe0\x00\x00\x00\x00"
+    source.add_new(0x00091042, "UN", opaque)
+    source.add_new(0x0008001D, "UN", opaque)
+    result = _derive(source)
+    assert result[0x00091042].value == opaque
+    assert result[0x0008001D].VR == "SQ"
+    assert len(result[0x0008001D].value) == 1
+    source.add_new(0x0008001D, "UN", opaque + b"\x00\x00")
+    with pytest.raises(ValueError, match="sequence"):
+        _derive(source)
+
+
+@pytest.mark.pydicom
+def test_unidentified_public_sequence_is_not_guessed():
+    source = _input("dose", False)
+    source.add_new(0x0008EEEE, "UN", b"opaque")
+    with pytest.raises(ValueError, match="standard sequence"):
+        _derive(source)

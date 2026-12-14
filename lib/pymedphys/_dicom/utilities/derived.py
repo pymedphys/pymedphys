@@ -19,6 +19,8 @@ from collections.abc import Sequence
 
 from pymedphys._imports import pydicom
 
+from pymedphys._dicom.deidentify.file_layout import reads_as_items
+from pymedphys._dicom.deidentify.standard import dictionary_attribute
 from pymedphys._dicom.uid import generate_uid
 from pymedphys._version import __version__
 
@@ -123,7 +125,34 @@ def identify_derived_instance(
     _remove_signatures(dataset)
 
 
-def _remove_signatures(dataset: pydicom.Dataset) -> None:
+def _standard_sequence(dataset, tag, encodings):
+    """Recover standard sequences missing from the reader's dictionary.
+
+    PS3.5 6.2.2 encodes UN items in implicit VR little endian. Only
+    interpret bytes identified by PS3.6 as SQ, and require complete items.
+    Private payloads have no standard interpretation and remain opaque.
+    """
+    element = dataset.get_item(tag)
+    unknown = element.VR == "UN" or (
+        element.VR is None and not pydicom.datadict.dictionary_has_tag(tag)
+    )
+    if unknown and not tag.is_private:
+        attribute = dictionary_attribute(f"({tag.group:04X},{tag.element:04X})")
+        if attribute is None:
+            raise ValueError(f"Cannot establish whether {tag} is a standard sequence.")
+        if attribute.vr == "SQ":
+            value = element.value or b""
+            if not isinstance(value, bytes) or not reads_as_items(
+                value, explicit=False
+            ):
+                raise ValueError(f"Cannot decode standard sequence {tag}.")
+            items = pydicom.values.convert_SQ(value, True, True, encodings)
+            dataset.add_new(tag, "SQ", items)
+    element = dataset[tag]
+    return element.value if element.VR == "SQ" else ()
+
+
+def _remove_signatures(dataset: pydicom.Dataset, encodings=None) -> None:
     """Remove signatures and their MAC parameters from a derived dataset.
 
     DICOM PS3.3 C.12.1 permits signatures on individual sequence items.
@@ -132,7 +161,10 @@ def _remove_signatures(dataset: pydicom.Dataset) -> None:
     for keyword in ("DigitalSignaturesSequence", "MACParametersSequence"):
         if keyword in dataset:
             delattr(dataset, keyword)
-    for element in dataset:
-        if element.VR == "SQ":
-            for item in element.value:
-                _remove_signatures(item)
+    if encodings is None or "SpecificCharacterSet" in dataset:
+        encodings = pydicom.charset.convert_encodings(
+            dataset.get("SpecificCharacterSet")
+        )
+    for tag in dataset.keys():
+        for item in _standard_sequence(dataset, tag, encodings):
+            _remove_signatures(item, encodings)
