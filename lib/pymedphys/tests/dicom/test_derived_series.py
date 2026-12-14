@@ -120,3 +120,58 @@ def test_new_dose_series_identifies_the_summing_software(order):
     assert (
         saved.SeriesInstanceUID != dose.sum_doses_in_datasets(sources).SeriesInstanceUID
     )
+
+
+def _input(kind, implicit):
+    if kind == "plan":
+        source = _template(20)
+        source.SOPClassUID = pydicom.uid.RTPlanStorage
+        source.SOPInstanceUID = "2.25.600"
+        source.file_meta = pydicom.dataset.FileMetaDataset()
+    else:
+        source = _plan_dose(1)
+    source.file_meta.TransferSyntaxUID = (
+        pydicom.uid.ImplicitVRLittleEndian
+        if implicit
+        else pydicom.uid.ExplicitVRLittleEndian
+    )
+    return source
+
+
+def _derive(source):
+    if source.SOPClassUID == pydicom.uid.RTPlanStorage:
+        return pymedphys.Delivery.from_dicom(_template(60)).to_dicom(source)
+    return dose.sum_doses_in_datasets([source, _plan_dose(2)])
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("kind", ["plan", "dose"])
+@pytest.mark.parametrize("implicit", [True, False])
+@pytest.mark.parametrize("enforce", [False, True])
+def test_part_10_after_ordinary_and_enforced_save(tmp_path, kind, implicit, enforce):
+    source = _round_trip(_input(kind, implicit))
+    derived = _derive(source)
+    path = tmp_path / "derived.dcm"
+    if enforce:
+        derived.save_as(path, enforce_file_format=True)
+    else:
+        derived.save_as(path)
+
+    # PS3.10 Table 7.1-1. Group 2 always uses explicit VR little endian.
+    data = path.read_bytes()
+    assert data[128:140] == b"DICM\x02\x00\x00\x00UL\x04\x00"
+    end = 144 + int.from_bytes(data[140:144], "little")
+    assert data[144:158] == b"\x02\x00\x01\x00OB\x00\x00\x02\x00\x00\x00\x00\x01"
+    assert data[end : end + 2] == b"\x08\x00"
+    saved = pydicom.dcmread(path)
+    meta = saved.file_meta
+    assert meta.TransferSyntaxUID == source.file_meta.TransferSyntaxUID
+    assert saved.original_encoding == (implicit, True)
+    assert meta.MediaStorageSOPClassUID == saved.SOPClassUID == source.SOPClassUID
+    assert (
+        meta.MediaStorageSOPInstanceUID
+        == saved.SOPInstanceUID
+        == derived.SOPInstanceUID
+    )
+    assert saved.SOPInstanceUID != source.SOPInstanceUID
+    assert meta.ImplementationClassUID == pydicom.uid.PYDICOM_IMPLEMENTATION_UID

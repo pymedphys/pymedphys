@@ -40,8 +40,21 @@ def identify_derived_instance(dataset: pydicom.Dataset, description: str) -> Non
     # file writer and discard any source station and network identifiers.
     meta = pydicom.dataset.FileMetaDataset()
     syntax = getattr(getattr(dataset, "file_meta", None), "TransferSyntaxUID", None)
-    if syntax:
-        meta.TransferSyntaxUID = syntax
+    # PS3.10 Table 7.1-1. Ordinary save_as() recalculates an existing
+    # group length, but does not create it or the version field.
+    dataset.preamble = bytes(128)
+    meta.FileMetaInformationGroupLength = 0
+    meta.FileMetaInformationVersion = b"\x00\x01"
+    if syntax is None:
+        implicit, little = dataset.original_encoding
+        if little is False:
+            raise ValueError("Big Endian source needs its Transfer Syntax UID.")
+        syntax = (
+            pydicom.uid.ImplicitVRLittleEndian
+            if implicit
+            else pydicom.uid.ExplicitVRLittleEndian
+        )
+    meta.TransferSyntaxUID = syntax
     meta.MediaStorageSOPInstanceUID = dataset.SOPInstanceUID
     meta.MediaStorageSOPClassUID = dataset.SOPClassUID
     meta.ImplementationClassUID = pydicom.uid.PYDICOM_IMPLEMENTATION_UID

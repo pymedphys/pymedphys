@@ -177,6 +177,9 @@ def test_round_trip_dcm2dd2dcm(loaded_dicom_dataset):
     expected.ManufacturerModelName = "PyMedPhys"
     expected.SoftwareVersions = pymedphys.__version__
     expected.file_meta = pydicom.dataset.FileMetaDataset()
+    expected.file_meta.FileMetaInformationGroupLength = 0
+    expected.file_meta.FileMetaInformationVersion = b"\x00\x01"
+    expected.file_meta.TransferSyntaxUID = pydicom.uid.ImplicitVRLittleEndian
     expected.file_meta.ImplementationClassUID = pydicom.uid.PYDICOM_IMPLEMENTATION_UID
     expected.file_meta.MediaStorageSOPClassUID = pydicom.uid.RTPlanStorage
     expected.file_meta.MediaStorageSOPInstanceUID = processed.SOPInstanceUID
