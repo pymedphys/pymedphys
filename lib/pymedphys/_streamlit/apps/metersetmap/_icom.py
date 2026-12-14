@@ -95,9 +95,8 @@ def icom_input_method(
             is a list of ``pathlib.Path``s that point to the
             user selected icom deliveries.
         identifier
-            is a short human readable string that is to be printed
-            on the PDF report. Here it is a string that contains the words
-            iCOM and the first filepath name chosen.
+            is the PDF label with the number of iCOM recordings and a short
+            fingerprint of their contents in selection order.
         deliveries
             is a list of ``pymedphys.Delivery`` objects that
             are parsed from the loaded iCOM data.
