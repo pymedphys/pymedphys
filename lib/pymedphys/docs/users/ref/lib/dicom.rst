@@ -171,6 +171,8 @@ z coordinates of any recorded isocentre must match the entrance. If all
 treatment beams omit the entrance, each must instead supply a consistent
 isocentre and source distances. The surface y position is isocentre y plus
 source-to-surface distance minus source-to-axis distance, all in mm.
+When both descriptions are present, their decimal values must agree.
+Resolve any independently rounded coordinates with the source system.
 After a gantry change, determine the new intersection independently
 before repeating the query.
 

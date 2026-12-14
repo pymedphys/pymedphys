@@ -424,3 +424,12 @@ def test_nonpositive_source_distances_cannot_define_a_surface(distance):
     point.SourceToSurfaceDistance = distance
     with pytest.raises(ValueError, match="Source distances"):
         pymedphys.dicom.depth_dose([1], rtdose("HFS"), plan)
+
+
+def test_vertical_source_distances_cannot_contradict_an_explicit_surface(tmp_path):
+    for plan in _sampling_plans(tmp_path, rolled=False, omitted="SETUP"):
+        plan.BeamSequence[0].ControlPointSequence[0].SourceToSurfaceDistance = 904
+        with pytest.raises(ValueError, match="SurfaceEntryPoint"):
+            pymedphys.dicom.depth_dose([0], _sampling_dose(), plan)
+        with pytest.raises(ValueError, match="SurfaceEntryPoint"):
+            pymedphys.dicom.profile([0], 0, "crossplane", _sampling_dose(), plan)

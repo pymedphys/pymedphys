@@ -218,20 +218,28 @@ def has_motion_during_irradiation(points):
     )
 
 
-def finalise_control_points(points, template_gantry):
+def finalise_control_points(points, template):
     """Apply inheritance after motion has been evaluated on complete points."""
-    # Matching within the assignment tolerance does not establish the
-    # same ray. Delivery contains no patient surface to intersect.
-    if not np.all(
-        equivalent_orientations(template_gantry, [p.GantryAngle for p in points])
+    # A fixed ray cannot have multiple intersections with the same
+    # surface. Check even the points that rebuilding would discard.
+    intersections = (
+        "SurfaceEntryPoint",
+        "SourceToSurfaceDistance",
+        "ExternalContourEntryPoint",
+        "SourceToExternalContourDistance",
+    )
+    inconsistent = any(
+        key in point and point.get(key) != template[0].get(key)
+        for point in template[1:]
+        for key in intersections
+    )
+    if inconsistent or not np.all(
+        equivalent_orientations(
+            template[0].GantryAngle, [p.GantryAngle for p in points]
+        )
     ):
         for point in points:
-            for keyword in (
-                "SurfaceEntryPoint",
-                "SourceToSurfaceDistance",
-                "ExternalContourEntryPoint",
-                "SourceToExternalContourDistance",
-            ):
+            for keyword in intersections:
                 if keyword in point:
                     delattr(point, keyword)
 

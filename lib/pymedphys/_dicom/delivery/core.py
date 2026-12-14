@@ -693,7 +693,7 @@ class DeliveryDicom(DeliveryBase):
         else:
             beam.BeamType = "STATIC"
 
-        utilities.finalise_control_points(all_control_points, initial_cp.GantryAngle)
+        utilities.finalise_control_points(all_control_points, cp_sequence)
         total = float(data_converted["monitor_units"][-1])
         beam_meterset = f"{total:.6f}"
         # Preserve the traditional spelling when the Decimal String carries

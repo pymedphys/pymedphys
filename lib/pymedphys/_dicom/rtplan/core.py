@@ -15,6 +15,7 @@
 
 
 from collections import namedtuple
+from decimal import Decimal
 
 from pymedphys._imports import numpy as np
 
@@ -84,6 +85,28 @@ def _patient_point(raw, keyword) -> Point:
     return Point(*values.tolist())
 
 
+def _check_vertical_entrance(beam, surface):
+    # The same patient point must follow from both descriptions of the
+    # ray when present. Compare the decimal coordinates in mm directly.
+    iso = ssd = None
+    sad = beam.get("SourceAxisDistance")
+    for point in beam.ControlPointSequence:
+        if "IsocenterPosition" in point:
+            iso = _patient_point(point.IsocenterPosition, "IsocenterPosition")
+        ssd = point.get("SourceToSurfaceDistance", ssd)
+        if iso is None:
+            continue
+        if (iso.x, iso.z) != (surface.x, surface.z):
+            raise ValueError("SurfaceEntryPoint and isocentre must share x and z.")
+        if sad is not None and ssd is not None:
+            if not all(np.isfinite(float(v)) and float(v) > 0 for v in (sad, ssd)):
+                raise ValueError("Source distances must be finite and positive.")
+            if Decimal(str(surface.y)) - Decimal(str(iso.y)) != Decimal(
+                str(ssd)
+            ) - Decimal(str(sad)):
+                raise ValueError("Source distances disagree with SurfaceEntryPoint.")
+
+
 def get_surface_entry_point_with_fallback(plan) -> Point:
     """Find the shared entrance for vertical treatment beams in HFS geometry."""
     require_gantries_be_zero(plan)
@@ -97,12 +120,8 @@ def get_surface_entry_point_with_fallback(plan) -> Point:
     points = [point for beam in beams for point in beam.ControlPointSequence]
     if any("SurfaceEntryPoint" in point for point in points):
         surface = get_surface_entry_point(plan)
-        for point in points:
-            if point.get("IsocenterPosition") is None:
-                continue
-            iso = _patient_point(point.IsocenterPosition, "IsocenterPosition")
-            if (iso.x, iso.z) != (surface.x, surface.z):
-                raise ValueError("SurfaceEntryPoint and isocentre must share x and z.")
+        for beam in beams:
+            _check_vertical_entrance(beam, surface)
         return surface
 
     iso = _patient_point(

@@ -14,6 +14,8 @@
 
 """Saved RT Plan units, geometry, angles, and device coordinates."""
 
+import copy
+
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
@@ -550,3 +552,22 @@ def test_unused_setup_beam_keeps_its_verification_instructions(tmp_path):
         beam.BeamMeterset
         for beam in saved.FractionGroupSequence[0].ReferencedBeamSequence
     ] == [5, 2]
+
+
+def test_discarding_an_intermediate_point_cannot_hide_inconsistent_surfaces():
+    template = _template()
+    beam = template.BeamSequence[0]
+    first, last = beam.ControlPointSequence
+    beam.NumberOfControlPoints = 3
+    middle = copy.deepcopy(first)
+    middle.ControlPointIndex = 1
+    middle.CumulativeMetersetWeight = 0.5
+    last.ControlPointIndex = 2
+    beam.ControlPointSequence.insert(1, middle)
+    for point, y in [(first, -100), (middle, -96), (last, -100)]:
+        point.SurfaceEntryPoint = [0, y, 0]
+        point.SourceToSurfaceDistance = 1000 + y
+    written = pymedphys.Delivery.from_dicom(_template()).to_dicom(template)
+    for point in written.BeamSequence[0].ControlPointSequence:
+        assert "SurfaceEntryPoint" not in point
+        assert "SourceToSurfaceDistance" not in point
