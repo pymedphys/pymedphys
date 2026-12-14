@@ -729,3 +729,20 @@ def test_sum_rejects_invalid_qualification_vr():
     second.add_new(0x00189004, "LO", "RESEARCH")
     with pytest.raises(ValueError, match="ContentQualification"):
         dose.sum_doses_in_datasets([first, second])
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("reverse", [False, True])
+def test_frame_extraction_history_belongs_to_the_source(reverse):
+    first, second = _plan_dose(1), _plan_dose(2)
+    extraction = pydicom.Dataset()
+    extraction.MultiFrameSourceSOPInstanceUID = "2.25.800"
+    extraction.SimpleFrameList = [2, 3, 4]
+    first.FrameExtractionSequence = [extraction]
+    sources = [second, first] if reverse else [first, second]
+    saved = _round_trip(dose.sum_doses_in_datasets(sources))
+    assert "FrameExtractionSequence" not in saved
+    assert first.FrameExtractionSequence[0].SimpleFrameList == [2, 3, 4]
+    assert {s.ReferencedSOPInstanceUID for s in saved.ReferencedInstanceSequence} == {
+        s.SOPInstanceUID for s in sources
+    }

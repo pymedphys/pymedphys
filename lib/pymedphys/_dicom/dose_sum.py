@@ -290,6 +290,7 @@ def _derived_dose(datasets, plans):
         "ContentDate",
         "ContentTime",
         "ImageComments",
+        "FrameExtractionSequence",
         "BurnedInAnnotation",
         "LossyImageCompressionMethod",
         "LossyImageCompressionRatio",
