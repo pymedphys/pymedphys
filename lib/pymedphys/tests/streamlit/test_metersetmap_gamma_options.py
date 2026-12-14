@@ -52,3 +52,39 @@ def test_the_bundled_configuration_uses_the_option_names_of_gamma():
     table = tomllib.loads(path.read_text(encoding="utf-8"))["gamma"]
 
     assert set(table) <= GAMMA_OPTION_NAMES
+
+
+def test_demo_recovery_preserves_files_and_rechecks_edits(tmp_path, monkeypatch):
+    import hashlib
+
+    old = b"""[gamma]
+dose_percent_threshold = 2
+distance_mm_threshold = 0.5
+local_gamma = true
+max_gamma = 5
+lower_percent_dose_cutoff = 20
+quiet = true
+"""
+    path = tmp_path / "config.toml"
+    path.write_bytes(old)
+    monkeypatch.setattr(_config, "_LEGACY_DEMO_SHA256", hashlib.sha256(old).hexdigest())
+    monkeypatch.setitem(_config.CONFIG_OPTIONS, "Demo Data", lambda: tmp_path)
+    monkeypatch.setitem(_config.CONFIG_OPTIONS, "Config on Disk", lambda: tmp_path)
+    expected = {
+        "dose_criterion_percent": 2,
+        "distance_criterion_mm": 0.5,
+        "normalisation": "local",
+        "gamma_cap": 5,
+        "lower_dose_cutoff_percent": 20,
+    }
+    assert _config.get_config("Demo Data")["gamma"] == expected
+    assert path.read_bytes() == old
+    assert _config.get_config("Config on Disk")["gamma"]["dose_percent_threshold"] == 2
+
+    edited = old.replace(b"= 2\n", b"= 3\n")
+    path.write_bytes(edited)
+    assert _config.get_config("Demo Data")["gamma"]["dose_percent_threshold"] == 3
+    assert path.read_bytes() == edited
+    path.write_text("[gamma]\ndose_criterion_percent = 3\ndistance_criterion_mm = 2\n")
+    updated = _config.get_default_gamma_options(_config.get_config("Demo Data"))
+    assert updated == {"dose_criterion_percent": 3, "distance_criterion_mm": 2}
