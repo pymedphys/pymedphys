@@ -30,6 +30,16 @@ from .utilities.derived import standard_sequence
 
 def _dose_snapshot(dataset):
     """Isolate lazy DICOM decoding without copying a cached pixel array."""
+    # Slicing loads deferred elements into the original FileDataset. Keep
+    # its backing file on the copy instead, so only the copy reads them.
+    for tag in dataset.keys():
+        raw = dataset.get_item(tag, keep_deferred=True)
+        if (
+            isinstance(raw, pydicom.dataelem.RawDataElement)
+            and raw.length
+            and raw.value is None
+        ):
+            return copy.deepcopy(dataset)
     snapshot = copy.deepcopy(dataset[:])
     if hasattr(dataset, "file_meta"):
         snapshot.file_meta = copy.deepcopy(dataset.file_meta)

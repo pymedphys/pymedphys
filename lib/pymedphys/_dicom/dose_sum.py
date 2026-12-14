@@ -39,7 +39,11 @@ from .dose_io import (
     dose_from_dataset,
 )
 from .header import patient_ids_in_datasets_are_equal
-from .utilities.derived import identify_derived_instance, standard_datasets
+from .utilities.derived import (
+    identify_derived_instance,
+    remove_signatures,
+    standard_datasets,
+)
 from .utilities.qualification import set_summed_image_qualification
 
 
@@ -300,13 +304,17 @@ def _combine_sensitivity(result, datasets):
             imported.extend((code, definitions) for code in codes)
             if item not in items:
                 items.append(copy.deepcopy(item))
+    # Assess only codes surviving in the new instance. The positive
+    # categories are checked against their own dictionaries below.
+    if tag in result:
+        del result[tag]
     _import_code_definitions(result, imported, dictionaries)
     if result.get("RecognizableVisualFeatures") == "YES" and not identifying:
         items.append(_dcm_code("131393", "Identifying Content"))
     if items:
         result.add_new(tag, "SQ", items)
-    elif tag in result:
-        del result[tag]
+    # Imports can carry their own signatures, including on nested items.
+    remove_signatures(result)
 
 
 def _derived_dose(datasets, plans):
@@ -354,8 +362,8 @@ def _derived_dose(datasets, plans):
     medium = _dose_medium(result)
     if medium is not None:
         result.add_new(0x30040084, "CS", medium)
-    _combine_sensitivity(result, datasets)
     identify_derived_instance(result, "PyMedPhys summed dose", sources=datasets)
+    _combine_sensitivity(result, datasets)
 
     # PS3.16 CIDs 7220 and 7221. Never attribute a sum to just its first dose.
     result.DerivationCodeSequence = [_dcm_code("121370", "Composed from prior doses")]

@@ -122,7 +122,7 @@ def identify_derived_instance(
     ):
         if keyword in dataset:
             delattr(dataset, keyword)
-    _remove_signatures(dataset)
+    remove_signatures(dataset)
 
 
 def decode_implicit_sequence(value, tag, encodings):
@@ -179,7 +179,7 @@ def standard_datasets(dataset: pydicom.Dataset, encodings=None):
             yield from standard_datasets(item, encodings)
 
 
-def _remove_signatures(dataset: pydicom.Dataset) -> None:
+def remove_signatures(dataset: pydicom.Dataset) -> None:
     """PS3.3 C.12.1 permits signatures on individual sequence items."""
     for item in standard_datasets(dataset):
         for keyword in ("DigitalSignaturesSequence", "MACParametersSequence"):

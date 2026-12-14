@@ -426,3 +426,35 @@ def test_model_translation_preserves_original_code_meaning():
     saved = _round_trip(dose.sum_doses_in_datasets(sources))
     algorithm = _only_item(_only_item(saved, 0x30040080), 0x30040081)
     assert algorithm.AlgorithmFamilyCodeSequence[0].CodeMeaning == "Example"
+
+
+@pytest.mark.parametrize("identity", [None, "2.25.101"])
+@pytest.mark.parametrize("syntax", SYNTAXES)
+def test_sum_leaves_deferred_source_data_unread(tmp_path, syntax, identity):
+    tag = 0x00081301
+    a, b = _diagnosis_sources(tag, syntax, SYNTAXES[1], nested=False, identity=identity)
+    path = tmp_path / "deferred.dcm"
+    a.save_as(path, enforce_file_format=True)
+    first = pydicom.dcmread(path, defer_size=32)
+    original = {
+        key: first.get_item(key, keep_deferred=True) for key in (tag, 0x7FE00010)
+    }
+    assert all(item.value is None for item in original.values())
+    if identity:
+        result = dose.sum_doses_in_datasets([first, b])
+        assert result[tag].value[0].CodeValue == "A"
+    else:
+        with pytest.raises(ValueError, match="coding scheme"):
+            dose.sum_doses_in_datasets([first, b])
+    for key, item in original.items():
+        assert first.get_item(key, keep_deferred=True) is item
+
+
+@pytest.mark.parametrize("tag", [0x00089215, 0x0008103F, 0x00080082])
+def test_discarded_source_attributes_do_not_block_sensitivity_import(tag):
+    a, b = _diagnosis_sources(tag, *SYNTAXES, nested=False)
+    result = _round_trip(dose.sum_doses_in_datasets([a, b]))
+    assert result[SENSITIVE].value[0].CodeValue == "X"
+    assert result.CodingSchemeIdentificationSequence[0].CodingSchemeUID == "2.25.101"
+    assert tag not in result or result[tag].value[0].CodingSchemeDesignator == "DCM"
+    assert a[tag].value[0].CodeValue == "A"
