@@ -558,6 +558,10 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
   [PR #2624](https://github.com/pymedphys/pymedphys/pull/2624)
 
 - **[Contributor facing only]** The locked pre-commit environment now uses virtualenv 21.14.13, fixing shell-prompt command execution in generated activation scripts. Recreate affected environments with the updated tool to receive the corrected scripts. [PR #2445](https://github.com/pymedphys/pymedphys/pull/2445)
+- **[Contributor facing only]** The MIDI benchmark test for retaining UIDs
+  now uses fixed synthetic keys. A random replacement could contain the
+  original UID and hide the change the test needs to observe.
+  [PR #2881](https://github.com/pymedphys/pymedphys/pull/2881)
 - **[Contributor facing only]** UID replacement property tests retain valid and invalid inputs while allowing distinct pairs to shrink to small examples. They now pass the input-generation health checks in Hypothesis 6.170.2 used by dependency-update validation. [PR #2411](https://github.com/pymedphys/pymedphys/pull/2411)
 - **[Contributor facing only]** The de-identification tests, including the
   series-numbering run test, use short, resolved temporary paths on Windows
