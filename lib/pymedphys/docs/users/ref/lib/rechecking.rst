@@ -80,6 +80,21 @@ saving. Even when declarations match, confirm that summing the prescriptions
 is appropriate and that no course is counted twice. Read back each saved
 sum in a separate viewer. Check the source references, new instance UID,
 and dose at landmarks against the sum of independently scaled inputs.
+
+For each multi-frame input check that Number of Frames, the frame offsets,
+and the decoded planes agree. Earlier sums could contain an extra plane
+without a position. Obtain a consistent export from the source system
+and recompute. Do not guess the position. The sum also drops the
+retrieval history of frames extracted from an earlier instance.
+
+Before comparing doses or adding relative doses, verify local coding
+schemes with the source systems. The same designator can name different
+dictionaries. PyMedPhys checks explicit identities by UID or by registry
+and external identifier. A local definition on just one side cannot
+establish equivalence. If both omit definitions, verify their common
+meaning independently. No conversion between local units is inferred.
+Repeat any comparison or sum that assumed equivalence without this check.
+
 An older sum can have two incompatible calibrations. A count of 30,678
 at the new grid scale can represent about 0.001 Gy while an inherited
 0.01 Gy/count mapping gives 306.78 Gy. Regenerate these files. The new
@@ -94,8 +109,9 @@ when a later contribution was synthetic and restricted to research.
 Recreate these sums, inspect the downloaded file, and notify recipients
 under local policy. A single YES takes precedence. NO needs unanimous
 evidence. RESEARCH or SERVICE carries over, and mixing them is refused.
-Source PRODUCT status cannot qualify the new calculation. Sensitivity
-categories are combined. Use one character set across the sources if
+Source PRODUCT status cannot qualify the new calculation. Positive
+sensitivity categories carry over with their coding schemes. A negative
+assessment (DCM 131390) applies only to the assessed source. Use one character set across the sources if
 any declare such categories. Reassess the result under local rules,
 including any unlabelled content.
 
@@ -147,6 +163,13 @@ a new review. Check short MU intervals after encoding. Weights rounded to
 a millionth of the final weight could coincide for different MU values,
 turning irradiation into a hold. The exporter retries with additional
 precision and rejects any interval it still cannot distinguish.
+
+If a caller used low decimal precision, check extended angles and
+negative jaw and leaf positions against the original file. For example,
+719.51° should wrap to 359.51°. Repeat affected exports and sampling.
+With pydicom decimal mode, rebuild dose grids and repeat gamma if the
+caller changed decimal precision. Grid scaling now uses float64. The
+legacy writable array reader retains its decimal behaviour.
 
 Check the surface intersection and distances against the actual gantry
 path. A 4 mm shift on a 0.05 Gy/mm gradient changes the sampled dose by

@@ -33,6 +33,18 @@ scale of individual changes.**
   labels. Rebuild affected sums and verify the downloaded labels.
   A sum combining RESEARCH and SERVICE is refused.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **Dose comparisons and sums.** Repeat comparisons that used local
+  codes with different or unverified dictionaries. Equal spellings could
+  hide physically different units. Verify the definitions with each
+  source. Check every saved plane against its physical position and
+  regenerate sums with missing positions, stale frame extraction history,
+  or contradictory sensitive content labels. A negative assessment of a
+  source cannot certify the new sum.
+- **Decimal precision.** If the application reduced Python's decimal
+  precision, recheck extended angles, device positions, and treatment
+  entrance coordinates. Recalculate dose grids and gamma comparisons
+  read with pydicom decimal mode. A 3% comparison of 1.0451 Gy against
+  1.0800 Gy could pass after rounding. The corrected comparison fails.
 - **Delivery and apertures.** Re-read plans with setup or zero-MU
   beams. Recheck records that crossed 0° or ±180°, moved during a hold, or
   changed device direction. For a collimator moving from 179° to 180°,
