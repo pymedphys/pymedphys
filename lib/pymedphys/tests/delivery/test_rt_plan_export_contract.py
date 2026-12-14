@@ -517,3 +517,36 @@ def test_equivalent_gantry_retains_surface(tmp_path):
     point = saved.BeamSequence[0].ControlPointSequence[0]
     assert point.SurfaceEntryPoint == [0, -100, 0]
     assert point.SourceToSurfaceDistance == 900
+
+
+@pytest.mark.parametrize("exposure", [20, None])
+def test_planned_verification_requires_reassessment(tmp_path, exposure):
+    plan = _template(meterset=20)
+    acquisition = _item(StartCumulativeMetersetWeight=0, EndCumulativeMetersetWeight=1)
+    if exposure is not None:
+        acquisition.MetersetExposure = exposure
+    plan.BeamSequence[0].PlannedVerificationImageSequence = [acquisition]
+    template = _save_and_read(plan, tmp_path / "verification.dcm")
+    # The new beam cannot supply a 20 MU acquisition. With weights alone
+    # the acquisition would span 5 MU instead of 20 MU.
+    with pytest.raises(ValueError, match="PlannedVerificationImageSequence"):
+        pymedphys.Delivery.from_dicom(_template(5)).to_dicom(template)
+    assert template == pydicom.dcmread(tmp_path / "verification.dcm")
+
+
+def test_unused_setup_beam_keeps_its_verification_instructions(tmp_path):
+    active = _field(1, 0, 6, 15)
+    setup = _field(2, 90, 6, 15)
+    setup.TreatmentDeliveryType = "SETUP"
+    setup.PlannedVerificationImageSequence = [_item(MetersetExposure=2)]
+    template = _plan_referencing((active, 20), (setup, 2))
+    source = _plan_referencing((_field(1, 0, 6, 15), 5))
+    output = pymedphys.Delivery.from_dicom(source).to_dicom(template)
+    saved = _save_and_read(output, tmp_path / "setup.dcm")
+    assert (
+        saved.BeamSequence[1].PlannedVerificationImageSequence[0].MetersetExposure == 2
+    )
+    assert [
+        beam.BeamMeterset
+        for beam in saved.FractionGroupSequence[0].ReferencedBeamSequence
+    ] == [5, 2]

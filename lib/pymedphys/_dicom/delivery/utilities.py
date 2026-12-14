@@ -258,6 +258,25 @@ def finalise_control_points(points, template_gantry):
             del point.BeamLimitingDevicePositionSequence
 
 
+def check_beam_instructions(beam, reference):
+    """Reject instructions that need reassessment by the planning team."""
+    # PS3.3 C.8.8.13, note 7. MU and nominal dose rate alone cannot
+    # validate a protective time limit, particularly across holds.
+    if "BeamDeliveryDurationLimit" in reference:
+        raise ValueError(
+            "BeamDeliveryDurationLimit requires independent reassessment "
+            "before rebuilding this beam."
+        )
+    # PS3.3 Table C.8-50. An acquisition may specify an exposure in
+    # MU or a window in the template's cumulative meterset weights.
+    # Delivery cannot establish a safe replacement for either.
+    if beam.get("PlannedVerificationImageSequence"):
+        raise ValueError(
+            "PlannedVerificationImageSequence requires independent "
+            "reassessment before rebuilding this beam."
+        )
+
+
 def require_stationary_template_geometry(points):
     """Refuse motion that copying the initial and final points cannot retain.
 

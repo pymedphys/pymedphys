@@ -433,11 +433,11 @@ class DeliveryDicom(DeliveryBase):
             or non-finite Beam Meterset. The template and delivery must
             agree on the number of jaw and leaf pairs. Additional
             limiting devices, other dosimeter units, and unsupported
-            template motion are refused. Rebuilding a beam with a Beam
-            Delivery Duration Limit requires independent reassessment and
-            is refused. An irradiating collimator half-turn or a step over
-            180 degrees between wrapped angles (signed or unsigned) cannot
-            establish an unambiguous rotation direction.
+            template motion are refused. A Beam Delivery Duration Limit or
+            planned verification images require independent reassessment
+            before a beam can be rebuilt. An irradiating collimator half-turn
+            or a step over 180 degrees between wrapped angles (signed or
+            unsigned) cannot establish an unambiguous rotation direction.
 
         Notes
         -----
@@ -479,7 +479,9 @@ class DeliveryDicom(DeliveryBase):
         path. An increasing angle is written clockwise for the gantry and
         counter-clockwise for the collimator, which DICOM views from the
         radiation source (PS3.3 C.8.8.14). Equivalent endpoints are written
-        as stationary.
+        as stationary. Within a beam, these checks also apply to each
+        intermediate reading during a hold, before reducing the path to
+        its endpoints.
         """
         filtered = self._filter_cps()
         if fraction_group_number is None:
@@ -633,17 +635,9 @@ class DeliveryDicom(DeliveryBase):
         reference = created_dicom.FractionGroupSequence[
             fraction_index
         ].ReferencedBeamSequence[beam_index]
-        # PS3.3 C.8.8.13, note 7. MU and nominal dose rate alone cannot
-        # validate a protective time limit, particularly across holds.
-        if "BeamDeliveryDurationLimit" in reference:
-            raise ValueError(
-                "BeamDeliveryDurationLimit requires independent reassessment "
-                "before rebuilding this beam."
-            )
-        data_converted = self._coordinate_convert()
-
         beam = created_dicom.BeamSequence[beam_index]
-
+        utilities.check_beam_instructions(beam, reference)
+        data_converted = self._coordinate_convert()
         devices = beam.get("BeamLimitingDeviceSequence", [])
         _check_for_supported_collimation_device(devices)
         _check_control_points_that_leave_out_a_device(
