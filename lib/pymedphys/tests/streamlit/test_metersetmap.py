@@ -25,6 +25,7 @@ need no download.
 
 import io
 import re
+import tomllib
 
 from pymedphys._imports import pydicom, pytest
 
@@ -41,6 +42,18 @@ GAMMA_SUMMARY = re.compile(
     r"Local Gamma \(2%/0\.5mm, 20% dose cutoff\) \| Passed: (?P<percent>[\d.]+)% "
     r"\((?P<passed>\d+) of (?P<analysed>\d+) points\)"
 )
+
+
+def test_downloaded_demo_has_current_gamma_settings(demo_directory):
+    """Check the archive before the app can translate a legacy configuration."""
+    with (demo_directory / "config.toml").open("rb") as config:
+        assert tomllib.load(config)["gamma"] == {
+            "dose_criterion_percent": 2,
+            "distance_criterion_mm": 0.5,
+            "normalisation": "local",
+            "gamma_cap": 5,
+            "lower_dose_cutoff_percent": 20,
+        }
 
 
 def _load_demo_metersetmap():
@@ -135,7 +148,6 @@ def test_patient_989898_plan_3abut_with_two_icom_records():
 
 
 @needs_demo_data
-@pytest.mark.usefixtures("demo_gamma_table")
 def test_advanced_mode_offers_the_configured_gamma_options():
     app_test = _load_demo_metersetmap()
     utl.widget(app_test.sidebar.checkbox, "Run in Advanced Mode").check().run()
@@ -150,7 +162,6 @@ def test_advanced_mode_offers_the_configured_gamma_options():
 
 
 @needs_demo_data
-@pytest.mark.usefixtures("demo_gamma_table")
 def test_running_the_comparison_reports_gamma_with_its_counts():
     app_test = _load_demo_metersetmap()
 

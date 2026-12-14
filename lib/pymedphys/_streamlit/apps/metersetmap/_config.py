@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020-2021 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,11 +14,14 @@
 # limitations under the License.
 
 
+import hashlib
 import pathlib
+import tomllib
 
 from pymedphys._imports import streamlit as st
 
 import pymedphys
+from pymedphys import _config as pmp_config
 from pymedphys._streamlit.utilities import config as st_config
 
 HERE = pathlib.Path(__file__).parent
@@ -31,9 +35,12 @@ def config_in_current_directory():
     return HERE
 
 
-@st.cache_data
 def download_demo_files():
-    cwd = pathlib.Path.cwd()
+    return _extract_demo(pathlib.Path.cwd())
+
+
+@st.cache_data
+def _extract_demo(cwd):
     pymedphys.zip_data_paths("metersetmap-gui-e2e-data.zip", extract_directory=cwd)
 
     return cwd.joinpath("pymedphys-gui-demo")
@@ -46,8 +53,35 @@ CONFIG_OPTIONS = {
 }
 
 
+# Unedited config.toml from Zenodo record 4579973. User-selected extraction
+# directories retain existing files even when a new ZIP is registered.
+_LEGACY_DEMO_SHA256 = "8b4d0247a93c0adddac478beedbde423777f0b63625bdbd75b09dd11f4cb85b7"
+
+
+def _demo_config(path):
+    content = (path / "config.toml").read_bytes()
+    if hashlib.sha256(content).hexdigest() != _LEGACY_DEMO_SHA256:
+        # Honour edits and redirects on every rerun, including invalid tables.
+        return pmp_config.get_config(path)
+
+    # Parse the verified bytes. Leave the file untouched and apply exactly
+    # the settings of the archived example, using the current spelling.
+    config = tomllib.loads(content.decode("utf-8"))
+    old = config["gamma"]
+    config["gamma"] = {
+        "dose_criterion_percent": old["dose_percent_threshold"],
+        "distance_criterion_mm": old["distance_mm_threshold"],
+        "normalisation": "local" if old["local_gamma"] else "global",
+        "gamma_cap": old["max_gamma"],
+        "lower_dose_cutoff_percent": old["lower_percent_dose_cutoff"],
+    }
+    return config
+
+
 def get_config(config_mode):
     path = CONFIG_OPTIONS[config_mode]()
+    if config_mode == "Demo Data":
+        return _demo_config(path)
 
     return st_config.get_config(path)
 
