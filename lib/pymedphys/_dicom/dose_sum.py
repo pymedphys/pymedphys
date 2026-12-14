@@ -460,7 +460,9 @@ def sum_doses_in_datasets(
     return result
 
 
-def sum_with_alignment(datasets):
+def sum_with_alignment(
+    datasets: Sequence["pydicom.dataset.Dataset"],
+) -> tuple["pydicom.dataset.Dataset", str | None]:
     """Calculate the dose and return only the associated alignment diagnostic."""
     datasets, plans, diagnostic = _validate_doses(datasets)
     try:

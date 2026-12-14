@@ -219,14 +219,14 @@ def _identity(entry: _Entry):
     return frozenset((c.scheme, c.version, c.value) for c in entry)
 
 
-def _primary(entry: _Entry):
+def _primary(entry: _Entry) -> _DoseCode | None:
     return entry[0] if entry else None
 
 
 _GRAY = {"Gy", "cGy", "mGy", "uGy"}
 _ABSOLUTE_UNITS = _GRAY | {"Gy/s", "W/kg", "keV/um"}
 # PS3.16 CIDs 9586 and 9587. An unknown extension has no inferred scale.
-_QUANTITIES = {
+_QUANTITIES: dict[tuple[str | None, str], set[str]] = {
     ("DCM", "131400"): _GRAY,
     ("DCM", "131401"): {"Gy/s"},
     ("DCM", "131402"): {"W/kg"},
@@ -248,25 +248,25 @@ class _DoseMetadata(NamedTuple):
     normalisation_units: str | None = None
 
     @property
-    def units_code(self):
+    def units_code(self) -> _DoseCode | None:
         return _primary(self.source_unit) if self.normalisation_dose is None else None
 
     @property
-    def normalisation_units_code(self):
+    def normalisation_units_code(self) -> _DoseCode | None:
         return (
             _primary(self.source_unit) if self.normalisation_dose is not None else None
         )
 
     @property
-    def type_code(self):
+    def type_code(self) -> _DoseCode | None:
         return _primary(self.interpreted_type)
 
     @property
-    def modifiers(self):
+    def modifiers(self) -> tuple[_DoseCode, ...]:
         return tuple(entry[0] for entry in self.modifier_entries)
 
     @property
-    def intent(self):
+    def intent(self) -> _DoseCode | None:
         return _primary(self.intended_use)
 
     @property
@@ -302,7 +302,7 @@ def _dose_metadata(dataset) -> _DoseMetadata:
     kind = _single_item(dataset, 0x30040021, encodings)
     interpreted_type = _entry(kind)
     intent = _entry(_single_item(dataset, 0x30040024, encodings))
-    modifiers = ()
+    modifiers: tuple[_Entry, ...] = ()
     if kind is not None and 0x30040022 in kind:
         items = _code_sequence(kind, 0x30040022, encodings)
         if not items:
