@@ -148,7 +148,12 @@ and excludes the shared part of each adjacent pair of openings.
 Recompute experimental modulation scores too. Earlier scores could
 omit the final interval, count a fictitious opening to the central axis,
 or treat hidden leaves differently on the two banks. The new calculation
-uses all intervals and the visible banks. For dynamic beams it averages
+uses all intervals and the visible banks. Check the complete sequence
+and indices against the source plan. Crossed leaf pairs are unsupported,
+including those behind the jaws. Confirm the beam type before using a
+modulation score. An unsupported type could previously receive the
+preceding beam's score. Only STATIC and DYNAMIC have defined calculations.
+For dynamic beams the calculation averages
 the endpoint shape factors before applying the segment MU fraction.
 These research measures use geometric apertures and cannot establish
 delivered dose or clinical acceptability.

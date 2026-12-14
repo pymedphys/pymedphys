@@ -41,7 +41,7 @@ def openPlan(plan):
 
 
 def getBeamType(ds, b):
-    beamType = ds.BeamSequence[b].BeamType
+    beamType = ds.BeamSequence[b].get("BeamType")
     return beamType
 
 
@@ -81,7 +81,12 @@ def _device_positions(beam):
     x_type = x.pop() if x else None
     y_type = y.pop()
     positions = {}
-    for point in beam.ControlPointSequence:
+    points = beam.get("ControlPointSequence", [])
+    if len(points) < 2 or len(points) != beam.get("NumberOfControlPoints"):
+        raise ValueError("Incomplete control point sequence for plan complexity.")
+    for index, point in enumerate(points):
+        if point.get("ControlPointIndex") != index:
+            raise ValueError("Unexpected control point index for plan complexity.")
         updated = set()
         items = point.get("BeamLimitingDevicePositionSequence", [])
         for item in items:
@@ -101,18 +106,18 @@ def _device_positions(beam):
             raise ValueError("Missing initial beam limiting device positions.")
 
         # Keep the four-column jaw convention. Absent X jaws have no
-        # measured positions. The metric only uses the Y positions.
+        # measured positions. Check the banks before clipping to the jaws.
         x_jaws = positions.get(x_type, (np.nan, np.nan))
         leaves = positions["MLCX"]
-        if x_type is not None:
-            if x_jaws[0] > x_jaws[1]:
-                raise ValueError("Invalid X jaw positions.")
-            leaves = np.clip(leaves, *x_jaws)
         if (
             np.any(leaves[:60] > leaves[60:])
             or positions[y_type][0] > positions[y_type][1]
         ):
             raise ValueError("Crossed positions are unsupported for plan complexity.")
+        if x_type is not None:
+            if x_jaws[0] > x_jaws[1]:
+                raise ValueError("Invalid X jaw positions.")
+            leaves = np.clip(leaves, *x_jaws)
         yield leaves, x_jaws, positions[y_type]
 
 
@@ -130,8 +135,8 @@ def getMLCdata(ds):
         name = str(b.BeamName)
         if name in mlcData:
             raise ValueError("Plan complexity requires distinct beam names.")
-        weights = np.diff(meterset_from_weights(b, 1.0))
         device_positions = list(_device_positions(b))
+        weights = np.diff(meterset_from_weights(b, 1.0))
 
         leafPositions = {}  # empty dictionary to place leaf positions into
         jawPositions = {}

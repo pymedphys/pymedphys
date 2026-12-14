@@ -49,8 +49,10 @@ scale of individual changes.**
   reordered positions and non-unit final weights. Two equal segments
   could give 40 cm² instead of 60 cm². Recheck the final interval,
   hidden leaves, off-axis apertures, and jaw edges when interpreting
-  earlier modulation scores or irregularity. The supported geometry
-  requires Millennium 120 leaf boundaries.
+  earlier modulation scores or irregularity. An unknown beam type could
+  reuse the preceding score. Check beam types and control point order
+  against the original plan. The supported geometry requires Millennium
+  120 leaf boundaries.
 - **MetersetMaps.** Recompute integer sweeps, crossed apertures, and
   unequal-width leaf banks. A 200 mm sweep over 100 MU could give
   100 MU at the centre instead of 50 MU. Its corrected integral is

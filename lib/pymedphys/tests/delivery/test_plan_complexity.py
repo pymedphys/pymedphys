@@ -191,3 +191,43 @@ def test_clipped_segments_exclude_the_back_of_the_jaws():
     )
     area, _, _ = BeamComplexity(ds=plan).calcBeamComplexity()
     assert area["Synthetic"] == 20
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_unknown_beam_type_cannot_reuse_another_beams_score(index):
+    plan = _export([10, 20, 30], [100] * 3)
+    second = deepcopy(_export([10] * 3, [100] * 3).BeamSequence[0])
+    second.BeamNumber = 2
+    second.BeamName = "Second"
+    plan.BeamSequence.append(second)
+    # A straight stationary bank gives 1. The first beam gives 2/3.
+    assert ModulationComplexity(ds=plan).calcMCS()[0]["Second"] == 1
+    plan.BeamSequence[index].BeamType = "OTHER"
+    with pytest.raises(ValueError, match="BeamType"):
+        ModulationComplexity(ds=plan).calcMCS()
+
+
+@pytest.mark.parametrize("error", ["truncated", "misordered"])
+def test_require_all_control_points_in_order(error):
+    plan = _export([10, 20, 30], [100] * 3)
+    beam = plan.BeamSequence[0]
+    if error == "truncated":
+        del beam.ControlPointSequence[1]
+    else:
+        beam.ControlPointSequence[1].ControlPointIndex = 0
+    with pytest.raises(ValueError, match="control point"):
+        BeamComplexity(ds=plan)
+
+
+def test_x_jaw_clipping_cannot_hide_a_crossed_pair():
+    plan = _export([10] * 3, [100] * 3)
+    beam = plan.BeamSequence[0]
+    beam.BeamLimitingDeviceSequence.append(
+        _item(RTBeamLimitingDeviceType="X", NumberOfLeafJawPairs=1)
+    )
+    devices = beam.ControlPointSequence[0].BeamLimitingDevicePositionSequence
+    devices.append(_item(RTBeamLimitingDeviceType="X", LeafJawPositions=[-5, 5]))
+    # Both positions clip to 5 mm, concealing the reversed bank order.
+    devices[1].LeafJawPositions[30] = 15
+    with pytest.raises(ValueError, match="Crossed"):
+        BeamComplexity(ds=plan)

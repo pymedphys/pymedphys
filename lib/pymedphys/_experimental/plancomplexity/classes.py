@@ -166,8 +166,10 @@ class ModulationComplexity(Metrics):
             #            print("Printing the beam type: ",beamType)
             if beamType == "STATIC":
                 mcs = self.calcMCSs(b)
-            if beamType == "DYNAMIC":
+            elif beamType == "DYNAMIC":
                 mcs = self.calcMCSv(b)
+            else:
+                raise ValueError("Modulation requires STATIC or DYNAMIC BeamType.")
             mcsBeam[b] = mcs
             beamTypes[b] = beamType
         print("Done.")
