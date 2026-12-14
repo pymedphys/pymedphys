@@ -456,3 +456,46 @@ def test_download_does_not_reassign_content_codes(reverse, conflict):
         items = pydicom.values.convert_SQ(items, True, True)
     assert {item.CodeValue for item in items} == {"131393", "X", "Y"}
     assert len(saved.ReferencedInstanceSequence) == 2
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("implicit", [False, True])
+@pytest.mark.parametrize("identity", [None, "2.25.101"])
+@pytest.mark.parametrize("nested", [False, True])
+def test_download_requires_compatible_diagnosis_dictionary(implicit, identity, nested):
+    from pymedphys.tests.dicom.test_dose_coding_schemes import (
+        SYNTAXES,
+        SENSITIVE,
+        _diagnosis_sources,
+    )
+    from pymedphys.tests.dicom.test_dose_sum import _only_item
+
+    tag = 0x00081302
+    datasets = _diagnosis_sources(
+        tag,
+        SYNTAXES[implicit],
+        SYNTAXES[not implicit],
+        nested=nested,
+        identity=identity,
+    )
+    with mock.patch.object(sum_doses, "st") as screen:
+        screen.columns.return_value = (mock.MagicMock(), mock.MagicMock())
+        screen.file_uploader.return_value = [
+            io.BytesIO(sum_doses._summed_dicom_bytes(ds)) for ds in datasets
+        ]
+        screen.button.return_value = True
+        sum_doses.main()
+        if not identity:
+            screen.error.assert_called_once()
+            screen.download_button.assert_not_called()
+            return
+        screen.download_button.assert_called_once()
+        saved = pydicom.dcmread(
+            io.BytesIO(screen.download_button.call_args.kwargs["data"])
+        )
+    assert _only_item(saved, tag).CodeValue == "A"
+    item = _only_item(saved, SENSITIVE)
+    if nested:
+        item = item.EquivalentCodeSequence[0]
+    assert item.CodeValue == "X"
+    assert saved.CodingSchemeIdentificationSequence[0].CodingSchemeUID == identity

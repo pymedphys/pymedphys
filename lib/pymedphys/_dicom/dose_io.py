@@ -16,6 +16,7 @@
 
 """Shared RT Dose decoding, scaling and quantity declarations."""
 
+import copy
 from functools import cache
 from typing import NamedTuple
 
@@ -24,7 +25,15 @@ from pymedphys._imports import pydicom
 
 from .compat import ensure_transfer_syntax
 from .deidentify.codes import load_coding_schemes
-from .utilities.derived import decode_implicit_sequence
+from .utilities.derived import standard_sequence
+
+
+def _dose_snapshot(dataset):
+    """Isolate lazy DICOM decoding without copying a cached pixel array."""
+    snapshot = copy.deepcopy(dataset[:])
+    if hasattr(dataset, "file_meta"):
+        snapshot.file_meta = copy.deepcopy(dataset.file_meta)
+    return snapshot
 
 
 def _check_dose_encoding(ds):
@@ -93,19 +102,12 @@ def _code(item) -> _DoseCode:
 
 def _code_sequence(dataset, tag: int, encodings: list[str]):
     """Decode known SQ tags missing from older dictionaries (PS3.3 C.8.8.3)."""
-    element = dataset.get_item(tag)
-    if element is None:
+    if tag not in dataset:
         return None
-    # A defined-length implicit sequence may still be raw or may already
-    # have been exposed as UN. Never modify pydicom's global dictionary.
-    if element.VR == "UN" or (
-        element.VR is None and dataset.original_encoding == (True, True)
-    ):
-        return decode_implicit_sequence(element.value, tag, encodings)
-    element = dataset[tag]
-    if element.VR != "SQ":
+    items = standard_sequence(dataset, tag, encodings)
+    if items is None:
         raise ValueError("Expected an RT Dose code sequence.")
-    return element.value
+    return items
 
 
 def _single_item(dataset, tag: int, encodings: list[str]):

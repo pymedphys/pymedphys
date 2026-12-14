@@ -133,13 +133,14 @@ def decode_implicit_sequence(value, tag, encodings):
     return pydicom.values.convert_SQ(value, True, True, encodings)
 
 
-def _standard_sequence(dataset, tag, encodings):
+def standard_sequence(dataset, tag, encodings):
     """Recover standard sequences missing from the reader's dictionary.
 
     PS3.5 6.2.2 encodes UN items in implicit VR little endian. Only
     interpret bytes identified by PS3.6 as SQ, and require complete items.
     Private payloads have no standard interpretation and remain opaque.
     """
+    tag = pydicom.tag.Tag(tag)
     element = dataset.get_item(tag)
     unknown = element.VR == "UN" or (
         element.VR is None and not pydicom.datadict.dictionary_has_tag(tag)
@@ -152,22 +153,35 @@ def _standard_sequence(dataset, tag, encodings):
             items = decode_implicit_sequence(element.value, tag, encodings)
             dataset.add_new(tag, "SQ", items)
     element = dataset[tag]
-    return element.value if element.VR == "SQ" else ()
+    if element.VR == "SQ":
+        return element.value
+    if not tag.is_private and element.VR != "UN":
+        # A wrong explicit VR must not hide a standard sequence either.
+        attribute = dictionary_attribute(f"({tag.group:04X},{tag.element:04X})")
+        if attribute is not None and attribute.vr == "SQ":
+            raise ValueError(f"Unexpected representation for standard sequence {tag}.")
+    return None
 
 
-def _remove_signatures(dataset: pydicom.Dataset, encodings=None) -> None:
-    """Remove signatures and their MAC parameters from a derived dataset.
+def standard_datasets(dataset: pydicom.Dataset, encodings=None):
+    """Visit the root and every readable item on an independent copy.
 
-    DICOM PS3.3 C.12.1 permits signatures on individual sequence items.
-    The caller must supply the derived copy, leaving the source intact.
+    Resolve implicit standard sequences before descending, including when a
+    previous read exposed the value as UN. Inherit the enclosing character set.
     """
-    for keyword in ("DigitalSignaturesSequence", "MACParametersSequence"):
-        if keyword in dataset:
-            delattr(dataset, keyword)
+    yield dataset
     if encodings is None or "SpecificCharacterSet" in dataset:
         encodings = pydicom.charset.convert_encodings(
             dataset.get("SpecificCharacterSet")
         )
     for tag in dataset.keys():
-        for item in _standard_sequence(dataset, tag, encodings):
-            _remove_signatures(item, encodings)
+        for item in standard_sequence(dataset, tag, encodings) or ():
+            yield from standard_datasets(item, encodings)
+
+
+def _remove_signatures(dataset: pydicom.Dataset) -> None:
+    """PS3.3 C.12.1 permits signatures on individual sequence items."""
+    for item in standard_datasets(dataset):
+        for keyword in ("DigitalSignaturesSequence", "MACParametersSequence"):
+            if keyword in item:
+                delattr(item, keyword)

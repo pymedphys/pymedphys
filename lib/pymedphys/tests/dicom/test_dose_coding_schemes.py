@@ -336,3 +336,93 @@ def test_equivalent_modifiers_are_compared_per_item():
 
     with pytest.raises(ValueError, match="modifiers"):
         pymedphys.gamma(grid(["131406", "131407"]), grid(["131407", "131406"]), 3, 2)
+
+
+def _diagnosis_sources(tag, left, right, *, nested, identity=None, undefined=False):
+    a = _source(1, left, identity)
+    b = _source(2, right, "2.25.101")
+    diagnosis = _code("A")
+    diagnosis.is_undefined_length_sequence_item = undefined
+    a.add_new(tag, "SQ", [diagnosis])
+    a[tag].is_undefined_length = undefined
+    category = _code("X")
+    category.DigitalSignaturesSequence = [pydicom.Dataset()]
+    category.MACParametersSequence = [pydicom.Dataset()]
+    if nested:
+        parent = _code("131393", "DCM")
+        parent.EquivalentCodeSequence = [category]
+        category = parent
+    b.add_new(SENSITIVE, "SQ", [category])
+    b[SENSITIVE].is_undefined_length = undefined
+    return a, b
+
+
+@pytest.mark.parametrize("left", SYNTAXES)
+@pytest.mark.parametrize("right", SYNTAXES)
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("undefined", [False, True])
+@pytest.mark.parametrize(
+    "tag", [0x00081301, 0x00081302, 0x00081303, 0x00081304, 0x00081032]
+)
+def test_retained_codes_cannot_acquire_an_imported_definition(
+    tag, left, right, nested, undefined
+):
+    a, b = _diagnosis_sources(tag, left, right, nested=nested, undefined=undefined)
+    first, second = map(_round_trip, (a, b))
+    for accessed in (False, True):
+        if accessed:
+            _ = first[tag].value, second[SENSITIVE].value
+        original = first.get_item(tag)
+        with pytest.raises(ValueError, match="coding scheme"):
+            dose.sum_doses_in_datasets([first, second])
+        assert first.get_item(tag) is original
+        assert "CodingSchemeIdentificationSequence" not in first
+    # In reverse order the diagnosis is not retained.
+    result = _round_trip(dose.sum_doses_in_datasets([second, first]))
+    assert tag not in result
+    assert result.CodingSchemeIdentificationSequence[0].CodingSchemeUID == "2.25.101"
+
+
+@pytest.mark.parametrize("identity,scheme", [("2.25.101", "99SITE"), (None, "99OTHER")])
+@pytest.mark.parametrize("syntax", SYNTAXES)
+def test_import_keeps_compatible_diagnoses_and_drops_only_output_signatures(
+    tmp_path, identity, scheme, syntax
+):
+    from .test_dose_sum import _only_item
+
+    tag = 0x00081301
+    a, b = _diagnosis_sources(tag, syntax, SYNTAXES[1], nested=True, identity=identity)
+    a[tag].value[0].CodingSchemeDesignator = scheme
+    first, second = map(_round_trip, (a, b))
+    result = dose.sum_doses_in_datasets([first, second])
+    path = tmp_path / "result.dcm"
+    result.save_as(path, enforce_file_format=True)
+    saved = pydicom.dcmread(path)
+    assert _only_item(saved, tag).CodingSchemeDesignator == scheme
+    assert _only_item(saved, SENSITIVE).EquivalentCodeSequence[0].CodeValue == "X"
+    assert saved.CodingSchemeIdentificationSequence[0].CodingSchemeUID == "2.25.101"
+    for marker in (b"\xfa\xff\xfa\xff", b"\xfe\x4f\x01\x00"):
+        assert marker not in path.read_bytes()
+    original = _only_item(second, SENSITIVE).EquivalentCodeSequence[0]
+    assert (
+        "DigitalSignaturesSequence" in original and "MACParametersSequence" in original
+    )
+
+
+def test_model_translation_preserves_original_code_meaning():
+    from .test_dose_sum import _only_item
+
+    sources = []
+    for i, syntax in enumerate(SYNTAXES, 1):
+        ds = _source(i, syntax, "2.25.101")
+        algorithm = pydicom.Dataset()
+        code = _code("X")
+        code.CodeMeaning = "Example" if i == 1 else "Exemple"
+        algorithm.AlgorithmFamilyCodeSequence = [code]
+        model = pydicom.Dataset()
+        model.add_new(0x30040081, "SQ", [algorithm])
+        ds.add_new(0x30040080, "SQ", [model])
+        sources.append(_round_trip(ds))
+    saved = _round_trip(dose.sum_doses_in_datasets(sources))
+    algorithm = _only_item(_only_item(saved, 0x30040080), 0x30040081)
+    assert algorithm.AlgorithmFamilyCodeSequence[0].CodeMeaning == "Example"

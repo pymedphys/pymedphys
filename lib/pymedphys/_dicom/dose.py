@@ -16,7 +16,6 @@
 
 """A DICOM RT Dose toolbox"""
 
-import copy
 from typing import Self
 
 from pymedphys._imports import plt, pydicom, shapely
@@ -36,6 +35,7 @@ from .coords import (
 from .dose_io import (
     _identity,
     _dose_metadata,
+    _dose_snapshot,
     _DoseCode,
     _DoseMetadata,
     dose_from_dataset,
@@ -146,11 +146,7 @@ class DoseGrid(Grid):
     def __init__(self, dataset, *, storage_order: bool = False):
         if not isinstance(storage_order, (bool, np.bool_)):
             raise TypeError("storage_order must be a Boolean.")
-        # Slice before copying to avoid copying the cached decoded pixel array.
-        # The slice preserves the original encoding but omits the file meta.
-        snapshot = copy.deepcopy(dataset[:])
-        if hasattr(dataset, "file_meta"):
-            snapshot.file_meta = copy.deepcopy(dataset.file_meta)
+        snapshot = _dose_snapshot(dataset)
         metadata = _dose_metadata(snapshot)
         # Scale in float64 before any object-array multiplication can
         # round DSdecimal values to a caller's decimal precision. The

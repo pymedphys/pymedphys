@@ -27,7 +27,9 @@ from .compat import format_decimal_string
 from .coords import _COORDINATE_ACCEPTANCE_TOLERANCE_MM, dose_grid_alignment
 from .dose_io import (
     _check_dose_encoding,
-    _code,
+    _entry,
+    _term,
+    _dose_snapshot,
     _coding_schemes,
     _identity,
     _code_sequence,
@@ -37,7 +39,7 @@ from .dose_io import (
     dose_from_dataset,
 )
 from .header import patient_ids_in_datasets_are_equal
-from .utilities.derived import identify_derived_instance
+from .utilities.derived import identify_derived_instance, standard_datasets
 from .utilities.qualification import set_summed_image_qualification
 
 
@@ -107,15 +109,9 @@ def _calculation_models(ds, encodings):
     if models is None or ds.original_encoding != (True, True):
         return models
 
-    # Older dictionaries also lack the nested algorithm and parameter
-    # sequences, model name, and commissioning status. Never alter an input
-    # when exposing these elements for comparison with an explicit VR model.
-    models = copy.deepcopy(models)
+    # Recover the model name and commissioning status for comparison with
+    # explicit VR models. The caller owns a snapshot of each source.
     for model in models:
-        for tag in (0x30040081, 0x30040083):
-            items = _code_sequence(model, tag, encodings)
-            if items is not None:
-                model.add_new(tag, "SQ", items)
         for tag, vr in ((0x3004007F, "LO"), (0x30040082, "CS")):
             element = model.get_item(tag)
             if element is None or element.VR not in (None, "UN"):
@@ -131,13 +127,18 @@ def _calculation_models(ds, encodings):
     return models
 
 
-def _nested_codes(items):
-    for item in items or ():
-        if "CodingSchemeDesignator" in item:
-            yield _code(item)
-        for element in item:
-            if element.VR == "SQ":
-                yield from _nested_codes(element.value)
+def _calculation_items(items, encodings, codes):
+    """Compare coded model parameters independently of translated labels."""
+    comparison = copy.deepcopy(items)
+    for item in comparison or ():
+        for node in standard_datasets(item, encodings):
+            if "CodingSchemeDesignator" in node or "URNCodeValue" in node:
+                codes.extend(_entry(node))
+                del node.CodeMeaning
+            for key in ("DigitalSignaturesSequence", "MACParametersSequence"):
+                if key in node:
+                    delattr(node, key)
+    return comparison
 
 
 def _calculation_context(ds):
@@ -146,7 +147,9 @@ def _calculation_context(ds):
     encodings = pydicom.charset.convert_encodings(ds.get("SpecificCharacterSet"))
     models = _calculation_models(ds, encodings)
     interpretation = _code_sequence(ds, 0x30040023, encodings)
-    codes = (*_nested_codes(models), *_nested_codes(interpretation))
+    codes = []
+    models = _calculation_items(models, encodings, codes)
+    interpretation = _calculation_items(interpretation, encodings, codes)
     return {
         "coding scheme": info.schemes | _used_schemes(ds, codes),
         "dose calculation medium": _dose_medium(ds),
@@ -163,6 +166,7 @@ def _calculation_context(ds):
 
 
 def _validate_doses(datasets):
+    datasets = [_dose_snapshot(ds) for ds in datasets]
     if not datasets:
         raise ValueError("Supply at least one PLAN dose.")
 
@@ -227,7 +231,7 @@ def _validate_doses(datasets):
             "All dose grids must have coincident coordinates. Corresponding voxel "
             f"centres must agree within {_COORDINATE_ACCEPTANCE_TOLERANCE_MM} mm."
         )
-    return plans, diagnostic
+    return datasets, plans, diagnostic
 
 
 def _dcm_code(value, meaning):
@@ -238,39 +242,15 @@ def _dcm_code(value, meaning):
     return code
 
 
-def _decode_implicit_dose_metadata(ds):
-    """Expose retained dose sequences before removing nested signatures.
-
-    Older readers leave newer implicit VR attributes as raw bytes. Decode
-    the same attributes checked in the source calculation context, on the
-    derived copy only. Include the interpreted type modifiers and the
-    model's algorithm and parameter sequences (PS3.3 C.8.8.3 and C.36.2.5).
-    """
-    if ds.original_encoding != (True, True):
-        return
-    encodings = pydicom.charset.convert_encodings(ds.get("SpecificCharacterSet"))
-    for tag in (0x30040020, 0x30040021, 0x30040023, 0x30040024):
-        items = _code_sequence(ds, tag, encodings)
-        if items is None:
-            continue
-        ds.add_new(tag, "SQ", items)
-        if tag == 0x30040021:
-            for item in items:
-                modifiers = _code_sequence(item, 0x30040022, encodings)
-                if modifiers is not None:
-                    item.add_new(0x30040022, "SQ", modifiers)
-    models = _calculation_models(ds, encodings)
-    if models is not None:
-        ds.add_new(0x30040080, "SQ", models)
-    medium = _dose_medium(ds)
-    if medium is not None:
-        ds.add_new(0x30040084, "CS", medium)
-
-
 def _import_code_definitions(result, codes, dictionaries):
     # A designator has a single meaning throughout the instance. Never
     # bind an existing local code to a newly imported dictionary.
     retained = _coding_schemes(result)
+    designators = {
+        _term(item, "CodingSchemeDesignator")
+        for item in standard_datasets(result)
+        if "CodingSchemeDesignator" in item
+    }
     for code, source in codes:
         name = code.scheme
         identity = _local_scheme(source, code)
@@ -281,7 +261,7 @@ def _import_code_definitions(result, codes, dictionaries):
             raise ValueError("Conflicting coding scheme for sensitive content.")
         if identity is None or name in retained:
             continue
-        if any(e.tag == 0x00080102 and e.value == name for e in result.iterall()):
+        if name in designators:
             raise ValueError("Cannot redefine an existing local coding scheme.")
         retained[name] = source[name]
     if retained:
@@ -310,7 +290,7 @@ def _combine_sensitivity(result, datasets):
     for ds, definitions in zip(datasets, dictionaries, strict=True):
         for item in _code_sequence(ds, tag, encodings) or ():
             # PS3.3 Table 8.8-1 permits equivalent codes inside the item.
-            codes = [_code(item), *map(_code, item.get("EquivalentCodeSequence", ()))]
+            codes = _entry(item)
             dcm = {c.value for c in codes if c.scheme == "DCM"}
             if "131390" in dcm:
                 if len(dcm) > 1:
@@ -371,7 +351,9 @@ def _derived_dose(datasets, plans):
         del result[0x30040016]  # Recommended Isodose Level Sequence
     if plans:
         result.ReferencedRTPlanSequence = plans
-    _decode_implicit_dose_metadata(result)
+    medium = _dose_medium(result)
+    if medium is not None:
+        result.add_new(0x30040084, "CS", medium)
     _combine_sensitivity(result, datasets)
     identify_derived_instance(result, "PyMedPhys summed dose", sources=datasets)
 
@@ -472,7 +454,7 @@ def sum_doses_in_datasets(
 
 def sum_with_alignment(datasets):
     """Calculate the dose and return only the associated alignment diagnostic."""
-    plans, diagnostic = _validate_doses(datasets)
+    datasets, plans, diagnostic = _validate_doses(datasets)
     try:
         with np.errstate(over="raise", invalid="raise"):
             values = dose_from_dataset(datasets[0], as_float=True)
