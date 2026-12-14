@@ -234,6 +234,65 @@ def meterset_from_weights(beam, meterset):
     return mu
 
 
+def check_device_sequences(
+    beam_limiting_device_position_sequences, beam_limiting_device_sequence
+):
+    """Validate the control points that leave out a beam limiting device.
+
+    After the first control point, an RT Plan lists only the devices
+    whose positions change during the beam (PS3.3 C.8.8.14), so
+    ``pymedphys.Delivery.from_dicom`` gives a device that is left out
+    the positions it was last given. That reading holds only for a list
+    of devices that the beam defines. An extra device could change the
+    aperture even when both supported devices are present.
+
+    Parameters
+    ----------
+    beam_limiting_device_position_sequences
+        The ``BeamLimitingDevicePositionSequence`` that applies at each
+        control point of a beam, in control point order.
+    beam_limiting_device_sequence
+        The ``BeamLimitingDeviceSequence`` of that beam.
+
+    Raises
+    ------
+    ValueError
+        If a control point that leaves out one of the beam's devices
+        has an empty ``BeamLimitingDevicePositionSequence``, or lists a
+        device that the beam does not define.
+
+    """
+    defined_types = {
+        item.RTBeamLimitingDeviceType for item in beam_limiting_device_sequence
+    }
+
+    for index, sequence in enumerate(beam_limiting_device_position_sequences):
+        listed_types = {item.RTBeamLimitingDeviceType for item in sequence}
+
+        if len(listed_types) != len(sequence):
+            raise ValueError("Duplicate beam limiting device positions.")
+        if defined_types == listed_types:
+            continue
+        if defined_types < listed_types:
+            raise ValueError(
+                "An undeclared beam limiting device could change the aperture."
+            )
+
+        if not listed_types:
+            raise ValueError(
+                "The Beam Limiting Device Position Sequence of control point "
+                f"{index}, counting from 0, is empty. A control point at "
+                "which no beam limiting device moves leaves the sequence out."
+            )
+
+        if not listed_types <= defined_types:
+            raise ValueError(
+                f"Control point {index}, counting from 0, leaves out a beam "
+                "limiting device and lists one that the Beam Limiting Device "
+                "Sequence of its beam does not define."
+            )
+
+
 def check_device_motion(beam):
     """Validate positions as recorded, before inheritance or jaw clipping.
 
