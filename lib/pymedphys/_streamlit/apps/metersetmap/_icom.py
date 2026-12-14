@@ -172,11 +172,6 @@ def icom_input_method(
         st.write(f"All timestamps = `{timestamps}`")
         raise
 
-    icom_filenames = [
-        path.replace(" ", "_").replace("-", "").replace(":", "")
-        for path in selected_icom_deliveries
-    ]
-
     icom_paths = []
     for selected in selected_icom_deliveries:
         icom_paths.append(choice_path_map[selected])
@@ -203,11 +198,6 @@ def icom_input_method(
         icom_streams, _deliveries.delivery_from_icom
     )
 
-    if selected_icom_deliveries:
-        identifier = f"iCOM ({icom_filenames[0]})"
-    else:
-        identifier = None
-
     if len(deliveries) == 0:
         st.write(_exceptions.InputRequired("Please select at least one iCOM delivery"))
         st.stop()
@@ -218,7 +208,9 @@ def icom_input_method(
         "patient_name": patient_name,
         "selected_icom_deliveries": selected_icom_deliveries,
         "data_paths": icom_paths,
-        "identifier": identifier,
+        "identifier": _deliveries.recording_label(
+            "iCOM", [_deliveries.recording_digest(stream) for stream in icom_streams]
+        ),
         "deliveries": deliveries,
     }
 

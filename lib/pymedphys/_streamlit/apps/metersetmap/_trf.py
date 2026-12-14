@@ -164,7 +164,6 @@ def trf_input_method(config, patient_id="", key_namespace="", **_):
             return {}
 
         data_paths = []
-        individual_identifiers = ["Uploaded TRF file(s)"]
 
     elif import_method == INDEXED_TRF_SEARCH:
         try:
@@ -231,11 +230,6 @@ def trf_input_method(config, patient_id="", key_namespace="", **_):
         ]
         st.write([str(path.resolve()) for path in selected_files])
 
-        individual_identifiers = [
-            f"{path.parent.parent.parent.parent.name} {path.parent.name}"
-            for path in selected_files
-        ]
-
         data_paths = selected_files
     else:
         return {}
@@ -248,13 +242,15 @@ def trf_input_method(config, patient_id="", key_namespace="", **_):
 
     headers = []
     tables = []
+    digests = []
     for path_or_binary in selected_files:
         try:
             path_or_binary.seek(0)
         except AttributeError:
             pass
 
-        header, table = _read_trf(path_or_binary)
+        header, table, digest = _read_trf(path_or_binary)
+        digests.append(digest)
         headers.append(header)
         tables.append(table)
 
@@ -268,7 +264,7 @@ def trf_input_method(config, patient_id="", key_namespace="", **_):
         tables, _deliveries.delivery_from_trf
     )
 
-    identifier = f"TRF ({individual_identifiers[0]})"
+    identifier = _deliveries.recording_label("TRF", digests)
 
     patient_name = _attempt_patient_name_from_mosaiq(config, headers)
 
@@ -299,4 +295,4 @@ def _read_trf(path_or_binary):
 
     table_dataframe = _table.decode_trf_table(trf_table_contents, header_dataframe)
 
-    return header_dataframe, table_dataframe
+    return header_dataframe, table_dataframe, _deliveries.recording_digest(trf_contents)

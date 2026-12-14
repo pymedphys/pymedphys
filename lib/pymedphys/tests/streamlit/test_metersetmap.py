@@ -185,6 +185,48 @@ def test_running_the_comparison_reports_gamma_with_its_counts():
     assert utl.count_containing(app_test, "Saved:") == 1
 
 
+def test_recording_label_covers_order_repeats_and_later_recordings():
+    from pymedphys._streamlit.apps.metersetmap import _deliveries
+
+    def label(*streams):
+        digests = [_deliveries.recording_digest(stream) for stream in streams]
+        return _deliveries.recording_label("TRF", digests)
+
+    assert label(b"a", b"b") == label(b"a", b"b")
+    assert len({label(b"a", second) for second in (b"a", b"b", b"c")}) == 3
+    assert label(b"a", b"b") != label(b"b", b"a")
+    assert label(b"a") != label(b"a", b"a")
+
+
+def test_split_recording_report_identifies_all_inputs(demo_working_directory):
+    pdfium = pytest.importorskip("pypdfium2")
+    times = ["2020-04-29 07:45:59", "2020-04-29 07:44:44"]
+    fingerprints = set()
+    for count, passed in [(1, 14400), (2, 43090)]:
+        existing = set(demo_working_directory.rglob("comparison-*.pdf"))
+        app = _load_demo_metersetmap()
+        utl.widget(app.text_input, "Patient ID").input("989898").run()
+        plan = utl.widget(app.radio, "Select a Monaco plan")
+        plan.set_value(utl.option_containing(plan.options, "3ABUT")).run()
+        utl.widget(app.multiselect, ICOM_TIMESTAMPS_LABEL).set_value(
+            times[:count]
+        ).run()
+        utl.widget(app.button, "Run Calculation").click().run()
+        utl.assert_no_exception(app)
+        (path,) = set(demo_working_directory.rglob("comparison-*.pdf")) - existing
+        with pdfium.PdfDocument(path) as pdf:
+            report = " ".join(pdf[0].get_textpage().get_text_bounded().split())
+        assert f"({passed} of 43440 analysed points)" in report
+        noun = "recording" if count == 1 else "recordings"
+        match = re.search(
+            rf"Evaluation: iCOM \({count} {noun}, ([0-9a-f]{{16}})\)", report
+        )
+        assert match, report
+        assert str(demo_working_directory) not in report
+        fingerprints.add(match[1])
+    assert len(fingerprints) == 2
+
+
 def _load_file_upload_metersetmap():
     app_test = utl.load_app("metersetmap")
     utl.widget(app_test.sidebar.radio, "Config Mode").set_value(
