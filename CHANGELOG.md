@@ -26,6 +26,12 @@ scale of individual changes.**
   additional precision and refuses remaining collapsed intervals.
   Each derived plan or summed dose has a separate series identifying
   PyMedPhys as its creator. The treatment machine stays with the beam.
+  Re-export development files with missing Part 10 fields or residual
+  signatures in standard sequences. Inspect private payloads separately.
+  Review every source of a summed dose for synthetic, research, service,
+  or sensitive content. Earlier sums could retain only the first file's
+  labels. Rebuild affected sums and verify the downloaded labels.
+  A sum combining RESEARCH and SERVICE is refused.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **Delivery and apertures.** Re-read plans with setup or zero-MU
   beams. Recheck records that crossed 0° or ±180°, moved during a hold, or
@@ -34,7 +40,17 @@ scale of individual changes.**
   device, the beam energy, the positions, and the MU at every control
   point after readback. In one development revision a plan with 40 MU
   at 6 MV and 60 MU at 15 MV assigned all 100 MU to 6 MV. A total alone
-  cannot detect this error.
+  cannot detect this error. Inspect intermediate rotations even during
+  holds. Verify the treatment entrance independently of setup beams.
+  Repeat earlier depth doses and profiles if the geometry was incomplete
+  or tilted. The vertical sampler now rejects tilt and conflicting
+  descriptions of the entrance.
+- **Experimental plan complexity.** Repeat calculations with sparse or
+  reordered positions and non-unit final weights. Two equal segments
+  could give 40 cm² instead of 60 cm². Recheck the final interval,
+  hidden leaves, off-axis apertures, and jaw edges when interpreting
+  earlier modulation scores or irregularity. The supported geometry
+  requires Millennium 120 leaf boundaries.
 - **MetersetMaps.** Recompute integer sweeps, crossed apertures, and
   unequal-width leaf banks. A 200 mm sweep over 100 MU could give
   100 MU at the centre instead of 50 MU. Its corrected integral is
@@ -179,8 +195,9 @@ continuous trajectory for ambiguous steps such as 359.9° to 0.1°, even
 during a hold. A changed gantry path invalidates the template surface
 and external contour intersections and distances. Re-establish these
 before repeating depth doses or profiles. The exporter refuses to rebuild
-beams with a Beam Delivery Duration Limit. Have the planning team
-reassess the protective limit for the new delivery.
+beams with a Beam Delivery Duration Limit or planned verification images.
+Have the planning team reassess the protective limit and any acquisition
+instructions. A 20 MU exposure can outlast a revised 5 MU beam.
 
 ### Corrected DICOM RT Dose coordinates
 

@@ -86,8 +86,26 @@ at the new grid scale can represent about 0.001 Gy while an inherited
 sum uses Dose Grid Scaling and drops the old Real World Value Mapping
 and optional Common Instance Reference hierarchy. Verify the direct
 plan and dose links, including across studies. The new series identifies
-PyMedPhys as its creator. Source signatures within decoded calculation
-model and algorithm items are removed.
+PyMedPhys as its creator.
+
+Check all contributing files for Synthetic Data, Content Qualification,
+and sensitivity categories. A previous sum could say NO and PRODUCT
+when a later contribution was synthetic and restricted to research.
+Recreate these sums, inspect the downloaded file, and notify recipients
+under local policy. A single YES takes precedence. NO needs unanimous
+evidence. RESEARCH or SERVICE carries over, and mixing them is refused.
+Source PRODUCT status cannot qualify the new calculation. Sensitivity
+categories are combined. Use one character set across the sources if
+any declare such categories. Reassess the result under local rules,
+including any unlabelled content.
+
+For both plans and doses made with development versions, re-export files
+with incomplete Part 10 headers or residual digital signatures. Confirm
+the media and data set identifiers agree. The new writer removes signature
+and MAC parameter sequences throughout decoded items, including standard
+sequences missing from the reader's dictionary. Opaque private bytes are
+outside this check. Review them separately with the vendor. Reassess
+approval and any need for signing after checking the derived file.
 
 The summed dose omits the source Image Type and DVH module, including
 its structure reference. Recompute DVHs and plan summaries from the new
@@ -133,7 +151,12 @@ precision and rejects any interval it still cannot distinguish.
 Check the surface intersection and distances against the actual gantry
 path. A 4 mm shift on a 0.05 Gy/mm gradient changes the sampled dose by
 0.20 Gy. Reconstruct the geometry independently before repeating affected
-profiles or depth doses. Verify the recorded direction of crossings at
+profiles or depth doses. Earlier development versions could move the
+entrance when only a setup beam lacked coordinates. The sampler requires
+vertical treatment beams with no tilt and refuses contradictory source
+distances. Use a separately validated beam transform for tilted geometry.
+Review any planned image exposure against the new MU. A 20 MU exposure
+cannot be retained when only 5 MU will be delivered. Verify the recorded direction of crossings at
 zero and at 180 degrees, including during holds. Have the planning team
 reassess any beam time limit. A 3 s limit would interrupt 120 MU at
 600 MU/min even before accounting for any holds.
