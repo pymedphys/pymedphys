@@ -915,15 +915,28 @@ def test_grid_is_public():
 
 
 @pytest.mark.parametrize("path", GRID_MODULES, ids=lambda path: path.name)
-def test_the_grid_modules_import_only_numpy_and_the_standard_library(path):
+def test_only_sampling_needs_more_than_numpy_and_the_standard_library(path):
     # Imports relative to pymedphys._grid stay within the package.
     tree = ast.parse(path.read_text(encoding="utf-8"))
+    # Only interpolation may import SciPy, lazily inside sample_values.
+    sampling_imports = set()
+    if path.name == "operations.py":
+        for function in tree.body:
+            if (
+                isinstance(function, ast.FunctionDef)
+                and function.name == "sample_values"
+            ):
+                sampling_imports.update(function.body)
     imported = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             imported.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and not node.level:
-            imported.update(f"{node.module}.{alias.name}" for alias in node.names)
+            for alias in node.names:
+                name = f"{node.module}.{alias.name}"
+                if node in sampling_imports and name == "pymedphys._imports.scipy":
+                    continue
+                imported.add(name)
 
     allowed = sys.stdlib_module_names | {"__future__", "numpy"}
     assert not [

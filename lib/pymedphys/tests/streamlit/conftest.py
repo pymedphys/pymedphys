@@ -28,6 +28,11 @@ from pymedphys import _config as pmp_config
 
 from . import apptest_utilities as utl
 
+# The fixture is shared with the DICOM tests, which run under both pydicom modes.
+from ..dicom.conftest import (  # pylint: disable = unused-import
+    fixture_pydicom_behaviour,
+)
+
 
 @pytest.fixture(scope="session", autouse=True)
 def headless_matplotlib() -> None:

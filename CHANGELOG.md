@@ -12,6 +12,53 @@ This project adheres to
 
 ## Unreleased
 
+**Recheck MetersetMaps made with mixed leaf widths or gantry-angle groups.**
+`metersetmap.calculate` and `Delivery.metersetmap` could assign rows near a
+width transition to the wrong pair. For an open 10 mm pair beside a closed
+5 mm pair, a 1 mm row can change from 0 to the full 10 MU of a 10 MU field.
+Splitting by angle could also omit the entire MU delivered across a group
+boundary. Recalculate affected maps and any comparisons based on them.
+[PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
+
+### Named grid operations
+
+Select points by name with `grid.isel(z=2)`. The selected position stays in
+`grid.fixed_coords` until explicitly removed with `drop_fixed("z")`.
+Use `ascending()` to reverse descending dimensions, `conform_to(other)`
+to align the same samples by name and `with_values(array)` for a derived
+quantity. For linear interpolation use `sample(**positions)`. A missing sample
+contributes a NaN only when the requested position needs that sample.
+An exact point or plane therefore keeps its finite values even beside
+a missing neighbour. Supply
+`other.meshgrid()` to sample every point on another grid after checking
+their physical alignment. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+
+### Labelled DICOM dose grids
+
+`pymedphys.dicom.dose_grid(dataset)` returns scaled RT Dose values as a
+`DoseGrid` with ascending z, y and x coordinates in the DICOM patient system.
+Read `dose_units`, `dose_type` and `summation_type` separately. For example,
+a dose difference (`ERROR`) can have units of Gy. Relative doses keep their
+original scale.
+The result keeps a z dimension for a single slice. Use `grid.coords["x"]`
+to obtain x coordinates and `grid.values.copy()` for editable dose values.
+`zyx_and_dose_from_dataset` continues to return writable arrays.
+Use `dose_grid(dataset, storage_order=True)` to recover the stored pixel layout.
+Out-of-bounds dose interpolation now identifies the dimension and its
+limits in the exception and no longer prints the entire coordinate set.
+[PR #2863](https://github.com/pymedphys/pymedphys/pull/2863)
+
+### Labelled MetersetMaps
+
+`pymedphys.metersetmap.calculate_grid` and
+`Delivery.metersetmap_grid` return grids labelled `("jaw", "mlc")`.
+Set grid spacing in mm with `spacing` and pass the grid directly to
+`pymedphys.metersetmap.display`. An explicit sequence of gantry angles
+returns a tuple in the same order. Use finite, positive lengths and a
+spacing that divides each leaf pair width and half the maximum leaf gap.
+The array and grid interfaces check these requirements before calculation.
+[PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
+
 ### Executed-test coverage evidence
 
 Pydicom coverage metadata requires at least one executed test; reports containing only skipped cases no longer count as successful validation.
@@ -46,6 +93,27 @@ credential and endpoint fields. Passwords containing reserved URL characters
 URL delimiters, avoiding connection failures or unintended destinations.
 [PR #2634](https://github.com/pymedphys/pymedphys/pull/2634)
 
+### Corrected Profiler profile positions
+
+**Warning:** `pymedphys.experimental.fileformats.read_prs` paired the doses in
+a single-frame Sun Nuclear PROFILER 2 `.prs` file (57 X detectors followed by
+83 Y detectors, 0.4 cm apart) with the other axis's detector positions, in
+every profile it returned. Each X position was 5.2 cm too low (-16.4 cm to
+6.0 cm instead of -11.2 cm to 11.2 cm) and each Y position 5.2 cm too high, so
+the central-axis dose was labelled -5.2 cm on X and 5.2 cm on Y. The Y profile
+also dropped, without a warning, its 26 detectors from 6.4 cm to 16.4 cm,
+keeping 57 of 83. Doses and `cax` do not change. **Re-check any result derived
+from these profiles' positions**, such as field centre, symmetry, values read
+at a given position, and Y field sizes and penumbrae of fields reaching beyond
+6.0 cm. Each profile now pairs its doses with its own detectors' positions,
+in centimetres from the central detector that the two profiles share, and the
+Y profile has all 83 points. The doses are in the unit of the file's
+`Dose Per Count:` value. `read_prs` does not read IC PROFILER `.prs` files
+(63 X and 65 Y detectors 0.5 cm apart, plus diagonals) or files with more than
+one frame.
+[Issue #2133](https://github.com/pymedphys/pymedphys/issues/2133)
+[PR #2834](https://github.com/pymedphys/pymedphys/pull/2834)
+
 ### Head & neck DVH constraint library
 
 - Added ``pymedphys._constraints.head_neck_dvh``: a head & neck DVH
@@ -57,7 +125,6 @@ URL delimiters, avoiding connection failures or unintended destinations.
   EQD2 comparison under stated assumptions. Published source roles
   (mandatory, optimal, suggested) are reported separately from the local
   hard/soft grading. [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033)
-
 
 ### Mosaiq treatment sessions follow Mosaiq's rule
 
@@ -126,7 +193,9 @@ documents the independent evidence and remaining limitations.
 
 ### `pymedphys.gamma` returns a result, and its options are renamed
 
-`pymedphys.gamma` returns a `pymedphys.GammaResult` instead of an array. The result holds the gamma array (`result.gamma`), the reference axes it belongs to (`result.axes`), the numbers of eligible, analysed, and passing reference points (`result.eligible`, `result.analysed`, `result.passed`), the percentage of analysed points that passed (`result.percent_passed`), every setting the calculation used (`result.settings`), and the versions of PyMedPhys, NumPy, SciPy, and Numba (`result.provenance`). A pass rate therefore stays with its counts, its criteria, its normalisation, and its lower dose cutoff.
+`pymedphys.gamma` returns a `pymedphys.GammaResult` instead of an array. The result holds the gamma array (`result.gamma`), the reference axes it belongs to (`result.axes`), the numbers of eligible, analysed, and passing reference points (`result.eligible`, `result.analysed`, `result.passed`), the percentage of analysed points that passed (`result.percent_passed`), the numerical settings recorded for the comparison (`result.settings`), and the versions of PyMedPhys, NumPy, SciPy, and Numba (`result.provenance`). A pass rate therefore stays with its counts, its criteria, its normalisation, and its lower dose cutoff.
+
+For a random subset, the result records an integer seed when supplied. With a generator or NumPy's global state, it records the source only. `np.asarray(result)` and `np.array(result)` give an object array containing the result. Use `result.gamma` to access the values. [PR #2859](https://github.com/pymedphys/pymedphys/pull/2859)
 
 **Every call to `pymedphys.gamma` needs changing when upgrading from v0.41.0:**
 
@@ -237,6 +306,8 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 
 ### New features and enhancements
 
+- The 1D gamma tutorial now downloads its two dose profiles once, checks their contents, and reuses them for offline runs. The files are stored in the PyMedPhys data cache. [PR #2856](https://github.com/pymedphys/pymedphys/pull/2856)
+
 - New `pymedphys.Grid` pairs an array with named dimensions and their coordinates. Call `transpose` with dimension names to move each coordinate vector with its values, and use `with_coordinate_system` to declare the coordinate system of an unlabelled grid. Supply the names in array order. On a square plane, swapping two names can still pass the shape check. The grid holds a read-only view of the supplied NumPy array, so later writes to that array are visible. Prepare masked data before construction. Sequences of timestamps or durations use one kind and unit, and numeric ticks need an explicit temporal dtype. The [reference](https://docs.pymedphys.com/en/latest/users/ref/lib/grid.html) explains input conversion and copying. [PR #2847](https://github.com/pymedphys/pymedphys/pull/2847)
 - New `pymedphys.coordinate_systems` converts positions between the "DICOM patient", "IEC patient", and "IEC fixed" coordinate systems: `convert_points` converts points, and `transform` gives the 4 by 4 matrix of a conversion. A conversion between "IEC fixed" and either patient system takes a `PatientSetup`, which holds the Patient Position (one of the eight recumbent head first and feet first positions), the isocentre, and the patient support, table top eccentric, table top pitch, and table top roll angles. Those conversions support a Table Top Eccentric Angle of zero or a whole number of turns, and refuse other values. Points are a NumPy array (an `ndarray`, a `memmap`, or a `MaskedArray` of either with nothing masked), or a list or a tuple of real numbers (Python's `int` and `float`, and NumPy's integer and floating-point scalars), of NumPy arrays, or of such lists or tuples, each of these types itself, not a subclass. Anything else is refused: find which of its values give each point's x, y, and z in mm, by name for a structured array or a DataFrame, whose fields or columns may be stored in another order, deal with any masked or missing values, and give them in that order, as floats or as a NumPy array of floats; convert values such as pydicom's `DSfloat`, in mm, with `float()`. `PatientSetup` takes the isocentre as a list, a tuple, or a pydicom `MultiValue`, or as a NumPy array, each itself, not a subclass, read by position as x, y, and z, so an Isocenter Position read with pydicom's default float values is taken as it is; any other sequence, such as a named tuple, a `sqlite3.Row`, or psycopg2's `DictRow`, which may hold its values in another order, and an `ndarray` subclass or a masked array of one, whose values may be in other units, are refused, with the isocentre's form of the advice for points. By the module's convention, the two patient systems share the origin of "DICOM patient". A conversion between "IEC fixed" and either patient system is for isocentric equipment in the nominal pose, with the patient's axes along the table top's as the Patient Position says (a patient turned relative to the table top by other angles, such as on a pitched or rolled fixation device, is not covered), and takes the setup's isocentre to the origin of "IEC fixed", so the points and the isocentre must be in the same patient frame. The [reference page](https://docs.pymedphys.com/en/latest/users/ref/lib/coordinate-systems.html) gives each definition and its source in DICOM PS3.3, shows how to convert data in a patient frame centred elsewhere, and lists the points that DICOM's text does not settle, with how far each was checked against IEC 61217:2011, which defines the IEC systems. [PR #2845](https://github.com/pymedphys/pymedphys/pull/2845)
 - **[Privacy]** Set `PYMEDPHYS_REDACT_TRF_PATHS=1` to omit patient-bearing file paths from TRF-to-CSV conversion progress logs. The default preserves local file-identifying diagnostics for clinical operators. [PR #2642](https://github.com/pymedphys/pymedphys/pull/2642)
@@ -324,6 +395,8 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 - `pymedphys.Delivery.from_dicom` now reads RT Plans in which later control points leave out a beam limiting device whose positions do not change, as the DICOM standard specifies (PS3.3 C.8.8.14). For example, a beam with fixed Y jaws and moving MLC leaves lists the jaws only at its first control point. Such plans raised `ValueError: Expected exactly one item per control point for a given collimator`, and the MetersetMap app stopped with this error. Each device now keeps the positions from the last control point that listed it. A control point whose list of devices is empty, or that leaves out a device and lists one the beam does not define, still raises `ValueError`. Plans that list every device at every control point give the same `Delivery` as before. [PR #2614](https://github.com/pymedphys/pymedphys/pull/2614)
 
 - **[Privacy]** `convert_patient_name` now states the expected name format without copying malformed patient-name values into exceptions. [PR #2641](https://github.com/pymedphys/pymedphys/pull/2641)
+
+- The MetersetMap Comparison app now stops with a message saying which deliveries are missing when **Run Calculation** is pressed before deliveries are loaded for both the reference and the evaluation. Previously it raised `KeyError: 'deliveries'`, for example when nothing had been uploaded yet, or after the app had rejected an uploaded file. Load the data for both, resolving any message shown beside it, then press **Run Calculation** again. [Issue #1925](https://github.com/pymedphys/pymedphys/issues/1925), [PR #2818](https://github.com/pymedphys/pymedphys/pull/2818)
 - `pymedphys.interpolate.interp` now interpolates a query with fewer points than dimensions, such as the dose at a single point of a 3D grid. Its input check read the i-th point where it meant the i-th coordinate, so it raised `IndexError` for one point in 2D or 3D, two points in 3D, `axes_interp` with fewer grid points than dimensions, and an empty query. Interpolating with `skip_checks=True`, or three or more points, was not affected. An empty query now returns an empty array, and the `ValueError` for a `points_interp` that is not two-dimensional names the expected shape, (n, d). **With bounds checks enabled, an out-of-bounds coordinate now raises `ValueError` in a batch containing NaN.** Earlier releases could return the fill value for the out-of-bounds point. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 
 - The mock Mosaiq database preserves CSV text containing NUL characters across supported pandas versions. SQL Server reconstructs each NUL between parameterised text fragments, so pymssql can insert the complete value without truncating its query. This restores the database integration tests and the experimental chat app's CSV database-fill action with pandas 3.1. [PR #2511](https://github.com/pymedphys/pymedphys/pull/2511)
@@ -797,6 +870,8 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 
 ### News around this release
 
+- The project overview now links to the gamma stability policy and migration examples for 0.41.0 scripts. Its licence summary identifies the terms covering the bundled code and data. [PR #2855](https://github.com/pymedphys/pymedphys/pull/2855)
+
 - The README and documentation home page share a team roster that lists the
   maintainers, thanks recent contributors, and records earlier contributions.
   [PR #2799](https://github.com/pymedphys/pymedphys/pull/2799), [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033),
@@ -812,8 +887,15 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 
 ### (Potentially) breaking changes
 
+- MetersetMaps use physical leaf edges for mixed widths. Each pair requires
+  one width. Splitting a delivery between angles now raises `ValueError`
+  when the intervening interval delivers MU. Calculate the whole delivery
+  or choose groups separated by beam-off intervals.
+  [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
+
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define one ASYMY and one MLCX device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
+- `pymedphys.experimental.fileformats.read_prs` returns different positions in both profiles of a PROFILER 2 file, and 83 Y points instead of 57; see "Corrected Profiler profile positions" above. X positions are 5.2 cm higher and Y positions 5.2 cm lower than before. Every earlier point keeps its index and dose, and the 26 Y detectors from 6.4 cm to 16.4 cm are appended to `y`. [PR #2834](https://github.com/pymedphys/pymedphys/pull/2834)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 - `pymedphys gui` now serves only the computer that runs it. It listens on `127.0.0.1` instead of every network interface, and accepts the WebSocket connections that run the apps only when they are addressed to `localhost` or `127.0.0.1`, which protects those connections against DNS rebinding. To serve other computers, for example from a department server, pass the address to listen on with the new `--address` option, such as `pymedphys gui --address 0.0.0.0`. The apps have no login and handle patient data, so anyone who can reach that address and port can use them, over unencrypted HTTP. The GUI also turns off Streamlit's usage statistics. It passes these settings to Streamlit on the command line, so they override Streamlit's configuration files and environment variables: a `server.address` set there no longer takes effect; use `--address` instead. See [Graphical apps](https://docs.pymedphys.com/en/latest/users/ref/cli/gui.html). [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166), [PR #2167](https://github.com/pymedphys/pymedphys/pull/2167)
 - `pymedphys[mosaiq]` no longer installs attrs, scikit-learn, SQLAlchemy, or toml. Install `pymedphys[trf,mosaiq]` to identify TRF files against Mosaiq, and `pymedphys[user]` for everything else. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)

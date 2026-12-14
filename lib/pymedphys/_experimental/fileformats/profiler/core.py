@@ -21,19 +21,49 @@ from pymedphys._imports import numpy as np
 
 def read_prs(file_name):
     """
-    Read native Profiler data file and return dose profiles.
+    Read a single-frame Sun Nuclear PROFILER 2 ``.prs`` file and return its
+    dose profiles.
+
+    The reader assumes the PROFILER 2 layout: 57 X detectors followed by 83 Y
+    detectors, 0.4 cm apart, with X29 and Y42 on the central axis. It takes
+    the 140 samples of the file's last ``Data:`` row by column position and
+    does not read the detector counts from the file. Sun Nuclear also uses the
+    ``.prs`` extension for IC PROFILER files, which have 63 X and 65 Y
+    detectors 0.5 cm apart plus diagonals; they are not supported. A file with
+    more than one frame is not supported either.
+
+    The dose of each detector is its count in the ``Data:`` row, multiplied
+    by the file's ``Dose Per Count:`` value and by that detector's factor in
+    the file's last ``Calibration`` row (the ``Calibration File:`` header line
+    is not that row). The doses are therefore in the unit of the file's
+    ``Dose Per Count:`` value, and the reader does not convert or check them.
 
     Parameters
     ----------
     file_name : string
-        | file name of Profiler file including path
+        | file name of the PROFILER 2 file including path
 
     Returns
     -------
     Profiler : named tuple
         | Profiler.cax = float dose at central axis
-        | Profiler.x = list of (x, dose) tuples
-        | Profiler.y = list of (y, dose) tuples
+        | Profiler.x = list of (x, dose) tuples for the 57 X detectors,
+          x from -11.2 cm to 11.2 cm in 0.4 cm steps
+        | Profiler.y = list of (y, dose) tuples for the 83 Y detectors,
+          y from -16.4 cm to 16.4 cm in 0.4 cm steps
+        | Positions are in centimetres from the detector that the X and Y
+          profiles share, X29 and Y42, and follow the column order X1 to X57
+          then Y1 to Y83.
+
+    Raises
+    ------
+    AssertionError
+        If the ``Calibration`` row and the ``Data:`` row do not each give 140
+        values, if ``Dose Per Count:`` is not positive, or if the doses of
+        the shared central detector differ between the X and Y profiles.
+    NameError
+        If the file has no ``Calibration`` row, ``Data:`` row or
+        ``Dose Per Count:`` row.
     """
 
     Profiler = namedtuple("Profiler", ["cax", "x", "y"])
@@ -54,8 +84,8 @@ def read_prs(file_name):
     y_vals = [-16.4 + 0.4 * i for i in range(83)]
     x_vals = [-11.2 + 0.4 * i for i in range(57)]
 
-    x_prof = list(zip(y_vals, dose[:57]))
-    y_prof = list(zip(x_vals, dose[57:]))
+    x_prof = list(zip(x_vals, dose[:57]))
+    y_prof = list(zip(y_vals, dose[57:]))
 
     assert np.allclose(y_prof[41][1], x_prof[28][1])
     cax_dose = y_prof[41][1]
