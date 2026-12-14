@@ -429,6 +429,20 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 
 ### (Potentially) breaking changes
 
+- **RT Plan control points.** Delivery and experimental complexity now
+  require complete participating sequences of at least two points with
+  matching counts and consecutive indices from zero. Delivery refuses
+  unrepresentable MU intervals and ambiguous moving beam assignments.
+  Check short intervals across beams. Rounding could turn exposure into
+  a hold or assign the wrong field. Genuine holds, fixed device inheritance,
+  and unused setup beams remain supported.
+- **Development dose grids and counts.** Gamma and relative addition
+  check equivalent dose codes. Raw Gy and cGy differ even under a common
+  local code. Summation refuses to redefine retained codes, including
+  those in implicit VR standard sequences. Nested masked arrays now
+  exclude hidden samples from both gamma counts. MetersetMap report
+  labels identify the complete ordered iCOM or TRF selection.
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **Compatibility period.** Use `dicom.dose_grid`, named `Grid.interp`
   for Cartesian products, `Grid.sample` for paired positions, and
   `Delivery.metersetmap_grid(spacing=...)` for new work. Retain the old
