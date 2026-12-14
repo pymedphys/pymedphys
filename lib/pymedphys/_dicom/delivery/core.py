@@ -596,6 +596,8 @@ class DeliveryDicom(DeliveryBase):
         # Convert both banks before negating. A pydicom DSdecimal object
         # otherwise rounds even unary minus to the caller's precision.
         banks = np.asarray(dicom_mlcs, dtype=float)
+        if banks.shape != (len(control_points), 2 * num_leaves):
+            raise ValueError("Expected one position per leaf in each MLC bank.")
         mlcs = np.stack(
             (banks[:, num_leaves:][:, ::-1], -banks[:, :num_leaves][:, ::-1]), axis=-1
         )
@@ -603,7 +605,18 @@ class DeliveryDicom(DeliveryBase):
         dicom_jaw = _pmp_rtplan.get_leaf_jaw_positions_for_type(
             beam_limiting_device_position_sequences, "ASYMY"
         )
-        jaw = np.array(dicom_jaw, dtype=float)[:, ::-1]
+        jaw = np.array(dicom_jaw, dtype=float)
+        device = next(
+            item
+            for item in beam_limiting_device_sequence
+            if item.RTBeamLimitingDeviceType == "ASYMY"
+        )
+        if device.get("NumberOfLeafJawPairs") != 1 or jaw.shape != (
+            len(control_points),
+            2,
+        ):
+            raise ValueError("Expected exactly one ASYMY jaw pair per control point.")
+        jaw = jaw[:, ::-1]
         jaw[:, 1] *= -1
 
         mu = utilities.meterset_from_weights(beam, meterset)

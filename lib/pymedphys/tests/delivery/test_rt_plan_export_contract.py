@@ -607,3 +607,12 @@ def test_context_independent_dicom_positions(
                 assert float(point.BeamLimitingDeviceAngle) == expected
     finally:
         pydicom.config.DS_decimal(previous)
+
+
+@pytest.mark.parametrize("positions", [[4], [-100, 100, 4]])
+def test_asymmetric_jaw_requires_exactly_one_pair(positions):
+    plan = _template()
+    for point in plan.BeamSequence[0].ControlPointSequence:
+        point.BeamLimitingDevicePositionSequence[0].LeafJawPositions = positions
+    with pytest.raises(ValueError, match="jaw pair"):
+        pymedphys.Delivery.from_dicom(plan)
