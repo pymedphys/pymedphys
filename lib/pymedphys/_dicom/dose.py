@@ -48,11 +48,11 @@ from .structure.contours import get_contour_data
 sum_doses_in_datasets = dose_sum.sum_doses_in_datasets
 
 
-def _patient_dose_arrays(dataset, *, storage_order=False):
+def _patient_dose_arrays(dataset, *, storage_order=False, as_float=False):
     """Read writable, contiguous dose samples and coordinates in patient order."""
     geometry = _DoseGridGeometry.from_dataset(dataset)
     x, y, z = geometry.dicom_axes()
-    dose = dose_from_dataset(dataset)
+    dose = dose_from_dataset(dataset, as_float=as_float)
     geometry.check_pixel_shape(dose)
     # pydicom drops the slice dimension of a single-slice pixel array.
     slices = geometry.local_axes[2].size
@@ -151,11 +151,12 @@ class DoseGrid(Grid):
         if hasattr(dataset, "file_meta"):
             snapshot.file_meta = copy.deepcopy(dataset.file_meta)
         metadata = _dose_metadata(snapshot)
-        coords, values = _patient_dose_arrays(snapshot, storage_order=storage_order)
-        # DSdecimal scaling produces an object array. Leave the writable
-        # tuple reader unchanged and convert only at the grid boundary.
-        if values.dtype.kind == "O":
-            values = values.astype(np.float64)
+        # Scale in float64 before any object-array multiplication can
+        # round DSdecimal values to a caller's decimal precision. The
+        # writable tuple reader retains its Decimal return type.
+        coords, values = _patient_dose_arrays(
+            snapshot, storage_order=storage_order, as_float=True
+        )
         super().__init__(values, coords, coordinate_system=DICOM_PATIENT)
         self.__setstate__(metadata)
 

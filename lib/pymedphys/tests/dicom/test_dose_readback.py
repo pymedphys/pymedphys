@@ -457,3 +457,34 @@ def test_context_independent_treatment_entrance(tmp_path):
                 del first.SurfaceEntryPoint
             assert pymedphys.dicom.depth_dose([0], dose, plan) == 1
             assert pymedphys.dicom.profile([0], 0, "crossplane", dose, plan) == 1
+
+
+@pytest.mark.parametrize("implicit", [False, True])
+def test_grid_scaling_is_independent_of_decimal_precision(implicit):
+    from decimal import localcontext
+
+    inputs = [_encoded(implicit), _encoded(implicit)]
+    previous = pydicom.config.use_DS_decimal
+    try:
+        pydicom.config.DS_decimal(True)
+        grids = []
+        for count, stream in zip((10451, 10800), inputs, strict=True):
+            ds = pydicom.dcmread(stream)
+            ds.PixelData = np.full((3, 4, 5), count, dtype="<u4").tobytes()
+            assert isinstance(ds.DoseGridScaling, Decimal)
+            with localcontext(prec=3):
+                grids.append(pymedphys.dicom.dose_grid(ds))
+        result = pymedphys.gamma(*grids, 3, 2, gamma_cap=2, interpolator="scipy")
+        # Each field is constant, so the exact minimum has zero separation.
+        assert result.counts.passed == 0
+        assert result.counts.analysed == 60
+        np.testing.assert_allclose(result.values, 349 / (0.03 * 10451), rtol=1e-13)
+    finally:
+        pydicom.config.DS_decimal(previous)
+
+
+def test_multiple_stored_planes_require_a_declared_count():
+    ds = rtdose("HFS")
+    del ds.NumberOfFrames
+    with pytest.raises(ValueError, match="NumberOfFrames"):
+        pymedphys.dicom.dose_grid(ds)

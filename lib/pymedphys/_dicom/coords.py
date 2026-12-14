@@ -127,7 +127,7 @@ def _slice_offsets(ds, position, orientation) -> "np.ndarray":
     offsets = np.atleast_1d(np.array(value, dtype=np.float64))
     if offsets.ndim != 1 or offsets.size == 0 or not np.all(np.isfinite(offsets)):
         raise ValueError("GridFrameOffsetVector must be a non-empty finite 1D array")
-    if offsets.size != int(getattr(ds, "NumberOfFrames", offsets.size)):
+    if offsets.size != int(getattr(ds, "NumberOfFrames", 1)):
         raise ValueError("GridFrameOffsetVector length must match NumberOfFrames")
     differences = np.diff(offsets)
     if not (np.all(differences > 0) or np.all(differences < 0)):
