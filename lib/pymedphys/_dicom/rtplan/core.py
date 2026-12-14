@@ -28,32 +28,96 @@ class DICOMEntryMissing(ValueError):
     pass
 
 
+def _treatment_beams(plan):
+    # PS3.3 C.8.8.14. Treatment Delivery Type is optional. A SETUP beam
+    # describes machine positions for imaging or measurements only.
+    beams = [
+        beam
+        for beam in plan.get("BeamSequence", [])
+        if beam.get("TreatmentDeliveryType") != "SETUP"
+    ]
+    if not beams:
+        raise DICOMEntryMissing("No treatment beam was found within the plan.")
+    return beams
+
+
 def require_gantries_be_zero(plan):
-    gantry_angles = set(get_gantry_angles_from_dicom(plan))
+    beams = _treatment_beams(plan)
+    for beam in beams:
+        points = beam.get("ControlPointSequence")
+        if not points or points[0].get("GantryAngle") is None:
+            raise DICOMEntryMissing("Each treatment beam needs an initial GantryAngle.")
+    gantry_angles = set(get_gantry_angles_from_beams(beams))
     if gantry_angles != {0.0}:
         raise ValueError("Only Gantry angles equal to 0.0 are currently supported")
 
 
+def _require_no_tilt(points):
+    # PS3.3 C.8.8.14.12. A surface point alone cannot establish that
+    # positive patient y follows the central axis on a tilted table.
+    for component in ("TableTopPitch", "TableTopRoll", "GantryPitch"):
+        angle = f"{component}Angle"
+        direction = f"{component}RotationDirection"
+        if any(point.get(angle, 0) != 0 for point in points) or any(
+            point.get(direction, "NONE") != "NONE" for point in points[:-1]
+        ):
+            raise ValueError(f"Dose sampling requires stationary {angle} at zero.")
+
+
+def _require_hfs_setup(plan, beam):
+    # PS3.3 C.8.8.12. Patient Setup Sequence describes patient positioning.
+    # Its items are distinct from the non-treatment beams marked SETUP.
+    setups = plan.get("PatientSetupSequence", [])
+    number = beam.get("ReferencedPatientSetupNumber")
+    if number is not None:
+        setups = [item for item in setups if item.get("PatientSetupNumber") == number]
+        if len(setups) != 1:
+            raise ValueError("The referenced patient setup must be unique and present.")
+    if any(item.get("PatientPosition") != "HFS" for item in setups):
+        raise ValueError("Dose sampling requires an HFS patient setup.")
+
+
+def _patient_point(raw, keyword) -> Point:
+    values = np.asarray(raw, dtype=float)
+    if values.shape != (3,) or not np.all(np.isfinite(values)):
+        raise ValueError(f"{keyword} must contain three finite coordinates.")
+    return Point(*values.tolist())
+
+
 def get_surface_entry_point_with_fallback(plan) -> Point:
-    try:
-        return get_surface_entry_point(plan)
-    except DICOMEntryMissing:
-        pass
-
+    """Find the shared entrance for vertical treatment beams in HFS geometry."""
     require_gantries_be_zero(plan)
+    beams = _treatment_beams(plan)
+    for beam in beams:
+        _require_hfs_setup(plan, beam)
+        _require_no_tilt(beam.ControlPointSequence)
 
-    iso_raw = get_single_value_from_control_points(plan, "IsocenterPosition")
-    iso = Point(*[float(item) for item in iso_raw])
+    # Missing geometry in one beam must never invalidate a known entrance
+    # in another. Use distances only when *all* treatment points omit it.
+    points = [point for beam in beams for point in beam.ControlPointSequence]
+    if any("SurfaceEntryPoint" in point for point in points):
+        surface = get_surface_entry_point(plan)
+        for point in points:
+            if point.get("IsocenterPosition") is None:
+                continue
+            iso = _patient_point(point.IsocenterPosition, "IsocenterPosition")
+            if (iso.x, iso.z) != (surface.x, surface.z):
+                raise ValueError("SurfaceEntryPoint and isocentre must share x and z.")
+        return surface
 
+    iso = _patient_point(
+        get_single_value_from_control_points(plan, "IsocenterPosition"),
+        "IsocenterPosition",
+    )
     source_to_surface = get_single_value_from_control_points(
         plan, "SourceToSurfaceDistance"
     )
     source_to_axis = get_single_value_from_beams(plan, "SourceAxisDistance")
 
-    new_y_value = iso.y + float(source_to_surface) - float(source_to_axis)
-    source_entry_point = Point(iso.x, new_y_value, iso.z)
-
-    return source_entry_point
+    for distance in (source_to_surface, source_to_axis):
+        if not np.isfinite(float(distance)) or float(distance) <= 0:
+            raise ValueError("Source distances must be finite and positive.")
+    return Point(iso.x, iso.y + float(source_to_surface) - float(source_to_axis), iso.z)
 
 
 def get_single_value_from_control_points(plan, keyword):
@@ -64,16 +128,21 @@ def get_single_value_from_control_points(plan, keyword):
 
     values = set()
 
-    for beam in plan.BeamSequence:
+    for beam in _treatment_beams(plan):
         # Control point inheritance starts afresh in each beam. In
         # particular a SETUP beam cannot supply a missing treatment SSD.
-        if not beam.ControlPointSequence or keyword not in beam.ControlPointSequence[0]:
-            raise DICOMEntryMissing(f"{keyword} was not found for every beam")
+        if (
+            not beam.get("ControlPointSequence")
+            or keyword not in beam.ControlPointSequence[0]
+        ):
+            raise DICOMEntryMissing(f"{keyword} was not found for every treatment beam")
         for control_point in beam.ControlPointSequence:
             try:
                 value = getattr(control_point, keyword)
             except AttributeError:
                 continue
+            if value is None:
+                raise DICOMEntryMissing(f"{keyword} is empty.")
 
             try:
                 values.add(value)
@@ -97,7 +166,7 @@ def get_single_value_from_beams(plan, keyword):
 
     values = set()
 
-    for beam in plan.BeamSequence:
+    for beam in _treatment_beams(plan):
         if beam.get(keyword) is None:
             raise DICOMEntryMissing(f"{keyword} was not found for every beam")
         value = getattr(beam, keyword)
@@ -135,15 +204,10 @@ def get_surface_entry_point(plan) -> Point:
     ----------
     .. [1] https://dicom.innolitics.com/ciods/rt-plan/rt-beams/300a00b0/300a0111/300a012e
     """
-    # Once we have DicomCollection sorted out, it will likely be worthwhile
-    # having this function take a beam sequence parameter, and get the entry
-    # point for a given beam sequence
-    surface_entry_point_raw = get_single_value_from_control_points(
-        plan, "SurfaceEntryPoint"
+    return _patient_point(
+        get_single_value_from_control_points(plan, "SurfaceEntryPoint"),
+        "SurfaceEntryPoint",
     )
-    surface_entry_point = Point(*[float(item) for item in surface_entry_point_raw])
-
-    return surface_entry_point
 
 
 def get_metersets_from_dicom(dicom_dataset, fraction_group):

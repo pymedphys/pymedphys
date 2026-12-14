@@ -14,6 +14,7 @@
 
 """Exercise RT Dose decoding through on-disk DICOM encodings."""
 
+import math
 from decimal import Decimal
 from io import BytesIO
 
@@ -22,6 +23,7 @@ from pymedphys._imports import pydicom, pytest
 
 import pymedphys
 from pymedphys._dicom.dose import _dose_metadata
+from pymedphys.tests.delivery.test_from_dicom import _field, _plan_referencing
 
 from ._synthetic_rtdose import rtdose
 
@@ -274,3 +276,151 @@ def test_surface_fallback_cannot_borrow_a_setup_source_distance():
         first.SourceToSurfaceDistance = 900
     with pytest.raises(ValueError, match="SourceAxisDistance"):
         pymedphys.dicom.depth_dose([0], rtdose("HFS"), plan)
+
+
+def _sampling_plans(tmp_path, *, rolled, omitted):
+    # PS3.3 C.8.8.14.12. At roll atan(4/100), the IEC entrance vector
+    # (-4, 0, 100) has horizontal component -4 cos(theta) + 100 sin(theta)
+    # equal to zero after rotation. With no tilt the entrance is at x=0.
+    x = -4 if rolled else 0
+    treatment = _field(1, 0, 6, 15)
+    setup = _field(2, 0, 6, 15)
+    setup.TreatmentDeliveryType = "SETUP"
+    for beam in (treatment, setup):
+        beam.SourceAxisDistance = 1000
+        first = beam.ControlPointSequence[0]
+        first.IsocenterPosition = [0, 0, 0]
+        first.TableTopRollAngle = math.degrees(math.atan(-x / 100))
+        first.TableTopRollRotationDirection = "NONE"
+        first.SourceToSurfaceDistance = pydicom.valuerep.format_number_as_ds(
+            1000 - math.hypot(x, 100)
+        )
+        if beam.TreatmentDeliveryType != omitted:
+            first.SurfaceEntryPoint = [x, -100, 0]
+
+    plan = _plan_referencing((treatment, 20), (setup, 0))
+    plan.SOPClassUID = pydicom.uid.RTPlanStorage
+    plan.SOPInstanceUID = "2.25.1"
+    plan.file_meta = pydicom.dataset.FileMetaDataset()
+    plan.file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+    plan.save_as(tmp_path / "source.dcm", enforce_file_format=True)
+    source = pydicom.dcmread(tmp_path / "source.dcm")
+    written = pymedphys.Delivery.from_dicom(source).to_dicom(source)
+    written.save_as(tmp_path / "written.dcm", enforce_file_format=True)
+    return source, pydicom.dcmread(tmp_path / "written.dcm")
+
+
+def _sampling_dose():
+    # D(x) = 1 + 0.05 |x| Gy. Both the true entrance (-4, -100, 0) and
+    # the vertical approximation (0, -sqrt(10016), 0) are inside this grid.
+    shape = (2, 3, 5)
+    return rtdose(
+        "HFS",
+        position=(-4, -101, 0),
+        shape=shape,
+        pixel_spacing=(1, 2),
+        pixel_values=np.broadcast_to([12000, 11000, 10000, 11000, 12000], shape),
+    )
+
+
+@pytest.mark.parametrize("omitted", [None, "SETUP", "TREATMENT"])
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_a_rolled_table_precludes_vertical_sampling(tmp_path, omitted):
+    dose = _sampling_dose()
+    for plan in _sampling_plans(tmp_path, rolled=True, omitted=omitted):
+        # Even an explicit entrance does not make patient y the depth axis.
+        with pytest.raises(ValueError, match="TableTopRoll"):
+            pymedphys.dicom.depth_dose([0], dose, plan)
+        with pytest.raises(ValueError, match="TableTopRoll"):
+            pymedphys.dicom.profile([0], 0, "crossplane", dose, plan)
+
+
+@pytest.mark.parametrize("omitted", [None, "SETUP", "TREATMENT"])
+def test_only_treatment_geometry_determines_the_sampling_surface(tmp_path, omitted):
+    dose = _sampling_dose()
+    for plan in _sampling_plans(tmp_path, rolled=False, omitted=omitted):
+        treatment, setup = plan.BeamSequence
+        # Neither the setup direction nor its entrance is a treatment datum.
+        setup.ControlPointSequence[0].GantryAngle = 90
+        if omitted != "SETUP":
+            setup.ControlPointSequence[0].SurfaceEntryPoint = [-4, -100, 0]
+        if omitted != "TREATMENT":
+            del treatment.ControlPointSequence[0].SourceToSurfaceDistance
+        assert pymedphys.dicom.depth_dose([0], dose, plan) == 1
+        assert pymedphys.dicom.profile([0], 0, "crossplane", dose, plan) == 1
+
+
+@pytest.mark.parametrize("keyword", ["GantryPitch", "TableTopPitch", "TableTopRoll"])
+@pytest.mark.parametrize("motion", [False, True])
+def test_tilt_and_rotation_during_treatment_are_unsupported(keyword, motion):
+    plan = _surface_plan()
+    points = plan.BeamSequence[0].ControlPointSequence
+    points.append(pydicom.Dataset())
+    if motion:
+        setattr(points[0], f"{keyword}RotationDirection", "CW")
+    else:
+        setattr(points[-1], f"{keyword}Angle", -1.0)
+    dose = rtdose("HFS")
+    with pytest.raises(ValueError, match=keyword):
+        pymedphys.dicom.depth_dose([1], dose, plan)
+    with pytest.raises(ValueError, match=keyword):
+        pymedphys.dicom.profile([0], 1, "inline", dose, plan)
+
+
+def test_partial_treatment_points_cannot_trigger_a_plan_wide_fallback():
+    plan = _surface_plan()
+    plan.BeamSequence.append(_surface_plan().BeamSequence[0])
+    for beam in plan.BeamSequence:
+        beam.SourceAxisDistance = 1000
+        point = beam.ControlPointSequence[0]
+        point.IsocenterPosition = [106, -100, 302.5]
+        point.SourceToSurfaceDistance = 901
+    del plan.BeamSequence[1].ControlPointSequence[0].SurfaceEntryPoint
+    with pytest.raises(ValueError, match="SurfaceEntryPoint"):
+        pymedphys.dicom.depth_dose([0], rtdose("HFS"), plan)
+
+
+def test_setup_only_plan_cannot_establish_a_treatment_surface():
+    plan = _surface_plan()
+    plan.BeamSequence[0].TreatmentDeliveryType = "SETUP"
+    with pytest.raises(ValueError, match="treatment"):
+        pymedphys.dicom.profile([0], 1, "inline", rtdose("HFS"), plan)
+
+
+def test_use_the_patient_setup_of_the_treatment_beam():
+    plan = _surface_plan()
+    plan.PatientSetupSequence = [pydicom.Dataset(), pydicom.Dataset()]
+    for number, position in enumerate(("HFP", "HFS")):
+        setup = plan.PatientSetupSequence[number]
+        setup.PatientSetupNumber = number + 1
+        setup.PatientPosition = position
+    beam = plan.BeamSequence[0]
+    beam.ReferencedPatientSetupNumber = 2
+    dose = rtdose("HFS")
+    assert pymedphys.dicom.depth_dose([0], dose, plan) == pytest.approx(0.0022)
+
+    for unsupported in (1, 3):
+        beam.ReferencedPatientSetupNumber = unsupported
+        with pytest.raises(ValueError, match="patient setup"):
+            pymedphys.dicom.depth_dose([0], dose, plan)
+
+
+@pytest.mark.parametrize("isocentre", [[109, -100, 302.5], [106, -100, 305]])
+def test_explicit_surface_and_isocentre_must_share_a_vertical_axis(isocentre):
+    plan = _surface_plan()
+    plan.BeamSequence[0].ControlPointSequence[0].IsocenterPosition = isocentre
+    with pytest.raises(ValueError, match="SurfaceEntryPoint"):
+        pymedphys.dicom.profile([0], 1, "inline", rtdose("HFS"), plan)
+
+
+@pytest.mark.parametrize("distance", [0, -1])
+def test_nonpositive_source_distances_cannot_define_a_surface(distance):
+    plan = _surface_plan()
+    beam = plan.BeamSequence[0]
+    beam.SourceAxisDistance = 1000
+    point = beam.ControlPointSequence[0]
+    del point.SurfaceEntryPoint
+    point.IsocenterPosition = [106, 800, 302.5]
+    point.SourceToSurfaceDistance = distance
+    with pytest.raises(ValueError, match="Source distances"):
+        pymedphys.dicom.depth_dose([1], rtdose("HFS"), plan)

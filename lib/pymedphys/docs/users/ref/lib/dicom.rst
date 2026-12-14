@@ -156,12 +156,21 @@ Dose readers and profiles
 Before sampling a profile or depth dose, verify that the RT Plan and
 RT Dose share a physical frame. The queries reject conflicting patient
 or frame identifiers. Matching or missing identifiers alone cannot
-establish registration. For head-first supine data with the
-gantry at zero, depth runs along positive patient y. When the plan
-omits the surface point, the surface y position is isocentre y plus
+establish registration.
+
+Use head-first supine (HFS) geometry with a stationary gantry at zero.
+Each referenced patient setup must identify an HFS position. Depth runs
+along positive patient y. The queries reject non-zero table pitch,
+table roll, or gantry pitch even with an explicit surface point, since
+that point alone cannot establish the direction of increasing depth.
+Verify the patient position and any omitted tilt settings independently.
+
+Beams marked ``SETUP`` do not contribute to sampling. All remaining beams
+must specify the same entrance at their first control point. The x and
+z coordinates of any recorded isocentre must match the entrance. If all
+treatment beams omit the entrance, each must instead supply a consistent
+isocentre and source distances. The surface y position is isocentre y plus
 source-to-surface distance minus source-to-axis distance, all in mm.
-Each beam must supply the geometry used for the calculation. A setup
-beam cannot establish a treatment beam's missing surface or distances.
 After a gantry change, determine the new intersection independently
 before repeating the query.
 

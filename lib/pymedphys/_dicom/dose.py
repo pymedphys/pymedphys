@@ -41,7 +41,7 @@ from .dose_io import (
     _DoseMetadata,
     dose_from_dataset,
 )
-from .rtplan import get_surface_entry_point_with_fallback, require_gantries_be_zero
+from .rtplan import get_surface_entry_point_with_fallback
 from .structure.contours import get_contour_data
 
 # Existing callers import the summation helper from this module.
@@ -435,7 +435,6 @@ def _sampling_surface(dose_dataset, plan_dataset):
             raise ValueError(f"The RT Dose and RT Plan have conflicting {key} values.")
 
     orientation.require_dicom_patient_position(dose_dataset, "HFS")
-    require_gantries_be_zero(plan_dataset)
     return get_surface_entry_point_with_fallback(plan_dataset)
 
 
@@ -446,11 +445,11 @@ def depth_dose(depths, dose_dataset, plan_dataset):
     DICOM plan is also required in order to calculate the conversion
     between CT coordinate space and depth.
 
-    Currently, `depth_dose()` only supports a `dose_dataset` for which
-    the patient orientation is HFS and that any beams in `plan_dataset`
-    have gantry angle equal to 0 (head up). Depth is assumed to be
-    along positive patient y. Supply distances in mm. Establish that
-    the plan and dose share a physical frame before sampling.
+    Depth runs along positive patient y. Verify head-first supine (HFS)
+    geometry, a common physical frame, and a shared treatment entrance.
+    The gantry angle, gantry pitch, table pitch, and table roll must stay
+    at zero. Verify any omitted tilt settings independently. Setup beams
+    are ignored. Supply distances in mm.
 
     Parameters
     ----------
@@ -494,11 +493,11 @@ def profile(displacements, depth, direction, dose_dataset, plan_dataset):
     DICOM plan is also required in order to calculate the conversion
     between CT coordinate space and depth and horizontal displacement.
 
-    Currently, `profile()` only supports a `dose_dataset` for which
-    the patient orientation is HFS and that any beams in `plan_dataset`
-    have gantry angle equal to 0 (head up). Depth is assumed to be
-    along positive patient y. Supply distances in mm. Establish that
-    the plan and dose share a physical frame before sampling.
+    As for :func:`pymedphys.dicom.depth_dose`, verify head-first supine
+    geometry, a common physical frame, and a shared treatment entrance.
+    The gantry angle, gantry pitch, table pitch, and table roll must stay
+    at zero. Setup beams are ignored. Depth runs along positive patient y.
+    Supply distances in mm.
 
     Parameters
     ----------
