@@ -217,7 +217,7 @@ def check_device_motion(beam):
         }
         omitted.update(previous.keys() - positions.keys())
         for device, value in positions.items():
-            if device in previous and value != previous[device]:
+            if device in previous and not np.array_equal(value, previous[device]):
                 moving.add(device)
                 if (
                     beam.get("BeamType") == "STATIC"
@@ -235,7 +235,7 @@ def has_motion_during_irradiation(points):
 
     def device_positions(point):
         return {
-            item.RTBeamLimitingDeviceType: item.LeafJawPositions
+            item.RTBeamLimitingDeviceType: tuple(item.LeafJawPositions)
             for item in point.BeamLimitingDevicePositionSequence
         }
 
@@ -261,7 +261,7 @@ def finalise_control_points(points, template):
         "SourceToExternalContourDistance",
     )
     inconsistent = any(
-        key in point and point.get(key) != template[0].get(key)
+        key in point and not np.array_equal(point.get(key), template[0].get(key))
         for point in template[1:]
         for key in intersections
     )
@@ -285,7 +285,9 @@ def finalise_control_points(points, template):
         item.RTBeamLimitingDeviceType
         for point in points[1:]
         for item in point.BeamLimitingDevicePositionSequence
-        if item.LeafJawPositions != initial[item.RTBeamLimitingDeviceType]
+        if not np.array_equal(
+            item.LeafJawPositions, initial[item.RTBeamLimitingDeviceType]
+        )
     }
     for point in points[1:]:
         if moving:
@@ -334,7 +336,6 @@ def require_stationary_template_geometry(points):
         "TableTopRollAngle",
         "IsocenterPosition",
         "GantryPitchAngle",
-        "WedgePositionSequence",
     )
     directions = (
         "PatientSupportRotationDirection",
@@ -351,12 +352,18 @@ def require_stationary_template_geometry(points):
                     "Supply a template with a constant setting for this beam."
                 )
         changed = index and any(
-            key in point and point.get(key) != points[0].get(key) for key in geometry
+            key in point and not np.array_equal(point.get(key), points[0].get(key))
+            for key in geometry
         )
         # The writer can copy the last template point onto intermediate
         # points. Its direction would then apply to an irradiation interval.
         directed = any(point.get(key) not in (None, "", "NONE") for key in directions)
-        if changed or directed:
+        wedge_changed = (
+            index
+            and "WedgePositionSequence" in point
+            and (point.WedgePositionSequence != points[0].get("WedgePositionSequence"))
+        )
+        if changed or directed or wedge_changed:
             raise ValueError(
                 "The template contains unsupported motion outside the recorded "
                 "gantry, collimator, jaw, or leaf positions."

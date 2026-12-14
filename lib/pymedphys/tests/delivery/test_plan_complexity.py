@@ -278,3 +278,47 @@ def test_static_beam_can_reposition_leaves_on_a_hold():
         pymedphys.Delivery.from_dicom(plan)
     with pytest.raises(ValueError, match="moving device"):
         BeamComplexity(ds=plan)
+
+
+@pytest.mark.parametrize("implicit", [False, True])
+@pytest.mark.parametrize("as_numpy", [False, True])
+def test_numeric_storage_preserves_positions_and_motion(tmp_path, implicit, as_numpy):
+    path = tmp_path / "plan.dcm"
+    original = pydicom.config.use_DS_numpy
+    try:
+        for openings in ([10, 30, 10], [10, 10, 10]):
+            pydicom.config.DS_numpy(False)
+            plan = _export(openings, [100] * 3)
+            plan.file_meta.TransferSyntaxUID = (
+                pydicom.uid.ImplicitVRLittleEndian
+                if implicit
+                else pydicom.uid.ExplicitVRLittleEndian
+            )
+            for point in plan.BeamSequence[0].ControlPointSequence:
+                point.IsocenterPosition = [0, 0, 0]
+                point.SurfaceEntryPoint = [0, -100, 0]
+            plan.save_as(path, enforce_file_format=True)
+            pydicom.config.DS_numpy(as_numpy)
+            saved = pydicom.dcmread(path)
+            delivery = pymedphys.Delivery.from_dicom(saved)
+            assert tuple(delivery.monitor_units) == (0, 10, 20)
+            # Two equal exposures of width 20 and 60 (or 20) mm, height 200 mm.
+            expected = 80 if openings[1] == 30 else 40
+            assert (
+                BeamComplexity(ds=saved).calcBeamComplexity()[0]["Synthetic"]
+                == expected
+            )
+            rebuilt = delivery.to_dicom(saved)
+            first = rebuilt.BeamSequence[0].ControlPointSequence[0]
+            np.testing.assert_array_equal(first.SurfaceEntryPoint, [0, -100, 0])
+            beam = saved.BeamSequence[0]
+            if openings[1] == 30:
+                beam.BeamType = "STATIC"
+                with pytest.raises(ValueError, match="STATIC"):
+                    pymedphys.Delivery.from_dicom(saved)
+                beam.BeamType = "DYNAMIC"
+                del beam.ControlPointSequence[-1].BeamLimitingDevicePositionSequence
+                with pytest.raises(ValueError, match="moving device"):
+                    pymedphys.Delivery.from_dicom(saved)
+    finally:
+        pydicom.config.DS_numpy(original)
