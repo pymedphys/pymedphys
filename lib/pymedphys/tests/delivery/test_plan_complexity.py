@@ -14,13 +14,17 @@
 
 """Experimental beam area for complete and sparse device positions."""
 
+import sys
 from copy import deepcopy
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 import pymedphys
-from pymedphys._experimental.plancomplexity.classes import BeamComplexity
+from pymedphys._experimental.plancomplexity.classes import (
+    BeamComplexity,
+    ModulationComplexity,
+)
 
 from .test_to_dicom import _item, _two_control_point_plan
 from .test_to_dicom_gantry_assignment import _write_synthetic_rt_plan
@@ -117,3 +121,73 @@ def test_duplicate_beam_names_do_not_overwrite_a_beam():
     plan.BeamSequence.append(second)
     with pytest.raises(ValueError, match="distinct beam names"):
         BeamComplexity(ds=plan)
+
+
+def test_reject_a_different_60_pair_leaf_geometry():
+    plan = _export([10, 20, 30], [100] * 3)
+    # The central 20 pairs cover 50 mm here, not 100 mm.
+    plan.BeamSequence[0].BeamLimitingDeviceSequence[1].LeafPositionBoundaries = [
+        *range(-110, -40, 5),
+        *(i * 2.5 for i in range(-16, 16)),
+        *range(40, 111, 5),
+    ]
+    with pytest.raises(ValueError, match="boundaries"):
+        BeamComplexity(ds=plan)
+
+
+@pytest.mark.parametrize("beam_type", ["STATIC", "DYNAMIC"])
+@pytest.mark.parametrize("fraction", [0.25, 0.75])
+def test_modulation_includes_the_last_segment(beam_type, fraction):
+    plan = _export([10] * 3, [100] * 3)
+    beam = plan.BeamSequence[0]
+    beam.BeamType = beam_type
+    first, middle, _ = beam.ControlPointSequence
+    middle.CumulativeMetersetWeight = fraction
+    first.BeamLimitingDevicePositionSequence[1].LeafJawPositions = (
+        [-9] + [-10] * 59 + [9] + [10] * 59
+    )
+    # The only step is outside the Y jaws. Both visible banks are
+    # straight, and changing the partition cannot change the score.
+    assert ModulationComplexity(ds=plan).calcMCS()[0]["Synthetic"] == 1
+
+
+def test_dynamic_score_uses_both_endpoints_of_both_intervals():
+    plan = _export([10, 20, 30], [200] * 3)
+    # Straight banks give LSV 1. The three relative areas are 1/3,
+    # 2/3 and 1, with equally weighted adjacent endpoint means.
+    score = ModulationComplexity(ds=plan).calcMCS()[0]["Synthetic"]
+    np.testing.assert_allclose(score, 2 / 3, rtol=sys.float_info.epsilon)
+
+
+@pytest.mark.parametrize("offset", [-30, 0, 30])
+def test_off_axis_rectangle_has_the_same_area_and_modulation(offset):
+    plan = _export([10] * 3, [200] * 3)
+    first = plan.BeamSequence[0].ControlPointSequence[0]
+    first.BeamLimitingDevicePositionSequence[1].LeafJawPositions = [
+        offset - 10
+    ] * 60 + [offset + 10] * 60
+    assert ModulationComplexity(ds=plan).calcMCS()[0]["Synthetic"] == 1
+    area, irregularity, modulation = BeamComplexity(ds=plan).calcBeamComplexity()
+    assert area["Synthetic"] == 80
+    assert modulation["Synthetic"] == 0
+    assert irregularity["Synthetic"] == 84**2 / (4 * np.pi * 80)
+
+
+def test_square_perimeter_includes_both_jaw_edges():
+    plan = _export([50] * 3, [50] * 3)
+    area, irregularity, _ = BeamComplexity(ds=plan).calcBeamComplexity()
+    assert area["Synthetic"] == 100
+    assert irregularity["Synthetic"] == 4 / np.pi
+
+
+def test_clipped_segments_exclude_the_back_of_the_jaws():
+    plan = _export([10, 20, 30], [100] * 3)
+    beam = plan.BeamSequence[0]
+    beam.BeamLimitingDeviceSequence.append(
+        _item(RTBeamLimitingDeviceType="X", NumberOfLeafJawPairs=1)
+    )
+    beam.ControlPointSequence[0].BeamLimitingDevicePositionSequence.append(
+        _item(RTBeamLimitingDeviceType="X", LeafJawPositions=[-5, 5])
+    )
+    area, _, _ = BeamComplexity(ds=plan).calcBeamComplexity()
+    assert area["Synthetic"] == 20

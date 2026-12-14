@@ -69,6 +69,13 @@ def _device_positions(beam):
     ):
         raise ValueError("Unsupported beam limiting devices for plan complexity.")
 
+    # A 60-pair HD120 has a different pitch from the Millennium model
+    # assumed by the area, perimeter, and modulation calculations.
+    (leaves,) = [d for d in devices if d.RTBeamLimitingDeviceType == "MLCX"]
+    expected = np.cumsum([0, *MLCdata.TrueBeamThick]) - 200
+    if not np.array_equal(leaves.get("LeafPositionBoundaries"), expected):
+        raise ValueError("Plan complexity requires Millennium 120 leaf boundaries.")
+
     # PS3.3 Table C.8-50. Only moving devices appear after the first
     # point. Each device keeps its own position until it is updated.
     x_type = x.pop() if x else None
@@ -96,7 +103,17 @@ def _device_positions(beam):
         # Keep the four-column jaw convention. Absent X jaws have no
         # measured positions. The metric only uses the Y positions.
         x_jaws = positions.get(x_type, (np.nan, np.nan))
-        yield positions["MLCX"], x_jaws, positions[y_type]
+        leaves = positions["MLCX"]
+        if x_type is not None:
+            if x_jaws[0] > x_jaws[1]:
+                raise ValueError("Invalid X jaw positions.")
+            leaves = np.clip(leaves, *x_jaws)
+        if (
+            np.any(leaves[:60] > leaves[60:])
+            or positions[y_type][0] > positions[y_type][1]
+        ):
+            raise ValueError("Crossed positions are unsupported for plan complexity.")
+        yield leaves, x_jaws, positions[y_type]
 
 
 def getMLCdata(ds):
@@ -118,13 +135,14 @@ def getMLCdata(ds):
 
         leafPositions = {}  # empty dictionary to place leaf positions into
         jawPositions = {}
-        segWeight = {}
-        maxA = np.zeros(60)
-        maxB = np.zeros(60)
+        maxA = np.full(60, np.inf)
+        maxB = np.full(60, -np.inf)
         maxJaws = np.zeros(4)
         maxJaws[:2] = device_positions[0][1]
-        for i, weight in enumerate(weights):
-            mlcPos, xJaws_, yJaws_ = device_positions[i]
+        # N positions bound N-1 intervals. The dynamic modulation score
+        # needs the last position as well as all the segment starts.
+        segWeight = dict(enumerate(weights.tolist()))
+        for i, (mlcPos, xJaws_, yJaws_) in enumerate(device_positions):
             leafPosA = list(map(float, mlcPos[0:60]))
             leafPosB = list(map(float, mlcPos[60:120]))
             leafPositions[i] = np.column_stack((leafIndices, leafPosA, leafPosB))
@@ -134,9 +152,9 @@ def getMLCdata(ds):
             indices = list(("x1", "x2", "y1", "y2"))
             jawPositions[i] = np.column_stack((indices, positions))
 
-            segWeight[i] = float(weight)
-
             for l in range(0, 60):
+                if leafIndices[l] < yJaws[0] or leafIndices[l] > yJaws[1]:
+                    continue
                 if leafPosA[l] < maxA[l]:
                     maxA[l] = float(leafPosA[l])
                 if leafPosB[l] > maxB[l]:
@@ -146,6 +164,8 @@ def getMLCdata(ds):
                 if abs(positions[l]) > abs(maxJaws[l]):
                     maxJaws[l] = float(positions[l])
 
+        hidden = ~np.isfinite(maxA)
+        maxA[hidden] = maxB[hidden] = 0
         maxPos = np.column_stack((maxA, maxB))
         mlcData[name] = leafPositions
         jawData[name] = jawPositions

@@ -138,11 +138,20 @@ The beam area metric weights the aperture at each segment start by its
 fraction of the beam MU. For two equal segments starting with apertures
 20 and 40 mm wide and 200 mm high, the mean is 60 cm². An older reader
 could reuse the first opening and report 40 cm². This experimental metric
-assumes the 60-pair TrueBeam leaf geometry and uses the Y jaws. It does
-not account for X jaw clipping or integrate motion within a segment.
-Avoid the separate experimental Modulation Complexity Score. It omits
-the last segment and can vary when identical apertures divide the same
-MU differently.
+requires Millennium 120 boundaries (40 central 5 mm pairs between two
+groups of ten 10 mm pairs). It clips openings to the available X jaws
+and selects rows by their centres relative to the Y jaws. Partial rows
+and motion within a segment are approximations. Area and perimeter
+ignore openings under 1 mm. The perimeter includes exposed jaw edges
+and excludes the shared part of each adjacent pair of openings.
+
+Recompute experimental modulation scores too. Earlier scores could
+omit the final interval, count a fictitious opening to the central axis,
+or treat hidden leaves differently on the two banks. The new calculation
+uses all intervals and the visible banks. For dynamic beams it averages
+the endpoint shape factors before applying the segment MU fraction.
+These research measures use geometric apertures and cannot establish
+delivered dose or clinical acceptability.
 
 A match within the assignment window need not give the same central axis.
 If the gantry orientation changes, export removes the surface and external
