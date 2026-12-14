@@ -181,51 +181,138 @@ def _used_schemes(ds, codes):
     )
 
 
+# A coded entry is the primary code followed by its optional equivalents.
+# Keep the association per item, particularly for multi-item modifiers.
+_Entry = tuple[_DoseCode, ...]
+
+
+def _entry(item) -> _Entry:
+    """Read PS3.3 Tables 8.8-1, 8.8-1a and 8.8-1b, ignoring context labels."""
+    if item is None:
+        return ()
+    primary = _code(item)
+    if "EquivalentCodeSequence" not in item:
+        return (primary,)
+    equivalents = item["EquivalentCodeSequence"]
+    if equivalents.VR != "SQ" or not equivalents.value:
+        raise ValueError("Expected one or more equivalent codes.")
+    # An equivalent uses the Basic Coded Entry, not another full macro.
+    if any("EquivalentCodeSequence" in other for other in equivalents.value):
+        raise ValueError("Unexpected nested Equivalent Code Sequence.")
+    return (primary, *map(_code, equivalents.value))
+
+
+def _identity(entry: _Entry):
+    # Display text may differ, including translations of the same code.
+    return frozenset((c.scheme, c.version, c.value) for c in entry)
+
+
+def _primary(entry: _Entry):
+    return entry[0] if entry else None
+
+
+_GRAY = {"Gy", "cGy", "mGy", "uGy"}
+_ABSOLUTE_UNITS = _GRAY | {"Gy/s", "W/kg", "keV/um"}
+# PS3.16 CIDs 9586 and 9587. An unknown extension has no inferred scale.
+_QUANTITIES = {
+    ("DCM", "131400"): _GRAY,
+    ("DCM", "131401"): {"Gy/s"},
+    ("DCM", "131402"): {"W/kg"},
+    ("MSH", "D018499"): {"keV/um"},
+    ("MSH", "D012062"): {"1", "%"},
+}
+
+
 class _DoseMetadata(NamedTuple):
     units: str | None
     kind: str | None
     summation: str | None
-    units_code: _DoseCode | None
-    type_code: _DoseCode | None
-    modifiers: tuple[_DoseCode, ...]
-    intent: _DoseCode | None
+    source_unit: _Entry
+    interpreted_type: _Entry
+    modifier_entries: tuple[_Entry, ...]
+    intended_use: _Entry
+    schemes: frozenset[_Scheme]
     normalisation_dose: float | None = None
     normalisation_units: str | None = None
-    normalisation_units_code: _DoseCode | None = None
-    schemes: frozenset[_Scheme] = frozenset()
 
+    @property
+    def units_code(self):
+        return _primary(self.source_unit) if self.normalisation_dose is None else None
 
-def _is_gray_unit(code: _DoseCode | None) -> bool:
-    """Recognise the UCUM scales of gray supported for normalisation."""
-    return (
-        code is not None
-        and code.scheme == "UCUM"
-        and code.value in {"Gy", "cGy", "mGy", "uGy"}
-    )
+    @property
+    def normalisation_units_code(self):
+        return (
+            _primary(self.source_unit) if self.normalisation_dose is not None else None
+        )
+
+    @property
+    def type_code(self):
+        return _primary(self.interpreted_type)
+
+    @property
+    def modifiers(self):
+        return tuple(entry[0] for entry in self.modifier_entries)
+
+    @property
+    def intent(self):
+        return _primary(self.intended_use)
+
+    @property
+    def modifier_identities(self):
+        return frozenset(map(_identity, self.modifier_entries))
+
+    @property
+    def ucum(self):
+        return next((c for c in self.source_unit if c.scheme == "UCUM"), None)
+
+    @property
+    def unit_identity(self):
+        versions = frozenset(
+            (c.scheme, c.version) for c in self.source_unit if c.version
+        )
+        return self._scale(), versions
+
+    def _scale(self):
+        # A direct UCUM declaration and its explicit synonym mean the same
+        # scale. Local scheme definitions are checked separately.
+        code = self.ucum
+        if code and self.normalisation_dose is not None and code.value in _GRAY:
+            return ("GY", None)
+        units = self.normalisation_units or self.units
+        if units == "GY":
+            return ("GY", None)
+        return units, _identity((code,) if code else self.source_unit)
 
 
 def _dose_metadata(dataset) -> _DoseMetadata:
     encodings = pydicom.charset.convert_encodings(dataset.get("SpecificCharacterSet"))
-    units = _single_item(dataset, 0x30040020, encodings)
+    units = _entry(_single_item(dataset, 0x30040020, encodings))
     kind = _single_item(dataset, 0x30040021, encodings)
-    intent = _single_item(dataset, 0x30040024, encodings)
+    interpreted_type = _entry(kind)
+    intent = _entry(_single_item(dataset, 0x30040024, encodings))
     modifiers = ()
     if kind is not None and 0x30040022 in kind:
         items = _code_sequence(kind, 0x30040022, encodings)
         if not items:
             raise ValueError("Expected at least one RT Dose type modifier.")
-        modifiers = tuple(_code(item) for item in items)
+        modifiers = tuple(_entry(item) for item in items)
+    entries = (units, interpreted_type, intent, *modifiers)
     metadata = _DoseMetadata(
         _term(dataset, "DoseUnits"),
         _term(dataset, "DoseType"),
         _term(dataset, "DoseSummationType"),
-        _code(units) if units is not None else None,
-        _code(kind) if kind is not None else None,
+        units,
+        interpreted_type,
         modifiers,
-        _code(intent) if intent is not None else None,
+        intent,
+        _used_schemes(dataset, (code for entry in entries for code in entry)),
     )
-    # Validate each declaration independently, before normalisation or a
-    # comparison with a dose lacking the optional code (PS3.3 C.8.8.3).
+    _validate_quantity(metadata)
+    return metadata
+
+
+def _validate_quantity(metadata: _DoseMetadata):
+    # Validate each declaration independently before any normalisation.
     if metadata.units not in (None, "GY", "RELATIVE", "CODED"):
         raise ValueError("Expected DoseUnits GY, RELATIVE, or CODED.")
     unit = metadata.units_code
@@ -233,39 +320,28 @@ def _dose_metadata(dataset) -> _DoseMetadata:
         raise ValueError("DoseUnits GY requires Gy in UCUM when a code is present.")
     if metadata.units == "CODED" and unit is None:
         raise ValueError("DoseUnits CODED requires a unit code.")
-    kind_code = metadata.type_code
-    # PS3.16 CID 9587 distinguishes radiation dose from dose rate,
-    # specific absorption rate, LET and RBE. These last four cannot be
-    # measured in Gy or describe an ordinary physical or effective dose.
-    if (
-        kind_code
-        and (
-            metadata.units == "GY"
-            or _is_gray_unit(unit)
-            or metadata.kind in ("PHYSICAL", "EFFECTIVE")
-        )
-        and (kind_code.scheme, kind_code.value)
-        in {
-            ("DCM", "131401"),
-            ("DCM", "131402"),
-            ("MSH", "D018499"),
-            ("MSH", "D012062"),
-        }
-    ):
-        raise ValueError(
-            "DoseType or DoseUnits conflicts with the interpreted type code."
-        )
     if metadata.kind == "CODED":
         if metadata.type_code is None:
             raise ValueError("DoseType CODED requires an interpreted type code.")
         if metadata.intent is None:
             raise ValueError("DoseType CODED requires an intent code.")
-    codes = (metadata.units_code, metadata.type_code, metadata.intent, *modifiers)
-    return metadata._replace(schemes=_used_schemes(dataset, codes))
 
-
-def _code_identity(code: _DoseCode | None):
-    # Display text may differ, including translations of the same code.
-    if code is None:
-        return None
-    return code.scheme, code.version, code.value
+    scales = {(c.value, c.version) for c in metadata.source_unit if c.scheme == "UCUM"}
+    if len(scales) > 1:
+        raise ValueError("Conflicting UCUM codes for DoseUnits.")
+    scale = metadata.ucum.value if metadata.ucum else None
+    if metadata.units == "RELATIVE" and scale in _ABSOLUTE_UNITS:
+        raise ValueError("DoseUnits RELATIVE conflicts with an absolute unit.")
+    kinds = {
+        (c.scheme, c.value) for c in metadata.interpreted_type
+    } & _QUANTITIES.keys()
+    if len(kinds) > 1:
+        raise ValueError("Conflicting interpreted DoseType codes.")
+    if kinds:
+        allowed = _QUANTITIES[kinds.pop()]
+        if (
+            metadata.kind in ("PHYSICAL", "EFFECTIVE") or metadata.units == "GY"
+        ) and allowed != _GRAY:
+            raise ValueError("DoseType conflicts with the interpreted type code.")
+        if scale in _ABSOLUTE_UNITS and scale not in allowed:
+            raise ValueError("DoseType conflicts with the declared DoseUnits.")

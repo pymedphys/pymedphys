@@ -34,9 +34,8 @@ from .coords import (
     coords_from_xyz_axes,
 )
 from .dose_io import (
-    _code_identity,
+    _identity,
     _dose_metadata,
-    _is_gray_unit,
     _DoseCode,
     _DoseMetadata,
     dose_from_dataset,
@@ -127,7 +126,9 @@ class DoseGrid(Grid):
     summation_type : str or None
         Dose Summation Type, e.g. PLAN, FRACTION or BEAM.
     dose_units_code, dose_type_code, dose_intent_code : named tuple or None
-        A supplied code with value, scheme, version and meaning.
+        The primary code with value, scheme, version, and meaning.
+        The grid also keeps equivalent codes and scheme identities for
+        quantity checks, including after normalisation.
     dose_type_modifiers : tuple
         Modifier codes in the interpreted type item, in source order.
     normalisation_dose : float or None
@@ -235,10 +236,8 @@ class DoseGrid(Grid):
             raise ValueError("Expected DoseUnits GY or CODED with a unit code.")
         metadata = self._metadata._replace(
             units="RELATIVE",
-            units_code=None,
             normalisation_dose=amount,
             normalisation_units=self.dose_units,
-            normalisation_units_code=self.dose_units_code,
         )
         result = self._from_parts(
             values=np.asarray(self.values / amount),
@@ -322,64 +321,47 @@ def dose_grid(dataset, *, storage_order: bool = False) -> DoseGrid:
     return DoseGrid(dataset, storage_order=storage_order)
 
 
-def _reference_quantity(grid: DoseGrid) -> tuple[str | None, object]:
-    """Recognise common scales of gray only after division in each source unit."""
-    code = grid.normalisation_units_code
-    if _is_gray_unit(code):
-        return "GY", None
-    return grid.normalisation_units, _code_identity(code)
-
-
 def check_dose_compatibility(reference: DoseGrid, evaluation: DoseGrid) -> None:
     """Fail before comparing incompatible RT Dose quantities (PS3.3 C.8.8.3)."""
-    # These identifiers are internal to the grid and survive relative_to.
-    if reference._metadata.schemes != evaluation._metadata.schemes:  # pylint: disable=protected-access
+    # pylint: disable-next=protected-access
+    first, second = reference._metadata, evaluation._metadata
+    if first.schemes != second.schemes:
         raise ValueError("Gamma requires matching RT Dose coding scheme identities.")
-    for name, term, other, code, other_code in (
-        (
-            "DoseUnits",
-            reference.dose_units,
-            evaluation.dose_units,
-            reference.dose_units_code,
-            evaluation.dose_units_code,
-        ),
-        (
-            "DoseType",
-            reference.dose_type,
-            evaluation.dose_type,
-            reference.dose_type_code,
-            evaluation.dose_type_code,
-        ),
-    ):
-        if term is None or term != other:
-            raise ValueError(f"Gamma requires matching RT Dose {name} on both grids.")
-        if _code_identity(code) == _code_identity(other_code):
-            continue
-        # An omitted optional code need not obscure the unit or quantity
-        # already declared by an ordinary dose. A coded relative scale,
-        # such as percent, has no such equivalence to an unknown scale.
-        supplied = code or other_code
-        if supplied and (code is None or other_code is None):
-            if term == "GY":
-                continue  # The reader has verified the UCUM Gy declaration.
-            if term in ("PHYSICAL", "EFFECTIVE", "ERROR") and (
-                supplied.scheme,
-                supplied.value,
-            ) == ("DCM", "131400"):
-                continue
-        raise ValueError(f"Gamma requires matching RT Dose {name} codes.")
-    if (reference.normalisation_dose is None) != (
-        evaluation.normalisation_dose is None
-    ):
+    if first.units is None or first.units != second.units:
+        raise ValueError("Gamma requires matching RT Dose DoseUnits on both grids.")
+    if first.kind is None or first.kind != second.kind:
+        raise ValueError("Gamma requires matching RT Dose DoseType on both grids.")
+    if (first.normalisation_dose is None) != (second.normalisation_dose is None):
         raise ValueError(
             "Gamma cannot mix imported relative dose of unknown scale with "
             "dose explicitly normalised to 1.0."
         )
-    if _reference_quantity(reference) != _reference_quantity(evaluation):
-        raise ValueError("Gamma requires compatible source units for relative dose.")
-    if {_code_identity(c) for c in reference.dose_type_modifiers} != {
-        _code_identity(c) for c in evaluation.dose_type_modifiers
-    }:
+    if first.unit_identity != second.unit_identity:
+        if first.normalisation_dose is not None:
+            raise ValueError(
+                "Gamma requires compatible source units for relative dose."
+            )
+        raise ValueError("Gamma requires matching RT Dose DoseUnits codes.")
+    for info in (first, second):
+        if (
+            info.kind in ("PHYSICAL", "EFFECTIVE")
+            and info.ucum
+            and info.ucum.value in {"Gy/s", "W/kg", "keV/um"}
+        ):
+            raise ValueError("Gamma requires compatible source units for DoseType.")
+    if _identity(first.interpreted_type) != _identity(second.interpreted_type):
+        # The optional Radiation Dose code adds no new quantity to an
+        # ordinary dose declaration.
+        supplied = first.interpreted_type or second.interpreted_type
+        if (
+            (first.interpreted_type and second.interpreted_type)
+            or first.kind not in ("PHYSICAL", "EFFECTIVE", "ERROR")
+            or not any(
+                (code.scheme, code.value) == ("DCM", "131400") for code in supplied
+            )
+        ):
+            raise ValueError("Gamma requires matching RT Dose DoseType codes.")
+    if first.modifier_identities != second.modifier_identities:
         raise ValueError("Gamma requires matching RT Dose type modifiers.")
 
 

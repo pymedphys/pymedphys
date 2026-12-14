@@ -29,7 +29,7 @@ from .dose_io import (
     _check_dose_encoding,
     _code,
     _coding_schemes,
-    _code_identity,
+    _identity,
     _code_sequence,
     _dose_metadata,
     _local_scheme,
@@ -155,12 +155,10 @@ def _calculation_context(ds):
         "tissue heterogeneity correction": ds.get("TissueHeterogeneityCorrection"),
         "spatial transform": ds.get("SpatialTransformOfDose"),
         "spatial registration": ds.get("ReferencedSpatialRegistrationSequence"),
-        "relative units": _code_identity(info.units_code)
-        if info.units == "RELATIVE"
-        else None,
-        "interpreted type": _code_identity(info.type_code),
-        "modifiers": {_code_identity(code) for code in info.modifiers},
-        "intent": _code_identity(info.intent),
+        "relative units": info.unit_identity if info.units == "RELATIVE" else None,
+        "interpreted type": _identity(info.interpreted_type),
+        "modifiers": info.modifier_identities,
+        "intent": _identity(info.intended_use),
     }
 
 

@@ -14,6 +14,8 @@
 
 """Identity and sensitive content of saved, derived doses."""
 
+import pickle
+
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
@@ -206,3 +208,131 @@ def test_new_sensitivity_dictionary_cannot_rebind_other_retained_codes():
     b.add_new(SENSITIVE, "SQ", [_code("B")])
     with pytest.raises(ValueError, match="coding scheme"):
         dose.sum_doses_in_datasets([_round_trip(a), _round_trip(b)])
+
+
+def _unit_source(number, syntax, scale, *, uid=None, direct=False, relative=False):
+    ds = _source(number, syntax, uid)
+    ds.DoseUnits = "RELATIVE" if relative else "CODED"
+    standard = _code(scale, "UCUM")
+    local = _code("Q")
+    local.EquivalentCodeSequence = [standard]
+    # Code Meaning is display text, even when it looks like a unit.
+    local.CodeMeaning = "Gy" if number == 1 else "Translation"
+    ds.add_new(0x30040020, "SQ", [standard if direct else local])
+    return ds
+
+
+@pytest.mark.parametrize("left", SYNTAXES)
+@pytest.mark.parametrize("right", SYNTAXES)
+@pytest.mark.parametrize("direct", [True, False])
+@pytest.mark.parametrize(
+    "scale,reference", [("Gy", 100), ("cGy", 10000), ("mGy", 100000)]
+)
+def test_gamma_respects_explicit_equivalent_scales(
+    left, right, direct, scale, reference
+):
+    a = _unit_source(1, left, "Gy", direct=direct)
+    b = _unit_source(2, right, scale)
+    first, second = (pymedphys.dicom.dose_grid(_round_trip(ds)) for ds in (a, b))
+    for pair in ((first, second), (second, first)):
+        if scale == "Gy":
+            assert pymedphys.gamma(*pair, 3, 2, interpolator="scipy").passed == 60
+        else:
+            with pytest.raises(ValueError, match="DoseUnits"):
+                pymedphys.gamma(*pair, 3, 2, interpolator="scipy")
+
+    # Each field is constant. No non-zero separation can reduce gamma.
+    result = pymedphys.gamma(
+        first.relative_to(100),
+        second.relative_to(reference),
+        3,
+        2,
+        interpolator="scipy",
+        search_step_fraction=1,
+    )
+    expected = (1 - 100 / reference) / 0.03
+    np.testing.assert_allclose(result.values, expected, rtol=1e-14, atol=0)
+    assert (result.passed, result.analysed) == (60 if scale == "Gy" else 0, 60)
+
+
+@pytest.mark.parametrize("scale", ["1", "%"])
+def test_relative_arithmetic_checks_equivalents_even_with_the_same_uid(scale):
+    a, b = (
+        _unit_source(i, syntax, unit, uid="2.25.101", relative=True)
+        for i, syntax, unit in ((1, SYNTAXES[0], "1"), (2, SYNTAXES[1], scale))
+    )
+    for pair in ((a, b), (b, a)):
+        sources = list(map(_round_trip, pair))
+        grids = list(map(pymedphys.dicom.dose_grid, sources))
+        if scale == "%":
+            with pytest.raises(ValueError, match="relative units"):
+                dose.sum_doses_in_datasets(sources)
+            with pytest.raises(ValueError, match="DoseUnits"):
+                pymedphys.gamma(*grids, 3, 2, interpolator="scipy")
+        else:
+            summed = _round_trip(dose.sum_doses_in_datasets(sources))
+            np.testing.assert_allclose(
+                dose.dose_from_dataset(summed),
+                200,
+                rtol=0,
+                atol=float(summed.DoseGridScaling) / 2,
+            )
+            assert pymedphys.gamma(*grids, 3, 2, interpolator="scipy").passed == 60
+
+
+def test_equivalent_code_and_definition_survive_grid_operations():
+    source = _unit_source(1, SYNTAXES[1], "Gy", uid="2.25.101")
+    unit = source[0x30040020].value[0]
+    unit.EquivalentCodeSequence.append(_code("secondary", "99ALT"))
+    definition = pydicom.Dataset()
+    definition.CodingSchemeDesignator = "99ALT"
+    definition.CodingSchemeUID = "2.25.123"
+    source.CodingSchemeIdentificationSequence.append(definition)
+    first = pymedphys.dicom.dose_grid(_round_trip(source))
+    unit.EquivalentCodeSequence[0].CodeValue = "cGy"
+    second = pymedphys.dicom.dose_grid(source)
+    definition.CodingSchemeUID = "2.25.124"
+    third = pymedphys.dicom.dose_grid(source)
+
+    def transform(grid):
+        plane = grid.isel(z=1).transpose("x", "y").ascending()
+        return pickle.loads(
+            pickle.dumps(plane.resample_like(plane).reorder_like(plane))
+        )
+
+    first, second, third = map(transform, (first, second, third))
+    assert len(first.dose_units_code) == 4
+    with pytest.raises(ValueError, match="DoseUnits"):
+        pymedphys.gamma(first, second, 3, 2)
+    with pytest.raises(ValueError, match="coding scheme"):
+        pymedphys.gamma(first.relative_to(100), third.relative_to(10000), 3, 2)
+
+
+def test_equivalents_cannot_contradict_a_single_declaration():
+    ds = _unit_source(1, SYNTAXES[1], "Gy")
+    unit = ds[0x30040020].value[0]
+    unit.EquivalentCodeSequence.append(_code("cGy", "UCUM"))
+    with pytest.raises(ValueError, match="DoseUnits"):
+        pymedphys.dicom.dose_grid(_round_trip(ds))
+    unit.EquivalentCodeSequence.pop()
+    kind = _code("kind")
+    kind.EquivalentCodeSequence = [_code("131401", "DCM")]
+    ds.add_new(0x30040021, "SQ", [kind])
+    with pytest.raises(ValueError, match="DoseType"):
+        pymedphys.dicom.dose_grid(_round_trip(ds))
+
+
+def test_equivalent_modifiers_are_compared_per_item():
+    ds = _source(1, SYNTAXES[1], None)
+    kind = _code("131400", "DCM")
+    modifiers = [_code("A"), _code("B")]
+    kind.add_new(0x30040022, "SQ", modifiers)
+    ds.add_new(0x30040021, "SQ", [kind])
+
+    def grid(values):
+        for item, value in zip(modifiers, values, strict=True):
+            item.EquivalentCodeSequence = [_code(value, "DCM")]
+        return pymedphys.dicom.dose_grid(_round_trip(ds))
+
+    with pytest.raises(ValueError, match="modifiers"):
+        pymedphys.gamma(grid(["131406", "131407"]), grid(["131407", "131406"]), 3, 2)
