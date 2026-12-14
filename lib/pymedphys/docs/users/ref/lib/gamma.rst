@@ -48,8 +48,12 @@ the eligible count before sampling in ``result.settings.eligible``. Use
 matching dose units and a common physical frame for the two inputs.
 
 For two DICOM dose grids, gamma checks Dose Units and Dose Type, including
-coded quantities and modifiers. It rejects missing terms or incompatible
-quantities. Check the physical frame, summation context, models and relative
+coded quantities, modifiers, and equivalent codes. A local unit with an
+explicit UCUM equivalent declares that scale. Two identical local codes
+can therefore disagree. Translations of Code Meaning do not set the scale.
+Check local dictionaries with both sources, especially when both omit
+definitions. Gamma rejects missing terms or incompatible quantities.
+Check the physical frame, summation context, models, and relative
 normalisation yourself. A plain grid carries no dose interpretation.
 If either input is a plain ``Grid``, including one created with
 ``with_values``, verify that the units, dose types, and scales agree
@@ -65,7 +69,7 @@ absolute dose. Use a common physical reference to preserve that difference.
 For example, 35 Gy divided by 70 Gy and 3500 cGy divided by 7000 cGy both
 give 0.5. Gamma accepts these fractions because each reference is in the
 source grid's own units. It recognises DICOM ``GY`` and the UCUM codes
-``Gy``, ``cGy``, ``mGy`` and ``uGy`` as scales of the same quantity after
+``Gy``, ``cGy``, ``mGy``, and ``uGy`` as scales of the same quantity after
 normalisation. Other source unit codes must match. Dose type and modifier
 checks still apply. Gamma does no unit conversion for absolute inputs.
 
@@ -493,7 +497,7 @@ options had other names.
     * - ``interp_algo``
       - ``interpolator``
       -
-    * - ``gamma_cap``
+    * - ``max_gamma``
       - ``gamma_cap``
       -
     * - ``ram_available``

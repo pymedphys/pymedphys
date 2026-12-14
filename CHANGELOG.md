@@ -39,7 +39,17 @@ scale of individual changes.**
   source. Check every saved plane against its physical position and
   regenerate sums with missing positions, stale frame extraction history,
   or contradictory sensitive content labels. A negative assessment of a
-  source cannot certify the new sum.
+  source cannot certify the new sum. With development builds, check
+  equivalent codes as well as primary codes. Two values of 100 labelled
+  Gy and cGy through equivalent codes could give 60 of 60 passes.
+  Recompute on a common physical scale. Check fractions versus percentages
+  before adding relative doses. Reopen downloaded sums and verify retained
+  diagnoses and procedures against the source dictionaries. Rebuild any
+  sum that assigned an imported dictionary to an unrelated local code.
+- **Masked gamma results.** Recover masks before recounting nested lists
+  or tuples from development builds. One hidden pass and one visible
+  failure could give 50% instead of 0%. With no analysed points the
+  percentage is undefined.
 - **Decimal precision.** If the application reduced Python's decimal
   precision, recheck extended angles, device positions, and treatment
   entrance coordinates. Recalculate dose grids and gamma comparisons
@@ -62,6 +72,10 @@ scale of individual changes.**
   aperture during exposure. The delivery and experimental complexity
   readers now reject these inputs. Repeat calculations from complete
   plans. Fixed devices may still be omitted after their initial position.
+  Compare the declared control point count, indices, and weights with
+  the planning system. A missing middle point could change 10 MU to zero
+  at a cell and leave a STATIC export. Recover the original sequence
+  before repeating delivery, complexity, map, and export calculations.
 - **Experimental plan complexity.** Repeat calculations with sparse or
   reordered positions and non-unit final weights. Two equal segments
   could give 40 cm² instead of 60 cm². Recheck the final interval,
@@ -76,7 +90,10 @@ scale of individual changes.**
   20,000 MU mm². Two crossed devices could transmit 0.16 MU where both
   were closed. An unequal-width strip could lose 7.5 MU. Repeat cached
   app reports too. Different apertures with direct sums of 400 and 300
-  could both display 400.
+  could both display 400. Reconcile reports naming only the first
+  recording with the original selection. Repeat uncertain comparisons.
+  New iCOM and TRF labels include a count and a short fingerprint of all
+  recordings in selection order.
 - **Pinnacle.** Re-export CT, RT Dose, and RT Structure Set together.
   Check the prescription point, the first and last planes, and referenced
   CT instances against original images. Recheck unequal spacing,
@@ -715,7 +732,7 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
 - When PyMedPhys needs an optional dependency that is not installed, its error now names the extra that provides it and a command that works. It used to suggest the smallest extra whose list contained the name the code imported the package under, which was usually wrong: `pymedphys.gamma` suggested `[icom]`, which installs only NumPy, so the next missing package failed straight after, and `pymedphys gui` suggested `[cli]`. It now suggests `user`, which has the dependencies of every feature except the AI app, or `ai` or `tests` for a package only one of those has; for a development tool, it says to run `uv sync` in a source checkout. The command is quoted, so shells such as zsh do not expand the brackets, and it pins the installed release; a development version is told to install the extra from its source checkout instead of from PyPI. The error's `name` is now the missing package. `pymedphys gui` gives the same message when Streamlit is missing, instead of failing in the Streamlit subprocess. The [installation guide](https://docs.pymedphys.com/en/latest/users/get-started/installation-options.html) now explains these messages, and a new contributor page, *Lazy imports and optional dependencies*, describes how optional imports work and the rules for adding them. [PR #2143](https://github.com/pymedphys/pymedphys/pull/2143), [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
 - `inspect`, doctest, and `hasattr` checks of dunder attributes such as `__wrapped__` no longer raise `ModuleNotFoundError` on PyMedPhys modules when an optional dependency is missing; the attribute is reported as absent. Using the missing package still raises `ModuleNotFoundError` with the install instructions. The Mosaiq mock database modules now import `pandas` and `pymssql` only when used, so they can be imported without the `user` extra. [PR #2143](https://github.com/pymedphys/pymedphys/pull/2143)
 - Reading a Monaco file, or an iCOM file watched by the iCOM observer, now raises the error from opening the file when it cannot be opened, for example `FileNotFoundError`. The helper that opens these files without locking them replaced that error with `UnboundLocalError`. On Windows with pywin32 installed, a missing file was already reported by pywin32 before this point. [PR #2135](https://github.com/pymedphys/pymedphys/pull/2135)
-- `pymedphys.gamma` accepts evaluation axes of which some are read-only arrays and others writable, for example a read-only view of a pandas 3 column, or an axis from a read-only memory-mapped file, beside one made with `np.linspace`. In two and three dimensions with the PyMedPhys interpolator, the default, such a call raised Numba's `TypingError`, whose message includes `No implementation of function Function(<class 'enumerate'>)`. Numba types a read-only array apart from a writable one, and the interpolation code needed every axis to have one type. `pymedphys.interpolate.interp` with `skip_checks=True`, `interp_linear_2d`, and `interp_linear_3d` raised the same error for a tuple of such axes, and now accept a tuple of axes that differ in being read-only or in memory layout, such as a strided view beside a contiguous array. Given a list of such axes, these three still raise Numba's `TypeError: can't unbox heterogeneous list`, as before; pass a tuple. Results for calls that worked before are unchanged. [PR #2839](https://github.com/pymedphys/pymedphys/pull/2839)
+- `pymedphys.gamma` accepts evaluation axes of which some are read-only arrays and others writable, for example a read-only view of a pandas 3 column, or an axis from a read-only memory-mapped file, beside one made with `np.linspace`. In two and three dimensions with the PyMedPhys interpolator, the default, such a call raised Numba's `TypingError`, whose message includes `No implementation of function Function(<class 'enumerate'>)`. Numba types a read-only array apart from a writable one, and the interpolation code needed every axis to have one type. `pymedphys.interpolate.interp` with `skip_checks=True`, `interp_linear_2d`, and `interp_linear_3d` raised the same error for a tuple of such axes, and now accept a tuple of axes that differ in being read-only or in memory layout, such as a strided view beside a contiguous array. Lists mixing read-only and writable axes also work. Results for calls that worked before are unchanged. [PR #2839](https://github.com/pymedphys/pymedphys/pull/2839)
 - `pymedphys.gamma` no longer prints a `--- Logging error ---` traceback on every call when INFO logging is enabled. Its dose-threshold message formatted the threshold arrays as single numbers, which NumPy 2 rejects. A memory budget of `None` (`memory_budget_bytes`, named `ram_available` in v0.41.0) now means the default budget; `ram_available=None` raised `TypeError` when a reference point lay outside the evaluation grid. [PR #2125](https://github.com/pymedphys/pymedphys/pull/2125)
 - The experimental iView/iCOM alignment utility again makes iCOM gantry and collimator angles continuous where they cross ±180° when used with pandas 3. It adjusted the angles in place in arrays that pandas 3 makes read-only, so it raised `ValueError: assignment destination is read-only`; it now works on a copy and leaves its input unchanged. [PR #2107](https://github.com/pymedphys/pymedphys/pull/2107)
 - `pymedphys.electronfactors.plot_model` and the experimental Electrons app work with pandas 3. They called `Series.ravel`, which pandas 3 removed, so with pandas 3 they failed when given DataFrame columns, as the app does. [PR #2107](https://github.com/pymedphys/pymedphys/pull/2107)

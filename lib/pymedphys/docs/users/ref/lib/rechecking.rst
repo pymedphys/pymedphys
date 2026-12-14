@@ -70,6 +70,13 @@ Dose and gamma
   and masks stored padding before rescaling. Recheck the window limits
   and hover values on the measured pixels.
 
+If you used the development gamma counting functions with masked arrays
+inside lists or tuples, recover the original masks and recount. A hidden
+pass of 0.5 beside a visible failure of 2 should give 0 of 1. Earlier
+code could report 1 of 2. A lost mask cannot be inferred from the
+numbers. Recompute if necessary. With every point masked or NaN, both
+counts are zero and the percentage is undefined.
+
 Summed dose and privacy
 -----------------------
 
@@ -94,6 +101,24 @@ and external identifier. A local definition on just one side cannot
 establish equivalence. If both omit definitions, verify their common
 meaning independently. No conversion between local units is inferred.
 Repeat any comparison or sum that assumed equivalence without this check.
+
+Inspect Equivalent Code Sequence (0008,0121), including units, dose
+type, modifiers, and intent. Check coding scheme versions and definitions
+against the original files. A translated Code Meaning alone establishes
+no scale. Repeat comparisons made with development dose grids. For
+example, identical values of 100 in Gy and cGy represent 100 Gy and
+1 Gy. With a common reference of 100 Gy, call ``relative_to(100)`` on
+the Gy grid and ``relative_to(10000)`` on the cGy grid. For constant
+coincident grids at 3% global and 2 mm, uncapped gamma is 33 everywhere.
+Rebuild relative sums if one input used fractions and another percentages.
+Obtain inputs on a verified common scale before adding them.
+
+Check retained diagnoses, procedures, and calculation codes against each
+source after reopening a downloaded sum. An earlier development build could
+assign a later file's local dictionary to an unrelated code in an implicit
+VR sequence. A valid file structure cannot establish the code's meaning.
+Obtain consistent dictionaries, regenerate affected sums from the original
+files, and verify sensitivity codes and their definitions too.
 
 An older sum can have two incompatible calibrations. A count of 30,678
 at the new grid scale can represent about 0.001 Gy while an inherited
@@ -191,6 +216,16 @@ Repeat **unselected** maps too if the recorded angles fell outside
 fields separately against the treatment record, and regenerate any
 comparisons and reports that used the partial map.
 
+Compare the declared count and the complete sequence of control point
+indices with the original treatment plan. A missing middle point in a
+20 MU beam could change 10 MU at a cell to zero and leave an apparently
+STATIC export. Reacquire the full sequence, including holds, and repeat
+delivery import, complexity scoring, map calculation, and export.
+The readers require at least two points per participating beam and check
+the count, zero-based index order, and cumulative weights. A file with
+points removed and the count and indices rewritten consistently can still
+pass. Compare positions and weights with the planning system.
+
 Regenerate maps from the source control points. Check each beam number,
 energy, meterset, jaw and leaf position, and rotation direction after
 writing and reading back the plan. A correct total can conceal a transfer
@@ -199,6 +234,15 @@ beam-off boundaries. Recalculate mixed-width leaf banks, independently
 closed jaw and leaf pairs, and integer sweeps. A linear 200 mm sweep over
 100 MU exposes the centre for 50 MU. Clear previously cached app results
 and repeat comparisons generated in a shared session.
+
+Reconcile earlier MetersetMap reports with the original list of recordings.
+A report naming the first recording could include several. If uncertain,
+repeat the comparison. New iCOM and TRF labels include the count and the
+first 16 hexadecimal digits of SHA-256 over the ordered concatenation of
+the binary SHA-256 digests of the uncompressed iCOM streams or TRF files.
+Keep a secure record of the selected inputs. The short fingerprint helps
+identify a selection and can link reports. It cannot authenticate the
+recordings or make the report anonymous.
 
 For the supported single-frame PROFILER 2 export, verify the 57 X and
 83 Y detector positions against the calibration and central axis. Check
