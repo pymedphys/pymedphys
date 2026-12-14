@@ -433,3 +433,27 @@ def test_vertical_source_distances_cannot_contradict_an_explicit_surface(tmp_pat
             pymedphys.dicom.depth_dose([0], _sampling_dose(), plan)
         with pytest.raises(ValueError, match="SurfaceEntryPoint"):
             pymedphys.dicom.profile([0], 0, "crossplane", _sampling_dose(), plan)
+
+
+def test_context_independent_treatment_entrance(tmp_path):
+    from decimal import localcontext
+
+    dose = _sampling_dose()
+    dose.ImagePositionPatient = [-4, -100.1, 0]
+    for plan in _sampling_plans(tmp_path, rolled=False, omitted="SETUP"):
+        first = plan.BeamSequence[0].ControlPointSequence[0]
+        first.SourceToSurfaceDistance = 899.6
+        with localcontext(prec=3):
+            with pytest.raises(ValueError, match="SurfaceEntryPoint"):
+                pymedphys.dicom.depth_dose([0], dose, plan)
+            with pytest.raises(ValueError, match="SurfaceEntryPoint"):
+                pymedphys.dicom.profile([0], 0, "crossplane", dose, plan)
+        # 0.1 + 899.8 - 1000 is exactly the first sample at -100.1 mm.
+        first.IsocenterPosition = [0, 0.1, 0]
+        first.SourceToSurfaceDistance = 899.8
+        first.SurfaceEntryPoint = [0, -100.1, 0]
+        for explicit in (True, False):
+            if not explicit:
+                del first.SurfaceEntryPoint
+            assert pymedphys.dicom.depth_dose([0], dose, plan) == 1
+            assert pymedphys.dicom.profile([0], 0, "crossplane", dose, plan) == 1

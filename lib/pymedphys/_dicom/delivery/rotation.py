@@ -16,13 +16,12 @@
 
 """Preserve physical rotation directions when converting RT Plan angles."""
 
-from decimal import Decimal, localcontext
-
 from pymedphys._imports import numpy as np
 
 from pymedphys._base.delivery import GANTRY_ANGLE_ROUND_OFF
 from pymedphys._dicom import rtplan as _pmp_rtplan
 from pymedphys._dicom.delivery import utilities
+from pymedphys._dicom.rtplan.core import plan_angles
 from pymedphys._utilities.controlpoints import find_relevant_control_points
 from pymedphys._utilities.transforms import convert_IEC_angle_to_bipolar
 
@@ -45,18 +44,6 @@ def refuse_collimator_half_turns(monitor_units, collimator):
             "while monitor units are delivered. Its direction cannot be told "
             "from the angles, so it cannot be written."
         )
-
-
-def _wrap_dicom_angle(angle):
-    # Retain the precision of the DICOM Decimal String. For example, binary
-    # remainder on 872.2 introduces digits that cannot fit the 16-character VR.
-    value = Decimal(str(angle))
-    if not value.is_finite():
-        raise ValueError("DICOM rotation angles must be finite.")
-    with localcontext() as context:
-        context.prec = max(context.prec, value.adjusted() + 1)
-        wrapped = value % 360
-        return float(wrapped + 360 if wrapped < 0 else wrapped)
 
 
 def _refuse_changed_beam_off_paths(angles, directions, monitor_units, device):
@@ -106,20 +93,10 @@ def read_bipolar_angles(
     angles = _pmp_rtplan.get_cp_attribute_leaning_on_prior(
         control_points, angle_keyword
     )
+    angles = plan_angles(angles)
     equivalent = utilities.equivalent_orientations(angles[:-1], angles[1:])
     is_collimator = angle_keyword == "BeamLimitingDeviceAngle"
     device = "collimator" if is_collimator else "gantry"
-    source_angles = angles
-    angles = np.array(angles, dtype=float)
-    if not np.all(np.isfinite(angles)):
-        raise ValueError("DICOM rotation angles must be finite.")
-    extended = (angles < -180) | (angles > 360)
-    if np.any(extended):
-        for index in np.flatnonzero(extended):
-            angles[index] = _wrap_dicom_angle(source_angles[index])
-        # Equivalent source endpoints can differ by round-off after wrapping.
-        for index in np.flatnonzero(equivalent):
-            angles[index + 1] = angles[index]
 
     bipolar_angles = convert_IEC_angle_to_bipolar(angles)
     direction = None

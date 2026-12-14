@@ -16,6 +16,7 @@
 
 from collections import namedtuple
 from decimal import Decimal
+from fractions import Fraction
 
 from pymedphys._imports import numpy as np
 
@@ -85,6 +86,34 @@ def _patient_point(raw, keyword) -> Point:
     return Point(*values.tolist())
 
 
+def _exact_decimal(value):
+    # Fraction(Decimal) uses the stored digits independently of the
+    # caller's Decimal context. Bound the exponent before constructing
+    # powers of ten, including for an underflowing DS such as 1e-999999.
+    number = Decimal(str(value))
+    if (
+        not number.is_finite()
+        or not np.isfinite(float(number))
+        or (number and not float(number))
+    ):
+        raise ValueError("Expected a finite DICOM value representable as a float.")
+    return Fraction(number) if number else Fraction(0)
+
+
+def plan_angles(values):
+    """Reduce extended DICOM angles before comparing their orientations."""
+    angles = np.array(values, dtype=float)
+    if not np.all(np.isfinite(angles)):
+        raise ValueError("DICOM rotation angles must be finite.")
+    for index in np.flatnonzero((angles < -180) | (angles > 360)):
+        angles[index] = float(_exact_decimal(values[index]) % 360)
+    return angles
+
+
+def _entrance_y(iso_y, ssd, sad):
+    return _exact_decimal(iso_y) + _exact_decimal(ssd) - _exact_decimal(sad)
+
+
 def _check_vertical_entrance(beam, surface):
     # The same patient point must follow from both descriptions of the
     # ray when present. Compare the decimal coordinates in mm directly.
@@ -101,9 +130,7 @@ def _check_vertical_entrance(beam, surface):
         if sad is not None and ssd is not None:
             if not all(np.isfinite(float(v)) and float(v) > 0 for v in (sad, ssd)):
                 raise ValueError("Source distances must be finite and positive.")
-            if Decimal(str(surface.y)) - Decimal(str(iso.y)) != Decimal(
-                str(ssd)
-            ) - Decimal(str(sad)):
+            if _exact_decimal(surface.y) != _entrance_y(iso.y, ssd, sad):
                 raise ValueError("Source distances disagree with SurfaceEntryPoint.")
 
 
@@ -136,7 +163,9 @@ def get_surface_entry_point_with_fallback(plan) -> Point:
     for distance in (source_to_surface, source_to_axis):
         if not np.isfinite(float(distance)) or float(distance) <= 0:
             raise ValueError("Source distances must be finite and positive.")
-    return Point(iso.x, iso.y + float(source_to_surface) - float(source_to_axis), iso.z)
+    return Point(
+        iso.x, float(_entrance_y(iso.y, source_to_surface, source_to_axis)), iso.z
+    )
 
 
 def get_single_value_from_control_points(plan, keyword):
@@ -276,10 +305,11 @@ def get_gantry_angles_from_beams(beams):
     for beam in beams:
         points = beam.ControlPointSequence
         angles = get_cp_attribute_leaning_on_prior(points, "GantryAngle")
+        angles = plan_angles(angles)
         # CW or CC with physically coincident endpoints specifies a full
         # turn, even when only the first point states the direction.
         if (
-            not angles
+            not angles.size
             or not np.all(
                 gantry_separation(angles[0], angles) <= GANTRY_ANGLE_ROUND_OFF
             )
@@ -292,10 +322,7 @@ def get_gantry_angles_from_beams(beams):
                 "Only a single gantry angle per beam is currently supported"
             )
 
-        initial = float(angles[0])
-        if not -180 <= initial <= 360:
-            initial %= 360
-        beam_gantry_angles.append(convert_IEC_angle_to_bipolar([initial])[0])
+        beam_gantry_angles.append(convert_IEC_angle_to_bipolar([angles[0]])[0])
 
     return tuple(beam_gantry_angles)
 

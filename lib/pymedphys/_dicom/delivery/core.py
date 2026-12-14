@@ -568,7 +568,7 @@ class DeliveryDicom(DeliveryBase):
         mlc_limiting_device = mlc_sequence[0]
 
         leaf_boundaries = mlc_limiting_device.LeafPositionBoundaries
-        leaf_widths = np.diff(leaf_boundaries)
+        leaf_widths = np.diff(np.asarray(leaf_boundaries, dtype=float))
 
         if mlc_limiting_device.NumberOfLeafJawPairs != len(leaf_widths):
             raise ValueError(
@@ -593,27 +593,18 @@ class DeliveryDicom(DeliveryBase):
             beam_limiting_device_position_sequences, "MLCX"
         )
 
-        mlcs = [
-            np.array(
-                [-np.array(mlc[0:num_leaves][::-1]), np.array(mlc[num_leaves::][::-1])][
-                    ::-1
-                ]
-            ).T
-            for mlc in dicom_mlcs
-        ]
+        # Convert both banks before negating. A pydicom DSdecimal object
+        # otherwise rounds even unary minus to the caller's precision.
+        banks = np.asarray(dicom_mlcs, dtype=float)
+        mlcs = np.stack(
+            (banks[:, num_leaves:][:, ::-1], -banks[:, :num_leaves][:, ::-1]), axis=-1
+        )
 
         dicom_jaw = _pmp_rtplan.get_leaf_jaw_positions_for_type(
             beam_limiting_device_position_sequences, "ASYMY"
         )
-
-        jaw = np.array(dicom_jaw)
-
-        second_col = deepcopy(jaw[:, 1])
-
-        jaw[:, 1] = jaw[:, 0]
-        jaw[:, 0] = second_col
-
-        jaw[:, 1] = -jaw[:, 1]
+        jaw = np.array(dicom_jaw, dtype=float)[:, ::-1]
+        jaw[:, 1] *= -1
 
         mu = utilities.meterset_from_weights(beam, meterset)
         utilities.check_device_motion(beam)

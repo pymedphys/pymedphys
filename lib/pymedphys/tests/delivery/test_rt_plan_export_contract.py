@@ -571,3 +571,39 @@ def test_discarding_an_intermediate_point_cannot_hide_inconsistent_surfaces():
     for point in written.BeamSequence[0].ControlPointSequence:
         assert "SurfaceEntryPoint" not in point
         assert "SourceToSurfaceDistance" not in point
+
+
+@pytest.mark.parametrize("implicit", [False, True])
+@pytest.mark.parametrize(
+    "angle,expected", [("719.51", 359.51), ("-360.0011", 359.9989), ("1e27", 280)]
+)
+@pytest.mark.parametrize("decimal", [False, True])
+def test_context_independent_dicom_positions(
+    tmp_path, implicit, angle, expected, decimal
+):
+    from decimal import localcontext
+
+    plan = _template()
+    for point in plan.BeamSequence[0].ControlPointSequence:
+        point.BeamLimitingDeviceAngle = angle
+        jaws, leaves = point.BeamLimitingDevicePositionSequence
+        jaws.LeafJawPositions = [-123.456, 100]
+        leaves.LeafJawPositions = [-12.345] * 4 + [10] * 4
+    path = tmp_path / "positions.dcm"
+    _write_synthetic_rt_plan(plan, path)
+    if implicit:
+        plan.file_meta.TransferSyntaxUID = pydicom.uid.ImplicitVRLittleEndian
+        plan.save_as(path, enforce_file_format=True)
+    previous = pydicom.config.use_DS_decimal
+    try:
+        pydicom.config.DS_decimal(decimal)
+        for precision in (3, 4, 28):
+            with localcontext(prec=precision):
+                delivery = pymedphys.Delivery.from_dicom(pydicom.dcmread(path))
+            assert delivery.jaw[0][1] == 123.456
+            assert delivery.mlc[0][0][1] == 12.345
+            saved = _save_and_read(delivery.to_dicom(plan), tmp_path / "out.dcm")
+            for point in saved.BeamSequence[0].ControlPointSequence:
+                assert float(point.BeamLimitingDeviceAngle) == expected
+    finally:
+        pydicom.config.DS_decimal(previous)
