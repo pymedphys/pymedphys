@@ -137,6 +137,7 @@ def _convert_contours_to_dummy_dicom_files(
         {
             "Columns": len(x_grid),
             "Rows": len(y_grid),
+            "NumberOfFrames": len(contour_z),
             # The order of PixelSpacing is Row, Column (dy, dx).
             # http://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_10.7.html#sect_10.7.1.3
             "PixelSpacing": [float(dy), float(dx)],  # Ensure scalar values

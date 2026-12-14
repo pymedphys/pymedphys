@@ -746,3 +746,24 @@ def test_frame_extraction_history_belongs_to_the_source(reverse):
     assert {s.ReferencedSOPInstanceUID for s in saved.ReferencedInstanceSequence} == {
         s.SOPInstanceUID for s in sources
     }
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "fault", ["missing", "two", "four", "excess", "short", "positions"]
+)
+def test_coincident_malformed_inputs_cannot_validate_one_another(fault):
+    sources = [_plan_dose(1), _plan_dose(2)]
+    for ds in sources:
+        if fault == "missing":
+            del ds.NumberOfFrames
+        elif fault in ("two", "four"):
+            ds.NumberOfFrames = 2 if fault == "two" else 4
+        elif fault == "excess":
+            ds.PixelData += bytes(4 * 5 * 4)
+        elif fault == "short":
+            ds.PixelData = ds.PixelData[:-4]
+        else:
+            ds.GridFrameOffsetVector = [0, 5, 5]
+    with pytest.raises(ValueError):
+        dose.sum_doses_in_datasets([_round_trip(ds) for ds in sources])
