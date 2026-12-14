@@ -76,6 +76,8 @@ scale of individual changes.**
   the planning system. A missing middle point could change 10 MU to zero
   at a cell and leave a STATIC export. Recover the original sequence
   before repeating delivery, complexity, map, and export calculations.
+  Recheck profiles and depth doses too. Missing points could hide
+  disagreement about the surface position.
 - **Experimental plan complexity.** Repeat calculations with sparse or
   reordered positions and non-unit final weights. Two equal segments
   could give 40 cm² instead of 60 cm². Recheck the final interval,
@@ -436,7 +438,9 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   Check short intervals across beams. Rounding could turn exposure into
   a hold or assign the wrong field. Genuine holds and fixed device
   inheritance remain supported. Delivery skips unused setup beams.
-  Experimental complexity evaluates every supplied beam.
+  Experimental complexity evaluates every supplied beam. Depth doses
+  and profiles check declared control point sequences while retaining
+  geometry-only inputs without counts or indices.
 - **Development dose grids and counts.** Gamma and relative addition
   check equivalent dose codes. Raw Gy and cGy differ even under a common
   local code. Summation refuses to redefine retained codes, including

@@ -488,3 +488,41 @@ def test_multiple_stored_planes_require_a_declared_count():
     del ds.NumberOfFrames
     with pytest.raises(ValueError, match="NumberOfFrames"):
         pymedphys.dicom.dose_grid(ds)
+
+
+@pytest.mark.parametrize("implicit", [True, False])
+@pytest.mark.parametrize("profile", [True, False])
+def test_sampling_cannot_lose_an_inconsistent_middle_point(tmp_path, implicit, profile):
+    from pymedphys.tests.delivery.test_from_dicom import _beam
+
+    beam = _beam(1, 0, [0, 0.5, 1], 1)
+    for point, x in zip(beam.ControlPointSequence, [106, 116, 106], strict=True):
+        point.SurfaceEntryPoint = [x, -200, 302.5]
+    plan = _plan_referencing((beam, 20))
+    plan.SOPClassUID = pydicom.uid.RTPlanStorage
+    plan.SOPInstanceUID = "2.25.2"
+    plan.file_meta = pydicom.dataset.FileMetaDataset()
+    plan.file_meta.TransferSyntaxUID = (
+        pydicom.uid.ImplicitVRLittleEndian
+        if implicit
+        else pydicom.uid.ExplicitVRLittleEndian
+    )
+
+    def sample():
+        path = tmp_path / "plan.dcm"
+        plan.save_as(path, enforce_file_format=True)
+        saved = pydicom.dcmread(path)
+        if profile:
+            return pymedphys.dicom.profile([0], 3, "inline", rtdose("HFS"), saved)
+        return pymedphys.dicom.depth_dose([3], rtdose("HFS"), saved)
+
+    with pytest.raises(ValueError, match="SurfaceEntryPoint"):
+        sample()
+    del beam.ControlPointSequence[1]
+    with pytest.raises(ValueError, match="NumberOfControlPoints"):
+        sample()
+    beam.NumberOfControlPoints = 2
+    with pytest.raises(ValueError, match="indices"):
+        sample()
+    beam.ControlPointSequence[-1].ControlPointIndex = 1
+    np.testing.assert_allclose(sample(), 0.00295, atol=1e-14, rtol=0)

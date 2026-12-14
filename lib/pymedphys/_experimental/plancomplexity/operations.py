@@ -31,8 +31,8 @@ from pymedphys._imports import pydicom
 from pymedphys._dicom.delivery.utilities import (
     check_device_motion,
     meterset_from_weights,
-    validated_control_points,
 )
+from pymedphys._dicom.rtplan import validated_control_points
 
 from . import data as MLCdata
 

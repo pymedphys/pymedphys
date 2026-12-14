@@ -19,4 +19,5 @@ from .core import (
     get_surface_entry_point,
     get_surface_entry_point_with_fallback,
     require_gantries_be_zero,
+    validated_control_points,
 )

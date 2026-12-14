@@ -30,6 +30,25 @@ class DICOMEntryMissing(ValueError):
     pass
 
 
+def validated_control_points(beam):
+    """Check structure before inferring motion or inheriting positions."""
+    points = beam.get("ControlPointSequence")
+    # PS3.3 Table C.8-50 requires the count, at least two items, and
+    # indices starting at zero. Also reject gaps, repeats and reordering
+    # so two endpoints cannot silently replace a missing trajectory.
+    if (
+        not points
+        or len(points) < 2
+        or beam.get("NumberOfControlPoints") != len(points)
+    ):
+        raise ValueError(
+            "Incomplete control point sequence. Check NumberOfControlPoints."
+        )
+    if any(point.get("ControlPointIndex") != i for i, point in enumerate(points)):
+        raise ValueError("Expected consecutive control point indices starting at zero.")
+    return points
+
+
 def _treatment_beams(plan):
     # PS3.3 C.8.8.14. Treatment Delivery Type is optional. A SETUP beam
     # describes machine positions for imaging or measurements only.
@@ -40,6 +59,14 @@ def _treatment_beams(plan):
     ]
     if not beams:
         raise DICOMEntryMissing("No treatment beam was found within the plan.")
+    for beam in beams:
+        # Sampling also supports geometry-only inputs without a declared
+        # trajectory. If a count or index is supplied, check the full path.
+        if "NumberOfControlPoints" in beam or any(
+            "ControlPointIndex" in point
+            for point in beam.get("ControlPointSequence", ())
+        ):
+            validated_control_points(beam)
     return beams
 
 

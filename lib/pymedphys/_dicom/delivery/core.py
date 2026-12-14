@@ -536,7 +536,7 @@ class DeliveryDicom(DeliveryBase):
 
         num_leaves = len(leaf_widths)
 
-        control_points = utilities.validated_control_points(beam)
+        control_points = _pmp_rtplan.validated_control_points(beam)
         mu = utilities.meterset_from_weights(beam, meterset)
 
         beam_limiting_device_position_sequences = (
@@ -679,7 +679,7 @@ class DeliveryDicom(DeliveryBase):
             if _delivers_meterset(beam, meterset)
         }
         for beam in planned_beams.values():
-            utilities.validated_control_points(beam)
+            _pmp_rtplan.validated_control_points(beam)
         beam_indices_by_angle = {}
         planned_angles = _pmp_rtplan.get_gantry_angles_from_beams(
             planned_beams.values()
@@ -702,7 +702,7 @@ class DeliveryDicom(DeliveryBase):
             if index in planned_beams or beam.get("TreatmentDeliveryType") == "SETUP":
                 continue
 
-            utilities.validated_control_points(beam)
+            _pmp_rtplan.validated_control_points(beam)
             steps = gantry.zero_meterset_gantry_steps(beam)
             angle = gantry.static_gantry_angle(steps)
             if angle is None:

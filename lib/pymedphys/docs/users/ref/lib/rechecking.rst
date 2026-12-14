@@ -221,6 +221,9 @@ indices with the original treatment plan. A missing middle point in a
 20 MU beam could change 10 MU at a cell to zero and leave an apparently
 STATIC export. Reacquire the full sequence, including holds, and repeat
 delivery import, complexity scoring, map calculation, and export.
+Repeat profiles and depth doses too. Losing an intermediate point
+can hide a change in the surface position. Geometry-only inputs with
+neither count nor indices cannot establish that a trajectory is complete.
 The readers require at least two points per participating beam and check
 the count, zero-based index order, and cumulative weights. A file with
 points removed and the count and indices rewritten consistently can still
