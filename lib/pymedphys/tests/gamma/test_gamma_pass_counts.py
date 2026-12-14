@@ -248,3 +248,33 @@ def test_all_nested_values_excluded():
 def test_ragged_masked_arrays_cannot_lose_their_masks():
     with pytest.raises(ValueError):
         gamma_pass_counts([[np.ma.array([0.5, 2], mask=[True, False])], [[1]]])
+
+
+@pytest.mark.parametrize("masked", [True, False])
+def test_indexed_sequences_are_read_once_before_conversion(masked):
+    class Rows:
+        def __init__(self):
+            self.reads = 0
+
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            if index != 0:
+                raise IndexError
+            self.reads += 1
+            assert self.reads == 1
+            if masked:
+                return np.ma.array([0.5, 2], mask=[True, False])
+            return [2]
+
+    rows = Rows()
+    assert gamma_pass_counts([rows]) == GammaPassCounts(0, 1)
+    assert rows.reads == 1
+
+
+def test_recursive_gamma_list_is_rejected():
+    values = []
+    values.append(values)
+    with pytest.raises(ValueError, match="itself"):
+        gamma_pass_counts(values)

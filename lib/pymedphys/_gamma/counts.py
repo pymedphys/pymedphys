@@ -21,7 +21,7 @@ which as passing, so that a percentage always agrees with its counts.
 from __future__ import annotations
 
 import numbers
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from pymedphys._imports import numpy as np
@@ -91,7 +91,7 @@ class GammaPassCounts:
         return 100 * int(self.passed) / int(self.analysed)
 
 
-def _preserve_masks(values):
+def _preserve_masks(values, ancestors=()):
     """Stack from the inside out before NumPy can discard an inner mask."""
     if isinstance(values, Grid):
         raise TypeError(RESULT_IS_NOT_AN_ARRAY)
@@ -100,13 +100,20 @@ def _preserve_masks(values):
             "gamma is a mapping, not an array of gamma values. Pass one array "
             "at a time, for example each of its values."
         )
-    if isinstance(values, Sequence) and not isinstance(
-        values, (str, bytes, memoryview)
-    ):
-        parts = [_preserve_masks(item) for item in values]
-        if any(np.ma.isMaskedArray(item) for item in parts):
-            return np.ma.stack(parts)
-    return values
+    # NumPy also treats objects with just len and indexed access as
+    # sequences. Read each row once, leaving array providers and scalar
+    # values in their original precision.
+    if isinstance(values, (str, bytes, memoryview)) or hasattr(values, "__array__"):
+        return values
+    if not (hasattr(values, "__len__") and hasattr(values, "__getitem__")):
+        return values
+    if id(values) in ancestors:
+        raise ValueError("A gamma sequence cannot contain itself.")
+    ancestors = (*ancestors, id(values))
+    parts = [_preserve_masks(values[i], ancestors) for i in range(len(values))]
+    if any(np.ma.isMaskedArray(item) for item in parts):
+        return np.ma.stack(parts)
+    return parts
 
 
 def gamma_pass_counts(gamma) -> GammaPassCounts:
