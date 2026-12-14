@@ -130,7 +130,13 @@ stationary. Use constant nominal energy and dose rate within each
 template beam. The recorded positions do not establish when either
 of these settings changed. Fixed devices appear at the first control
 point. Read their positions as inherited thereafter. Devices that move,
-even only during a hold, appear at every point.
+even only during a hold, appear at every point. Both the delivery reader
+and experimental complexity reader refuse missing positions for a device
+that demonstrably moves. They also refuse a STATIC beam whose jaws or
+leaves move while the cumulative weight changes. Repositioning between
+exposures at the same cumulative weight is allowed. If the only evidence
+of motion was lost, a file can still appear stationary. Check the source
+plan before relying on inherited positions.
 
 Repeat experimental plan complexity calculations on files with omitted
 devices, reordered positions, or a final cumulative weight other than one.

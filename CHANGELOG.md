@@ -45,6 +45,11 @@ scale of individual changes.**
   Repeat earlier depth doses and profiles if the geometry was incomplete
   or tilted. The vertical sampler now rejects tilt and conflicting
   descriptions of the entrance.
+- **Incomplete device positions.** Check original plans if a moving
+  device was absent at any control point or a STATIC beam changed
+  aperture during exposure. The delivery and experimental complexity
+  readers now reject these inputs. Repeat calculations from complete
+  plans. Fixed devices may still be omitted after their initial position.
 - **Experimental plan complexity.** Repeat calculations with sparse or
   reordered positions and non-unit final weights. Two equal segments
   could give 40 cm² instead of 60 cm². Recheck the final interval,

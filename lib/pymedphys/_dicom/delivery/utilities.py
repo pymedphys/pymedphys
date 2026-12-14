@@ -198,6 +198,38 @@ def meterset_from_weights(beam, meterset):
     return weights / final * float(meterset)
 
 
+def check_device_motion(beam):
+    """Validate positions as recorded, before inheritance or jaw clipping.
+
+    PS3.3 C.8.8.14.5 requires every position of a changing device.
+    Table C.8-50 permits STATIC repositioning only between exposures.
+    """
+    points = beam.ControlPointSequence
+    previous = {}
+    moving = set()
+    omitted = set()
+    for index, point in enumerate(points):
+        items = point.get("BeamLimitingDevicePositionSequence")
+        if "BeamLimitingDevicePositionSequence" in point and not items:
+            raise ValueError("Beam limiting device position sequence is empty.")
+        positions = {
+            item.RTBeamLimitingDeviceType: item.LeafJawPositions for item in items or ()
+        }
+        omitted.update(previous.keys() - positions.keys())
+        for device, value in positions.items():
+            if device in previous and value != previous[device]:
+                moving.add(device)
+                if (
+                    beam.get("BeamType") == "STATIC"
+                    and point.CumulativeMetersetWeight
+                    != points[index - 1].CumulativeMetersetWeight
+                ):
+                    raise ValueError("A STATIC beam changes aperture during exposure.")
+        previous.update(positions)
+    if moving & omitted:
+        raise ValueError("A moving device needs positions at every control point.")
+
+
 def has_motion_during_irradiation(points):
     """PS3.3 C.8.8.14 permits repositioning between static segments."""
 

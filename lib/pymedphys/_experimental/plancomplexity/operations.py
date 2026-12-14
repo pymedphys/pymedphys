@@ -28,7 +28,10 @@ getmlcdata - Reads in the DICOM data from openPlan and extracts the MLC and
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
-from pymedphys._dicom.delivery.utilities import meterset_from_weights
+from pymedphys._dicom.delivery.utilities import (
+    check_device_motion,
+    meterset_from_weights,
+)
 
 from . import data as MLCdata
 
@@ -137,6 +140,7 @@ def getMLCdata(ds):
             raise ValueError("Plan complexity requires distinct beam names.")
         device_positions = list(_device_positions(b))
         weights = np.diff(meterset_from_weights(b, 1.0))
+        check_device_motion(b)
 
         leafPositions = {}  # empty dictionary to place leaf positions into
         jawPositions = {}

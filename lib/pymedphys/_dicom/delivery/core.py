@@ -616,6 +616,7 @@ class DeliveryDicom(DeliveryBase):
         jaw[:, 1] = -jaw[:, 1]
 
         mu = utilities.meterset_from_weights(beam, meterset)
+        utilities.check_device_motion(beam)
 
         gantry_angles = rotation.read_bipolar_angles(
             control_points, "GantryAngle", "GantryRotationDirection", mu

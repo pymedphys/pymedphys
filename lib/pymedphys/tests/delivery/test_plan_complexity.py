@@ -231,3 +231,50 @@ def test_x_jaw_clipping_cannot_hide_a_crossed_pair():
     devices[1].LeafJawPositions[30] = 15
     with pytest.raises(ValueError, match="Crossed"):
         BeamComplexity(ds=plan)
+
+
+@pytest.mark.parametrize("reader", [pymedphys.Delivery.from_dicom, BeamComplexity])
+@pytest.mark.parametrize("error", ["omitted", "empty", "partial", "static"])
+def test_inconsistent_aperture_cannot_be_inherited(reader, error):
+    plan = _export([10, 20, 40], [100] * 3)
+    beam = plan.BeamSequence[0]
+    first, middle, _ = beam.ControlPointSequence
+    middle.CumulativeMetersetWeight = 0.25
+    # With weights 1/4 and 3/4, segment starts give 10 + 60 cm².
+    assert BeamComplexity(ds=plan).calcBeamComplexity()[0]["Synthetic"] == 70
+    if error == "omitted":
+        del middle.BeamLimitingDevicePositionSequence
+    elif error == "empty":
+        middle.BeamLimitingDevicePositionSequence = []
+    elif error == "partial":
+        middle.BeamLimitingDevicePositionSequence = [
+            deepcopy(first.BeamLimitingDevicePositionSequence[0])
+        ]
+    else:
+        beam.BeamType = "STATIC"
+    with pytest.raises(ValueError, match="moving device|empty|STATIC"):
+        if reader is BeamComplexity:
+            reader(ds=plan)
+        else:
+            reader(plan)
+
+
+def test_static_beam_can_reposition_leaves_on_a_hold():
+    plan = _export([10, 20, 20], [100] * 3)
+    beam = plan.BeamSequence[0]
+    beam.BeamType = "STATIC"
+    second = deepcopy(beam.ControlPointSequence[0])
+    second.CumulativeMetersetWeight = 0.5
+    beam.ControlPointSequence.insert(1, second)
+    beam.NumberOfControlPoints = 4
+    for index, point in enumerate(beam.ControlPointSequence):
+        point.ControlPointIndex = index
+    assert pymedphys.Delivery.from_dicom(plan).mu == (0, 10, 10, 20)
+    assert BeamComplexity(ds=plan).calcBeamComplexity()[0]["Synthetic"] == 60
+
+    # Movement solely during a hold still requires every MLC position.
+    del beam.ControlPointSequence[-1].BeamLimitingDevicePositionSequence
+    with pytest.raises(ValueError, match="moving device"):
+        pymedphys.Delivery.from_dicom(plan)
+    with pytest.raises(ValueError, match="moving device"):
+        BeamComplexity(ds=plan)
