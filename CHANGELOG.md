@@ -434,8 +434,9 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   matching counts and consecutive indices from zero. Delivery refuses
   unrepresentable MU intervals and ambiguous moving beam assignments.
   Check short intervals across beams. Rounding could turn exposure into
-  a hold or assign the wrong field. Genuine holds, fixed device inheritance,
-  and unused setup beams remain supported.
+  a hold or assign the wrong field. Genuine holds and fixed device
+  inheritance remain supported. Delivery skips unused setup beams.
+  Experimental complexity evaluates every supplied beam.
 - **Development dose grids and counts.** Gamma and relative addition
   check equivalent dose codes. Raw Gy and cGy differ even under a common
   local code. Summation refuses to redefine retained codes, including
