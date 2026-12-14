@@ -308,3 +308,71 @@ def test_download_qualifies_all_contributing_doses(implicit, reverse, qualificat
     else:
         assert "ContentQualification" not in saved
         assert "SyntheticData" not in saved
+
+
+@pytest.mark.pydicom
+def test_concurrent_results_report_only_their_own_alignment():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, current_thread
+
+    from pymedphys._dicom import dose_sum
+
+    displaced, aligned = _datasets(0.056), _datasets(0)
+    entered, second, computed, finished = (Event() for _ in range(4))
+    seen = []
+    original = dose_sum._validate_doses
+
+    def await_event(event):
+        if not event.wait(timeout=30):
+            raise TimeoutError("No progress in synthetic alignment test")
+
+    def overlap(inputs):
+        if inputs is displaced:
+            entered.set()
+            await_event(second)
+            result = original(inputs)
+            computed.set()
+            await_event(finished)
+            return result
+        second.set()
+        await_event(computed)
+        return original(inputs)
+
+    def other():
+        try:
+            return sum_doses._sum_doses_showing_warnings(aligned)
+        finally:
+            finished.set()
+
+    def record(message):
+        seen.append((current_thread().name, message))
+
+    with (
+        mock.patch.object(dose_sum, "_validate_doses", side_effect=overlap),
+        mock.patch.object(sum_doses, "st") as screen,
+        ThreadPoolExecutor(1, thread_name_prefix="displaced") as first,
+        ThreadPoolExecutor(1, thread_name_prefix="aligned") as second_pool,
+    ):
+        screen.warning.side_effect = record
+        a = first.submit(sum_doses._sum_doses_showing_warnings, displaced)
+        await_event(entered)
+        b = second_pool.submit(other)
+        assert a.result().PixelData == b.result().PixelData
+    assert len(seen) == 1
+    assert seen[0][0].startswith("displaced")
+    assert "0.056 mm" in seen[0][1]
+
+
+@pytest.mark.pydicom
+def test_deferred_parser_diagnostic_is_not_an_alignment_message():
+    from pymedphys.tests.dicom.test_dose_sum import _plan_dose
+
+    source = _plan_dose(1)
+    source.StudyInstanceUID = "1.2.34567"
+    payload = sum_doses._summed_dicom_bytes(source)
+    assert b"1.2.34567" in payload
+    raw = io.BytesIO(payload.replace(b"1.2.34567", b"1.2.BAD67"))
+    reopened = pydicom.dcmread(raw)
+    with mock.patch.object(sum_doses, "st") as screen:
+        sum_doses._sum_doses_showing_warnings([reopened, _plan_dose(2)])
+    screen.warning.assert_not_called()

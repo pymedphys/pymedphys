@@ -16,13 +16,12 @@
 
 import hashlib
 import io
-import warnings
 from typing import BinaryIO, List, Sequence
 
 from pymedphys._imports import pydicom
 from pymedphys._imports import streamlit as st
 
-from pymedphys._dicom.dose import sum_doses_in_datasets
+from pymedphys._dicom.dose_sum import sum_with_alignment
 from pymedphys._dicom.utilities import pretty_patient_name
 from pymedphys._streamlit import categories
 
@@ -92,16 +91,10 @@ def main():
 
 
 def _sum_doses_showing_warnings(datasets):
-    # Streamlit only logs Python warnings. Show them, including a grid
-    # mismatch that is accepted without resampling, to the person summing.
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always", UserWarning)
-        ds_summed = sum_doses_in_datasets(datasets)
-
-    for warning in caught:
-        st.warning(str(warning.message))
-
-    return ds_summed
+    summed, diagnostic = sum_with_alignment(datasets)
+    if diagnostic:
+        st.warning(diagnostic)
+    return summed
 
 
 def _load_and_check_files_valid(

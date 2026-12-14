@@ -277,19 +277,24 @@ class _DoseGridGeometry:
 
 
 def _displacement_is_acceptable(displacement):
+    acceptable, diagnostic = _alignment(displacement)
+    if diagnostic:
+        warnings.warn(diagnostic, UserWarning, stacklevel=3)
+    return acceptable
+
+
+def _alignment(displacement):
     if displacement > _COORDINATE_ACCEPTANCE_TOLERANCE_MM + _NUMERICAL_TOLERANCE_MM:
-        return False
+        return False, None
     if displacement > _COORDINATE_QUIET_TOLERANCE_MM + _NUMERICAL_TOLERANCE_MM:
-        warnings.warn(
+        return True, (
             f"Corresponding dose-grid voxel centres differ by up to {displacement:.6g} mm. "
             f"This exceeds the quiet tolerance of {_COORDINATE_QUIET_TOLERANCE_MM} mm "
             f"but is within the {_COORDINATE_ACCEPTANCE_TOLERANCE_MM} mm acceptance limit; "
             "the grids are treated as coincident without resampling. "
-            "This geometric tolerance does not assess clinical significance.",
-            UserWarning,
-            stacklevel=3,
+            "This geometric tolerance does not assess clinical significance."
         )
-    return True
+    return True, None
 
 
 def xyz_axes_from_dataset(
@@ -437,11 +442,19 @@ def coords_in_datasets_are_equal(datasets: Sequence["pydicom.dataset.Dataset"]) 
         True if coordinates match for all datasets, False otherwise.
     """
 
+    acceptable, diagnostic = dose_grid_alignment(datasets)
+    if diagnostic:
+        warnings.warn(diagnostic, UserWarning, stacklevel=2)
+    return acceptable
+
+
+def dose_grid_alignment(datasets) -> tuple[bool, str | None]:
+    """Return the decision and its own optional geometry diagnostic."""
     # Quick shape (sanity) check
     if not all(
         ds.pixel_array.shape == datasets[0].pixel_array.shape for ds in datasets
     ):
-        return False
+        return False, None
 
     geometries = [_DoseGridGeometry.from_dataset(ds) for ds in datasets]
     maximum = max(
@@ -451,4 +464,4 @@ def coords_in_datasets_are_equal(datasets: Sequence["pydicom.dataset.Dataset"]) 
         ),
         default=0.0,
     )
-    return _displacement_is_acceptable(maximum)
+    return _alignment(maximum)

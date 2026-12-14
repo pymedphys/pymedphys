@@ -17,13 +17,14 @@
 """Validate and compose DICOM PLAN doses without resampling."""
 
 import copy
+import warnings
 from typing import Sequence
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
 from .compat import format_decimal_string
-from .coords import _COORDINATE_ACCEPTANCE_TOLERANCE_MM, coords_in_datasets_are_equal
+from .coords import _COORDINATE_ACCEPTANCE_TOLERANCE_MM, dose_grid_alignment
 from .dose_io import (
     _check_dose_encoding,
     _code_identity,
@@ -205,12 +206,13 @@ def _validate_doses(datasets):
             if expected[key] != value:
                 raise ValueError(f"All doses must have matching {key} declarations.")
 
-    if not coords_in_datasets_are_equal(datasets):
+    accepted, diagnostic = dose_grid_alignment(datasets)
+    if not accepted:
         raise ValueError(
             "All dose grids must have coincident coordinates. Corresponding voxel "
             f"centres must agree within {_COORDINATE_ACCEPTANCE_TOLERANCE_MM} mm."
         )
-    return plans
+    return plans, diagnostic
 
 
 def _dcm_code(value, meaning):
@@ -407,7 +409,15 @@ def sum_doses_in_datasets(
         Also for invalid content labels, mixed RESEARCH and SERVICE doses,
         burned-in annotation, or disagreement about declared phantom content.
     """
-    plans = _validate_doses(datasets)
+    result, diagnostic = sum_with_alignment(datasets)
+    if diagnostic:
+        warnings.warn(diagnostic, UserWarning, stacklevel=2)
+    return result
+
+
+def sum_with_alignment(datasets):
+    """Calculate the dose and return only the associated alignment diagnostic."""
+    plans, diagnostic = _validate_doses(datasets)
     try:
         with np.errstate(over="raise", invalid="raise"):
             values = dose_from_dataset(datasets[0], as_float=True)
@@ -417,4 +427,4 @@ def sum_doses_in_datasets(
         raise ValueError("The summed dose must be finite.") from None
     result = _derived_dose(datasets, plans)
     _write_pixels(result, values)
-    return result
+    return result, diagnostic
