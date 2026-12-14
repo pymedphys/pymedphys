@@ -132,6 +132,18 @@ of these settings changed. Fixed devices appear at the first control
 point. Read their positions as inherited thereafter. Devices that move,
 even only during a hold, appear at every point.
 
+Repeat experimental plan complexity calculations on files with omitted
+devices, reordered positions, or a final cumulative weight other than one.
+The beam area metric weights the aperture at each segment start by its
+fraction of the beam MU. For two equal segments starting with apertures
+20 and 40 mm wide and 200 mm high, the mean is 60 cm². An older reader
+could reuse the first opening and report 40 cm². This experimental metric
+assumes the 60-pair TrueBeam leaf geometry and uses the Y jaws. It does
+not account for X jaw clipping or integrate motion within a segment.
+Avoid the separate experimental Modulation Complexity Score. It omits
+the last segment and can vary when identical apertures divide the same
+MU differently.
+
 A match within the assignment window need not give the same central axis.
 If the gantry orientation changes, export removes the surface and external
 contour entry points and distances throughout that beam. Redetermine them
@@ -140,6 +152,13 @@ older exports for template coordinates. Export refuses to rebuild a beam
 with a Beam Delivery Duration Limit. Have the responsible planning team
 reassess the limit, including holds and mechanical travel. Do not bypass
 the limit by deleting it.
+
+Export also refuses to rebuild beams with a Planned Verification Image
+Sequence. For example, a 20 MU acquisition in the template could exceed
+the entire 5 MU of the new beam. Have the planning team review the image
+exposures, timing, and geometry in earlier exports and specify suitable
+acquisitions for the revised plan. Unchanged setup beams keep their
+original instructions.
 
 Rotation directions
 -------------------
@@ -164,7 +183,11 @@ would become a short step, and declared beam-off paths that would
 change when the writer removes intermediate control points at constant MU.
 For an angle-only recording, the writer rejects a recorded beam-off
 reversal or rewind within one beam if keeping only its endpoints would
-change the path. Retain the original acquisition to resolve these cases.
+change the path. It checks adjacent readings before discarding intermediate
+samples. For example, a hold recorded as 0, 360, and 1 degrees contains
+an ambiguous step from 360 to 1. Older exports could show a one-degree
+turn. Check the original recording and re-export only after establishing
+the direction. There is no rotation segment between distinct beams.
 
 ***
 API

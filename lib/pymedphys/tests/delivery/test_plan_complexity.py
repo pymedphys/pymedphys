@@ -1,0 +1,119 @@
+# Copyright (C) 2026 Matthew Jennings
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Experimental beam area for complete and sparse device positions."""
+
+from copy import deepcopy
+
+from pymedphys._imports import numpy as np
+from pymedphys._imports import pydicom, pytest
+
+import pymedphys
+from pymedphys._experimental.plancomplexity.classes import BeamComplexity
+
+from .test_to_dicom import _item, _two_control_point_plan
+from .test_to_dicom_gantry_assignment import _write_synthetic_rt_plan
+
+
+def _export(openings, jaws, final_weight=1):
+    template = _two_control_point_plan((0, 0), (0, 0))
+    beam = template.BeamSequence[0]
+    beam.BeamName = "Synthetic"
+    beam.FinalCumulativeMetersetWeight = final_weight
+    leaves = beam.BeamLimitingDeviceSequence[1]
+    leaves.NumberOfLeafJawPairs = 60
+    leaves.LeafPositionBoundaries = [
+        *range(-200, -100, 10),
+        *range(-100, 100, 5),
+        *range(100, 201, 10),
+    ]
+    mlc = np.broadcast_to(np.array(openings)[:, None, None], (3, 60, 2))
+    jaw = np.broadcast_to(np.array(jaws)[:, None], (3, 2))
+    delivery = pymedphys.Delivery([0, 10, 20], [0] * 3, [0] * 3, mlc, jaw)
+    return delivery.to_dicom(template)
+
+
+@pytest.mark.parametrize("final_weight", [1, 100])
+@pytest.mark.parametrize(
+    "openings, jaws, moving, expected_area",
+    [
+        ([10, 20, 30], [100] * 3, ["MLCX"], 60),
+        ([10] * 3, [100, 50, 50], ["ASYMY"], 30),
+        ([10] * 3, [100] * 3, [], 40),
+    ],
+)
+def test_beam_area_after_sparse_export(
+    tmp_path, final_weight, openings, jaws, moving, expected_area
+):
+    plan = _export(openings, jaws, final_weight)
+    _write_synthetic_rt_plan(plan, tmp_path / "sparse.dcm")
+    saved = pydicom.dcmread(tmp_path / "sparse.dcm")
+    points = saved.BeamSequence[0].ControlPointSequence
+    for point in points[1:]:
+        assert [
+            item.RTBeamLimitingDeviceType
+            for item in point.get("BeamLimitingDevicePositionSequence", [])
+        ] == moving
+    delivery = pymedphys.Delivery.from_dicom(saved)
+    np.testing.assert_array_equal(np.asarray(delivery.mlc)[:, 0, 0], openings)
+    np.testing.assert_array_equal(np.asarray(delivery.jaw)[:, 0], jaws)
+
+    # Equal MU weights on the two segment starts. With fixed jaws and
+    # moving leaves this is (20 * 200 + 40 * 200) / (2 * 100) cm^2.
+    assert BeamComplexity(ds=saved).calcBeamComplexity()[0] == {
+        "Synthetic": expected_area
+    }
+
+
+def test_device_type_controls_inheritance_independently_of_item_order():
+    plan = _export([10, 20, 30], [100] * 3)
+    beam = plan.BeamSequence[0]
+    first = beam.ControlPointSequence[0].BeamLimitingDevicePositionSequence
+    first.reverse()
+    beam.BeamLimitingDeviceSequence.append(
+        _item(RTBeamLimitingDeviceType="ASYMX", NumberOfLeafJawPairs=1)
+    )
+    first.append(_item(RTBeamLimitingDeviceType="ASYMX", LeafJawPositions=[-80, 80]))
+    metric = BeamComplexity(ds=plan)
+    assert metric.calcBeamComplexity()[0] == {"Synthetic": 60}
+    np.testing.assert_array_equal(
+        metric.jawData["Synthetic"][1][:, 1].astype(float), [-80, 80, -100, 100]
+    )
+
+
+@pytest.mark.parametrize("error", ["duplicate", "missing", "unexpected", "truncated"])
+def test_invalid_positions_cannot_reuse_a_previous_measurement(error):
+    plan = _export([10, 20, 30], [100] * 3)
+    points = plan.BeamSequence[0].ControlPointSequence
+    first = points[0].BeamLimitingDevicePositionSequence
+    later = points[1].BeamLimitingDevicePositionSequence
+    if error == "duplicate":
+        later.append(deepcopy(later[0]))
+    elif error == "missing":
+        del first[0]
+    elif error == "unexpected":
+        later[0].RTBeamLimitingDeviceType = "MLCY"
+    else:
+        later[0].LeafJawPositions = [1, 2]
+    with pytest.raises(ValueError, match="device"):
+        BeamComplexity(ds=plan)
+
+
+def test_duplicate_beam_names_do_not_overwrite_a_beam():
+    plan = _export([10, 20, 30], [100] * 3)
+    second = deepcopy(plan.BeamSequence[0])
+    second.BeamNumber = 2
+    plan.BeamSequence.append(second)
+    with pytest.raises(ValueError, match="distinct beam names"):
+        BeamComplexity(ds=plan)

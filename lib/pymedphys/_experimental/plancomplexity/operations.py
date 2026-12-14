@@ -28,6 +28,8 @@ getmlcdata - Reads in the DICOM data from openPlan and extracts the MLC and
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
+from pymedphys._dicom.delivery.utilities import meterset_from_weights
+
 from . import data as MLCdata
 
 # from dicompylercore import dicomparser
@@ -48,10 +50,58 @@ def getBeamType(ds, b):
 #    print(demographics)
 
 
+def _device_positions(beam):
+    """Read a 60-pair MLCX, Y jaws, and optional X jaws by device type."""
+    devices = beam.get("BeamLimitingDeviceSequence", [])
+    types = {device.get("RTBeamLimitingDeviceType") for device in devices}
+    x = types & {"X", "ASYMX"}
+    y = types & {"Y", "ASYMY"}
+    if (
+        len(devices) != len(types)
+        or len(y) != 1
+        or len(x) > 1
+        or types != {"MLCX"} | x | y
+        or any(
+            device.get("NumberOfLeafJawPairs")
+            != (60 if device.RTBeamLimitingDeviceType == "MLCX" else 1)
+            for device in devices
+        )
+    ):
+        raise ValueError("Unsupported beam limiting devices for plan complexity.")
+
+    # PS3.3 Table C.8-50. Only moving devices appear after the first
+    # point. Each device keeps its own position until it is updated.
+    x_type = x.pop() if x else None
+    y_type = y.pop()
+    positions = {}
+    for point in beam.ControlPointSequence:
+        updated = set()
+        items = point.get("BeamLimitingDevicePositionSequence", [])
+        for item in items:
+            kind = item.get("RTBeamLimitingDeviceType")
+            values = np.asarray(item.get("LeafJawPositions"), dtype=float)
+            count = 120 if kind == "MLCX" else 2
+            if (
+                kind not in types
+                or kind in updated
+                or values.shape != (count,)
+                or not np.all(np.isfinite(values))
+            ):
+                raise ValueError("Invalid beam limiting device positions.")
+            updated.add(kind)
+            positions[kind] = values
+        if positions.keys() != types:
+            raise ValueError("Missing initial beam limiting device positions.")
+
+        # Keep the four-column jaw convention. Absent X jaws have no
+        # measured positions. The metric only uses the Y positions.
+        x_jaws = positions.get(x_type, (np.nan, np.nan))
+        yield positions["MLCX"], x_jaws, positions[y_type]
+
+
 def getMLCdata(ds):
     leafIndices = MLCdata.TrueBeam  # import leaf index values from MLC data file
     beamSequence = ds.BeamSequence
-    beamNames = []  # getting the beam names
     mlcData = {}
     jawData = {}
     segWeightData = {}
@@ -60,10 +110,11 @@ def getMLCdata(ds):
     maxSep = {}
     maxSepSum = {}
     for b in beamSequence:  # looping through the beams
-        name = b.BeamName
-        beamNames.append(name)
-        cps = b.ControlPointSequence
-        cp = len(cps)
+        name = str(b.BeamName)
+        if name in mlcData:
+            raise ValueError("Plan complexity requires distinct beam names.")
+        weights = np.diff(meterset_from_weights(b, 1.0))
+        device_positions = list(_device_positions(b))
 
         leafPositions = {}  # empty dictionary to place leaf positions into
         jawPositions = {}
@@ -71,16 +122,9 @@ def getMLCdata(ds):
         maxA = np.zeros(60)
         maxB = np.zeros(60)
         maxJaws = np.zeros(4)
-        maxPos = []
-        for i in range(0, cp - 1):  # looping through control points
-            if len(cps[i].BeamLimitingDevicePositionSequence) == 3:  # assymm jaws
-                xJaws_ = cps[i].BeamLimitingDevicePositionSequence[0].LeafJawPositions
-                yJaws_ = cps[i].BeamLimitingDevicePositionSequence[1].LeafJawPositions
-                mlcPos = cps[i].BeamLimitingDevicePositionSequence[2].LeafJawPositions
-            elif len(cps[i].BeamLimitingDevicePositionSequence) == 2:  # symmetric jaws
-                xJaws_ = cps[i].BeamLimitingDevicePositionSequence[0].LeafJawPositions
-                yJaws_ = cps[i].BeamLimitingDevicePositionSequence[0].LeafJawPositions
-                mlcPos = cps[i].BeamLimitingDevicePositionSequence[1].LeafJawPositions
+        maxJaws[:2] = device_positions[0][1]
+        for i, weight in enumerate(weights):
+            mlcPos, xJaws_, yJaws_ = device_positions[i]
             leafPosA = list(map(float, mlcPos[0:60]))
             leafPosB = list(map(float, mlcPos[60:120]))
             leafPositions[i] = np.column_stack((leafIndices, leafPosA, leafPosB))
@@ -90,13 +134,7 @@ def getMLCdata(ds):
             indices = list(("x1", "x2", "y1", "y2"))
             jawPositions[i] = np.column_stack((indices, positions))
 
-            if i == 0:
-                segWeight[i] = float(cps[i + 1].CumulativeMetersetWeight)
-            else:
-                segWeight[i] = float(
-                    cps[i + 1].CumulativeMetersetWeight
-                    - cps[i].CumulativeMetersetWeight
-                )
+            segWeight[i] = float(weight)
 
             for l in range(0, 60):
                 if leafPosA[l] < maxA[l]:
@@ -108,16 +146,15 @@ def getMLCdata(ds):
                 if abs(positions[l]) > abs(maxJaws[l]):
                     maxJaws[l] = float(positions[l])
 
-        string = str(f"{name}")
         maxPos = np.column_stack((maxA, maxB))
-        mlcData[string] = leafPositions
-        jawData[string] = jawPositions
-        segWeightData[string] = segWeight
-        maxPositions[string] = maxPos
-        maxJawPos[string] = maxJaws
+        mlcData[name] = leafPositions
+        jawData[name] = jawPositions
+        segWeightData[name] = segWeight
+        maxPositions[name] = maxPos
+        maxJawPos[name] = maxJaws
 
         _ = list(abs(np.array(maxA) - np.array(maxB)))
-        maxSepSum[string] = np.nansum(_)
-        maxSep[string] = _
+        maxSepSum[name] = np.nansum(_)
+        maxSep[name] = _
 
     return (mlcData, jawData, segWeightData, maxSep, maxSepSum, maxPositions, maxJawPos)
