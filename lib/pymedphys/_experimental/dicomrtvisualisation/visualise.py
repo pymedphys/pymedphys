@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2024 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,6 +22,8 @@ import numpy as np
 import plotly.graph_objects as go
 import pydicom
 import streamlit as st
+
+from pymedphys._dicom.coords import xyz_axes_from_dataset
 
 st.set_page_config(layout="wide")
 
@@ -182,9 +185,11 @@ def compute_patient_coordinates(
     iop_np = np.array(iop, dtype=np.float32).reshape(2, 3)
     pixel_spacing_np = np.array(pixel_spacing, dtype=np.float32)
 
-    # Scale row and column cosines by pixel spacing
+    # Pixel Spacing lists the row spacing first. The row cosine, applied to
+    # the column index, is scaled by the column spacing, and the column
+    # cosine, applied to the row index, by the row spacing (PS3.3 C.7.6.2.1.1).
     try:
-        iop_scaled = iop_np.T @ np.diag(pixel_spacing_np)  # Shape: (3, 2)
+        iop_scaled = iop_np.T @ np.diag(pixel_spacing_np[::-1])  # Shape: (3, 2)
     except ValueError as e:
         raise ValueError(f"Error in scaling IOP with Pixel Spacing: {e}") from e
 
@@ -475,7 +480,14 @@ def load_rt_dose(
             - dose_Y: Mapping of slice index to Y coordinates arrays.
 
     Raises:
-        ValueError: If the file is not a valid RTDOSE DICOM file or required attributes are missing.
+        ValueError: If the file is not a valid RTDOSE DICOM file, required attributes are missing,
+            or the dose slices are not transverse, their rows and columns are exchanged
+            (rows along patient x), or their GridFrameOffsetVector is invalid.
+
+    The dose must come from the same frame of reference as the CT. Each dose slice is
+    drawn on the CT slice within 0.001 mm of its z position, and skipped, with a warning,
+    when there is none. Single-frame RT Dose is not supported: only its first pixel row
+    would be read as the slice.
     """
     fpath = pathlib.Path(fpath)
     try:
@@ -500,28 +512,40 @@ def load_rt_dose(
         raise ValueError(f"Error processing dose pixel data: {e}") from e
 
     # Extract dose grid information
-    grid_frame_offset_vector = getattr(
-        ds, "GridFrameOffsetVector", None
-    )  # Z-offsets for each dose slice
-    if grid_frame_offset_vector is None:
+    if (
+        getattr(ds, "GridFrameOffsetVector", None) is None
+        and int(getattr(ds, "NumberOfFrames", 1)) == 1
+    ):
         st.warning(
             "GridFrameOffsetVector missing. Assuming single dose slice at origin."
         )
-        grid_frame_offset_vector = [0.0]
 
     dose_origin = getattr(ds, "ImagePositionPatient", None)
     if dose_origin is None:
         raise ValueError("Dose ImagePositionPatient missing.")
 
-    dose_origin_np = np.array(dose_origin, dtype=np.float32)
-
-    # Compute dose slice positions based on grid_frame_offset_vector
+    # Compute dose slice positions. The offsets run along the slice normal, the
+    # row cosine crossed with the column cosine, which is -z for feet first
+    # orientations, and offsets that do not start at zero are absolute z
+    # positions (PS3.3 C.8.8.3.2). The error leaves out the library's message,
+    # which can quote values from the file.
     try:
-        dose_z_positions = dose_origin_np[2] + np.array(
-            grid_frame_offset_vector, dtype=np.float32
-        )
+        _, _, dose_z_positions = xyz_axes_from_dataset(ds)
     except Exception as e:
-        raise ValueError(f"Error computing dose slice positions: {e}") from e
+        raise ValueError(
+            "Error computing dose slice positions. The dose slices must be "
+            "transverse, with rows and columns along the patient x and y axes, "
+            "and a multi-slice dose needs a valid GridFrameOffsetVector."
+        ) from e
+
+    # The overlay is a heatmap with the column index along x and the row index
+    # along y. A grid whose rows run along x passes the helper but would be
+    # drawn with both steps zero, so refuse it before mapping any slice.
+    if abs(float(ds.ImageOrientationPatient[0])) < 0.5:
+        raise ValueError(
+            "The dose grid has its rows and columns exchanged: its columns "
+            "must step along patient x and its rows along patient y."
+        )
 
     slice_z_positions = [header["ipp"][2] for header in ct_headers]
 
@@ -559,14 +583,6 @@ def load_rt_dose(
             ) / 2
 
         # Calculate spatial coordinates for the dose slice
-        dose_iop = getattr(ds, "ImageOrientationPatient", None)
-        dose_pixel_spacing = getattr(ds, "PixelSpacing", None)
-        if dose_iop is None or dose_pixel_spacing is None:
-            st.warning(
-                f"Missing ImageOrientationPatient or PixelSpacing for dose slice {idx + 1}. Cannot compute spatial coordinates."
-            )
-            continue
-
         try:
             X_slice, Y_slice = compute_patient_coordinates(
                 ds.Rows,
