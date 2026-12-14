@@ -250,6 +250,29 @@ def _decode_implicit_dose_metadata(ds):
         ds.add_new(0x30040084, "CS", medium)
 
 
+def _combine_sensitivity(result, datasets):
+    # PS3.3 C.12.1.1.11. Multiple local categories may apply. None
+    # cancels another, and the order of the items is immaterial.
+    tag = 0x0008001D
+    if not any(tag in ds for ds in datasets):
+        return
+    encodings = pydicom.charset.convert_encodings(result.get("SpecificCharacterSet"))
+    items = []
+    for ds in datasets:
+        if (
+            pydicom.charset.convert_encodings(ds.get("SpecificCharacterSet"))
+            != encodings
+        ):
+            raise ValueError("Use a common character set for sensitive content codes.")
+        for item in _code_sequence(ds, tag, encodings) or ():
+            if item not in items:
+                items.append(copy.deepcopy(item))
+    if items:
+        result.add_new(tag, "SQ", items)
+    elif tag in result:
+        del result[tag]
+
+
 def _derived_dose(datasets, plans):
     """Keep patient geometry, replace source-only identity and derived data."""
     result = copy.deepcopy(datasets[0])
@@ -257,6 +280,7 @@ def _derived_dose(datasets, plans):
     result.DoseSummationType = "PLAN" if len(datasets) == 1 else "MULTI_PLAN"
     result.DoseComment = "Summed Dose"
     set_summed_image_qualification(result, datasets)
+    _combine_sensitivity(result, datasets)
 
     # The new distribution has its own source references. Histograms,
     # isodose levels, point doses, and normalisations require recalculation.

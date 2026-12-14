@@ -125,6 +125,14 @@ def identify_derived_instance(
     _remove_signatures(dataset)
 
 
+def decode_implicit_sequence(value, tag, encodings):
+    """Decode an identified SQ only if complete items fill its value."""
+    value = b"" if value is None else value
+    if not isinstance(value, bytes) or not reads_as_items(value, explicit=False):
+        raise ValueError(f"Cannot decode standard sequence {tag}.")
+    return pydicom.values.convert_SQ(value, True, True, encodings)
+
+
 def _standard_sequence(dataset, tag, encodings):
     """Recover standard sequences missing from the reader's dictionary.
 
@@ -141,12 +149,7 @@ def _standard_sequence(dataset, tag, encodings):
         if attribute is None:
             raise ValueError(f"Cannot establish whether {tag} is a standard sequence.")
         if attribute.vr == "SQ":
-            value = element.value or b""
-            if not isinstance(value, bytes) or not reads_as_items(
-                value, explicit=False
-            ):
-                raise ValueError(f"Cannot decode standard sequence {tag}.")
-            items = pydicom.values.convert_SQ(value, True, True, encodings)
+            items = decode_implicit_sequence(element.value, tag, encodings)
             dataset.add_new(tag, "SQ", items)
     element = dataset[tag]
     return element.value if element.VR == "SQ" else ()

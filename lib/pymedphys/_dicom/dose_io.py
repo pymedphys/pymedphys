@@ -22,6 +22,7 @@ from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
 from .compat import ensure_transfer_syntax
+from .utilities.derived import decode_implicit_sequence
 
 
 def _check_dose_encoding(ds):
@@ -95,9 +96,10 @@ def _code_sequence(dataset, tag: int, encodings: list[str]):
         return None
     # A defined-length implicit sequence may still be raw or may already
     # have been exposed as UN. Never modify pydicom's global dictionary.
-    if element.VR in (None, "UN") and dataset.original_encoding == (True, True):
-        if isinstance(element.value, bytes):
-            return pydicom.values.convert_SQ(element.value, True, True, encodings)
+    if element.VR == "UN" or (
+        element.VR is None and dataset.original_encoding == (True, True)
+    ):
+        return decode_implicit_sequence(element.value, tag, encodings)
     element = dataset[tag]
     if element.VR != "SQ":
         raise ValueError("Expected an RT Dose code sequence.")

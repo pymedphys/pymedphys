@@ -141,7 +141,10 @@ def _input(kind, implicit):
 def _derive(source):
     if source.SOPClassUID == pydicom.uid.RTPlanStorage:
         return pymedphys.Delivery.from_dicom(_template(60)).to_dicom(source)
-    return dose.sum_doses_in_datasets([source, _plan_dose(2)])
+    second = _plan_dose(2)
+    if "SpecificCharacterSet" in source:
+        second.SpecificCharacterSet = source.SpecificCharacterSet
+    return dose.sum_doses_in_datasets([source, second])
 
 
 @pytest.mark.pydicom
@@ -250,3 +253,48 @@ def test_unidentified_public_sequence_is_not_guessed():
     source.add_new(0x0008EEEE, "UN", b"opaque")
     with pytest.raises(ValueError, match="standard sequence"):
         _derive(source)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("implicit", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_sum_retains_all_sensitivity_categories(implicit, reverse):
+    sources = []
+    for number, scheme, value, visual in [
+        (1, "99TEST", "A", "NO"),
+        (2, "DCM", "131393", "YES"),
+    ]:
+        ds = _plan_dose(number)
+        ds.file_meta.TransferSyntaxUID = _input(
+            "dose", implicit
+        ).file_meta.TransferSyntaxUID
+        ds.RecognizableVisualFeatures = visual
+        item = pydicom.Dataset()
+        item.CodingSchemeDesignator = scheme
+        item.CodeValue = value
+        item.CodeMeaning = "Identifying Content" if visual == "YES" else "Local"
+        item.MACParametersSequence = [pydicom.Dataset()]
+        ds.add_new(0x0008001D, "SQ", [item])
+        sources.append(_round_trip(ds))
+    if reverse:
+        sources.reverse()
+    result = dose.sum_doses_in_datasets(sources)
+    assert _round_trip(result).RecognizableVisualFeatures == "YES"
+    codes = result[0x0008001D].value
+    assert {(item.CodingSchemeDesignator, item.CodeValue) for item in codes} == {
+        ("DCM", "131393"),
+        ("99TEST", "A"),
+    }
+    assert all("MACParametersSequence" not in item for item in codes)
+
+
+@pytest.mark.pydicom
+def test_sensitivity_categories_cannot_be_recoded_implicitly():
+    first, second = _plan_dose(1), _plan_dose(2)
+    first.SpecificCharacterSet = "ISO_IR 192"
+    item = pydicom.Dataset()
+    item.CodeMeaning = "Géométrie"
+    first.add_new(0x0008001D, "SQ", [item])
+    for sources in ([first, second], [second, first]):
+        with pytest.raises(ValueError, match="character set"):
+            dose.sum_doses_in_datasets(sources)
