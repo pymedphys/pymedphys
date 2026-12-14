@@ -16,6 +16,7 @@
 
 
 import math
+from decimal import Decimal
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
@@ -162,6 +163,25 @@ def gantry_tol_from_gantry_angles(gantry_angles):
     return min(min_diff / 2 - 0.1, MAX_GANTRY_TOLERANCE)
 
 
+def validated_control_points(beam):
+    """Check structure before inferring motion or inheriting positions."""
+    points = beam.get("ControlPointSequence")
+    # PS3.3 Table C.8-50 requires the count, at least two items, and
+    # indices starting at zero. Also reject gaps, repeats and reordering
+    # so two endpoints cannot silently replace a missing trajectory.
+    if (
+        not points
+        or len(points) < 2
+        or beam.get("NumberOfControlPoints") != len(points)
+    ):
+        raise ValueError(
+            "Incomplete control point sequence. Check NumberOfControlPoints."
+        )
+    if any(point.get("ControlPointIndex") != i for i, point in enumerate(points)):
+        raise ValueError("Expected consecutive control point indices starting at zero.")
+    return points
+
+
 def meterset_from_weights(beam, meterset):
     """Validate and scale one irradiating beam per DICOM PS3.3 C.8.8.14.1."""
     raw_weights = [
@@ -179,6 +199,7 @@ def meterset_from_weights(beam, meterset):
             "A beam with a non-zero Beam Meterset (300A,0086) requires a "
             "positive Final Cumulative Meterset Weight (300A,010E)."
         )
+    declared_final = Decimal(str(final))
     final = float(final)
     weights = np.asarray(raw_weights, dtype=float)
     valid_scale = math.isfinite(final) and final > 0
@@ -195,7 +216,22 @@ def meterset_from_weights(beam, meterset):
         )
 
     # Divide first so the intermediate product cannot overflow.
-    return weights / final * float(meterset)
+    mu = weights / final * float(meterset)
+    # A DS can retain more digits than a float. Check the encoded endpoints
+    # and preserve the distinction between a genuine hold and a small step.
+    exact = [Decimal(str(weight)) for weight in raw_weights]
+    if (
+        exact[0] != 0
+        or exact[-1] != declared_final
+        or any(
+            b < a or (b > a and step == 0)
+            for a, b, step in zip(exact[:-1], exact[1:], np.diff(mu), strict=True)
+        )
+    ):
+        raise ValueError(
+            "Cumulative Meterset Weights cannot represent these intervals."
+        )
+    return mu
 
 
 def check_device_motion(beam):

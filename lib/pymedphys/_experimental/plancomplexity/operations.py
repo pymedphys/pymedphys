@@ -31,6 +31,7 @@ from pymedphys._imports import pydicom
 from pymedphys._dicom.delivery.utilities import (
     check_device_motion,
     meterset_from_weights,
+    validated_control_points,
 )
 
 from . import data as MLCdata
@@ -53,7 +54,7 @@ def getBeamType(ds, b):
 #    print(demographics)
 
 
-def _device_positions(beam):
+def _device_positions(beam, points):
     """Read a 60-pair MLCX, Y jaws, and optional X jaws by device type."""
     devices = beam.get("BeamLimitingDeviceSequence", [])
     types = {device.get("RTBeamLimitingDeviceType") for device in devices}
@@ -84,12 +85,7 @@ def _device_positions(beam):
     x_type = x.pop() if x else None
     y_type = y.pop()
     positions = {}
-    points = beam.get("ControlPointSequence", [])
-    if len(points) < 2 or len(points) != beam.get("NumberOfControlPoints"):
-        raise ValueError("Incomplete control point sequence for plan complexity.")
-    for index, point in enumerate(points):
-        if point.get("ControlPointIndex") != index:
-            raise ValueError("Unexpected control point index for plan complexity.")
+    for point in points:
         updated = set()
         items = point.get("BeamLimitingDevicePositionSequence", [])
         for item in items:
@@ -138,8 +134,9 @@ def getMLCdata(ds):
         name = str(b.BeamName)
         if name in mlcData:
             raise ValueError("Plan complexity requires distinct beam names.")
-        device_positions = list(_device_positions(b))
+        points = validated_control_points(b)
         weights = np.diff(meterset_from_weights(b, 1.0))
+        device_positions = list(_device_positions(b, points))
         check_device_motion(b)
 
         leafPositions = {}  # empty dictionary to place leaf positions into

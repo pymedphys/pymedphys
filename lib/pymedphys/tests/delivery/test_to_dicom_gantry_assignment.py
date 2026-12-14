@@ -256,6 +256,7 @@ def test_to_dicom_matches_a_lone_stationary_zero_mu_beam_using_all_points():
     last.GantryAngle = 180
     for point in (first, middle, last):
         point.GantryRotationDirection = "NONE"
+    beam.NumberOfControlPoints = 3
     beam.ControlPointSequence = [first, middle, last]
     delivery = pymedphys.Delivery.from_dicom(_plan_referencing((beam, 60.0)), 1)
     np.testing.assert_array_equal(delivery.gantry, [-180, -180, -180])

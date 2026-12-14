@@ -252,6 +252,7 @@ def _beam(
 
         control_points.append(control_point)
 
+    beam.NumberOfControlPoints = len(control_points)
     beam.ControlPointSequence = control_points
 
     return beam
@@ -1059,3 +1060,21 @@ def test_duplicate_fraction_group_numbers_cannot_select_the_wrong_beam():
     second.FractionGroupNumber = first.FractionGroupNumber
     with pytest.raises(ValueError, match="exactly one group"):
         pymedphys.Delivery.from_dicom(plan, fraction_group_number="all")
+
+
+def test_unused_setup_control_points_do_not_participate():
+    setup = _setup_beam(3)
+    del setup.NumberOfControlPoints
+    del setup.ControlPointSequence
+    plan = _plan_referencing(*_treatment_beams(), (setup, 0))
+    delivery = pymedphys.Delivery.from_dicom(plan)
+    np.testing.assert_array_equal(delivery.mu, EXPECTED_TREATMENT_MU)
+    assert delivery.to_dicom(plan).BeamSequence[-1].TreatmentDeliveryType == "SETUP"
+
+
+@pytest.mark.parametrize("middle", ["9999990000000000", "9999990000000002"])
+def test_a_small_step_near_the_final_weight_cannot_become_a_hold(middle):
+    final = "9999990000000001"
+    beam = _beam(1, 0, ["0", middle, final], final)
+    with pytest.raises(ValueError, match="Cumulative Meterset Weights"):
+        pymedphys.Delivery.from_dicom(_plan_referencing((beam, 100)))

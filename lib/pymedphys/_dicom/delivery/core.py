@@ -268,6 +268,10 @@ class DeliveryDicom(DeliveryBase):
         Unit (300A,00B3) is assumed to mean MU. Check the original record
         when the unit is unspecified. An explicit non-MU unit is refused.
         SETUP beams and zero-meterset beams are omitted.
+        Each participating beam must contain its declared number of
+        control points, at least two, starting at index zero (PS3.3
+        Table C.8-50). PyMedPhys also requires consecutive indices to
+        detect missing, repeated, or reordered points.
 
         Parameters
         ----------
@@ -288,7 +292,8 @@ class DeliveryDicom(DeliveryBase):
         ------
         ValueError
             For an ambiguous selection, no delivered beams, inconsistent
-            beam counts or references, unsupported devices, or a rotation
+            beam counts, control points, or references, unsupported devices,
+            or a rotation
             whose declared path would be lost. Each non-SETUP beam needs
             a finite, non-negative Beam Meterset. A beam delivering MU
             needs finite, non-decreasing Cumulative Meterset Weights
@@ -433,7 +438,9 @@ class DeliveryDicom(DeliveryBase):
             or non-finite Beam Meterset. The template and delivery must
             agree on the number of jaw and leaf pairs. Additional
             limiting devices, other dosimeter units, and unsupported
-            template motion are refused. A Beam Delivery Duration Limit or
+            template motion are refused. Candidate beams need complete,
+            consecutively indexed control points. A Beam Delivery Duration
+            Limit or
             planned verification images require independent reassessment
             before a beam can be rebuilt. An irradiating collimator half-turn
             or a step over 180 degrees between wrapped angles (signed or
@@ -578,7 +585,8 @@ class DeliveryDicom(DeliveryBase):
 
         num_leaves = len(leaf_widths)
 
-        control_points = beam.ControlPointSequence
+        control_points = utilities.validated_control_points(beam)
+        mu = utilities.meterset_from_weights(beam, meterset)
 
         beam_limiting_device_position_sequences = (
             _pmp_rtplan.get_cp_attribute_leaning_on_prior(
@@ -619,7 +627,6 @@ class DeliveryDicom(DeliveryBase):
         jaw = jaw[:, ::-1]
         jaw[:, 1] *= -1
 
-        mu = utilities.meterset_from_weights(beam, meterset)
         utilities.check_device_motion(beam)
 
         gantry_angles = rotation.read_bipolar_angles(
@@ -720,6 +727,8 @@ class DeliveryDicom(DeliveryBase):
             for index, (beam, meterset) in enumerate(zip(beams, metersets))
             if _delivers_meterset(beam, meterset)
         }
+        for beam in planned_beams.values():
+            utilities.validated_control_points(beam)
         beam_indices_by_angle = {}
         planned_angles = _pmp_rtplan.get_gantry_angles_from_beams(
             planned_beams.values()
@@ -742,6 +751,7 @@ class DeliveryDicom(DeliveryBase):
             if index in planned_beams or beam.get("TreatmentDeliveryType") == "SETUP":
                 continue
 
+            utilities.validated_control_points(beam)
             steps = gantry.zero_meterset_gantry_steps(beam)
             angle = gantry.static_gantry_angle(steps)
             if angle is None:

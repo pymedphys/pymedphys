@@ -322,3 +322,66 @@ def test_numeric_storage_preserves_positions_and_motion(tmp_path, implicit, as_n
                     pymedphys.Delivery.from_dicom(saved)
     finally:
         pydicom.config.DS_numpy(original)
+
+
+@pytest.mark.parametrize("implicit", [False, True])
+def test_missing_middle_point_cannot_erase_the_aperture_sweep(tmp_path, implicit):
+    plan = _export([10, 30, 10], [100] * 3)
+    plan.file_meta.TransferSyntaxUID = (
+        pydicom.uid.ImplicitVRLittleEndian
+        if implicit
+        else pydicom.uid.ExplicitVRLittleEndian
+    )
+    path = tmp_path / "sweep.dcm"
+    plan.save_as(path, enforce_file_format=True)
+    complete = pymedphys.Delivery.from_dicom(path)
+    # In a linear sweep the cell at +20 mm is exposed for half of each
+    # 10 MU interval. Both surviving endpoints alone would close it.
+    grid = complete.metersetmap_grid(leaf_pair_widths=[10] * 10 + [5] * 40 + [10] * 10)
+    assert grid.sel(jaw=0.5, mlc=20).values.item() == pytest.approx(10, abs=1e-12)
+    del plan.BeamSequence[0].ControlPointSequence[1]
+    plan.save_as(path, enforce_file_format=True)
+    with pytest.raises(ValueError, match="control point"):
+        pymedphys.Delivery.from_dicom(path)
+    with pytest.raises(ValueError, match="control point"):
+        complete.to_dicom(pydicom.dcmread(path))
+    with pytest.raises(ValueError, match="control point"):
+        BeamComplexity(ds=pydicom.dcmread(path))
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "short",
+        "count",
+        "missing count",
+        "missing index",
+        "duplicate",
+        "gap",
+        "reordered",
+        "start",
+    ],
+)
+def test_control_point_structure_precedes_inheritance(error):
+    plan = _export([10, 30, 10], [100] * 3)
+    beam = plan.BeamSequence[0]
+    points = beam.ControlPointSequence
+    if error == "short":
+        del points[1:]
+        beam.NumberOfControlPoints = 1
+    elif error == "count":
+        beam.NumberOfControlPoints = 2
+    elif error == "missing count":
+        del beam.NumberOfControlPoints
+    elif error == "missing index":
+        del points[1].ControlPointIndex
+    elif error == "reordered":
+        points[1].ControlPointIndex, points[2].ControlPointIndex = 2, 1
+    elif error == "start":
+        points[0].ControlPointIndex = 1
+    else:
+        points[1].ControlPointIndex = 0 if error == "duplicate" else 3
+    with pytest.raises(ValueError, match="control point"):
+        pymedphys.Delivery.from_dicom(plan)
+    with pytest.raises(ValueError, match="control point"):
+        BeamComplexity(ds=plan)

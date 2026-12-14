@@ -238,8 +238,10 @@ def _open_field_plan() -> bytes:
                             "LeafPositionBoundaries": leaf_boundaries,
                         },
                     ],
+                    "NumberOfControlPoints": 2,
                     "ControlPointSequence": [
                         {
+                            "ControlPointIndex": 0,
                             "CumulativeMetersetWeight": 0,
                             "GantryAngle": 0,
                             "BeamLimitingDeviceAngle": 0,
@@ -248,7 +250,7 @@ def _open_field_plan() -> bytes:
                                 mlc_positions,
                             ],
                         },
-                        {"CumulativeMetersetWeight": 1},
+                        {"ControlPointIndex": 1, "CumulativeMetersetWeight": 1},
                     ],
                 }
             ],
