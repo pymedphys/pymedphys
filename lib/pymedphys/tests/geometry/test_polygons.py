@@ -294,7 +294,8 @@ def test_a_turn_is_found_exactly_on_a_grid_of_neighbouring_floats():
     # pylint: disable = protected-access
     step = 2.0**-53
     offsets = np.arange(64) * step
-    origin = np.stack(np.meshgrid(0.5 + offsets, 0.5 + offsets), axis=-1)
+    yy, xx = np.meshgrid(0.5 + offsets, 0.5 + offsets, indexing="ij")
+    origin = np.stack((xx, yy), axis=-1)
     one, other = np.array([12.0, 12.0]), np.array([24.0, 24.0])
 
     got = polygons._side(origin, one, other)
@@ -431,9 +432,9 @@ def test_squares_around_a_gap_join_into_a_ring_and_its_hole():
     assert sorted(polygons.signed_area(ring) for ring in rings) == pytest.approx(
         [-1.0, 9.0]
     )
-    grid = np.stack(
-        np.meshgrid(np.linspace(-0.25, 3.25, 15), np.linspace(-0.25, 3.25, 15)), -1
-    ).reshape(-1, 2)
+    coord = np.linspace(-0.25, 3.25, 15)
+    yy, xx = np.meshgrid(coord, coord, indexing="ij")
+    grid = np.stack((xx, yy), axis=-1).reshape(-1, 2)
     assert np.array_equal(even_odd(rings, grid), even_odd(pieces, grid))
 
 
@@ -505,9 +506,9 @@ def test_rings_that_touch_at_a_point_are_kept_apart(pieces, areas):
     for ring in rings:
         assert len({tuple(point) for point in ring}) == len(ring)
         assert polygons.is_simple(np.column_stack([ring, np.zeros(len(ring))]))
-    grid = np.stack(
-        np.meshgrid(np.linspace(-0.25, 4.25, 19), np.linspace(-0.25, 4.25, 19)), -1
-    ).reshape(-1, 2)
+    coord = np.linspace(-0.25, 4.25, 19)
+    yy, xx = np.meshgrid(coord, coord, indexing="ij")
+    grid = np.stack((xx, yy), axis=-1).reshape(-1, 2)
     assert np.array_equal(even_odd(rings, grid), even_odd(pieces, grid))
 
 

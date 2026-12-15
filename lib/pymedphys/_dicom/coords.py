@@ -127,7 +127,7 @@ def _slice_offsets(ds, position, orientation) -> "np.ndarray":
     offsets = np.atleast_1d(np.array(value, dtype=np.float64))
     if offsets.ndim != 1 or offsets.size == 0 or not np.all(np.isfinite(offsets)):
         raise ValueError("GridFrameOffsetVector must be a non-empty finite 1D array")
-    if offsets.size != int(getattr(ds, "NumberOfFrames", offsets.size)):
+    if offsets.size != int(getattr(ds, "NumberOfFrames", 1)):
         raise ValueError("GridFrameOffsetVector length must match NumberOfFrames")
     differences = np.diff(offsets)
     if not (np.all(differences > 0) or np.all(differences < 0)):
@@ -215,6 +215,13 @@ class _DoseGridGeometry:
             encoded_basis,
         )
 
+    def check_pixel_shape(self, pixels):
+        """Each decoded plane needs its own physical position (C.8.8.3)."""
+        shape = tuple(axis.size for axis in self.local_axes[::-1])
+        # pydicom drops the frame axis of single-frame monochrome data.
+        if pixels.shape != shape and not (shape[0] == 1 and pixels.shape == shape[1:]):
+            raise ValueError("Decoded pixels do not match the RT Dose grid dimensions.")
+
     @property
     def xyz_to_pixel_dimensions(self):
         """Pixel array dimension corresponding to each patient x, y, z axis."""
@@ -277,19 +284,24 @@ class _DoseGridGeometry:
 
 
 def _displacement_is_acceptable(displacement):
+    acceptable, diagnostic = _alignment(displacement)
+    if diagnostic:
+        warnings.warn(diagnostic, UserWarning, stacklevel=3)
+    return acceptable
+
+
+def _alignment(displacement):
     if displacement > _COORDINATE_ACCEPTANCE_TOLERANCE_MM + _NUMERICAL_TOLERANCE_MM:
-        return False
+        return False, None
     if displacement > _COORDINATE_QUIET_TOLERANCE_MM + _NUMERICAL_TOLERANCE_MM:
-        warnings.warn(
+        return True, (
             f"Corresponding dose-grid voxel centres differ by up to {displacement:.6g} mm. "
             f"This exceeds the quiet tolerance of {_COORDINATE_QUIET_TOLERANCE_MM} mm "
             f"but is within the {_COORDINATE_ACCEPTANCE_TOLERANCE_MM} mm acceptance limit; "
             "the grids are treated as coincident without resampling. "
-            "This geometric tolerance does not assess clinical significance.",
-            UserWarning,
-            stacklevel=3,
+            "This geometric tolerance does not assess clinical significance."
         )
-    return True
+    return True, None
 
 
 def xyz_axes_from_dataset(
@@ -437,13 +449,20 @@ def coords_in_datasets_are_equal(datasets: Sequence["pydicom.dataset.Dataset"]) 
         True if coordinates match for all datasets, False otherwise.
     """
 
-    # Quick shape (sanity) check
-    if not all(
-        ds.pixel_array.shape == datasets[0].pixel_array.shape for ds in datasets
-    ):
-        return False
+    acceptable, diagnostic = dose_grid_alignment(datasets)
+    if diagnostic:
+        warnings.warn(diagnostic, UserWarning, stacklevel=2)
+    return acceptable
 
+
+def dose_grid_alignment(datasets) -> tuple[bool, str | None]:
+    """Return the decision and its own optional geometry diagnostic."""
     geometries = [_DoseGridGeometry.from_dataset(ds) for ds in datasets]
+    for ds, geometry in zip(datasets, geometries, strict=True):
+        geometry.check_pixel_shape(ds.pixel_array)
+    if any(ds.pixel_array.shape != datasets[0].pixel_array.shape for ds in datasets):
+        return False, None
+
     maximum = max(
         (
             left.maximum_voxel_displacement(right)
@@ -451,4 +470,4 @@ def coords_in_datasets_are_equal(datasets: Sequence["pydicom.dataset.Dataset"]) 
         ),
         default=0.0,
     )
-    return _displacement_is_acceptable(maximum)
+    return _alignment(maximum)

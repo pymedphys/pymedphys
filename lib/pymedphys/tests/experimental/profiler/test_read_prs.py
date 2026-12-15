@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018 Paul King
 
@@ -130,24 +131,126 @@ def test_last_data_row_is_used(tmp_path):
 
 
 def test_wrong_number_of_calibration_values_is_refused(tmp_path):
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError, match="140 calibration factors"):
         read_prs(_write_prs(tmp_path, calibration=("1.0",) * 139))
 
 
 @pytest.mark.parametrize("dose_per_count", [0.0, -0.001])
 def test_dose_per_count_that_is_not_positive_is_refused(tmp_path, dose_per_count):
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError, match="Dose Per Count"):
         read_prs(_write_prs(tmp_path, dose_per_count=dose_per_count))
 
 
 def test_centre_doses_that_disagree_are_refused(tmp_path):
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError, match="centre detector"):
         read_prs(_write_prs(tmp_path, centre_y_offset_cgy=1.0))
 
 
 @pytest.mark.parametrize("omitted", ["Calibration", "Data:", "Dose Per Count:"])
-def test_missing_calibration_data_or_dose_per_count_row_raises_name_error(
-    tmp_path, omitted
-):
-    with pytest.raises(NameError):
+def test_missing_calibration_data_or_dose_per_count_row_is_reported(tmp_path, omitted):
+    with pytest.raises(ValueError, match="record missing"):
         read_prs(_write_prs(tmp_path, omit=(omitted,)))
+
+
+@pytest.mark.parametrize(
+    "filename", ["test_varian_open.prs", "test_varian_wedge.prs", "test_tomo_50mm.prs"]
+)
+def test_both_readers_match_every_native_detector(filename):
+    import sys
+    from decimal import Decimal
+    from pathlib import Path
+
+    from pymedphys._experimental.paulking.profile import Profile
+
+    path = Path(download.get_file_within_data_zip("profiler_test_data.zip", filename))
+    rows = [line.split("\t") for line in path.read_text().splitlines()]
+    records = {row[0]: row for row in rows}
+    scale = Decimal(records["Dose Per Count:"][1])
+    result = read_prs(path)
+    for label, n, centre, values, axis in (
+        ("X", 57, 29, result.x, "tvs"),
+        ("Y", 83, 42, result.y, "rad"),
+    ):
+        profile = Profile().from_snc_profiler(path, axis)
+        assert len(values) == len(profile) == n
+        for i, (position, dose) in enumerate(values, 1):
+            column = records["TYPE"].index(f"{label}{i}")
+            expected = (
+                scale
+                * Decimal(records["Calibration"][column])
+                * Decimal(records["Data:"][column])
+            )
+            # Evaluate the calibration independently in base ten. The binary
+            # calculation rounds three conversions and two products.
+            np.testing.assert_allclose(
+                dose, float(expected), rtol=5 * sys.float_info.epsilon, atol=0
+            )
+            assert position == 4 * (i - centre) / 10
+            assert (profile.x[i - 1], profile.y[i - 1]) == (position, dose)
+        assert values[centre - 1] == (0, result.cax)
+
+
+@pytest.mark.parametrize(
+    "header", ["Multi Frame:\ttrue", "Detector Spacing:\t0.5", "Detectors:\t65\t63"]
+)
+def test_other_detector_layouts_are_refused(tmp_path, header):
+    path = _write_prs(tmp_path)
+    path.write_text(header + "\n" + path.read_text())
+    with pytest.raises(ValueError, match="PROFILER 2 detector layout"):
+        read_prs(path)
+
+
+def test_displaced_detector_columns_are_refused(tmp_path):
+    path = _write_prs(tmp_path)
+    path.write_text(path.read_text().replace("X1\tX2\t", "X2\tX1\t"))
+    with pytest.raises(ValueError, match="PROFILER 2 detector layout"):
+        read_prs(path)
+
+
+def test_space_delimited_profiles_remain_supported(tmp_path):
+    path = _write_prs(tmp_path)
+    expected = read_prs(path)
+    path.write_text(path.read_text().replace("\t", " "))
+    assert read_prs(path) == expected
+
+
+@pytest.mark.parametrize("remove_column", [True, False])
+def test_missing_detector_cannot_move_later_columns(tmp_path, remove_column):
+    path = _write_prs(tmp_path)
+    rows = path.read_text().splitlines()
+    counts = rows[-1].split("\t")
+    if remove_column:
+        # Remove a Y column after the centre. One Z detector would silently
+        # move into the Y profile if the count used only a positional slice.
+        del counts[135]
+    else:
+        counts[135] = ""
+    rows[-1] = "\t".join(counts)
+    path.write_text("\n".join(rows))
+    with pytest.raises(ValueError):
+        read_prs(path)
+
+
+@pytest.mark.parametrize("labelled", [True, False])
+@pytest.mark.parametrize("tail", [[], [""], ["nan"]])
+def test_declared_auxiliary_channels_cannot_replace_a_missing_y_detector(
+    tmp_path, labelled, tail
+):
+    path = _write_prs(tmp_path, omit=() if labelled else ("TYPE",))
+    rows = ["Detectors:\t83\t57\t0\t4", *path.read_text().splitlines()]
+    fields = rows[-1].split("\t")
+    fields[-4] = "99000"
+    rows[-1] = "\t".join(fields)
+    path.write_text("\n".join(rows))
+    np.testing.assert_allclose(np.array(read_prs(path).y)[:, 1], Y_DOSES_CGY)
+    del fields[5 + 57 + 75]  # Delete Y76 including its delimiter.
+    fields.extend(tail)
+    rows[-1] = "\t".join(fields)
+    path.write_text("\n".join(rows))
+    with pytest.raises(ValueError):
+        read_prs(path)
+
+
+def test_unlabelled_tail_requires_a_detector_count(tmp_path):
+    with pytest.raises(ValueError, match="layout"):
+        read_prs(_write_prs(tmp_path, omit=("TYPE",)))

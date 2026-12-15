@@ -1,3 +1,6 @@
+# Historical PyMedPhys 0.37.1 deployment script. It refers to site-specific
+# paths and moves files. See examples/metersetmap_gamma.py for the current
+# calculation with synthetic inputs and no file operations.
 # ruff: noqa
 
 # -----

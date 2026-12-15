@@ -62,7 +62,7 @@ def loaded_dicom_dataset():
 def logfile_delivery_data():
     path = get_file_in_dir(DIR_TO_TEST, "imrt.trf")
 
-    return Delivery.from_logfile(path)
+    return Delivery.from_trf(path)
 
 
 @pytest.fixture
@@ -160,7 +160,42 @@ def test_round_trip_dcm2dd2dcm(loaded_dicom_dataset):
 
     assert first_mlc_positions(single_fraction_group) == first_mlc_positions(processed)
 
-    assert str(single_fraction_group) == str(processed)
+    # A derived instance cannot inherit the template's identity, approval
+    # or calculated beam doses. Predict every changed field for this file,
+    # then retain the complete comparison for all other plan contents.
+    expected = single_fraction_group
+    assert processed.SOPInstanceUID.is_valid
+    assert processed.SOPInstanceUID != original.SOPInstanceUID
+    expected.SOPInstanceUID = processed.SOPInstanceUID
+    assert processed.SeriesInstanceUID.is_valid
+    assert processed.SeriesInstanceUID != original.SeriesInstanceUID
+    expected.SeriesInstanceUID = processed.SeriesInstanceUID
+    expected.SeriesNumber = None
+    expected.SeriesDescription = "PyMedPhys delivery"
+    expected.OperatorsName = ""
+    expected.Manufacturer = "PyMedPhys"
+    expected.ManufacturerModelName = "PyMedPhys"
+    expected.SoftwareVersions = pymedphys.__version__
+    expected.file_meta = pydicom.dataset.FileMetaDataset()
+    expected.file_meta.FileMetaInformationGroupLength = 0
+    expected.file_meta.FileMetaInformationVersion = b"\x00\x01"
+    expected.file_meta.TransferSyntaxUID = pydicom.uid.ImplicitVRLittleEndian
+    expected.file_meta.ImplementationClassUID = pydicom.uid.PYDICOM_IMPLEMENTATION_UID
+    expected.file_meta.MediaStorageSOPClassUID = pydicom.uid.RTPlanStorage
+    expected.file_meta.MediaStorageSOPInstanceUID = processed.SOPInstanceUID
+    expected.RTPlanDate = ""
+    expected.RTPlanTime = ""
+    expected.ApprovalStatus = "UNAPPROVED"
+    del expected.InstanceCreationDate
+    del expected.InstanceCreationTime
+    del expected.InstanceCreatorUID
+    del expected.ReviewDate
+    del expected.ReviewTime
+    del expected.ReviewerName
+    for reference in expected.FractionGroupSequence[0].ReferencedBeamSequence:
+        del reference.BeamDose
+
+    assert str(expected) == str(processed)
 
 
 @pytest.mark.pydicom
@@ -240,8 +275,13 @@ def test_single_beam_template_keeps_its_weight_scale(
 def test_metersetmap_agreement(loaded_dicom_dataset, logfile_delivery_data):
     dicom_delivery_data = Delivery.from_dicom(loaded_dicom_dataset, FRACTION_GROUP)
 
-    dicom_metersetmap = dicom_delivery_data.metersetmap(grid_resolution=5)
-    logfile_metersetmap = logfile_delivery_data.metersetmap(grid_resolution=5)
+    planned = dicom_delivery_data.metersetmap_grid(spacing=5)
+    measured = logfile_delivery_data.metersetmap_grid(spacing=5)
+    assert planned.dims == measured.dims == ("jaw", "mlc")
+    for dim in planned.dims:
+        np.testing.assert_array_equal(measured.coords[dim], planned.coords[dim])
+    dicom_metersetmap = planned.values
+    logfile_metersetmap = measured.values
 
     diff = logfile_metersetmap - dicom_metersetmap
     max_diff = np.max(np.abs(diff))

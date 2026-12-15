@@ -15,12 +15,13 @@
 # limitations under the License.
 
 
-import base64
 import functools
 import os
 import pathlib
-import subprocess
-import sys
+import tempfile
+import threading
+import uuid
+from contextlib import ExitStack
 from datetime import datetime
 
 from pymedphys._imports import imageio
@@ -36,6 +37,9 @@ from pymedphys._streamlit.utilities import misc as st_misc
 
 from . import _config, _dicom, _icom, _monaco, _mosaiq, _trf
 
+# pyplot has a process-wide current figure shared by Streamlit sessions.
+_PLOT_LOCK = threading.RLock()
+
 DATA_OPTION_LABELS = {
     "monaco": "Monaco tel.1 filepath",
     "dicom": "DICOM RTPlan file upload",
@@ -46,13 +50,7 @@ DATA_OPTION_LABELS = {
 
 LEAF_PAIR_WIDTHS = (10,) + (5,) * 78 + (10,)
 MAX_LEAF_GAP = 410
-GRID_RESOLUTION = 1
-GRID = pymedphys.metersetmap.grid(
-    max_leaf_gap=MAX_LEAF_GAP,
-    grid_resolution=GRID_RESOLUTION,
-    leaf_pair_widths=LEAF_PAIR_WIDTHS,
-)
-COORDS = (GRID["jaw"], GRID["mlc"])
+GRID_SPACING = 1
 
 
 def sidebar_overview():
@@ -217,40 +215,74 @@ def get_input_data_ui(
     return results
 
 
-@st.cache_data
-def to_tuple(array):
-    return tuple(map(tuple, array))
-
-
 def gamma_description(settings):
-    """What a gamma result tested: its normalisation, criteria and cutoff."""
+    """Identify the MU and distance criteria and the lower MU cutoff."""
     return (
         f"{settings.normalisation.capitalize()} Gamma "
-        f"({settings.dose_criterion_percent:g}%/"
-        f"{settings.distance_criterion_mm:g}mm, "
-        f"{settings.lower_dose_cutoff_percent:g}% dose cutoff)"
+        f"({settings.dose_criterion_percent:g}% MU / "
+        f"{settings.distance_criterion_mm:g} mm, "
+        f"{settings.lower_dose_cutoff_percent:g}% MU cutoff)"
     )
 
 
 def gamma_statistics(gamma_result):
-    """How many analysed points passed, with the mean and largest gamma."""
-    valid_gamma = gamma_result.gamma[~np.isnan(gamma_result.gamma)]
+    """Describe the analysed points, including any limits on reported values."""
+    counts = gamma_result.counts
+    if not counts.analysed:
+        return "No points analysed"
 
-    return (
-        f"Passed: {gamma_result.percent_passed:.2f}% "
-        f"({gamma_result.passed} of {gamma_result.analysed} points) | "
-        f"Mean Gamma: {np.mean(valid_gamma):.2f} | "
-        f"Max Gamma: {np.max(valid_gamma):.2f}"
+    passed = (
+        f"Passed {counts.percent_passed:.2f}% "
+        f"({counts.passed} of {counts.analysed} analysed points)"
     )
+    if gamma_result.settings.skip_once_passed:
+        return passed
+
+    values = gamma_result.values
+    valid_gamma = values[~np.isnan(values)]
+    maximum = float(np.max(valid_gamma))
+    maximum_text = f"{maximum:.2f}"
+    if maximum_text == "1.00" and maximum != 1:
+        maximum_text = str(maximum)
+    return (
+        f"{passed}\nReported gamma mean {np.mean(valid_gamma):.2f} | "
+        f"Reported gamma maximum {maximum_text}"
+    )
+
+
+def gamma_summary(gamma_result):
+    """Use the same settings and counts on screen and in the saved reports."""
+    settings = gamma_result.settings
+    cap = "No gamma cap"
+    if settings.gamma_cap is not None:
+        value = str(float(settings.gamma_cap)).removesuffix(".0")
+        cap = f"Gamma capped at {value}"
+    lines = [
+        gamma_description(settings),
+        gamma_statistics(gamma_result),
+        f"Cutoff {settings.lower_dose_cutoff:g} MU "
+        f"({settings.lower_dose_cutoff_percent:g}% of {settings.normalisation_dose:g} MU) "
+        f"| {settings.eligible} eligible points | {cap}",
+    ]
+    if settings.random_subset is not None:
+        sampling = f"Random subset requested {settings.random_subset}"
+        if settings.random_seed is not None:
+            sampling += f" (seed {settings.random_seed})"
+        lines.append(sampling)
+    if settings.skip_once_passed:
+        lines.append("Early stopping gives upper bounds for passing points.")
+    return "\n".join(lines)
 
 
 def plot_gamma_hist(gamma_result):
-    valid_gamma = gamma_result.gamma[~np.isnan(gamma_result.gamma)]
+    values = gamma_result.values
+    valid_gamma = values[~np.isnan(values)]
 
-    plt.hist(valid_gamma, 50, density=True)
-    plt.title(
-        f"{gamma_description(gamma_result.settings)}\n{gamma_statistics(gamma_result)}"
-    )
+    if valid_gamma.size:
+        # Include zero and the pass boundary even for a constant field.
+        # Splitting a few adjacent floats into 50 bins can give zero widths.
+        plt.hist(valid_gamma, 50, range=(0, max(1, valid_gamma.max())), density=True)
+    plt.title(gamma_summary(gamma_result), fontsize=10)
 
 
 def plot_and_save_results(
@@ -261,29 +293,37 @@ def plot_and_save_results(
     header_text="",
     footer_text="",
 ):
-    gamma = gamma_result.gamma
+    gamma = gamma_result.values
     reference_filepath = png_record_directory.joinpath("reference.png")
     evaluation_filepath = png_record_directory.joinpath("evaluation.png")
     diff_filepath = png_record_directory.joinpath("diff.png")
     gamma_filepath = png_record_directory.joinpath("gamma.png")
 
-    diff = evaluation_metersetmap - reference_metersetmap
+    reference_values = reference_metersetmap.values
+    evaluation_metersetmap = evaluation_metersetmap.reorder_like(reference_metersetmap)
+    evaluation_values = evaluation_metersetmap.values
+    diff = evaluation_values - reference_values
 
-    largest_metersetmap = np.max(
-        [np.max(evaluation_metersetmap), np.max(reference_metersetmap)]
-    )
+    largest_metersetmap = np.max([np.max(evaluation_values), np.max(reference_values)])
     largest_diff = np.max(np.abs(diff))
+    # A zero range cannot normalise an image. Use one MU for the display
+    # scale only when every value is zero. This keeps a blank aperture
+    # black and puts zero signed difference at the centre of its colour map.
+    if largest_metersetmap == 0:
+        largest_metersetmap = 1
+    if largest_diff == 0:
+        largest_diff = 1
 
     imageio.imwrite(
         reference_filepath,
         st_misc.normalize_and_convert_to_uint8(
-            reference_metersetmap, vmin=0, vmax=largest_metersetmap
+            reference_values, vmin=0, vmax=largest_metersetmap
         ),
     )
     imageio.imwrite(
         evaluation_filepath,
         st_misc.normalize_and_convert_to_uint8(
-            evaluation_metersetmap, vmin=0, vmax=largest_metersetmap
+            evaluation_values, vmin=0, vmax=largest_metersetmap
         ),
     )
     imageio.imwrite(
@@ -326,125 +366,116 @@ def plot_and_save_results(
     ax_header.text(0, 0, header_text, ha="left", wrap=True, fontsize=21)
     ax_footer.text(0, 1, footer_text, ha="left", va="top", wrap=True, fontsize=6)
 
-    plt.sca(axs[2, 0])
-    pymedphys.metersetmap.display(
-        GRID, reference_metersetmap, vmin=0, vmax=largest_metersetmap
-    )
-    axs[2, 0].set_title("Reference MetersetMap")
+    try:
+        plt.sca(axs[2, 0])
+        pymedphys.metersetmap.display(
+            reference_metersetmap, vmin=0, vmax=largest_metersetmap
+        )
+        axs[2, 0].set_title("Reference MetersetMap")
 
-    plt.sca(axs[2, 1])
-    pymedphys.metersetmap.display(
-        GRID, evaluation_metersetmap, vmin=0, vmax=largest_metersetmap
-    )
-    axs[2, 1].set_title("Evaluation MetersetMap")
+        plt.sca(axs[2, 1])
+        pymedphys.metersetmap.display(
+            evaluation_metersetmap, vmin=0, vmax=largest_metersetmap
+        )
+        axs[2, 1].set_title("Evaluation MetersetMap")
 
-    plt.sca(axs[3, 0])
-    pymedphys.metersetmap.display(
-        GRID, diff, cmap="seismic", vmin=-largest_diff, vmax=largest_diff
-    )
-    plt.title("Evaluation - Reference")
+        plt.sca(axs[3, 0])
+        diff_grid = reference_metersetmap.with_values(diff)
+        pymedphys.metersetmap.display(
+            diff_grid, cmap="seismic", vmin=-largest_diff, vmax=largest_diff
+        )
+        plt.title("Evaluation - Reference")
 
-    plt.sca(axs[3, 1])
-    pymedphys.metersetmap.display(GRID, gamma, cmap="coolwarm", vmin=0, vmax=2)
-    plt.title(gamma_description(gamma_result.settings))
+        plt.sca(axs[3, 1])
+        pymedphys.metersetmap.display(gamma_result, cmap="coolwarm", vmin=0, vmax=2)
+        plt.title(gamma_description(gamma_result.settings))
 
-    plt.sca(ax_hist)
-    plot_gamma_hist(gamma_result)
+        plt.sca(ax_hist)
+        plot_gamma_hist(gamma_result)
+    except Exception:
+        plt.close(fig)
+        raise
 
     return fig
 
 
-@st.cache_data(hash_funcs={pymedphys.Delivery: hash})
 def calculate_metersetmap(delivery):
-    return delivery.metersetmap(
-        max_leaf_gap=MAX_LEAF_GAP,
-        grid_resolution=GRID_RESOLUTION,
-        leaf_pair_widths=LEAF_PAIR_WIDTHS,
+    return _cached_metersetmap(delivery, MAX_LEAF_GAP, GRID_SPACING, LEAF_PAIR_WIDTHS)
+
+
+@st.cache_data
+def _cached_metersetmap(delivery, max_leaf_gap, spacing, leaf_pair_widths):
+    # Let Streamlit walk the entire delivery tuple. Python's hash alone
+    # can be identical for fields that differ by a millimetre.
+    return delivery.metersetmap_grid(
+        max_leaf_gap=max_leaf_gap, spacing=spacing, leaf_pair_widths=leaf_pair_widths
     )
 
 
 def calculate_batch_metersetmap(deliveries):
-    metersetmap = calculate_metersetmap(deliveries[0])
+    first = calculate_metersetmap(deliveries[0])
+    if len(deliveries) == 1:
+        return first
 
-    for delivery in deliveries[1::]:
-        metersetmap = metersetmap + calculate_metersetmap(delivery)
+    total = first.values.copy()
+    for delivery in deliveries[1:]:
+        total += calculate_metersetmap(delivery).reorder_like(first).values
 
-    return metersetmap
+    return first.with_values(total)
 
 
-@st.cache_data
+def _grid_key(grid):
+    # Streamlit samples large arrays. A single changed pixel can matter.
+    return (
+        grid.coordinate_system,
+        tuple((name, coord.tobytes()) for name, coord in grid.coords.items()),
+        tuple(grid.fixed_coords.items()),
+        grid.dtype.str,
+        grid.values.tobytes(),
+    )
+
+
+@st.cache_data(hash_funcs={pymedphys.Grid: _grid_key})
 def calculate_gamma(reference_metersetmap, evaluation_metersetmap, gamma_options):
     return pymedphys.gamma(
-        COORDS,
-        to_tuple(reference_metersetmap),
-        COORDS,
-        to_tuple(evaluation_metersetmap),
-        **gamma_options,
+        reference_metersetmap, evaluation_metersetmap, **gamma_options
     )
 
 
 def advanced_debugging(config):
+    if not config.get("debug", {}).get("baseline_directory"):
+        return
     st.sidebar.markdown("# Advanced Debugging")
-    if st.sidebar.button("Compare Baseline to Output Directory"):
-        st.write(
-            """
-            ## Comparing Results to Baseline
-            """
-        )
-
-        baseline_directory = pathlib.Path(
-            config["debug"]["baseline_directory"]
-        ).resolve()
-
-        png_baseline_directory = baseline_directory.joinpath("png")
-
-        baseline_png_paths = [
-            path for path in (png_baseline_directory.rglob("*")) if path.is_file()
-        ]
-
-        relative_png_paths = [
-            path.relative_to(png_baseline_directory) for path in baseline_png_paths
-        ]
-
-        output_dir = pathlib.Path(config["output"]["png_directory"]).resolve()
-
-        evaluation_png_paths = [
-            output_dir.joinpath(path) for path in relative_png_paths
-        ]
-
-        for baseline, evaluation in zip(baseline_png_paths, evaluation_png_paths):
-            st.write(f"### {baseline.parent.name}/{baseline.name}")
-
-            st.write(f"`{baseline}`\n\n**vs**\n\n`{evaluation}`")
-
-            baseline_image = imageio.imread(baseline)
-
+    # Output names identify individual runs. Never infer which two runs
+    # to compare from the first or most recent match.
+    baseline_root = pathlib.Path(config["debug"]["baseline_directory"]) / "png"
+    output_root = pathlib.Path(config["output"]["png_directory"]).expanduser()
+    baseline = st.sidebar.selectbox(
+        "Baseline record",
+        sorted(p.parent for p in baseline_root.glob("*/report.png")),
+        format_func=lambda directory: directory.name,
+        index=None,
+    )
+    output = st.sidebar.selectbox(
+        "Comparison record",
+        sorted(p.parent for p in output_root.glob("comparison-*/report.png")),
+        format_func=lambda directory: directory.name,
+        index=None,
+    )
+    if st.sidebar.button(
+        "Compare Baseline to Output Directory",
+        disabled=baseline is None or output is None,
+    ):
+        # Reports include the run identifier, so compare the four data images.
+        for name in ("reference.png", "evaluation.png", "diff.png", "gamma.png"):
             try:
-                evaluation_image = imageio.imread(evaluation)
-            except FileNotFoundError as e:
-                st.write(
-                    """
-                    #### File was not found
-                    """
-                )
-
-                st.write(e)
-
-                st.write(
-                    f"""
-                    For debugging purposes, here are all the files that
-                    were found within {str(output_dir)}
-                    """
-                )
-
-                st.write(
-                    [str(path) for path in output_dir.rglob("*") if path.is_file()]
-                )
-
+                original = imageio.imread(baseline / name)
+                current = imageio.imread(output / name)
+            except FileNotFoundError:
+                st.warning("A selected record is incomplete.")
                 return
-
-            agree = np.allclose(baseline_image, evaluation_image)
-            st.write(f"Images Agree: `{agree}`")
+            agree = np.array_equal(original, current)
+            st.write(f"{name} images agree: `{agree}`")
 
 
 def stop_unless_deliveries_loaded(reference_results, evaluation_results):
@@ -492,23 +523,17 @@ def run_calculation(
     gamma_result = calculate_gamma(
         reference_metersetmap, evaluation_metersetmap, gamma_options
     )
-    st.write(
-        f"{gamma_description(gamma_result.settings)} | {gamma_statistics(gamma_result)}"
-    )
+    st.write(gamma_summary(gamma_result).replace("\n", "  \n"))
 
     patient_id = reference_results["patient_id"]
 
     st.write("Creating figure...")
-    output_base_filename = (
-        f"{patient_id} {reference_results['identifier']} vs "
-        f"{evaluation_results['identifier']}"
-    )
-    pdf_filepath = str(
-        escan_directory.joinpath(f"{output_base_filename}.pdf").resolve()
-    )
-    png_record_directory = png_output_directory.joinpath(output_base_filename)
-    png_record_directory.mkdir(exist_ok=True, parents=True)
-    png_filepath = str(png_record_directory.joinpath("report.png").resolve())
+    # Two runs can have identical identifiers and entirely different doses.
+    # Keep each complete set immutable, even across concurrent sessions.
+    record = f"comparison-{uuid.uuid4().hex}"
+    pdf_filepath = escan_directory / f"{record}.pdf"
+    png_record_directory = png_output_directory / record
+    png_filepath = png_record_directory / "report.png"
 
     try:
         patient_name_text = f"Patient Name: {reference_results['patient_name']}\n"
@@ -522,93 +547,59 @@ def run_calculation(
         f"Evaluation: {evaluation_results['identifier']}\n"
     )
 
-    reference_path_strings = "\n    ".join(
-        [str(path.resolve()) for path in reference_results["data_paths"]]
-    )
-    evaluation_path_strings = "\n    ".join(
-        [str(path.resolve()) for path in evaluation_results["data_paths"]]
-    )
-
-    footer_text = (
-        f"reference path(s): {reference_path_strings}\n"
-        f"evaluation path(s): {evaluation_path_strings}\n"
-        f"png record: {png_filepath}"
-    )
-
-    fig = plot_and_save_results(
-        reference_metersetmap,
-        evaluation_metersetmap,
-        gamma_result,
-        png_record_directory,
-        header_text=header_text,
-        footer_text=footer_text,
-    )
-
-    fig.tight_layout()
-
-    st.write("## Results")
-    st.pyplot(fig)
-
-    st.write("## Saving reports")
-    st.write("### PNG")
-    st.write("Saving figure as PNG...")
-    plt.savefig(png_filepath, dpi=100)
-    st.write(f"Saved:\n\n`{png_filepath}`")
-    convert_png_to_pdf(png_filepath, pdf_filepath)
-
-
-def convert_png_to_pdf(png_filepath, pdf_filepath):
-    st.write("### PDF")
-    st.write("Converting PNG to PDF...")
-
-    # Argument lists rather than shell strings: the paths come from user
-    # configuration and must never be interpreted by a shell. Without a
-    # shell, a missing executable raises FileNotFoundError instead of
-    # CalledProcessError, so both are treated as a failed conversion.
-    conversion_errors = (subprocess.CalledProcessError, FileNotFoundError)
-    try:
-        subprocess.check_call(
-            ["magick", "convert", str(png_filepath), str(pdf_filepath)]
+    png_output_directory.mkdir(exist_ok=True, parents=True)
+    escan_directory.mkdir(exist_ok=True, parents=True)
+    with ExitStack() as stack:
+        png_stage = stack.enter_context(
+            tempfile.TemporaryDirectory(dir=png_output_directory)
         )
-        success = True
-    except conversion_errors:
+        pdf_stage = stack.enter_context(
+            tempfile.TemporaryDirectory(dir=escan_directory)
+        )
+        stack.enter_context(_PLOT_LOCK)
+        images = pathlib.Path(png_stage) / record
+        images.mkdir()
+        staged_pdf = pathlib.Path(pdf_stage) / pdf_filepath.name
+        fig = plot_and_save_results(
+            reference_metersetmap,
+            evaluation_metersetmap,
+            gamma_result,
+            images,
+            header_text=header_text,
+            footer_text=f"Comparison record: {record}",
+        )
         try:
-            subprocess.check_call(["convert", str(png_filepath), str(pdf_filepath)])
-            success = True
-        except conversion_errors:
-            success = False
+            fig.tight_layout()
+            fig.savefig(images / "report.png", dpi=100)
+            # Use the same figure for both reports, without an external
+            # converter. Rasterise the large cell arrays, keeping text sharp.
+            for axis in fig.axes:
+                for collection in axis.collections:
+                    collection.set_rasterized(True)
+            fig.savefig(staged_pdf, dpi=100)
+            st.write("## Results")
+            st.pyplot(fig)
+        finally:
+            plt.close(fig)
 
-    if success:
-        st.write(f"Created:\n\n`{pdf_filepath}`")
+        # Each rename stays on its destination filesystem. If the second
+        # fails, withdraw this new record, leaving all previous runs intact.
+        images.rename(png_record_directory)
+        try:
+            staged_pdf.rename(pdf_filepath)
+        except OSError:
+            png_record_directory.rename(images)
+            raise
 
-        with open(pdf_filepath, "rb") as f:
-            pdf_contents = f.read()
-
-        pdf_filename = pathlib.Path(pdf_filepath).name
-
-        pdf_b64 = base64.b64encode(pdf_contents).decode()
-        href = f"""
-            <a href="data:file/zip;base64,{pdf_b64}" download='{pdf_filename}'>
-                Click to download {pdf_filename}
-            </a>
-        """
-        st.markdown(href, unsafe_allow_html=True)
-
-    else:
-        if sys.platform == "win32":
-            url_hash_parameter = "#windows"
-        else:
-            url_hash_parameter = ""
-
-        download_url = (
-            f"https://imagemagick.org/script/download.php{url_hash_parameter}"
-        )
-
-        st.write(
-            _exceptions.UnableToCreatePDF(
-                f"Please install Image Magick to create PDF reports <{download_url}>."
-            )
-        )
+    st.write(f"Saved:\n\n`{png_filepath}`")
+    st.write(f"Created:\n\n`{pdf_filepath}`")
+    st.download_button(
+        "Download PDF",
+        pdf_filepath.read_bytes(),
+        file_name=pdf_filepath.name,
+        mime="application/pdf",
+        on_click="ignore",
+    )
 
 
 def main():
@@ -678,7 +669,11 @@ def main():
     )
     advanced_mode = st.sidebar.checkbox("Run in Advanced Mode")
 
-    gamma_options = _config.get_gamma_options(config, advanced_mode)
+    try:
+        gamma_options = _config.get_gamma_options(config, advanced_mode)
+    except ValueError as error:
+        st.error(str(error))
+        gamma_options = None
 
     data_option_functions = {
         "monaco": _monaco.monaco_input_method,
@@ -775,28 +770,14 @@ def main():
     if advanced_mode:
         st.write(escan_directory)
 
-    default_png_output_directory = config["output"]["png_directory"]
-
+    # The administrator controls both destinations. In particular, a
+    # browser session must not choose a path on the Streamlit host.
+    png_output_directory = (
+        pathlib.Path(config["output"]["png_directory"]).expanduser().resolve()
+    )
     if advanced_mode:
-        st.write(
-            """
-            ### Image record
-
-            Path to save the image of the results for posterity
-            """
-        )
-
-        png_output_directory = pathlib.Path(
-            st.text_input("png output directory", default_png_output_directory)
-        )
-        st.write(png_output_directory.resolve())
-
-    else:
-        png_output_directory = pathlib.Path(default_png_output_directory)
-
-    png_output_directory = pathlib.Path(
-        os.path.expanduser(png_output_directory)
-    ).resolve()
+        st.write("### Image record")
+        st.write(png_output_directory)
 
     st.write(
         """
@@ -804,7 +785,7 @@ def main():
         """
     )
 
-    if st.button("Run Calculation"):
+    if st.button("Run Calculation", disabled=gamma_options is None):
         stop_unless_deliveries_loaded(reference_results, evaluation_results)
 
         st.write(

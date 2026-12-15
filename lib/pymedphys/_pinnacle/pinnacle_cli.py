@@ -44,7 +44,9 @@ import os
 import sys
 import tarfile
 import tempfile
+from pathlib import Path
 
+from .image import _preflight_image
 from .pinnacle import PinnacleExport
 
 
@@ -223,49 +225,46 @@ def export_cli(args):
             sys.exit()
         plan.uid_prefix = uid_prefix
 
-    primary_image_exported = False
-    if image_series:
-        image_series_uids = []
-
-        if image_series == "all":
-            for image in p.images:
-                image_series_uids.append(image.image_header["series_UID"])
-        else:
-            image_series_uids.append(image_series)
-
-        for suid in image_series_uids:
-            logger.info("Exporting image with UID: %s", suid)
-            p.export_image(series_uid=suid, export_path=output_directory)
-
-            series_uid = plan.primary_image.image_header["series_UID"]
-            if plan.primary_image and series_uid == suid:
-                primary_image_exported = True
-
+    # Check each selected series for DICOM originals before the first CT. A
+    # rejected later series must not leave earlier CT files without RT data.
+    selected_images = []
+    if image_series == "all":
+        selected_images = list(p.images)
+    elif image_series:
+        selected_images = [
+            image
+            for image in p.images
+            if image.image_info[0]["SeriesUID"] == image_series
+        ]
+        if not selected_images:
+            raise ValueError("Requested Pinnacle image series was not found.")
     if "CT" in modality:
-        if plan.primary_image:
-            logger.info(
-                "Exporting primary image for plan: %s", plan.plan_info["PlanName"]
-            )
+        primary = plan.primary_image
+        if not primary:
+            logger.error("No primary image to export for plan.")
+        elif primary not in selected_images:
+            selected_images.append(primary)
+    for image in selected_images:
+        _preflight_image(image)
+    # Later failures (for example an unsupported RT Plan) must not leave
+    # a new set of CT or structure files with missing dependent objects.
+    with tempfile.TemporaryDirectory(dir=output_directory) as staging:
+        for image in selected_images:
+            p.export_image(image=image, export_path=staging)
 
-            if primary_image_exported:
-                logger.info("Primary image was already exported during this run")
+        if "RTSTRUCT" in modality:
+            if roiskip:
+                p.export_struct(plan=plan, export_path=staging, skip_pattern=roiskip)
             else:
-                p.export_image(image=plan.primary_image, export_path=output_directory)
-        else:
-            logger.error(
-                "No primary image to export for plan: %s", plan.plan_info["PlanName"]
-            )
+                p.export_struct(plan=plan, export_path=staging)
 
-    if "RTSTRUCT" in modality:
-        if roiskip:
-            p.export_struct(
-                plan=plan, export_path=output_directory, skip_pattern=roiskip
-            )
-        else:
-            p.export_struct(plan=plan, export_path=output_directory)
+        if "RTPLAN" in modality:
+            p.export_plan(plan=plan, export_path=staging)
 
-    if "RTPLAN" in modality:
-        p.export_plan(plan=plan, export_path=output_directory)
+        if "RTDOSE" in modality:
+            p.export_dose(plan=plan, export_path=staging)
+            if not any(Path(staging).glob("RD.*.dcm")):
+                raise ValueError("No output for the requested RT Dose. Export aborted.")
 
-    if "RTDOSE" in modality:
-        p.export_dose(plan=plan, export_path=output_directory)
+        for path in Path(staging).iterdir():
+            path.replace(Path(output_directory) / path.name)

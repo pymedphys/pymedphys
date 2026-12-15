@@ -15,10 +15,16 @@
 
 """Named MetersetMaps follow the geometry used to calculate their values."""
 
+import inspect
+import sys
+import warnings
+
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
 import pymedphys
+from pymedphys._metersetmap.metersetmap import calc_metersetmap_return_grid
+from pymedphys._trf.decode import constants, delivery as trf_delivery
 from pymedphys._utilities.constants import A_LEAF_TYPE
 
 
@@ -91,6 +97,10 @@ def test_delivery_metersetmap_grid_preserves_requested_angle_order():
         np.testing.assert_array_equal(result.values, array)
     np.testing.assert_array_equal(singleton[0].values, expected[1])
     np.testing.assert_array_equal(whole.values, delivery.metersetmap(**options))
+    np.testing.assert_array_equal(maps[0].values + maps[1].values, whole.values)
+    # Both fields are open over the cell centred on jaw -0.5 and MLC 0 mm.
+    assert whole.values[6, 20] == 32
+    assert (maps[0].values[6, 20], maps[1].values[6, 20]) == (20, 12)
 
 
 def test_display_follows_named_coordinates_in_a_reversed_transposed_grid():
@@ -265,3 +275,173 @@ def test_static_aperture_follows_physical_leaf_edges(widths, open_pair, low, hig
     np.testing.assert_array_equal(grid.values[:, 20], expected)
     legacy = pymedphys.metersetmap.calculate(*args, **opts)
     np.testing.assert_array_equal(legacy[:, 20], expected)
+
+
+def test_trf_delivery_produces_a_named_map(monkeypatch):
+    # Exercise the path from a decoded TRF table, without reading a file.
+    table = {
+        "Step Dose/Actual Value (Mu)": [0, 7],
+        constants.GANTRY_NAME: [0, 0],
+        constants.COLLIMATOR_NAME: [0, 0],
+    }
+    for name in constants.Y1_LEAF_BANK_NAMES + constants.Y2_LEAF_BANK_NAMES:
+        table[name] = [3, 3]
+    for name in constants.JAW_NAMES:
+        table[name] = [2, 2]
+    monkeypatch.setattr(trf_delivery, "read_trf", lambda _: (None, table))
+
+    delivery = pymedphys.Delivery.from_trf("example.trf")
+    field = delivery.metersetmap_grid()
+    assert field.dims == ("jaw", "mlc")
+    # A 6 mm by 4 mm static opening, with leaf edges through cell centres.
+    assert field.values[200, 200] == 7
+    assert field.values[200, 203] == 3.5
+    assert field.values[203, 200] == 0
+
+
+@pytest.mark.parametrize("options", [{"spacing": 2}, {"grid_resolution": 2}])
+def test_display_single_cell_uses_supplied_width(options):
+    plt = pytest.importorskip("matplotlib.pyplot")
+    field = pymedphys.Grid(
+        np.arange(6).reshape(2, 3), {"jaw": [-3, -1], "mlc": [4, 6, 8]}
+    )
+    cell = field.isel(jaw=slice(1, 2), mlc=slice(2, 3))
+    with pytest.raises(ValueError, match="spacing"):
+        pymedphys.metersetmap.display(cell)
+
+    figure, axes = plt.subplots()
+    try:
+        pymedphys.metersetmap.display(cell, **options)
+        plotted = axes.collections[0]
+        np.testing.assert_array_equal(plotted.get_array(), [[5]])
+        np.testing.assert_array_equal(
+            plotted.get_coordinates(), [[[7, -2], [9, -2]], [[7, 0], [9, 0]]]
+        )
+        assert axes.yaxis_inverted()
+    finally:
+        plt.close(figure)
+
+
+@pytest.mark.parametrize("previous", [None, 1, 2])
+def test_display_refuses_both_spacing_arguments(previous):
+    field = pymedphys.Grid([[1]], {"jaw": [1], "mlc": [2]})
+    display = pymedphys.metersetmap.display
+    with pytest.raises(TypeError, match="spacing and grid_resolution"):
+        display(field, spacing=1, grid_resolution=previous)
+    with pytest.raises(TypeError, match="spacing and grid_resolution"):
+        display(field, None, previous, spacing=1)
+
+
+def test_display_checks_explicit_spacing_against_every_interval():
+    uneven = pymedphys.Grid(np.zeros((2, 3)), {"jaw": [0, 1], "mlc": [0, 1, 3]})
+    uniform = pymedphys.Grid(np.zeros((2, 3)), {"jaw": [0, 2], "mlc": [0, 2, 4]})
+    for field in (uneven, uniform):
+        with pytest.raises(ValueError, match="common"):
+            pymedphys.metersetmap.display(field, spacing=1)
+    with pytest.raises(TypeError, match="Grid"):
+        pymedphys.metersetmap.display(uniform.coords, uniform.values, spacing=2)
+
+
+@pytest.mark.parametrize("max_leaf_gap", [12, 40])
+def test_legacy_meshgrids_keep_mlc_horizontal_and_jaw_vertical(max_leaf_gap):
+    # Both a square and a rectangular map with asymmetric apertures.
+    widths = (3, 4, 4)
+    mlc = np.full((2, 3, 2), [4, 3])
+    jaw = np.full((2, 2), [2, 3])
+    xx, yy, values = calc_metersetmap_return_grid(
+        [0, 12], mlc, jaw, max_leaf_gap=max_leaf_gap, leaf_pair_widths=widths
+    )
+    half_gap = max_leaf_gap // 2
+    shape = (13, max_leaf_gap + 1)
+    np.testing.assert_array_equal(
+        xx, np.broadcast_to(np.arange(-half_gap, half_gap + 1), shape)
+    )
+    np.testing.assert_array_equal(yy, np.broadcast_to(np.arange(-6, 7)[:, None], shape))
+    # The cell at (-4, 3) mm is half open in both directions. The cell
+    # at (3, -4) mm lies outside the jaw opening.
+    assert values[9, half_gap - 4] == 3
+    assert values[2, half_gap + 3] == 0
+
+
+@pytest.mark.parametrize("name", ["calculate", "grid", "display"])
+def test_mudensity_alias_leaves_the_live_function_intact(name):
+    active = getattr(pymedphys.metersetmap, name)
+    legacy = getattr(pymedphys.mudensity, name)
+    assert active.__name__ == active.__qualname__
+    assert legacy.__name__ == f"pymedphys.mudensity.{name}"
+    assert inspect.signature(active) == inspect.signature(legacy)
+    assert inspect.unwrap(active) is inspect.unwrap(legacy)
+
+
+def test_only_mudensity_calls_warn():
+    delivery = _delivery((4, 4, 4))
+    geometry = dict(max_leaf_gap=40, leaf_pair_widths=(4, 4, 4))
+    args = (delivery.mu, delivery.mlc, delivery.jaw)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        coords = pymedphys.metersetmap.grid(**geometry)
+        values = pymedphys.metersetmap.calculate(*args, **geometry)
+
+    with pytest.warns(DeprecationWarning, match=r"pymedphys\.mudensity\.grid"):
+        legacy_coords = pymedphys.mudensity.grid(**geometry)
+    with pytest.warns(DeprecationWarning, match=r"pymedphys\.mudensity\.calculate"):
+        legacy_values = pymedphys.mudensity.calculate(*args, **geometry)
+    for dim in ("jaw", "mlc"):
+        np.testing.assert_array_equal(legacy_coords[dim], coords[dim])
+    np.testing.assert_array_equal(legacy_values, values)
+
+
+def test_only_mudensity_display_warns():
+    plt = pytest.importorskip("matplotlib.pyplot")
+    field = pymedphys.Grid(
+        np.arange(6).reshape(2, 3), {"jaw": [0, 1], "mlc": [0, 1, 2]}
+    )
+    figure, (active, legacy) = plt.subplots(ncols=2)
+    try:
+        plt.sca(active)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            pymedphys.metersetmap.display(field)
+        plt.sca(legacy)
+        with pytest.warns(DeprecationWarning, match=r"pymedphys\.mudensity\.display"):
+            pymedphys.mudensity.display(field)
+        np.testing.assert_array_equal(
+            legacy.collections[0].get_array(), active.collections[0].get_array()
+        )
+    finally:
+        plt.close(figure)
+
+
+def _moving_cell(**changes):
+    # The perpendicular open fractions are t and 1-t at the centre.
+    inputs = dict(
+        mu=[0, 60],
+        mlc=[[[0.5, -0.5]], [[0.5, 0.5]]],
+        jaw=[[0.5, 0.5], [0.5, -0.5]],
+        max_leaf_gap=4,
+        leaf_pair_widths=[1],
+    )
+    return pymedphys.metersetmap.calculate_grid(**(inputs | changes))
+
+
+@pytest.mark.parametrize("steps", [0, -1, 10.5, True, np.timedelta64(7, "ns")])
+def test_step_count_is_a_positive_integer(steps):
+    with pytest.raises((TypeError, ValueError), match="min_step_per_pixel"):
+        _moving_cell(min_step_per_pixel=steps)
+
+
+def test_no_silent_conversion_of_time_or_missing_leaf_positions():
+    with pytest.raises(TypeError, match="Monitor units"):
+        _moving_cell(mu=np.array([0, 60], dtype="timedelta64[s]"))
+    with pytest.raises(TypeError, match="MLC"):
+        _moving_cell(mlc=[np.ma.array([[0.5, -0.5]], mask=[[0, 1]]), [[0.5, 0.5]]])
+
+
+@pytest.mark.parametrize("steps", [10, 100, 1000])
+def test_perpendicular_motion_converges_to_ten_mu(steps):
+    # 60 times the integral of t(1-t) is 10. Averaging j/(N-1)*(1-j/(N-1))
+    # over j = 0,...,N-1 underestimates it by 10/(N-1) MU.
+    value = _moving_cell(min_step_per_pixel=steps).values[1, 2]
+    assert value == pytest.approx(
+        10 - 10 / (steps - 1), abs=60 * steps * sys.float_info.epsilon, rel=0
+    )

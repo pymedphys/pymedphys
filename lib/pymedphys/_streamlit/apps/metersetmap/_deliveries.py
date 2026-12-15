@@ -13,12 +13,26 @@
 # limitations under the License.
 
 
+import hashlib
+
 from pymedphys._imports import streamlit as st
 
 import pymedphys
 
 
-@st.cache_data()
+def recording_digest(contents):
+    return hashlib.sha256(contents).digest()
+
+
+def recording_label(source, digests):
+    """Bound the report line without exposing paths or losing later inputs."""
+    # Fixed-length digests preserve boundaries, selection order and repeats.
+    fingerprint = hashlib.sha256(b"".join(digests)).hexdigest()[:16]
+    count = len(digests)
+    noun = "recording" if count == 1 else "recordings"
+    return f"{source} ({count} {noun}, {fingerprint})"
+
+
 def delivery_from_trf(pandas_table):
     return pymedphys.Delivery._from_pandas(  # pylint: disable = protected-access
         pandas_table
@@ -30,12 +44,10 @@ def delivery_from_icom(icom_stream):
     return pymedphys.Delivery.from_icom(icom_stream)
 
 
-@st.cache_data()
 def delivery_from_tel(tel_path):
     return pymedphys.Delivery.from_monaco(tel_path)
 
 
-@st.cache_data(hash_funcs={pymedphys.mosaiq.Connection: id})
 def delivery_from_mosaiq(connection_and_field_id):
     connection, field_id = connection_and_field_id
     return pymedphys.Delivery.from_mosaiq(connection, field_id)
