@@ -134,14 +134,20 @@ def _calculation_models(ds, encodings):
 def _calculation_items(items, encodings, codes):
     """Compare coded model parameters independently of translated labels."""
     comparison = copy.deepcopy(items)
+    coded_items = []
     for item in comparison or ():
         for node in standard_datasets(item, encodings):
             if "CodingSchemeDesignator" in node or "URNCodeValue" in node:
                 codes.extend(_entry(node))
-                del node.CodeMeaning
+                coded_items.append(node)
             for key in ("DigitalSignaturesSequence", "MACParametersSequence"):
                 if key in node:
                     delattr(node, key)
+    # Parameters can share a unit or an equivalent code. Validate every
+    # occurrence before removing labels, even on shallow copies that
+    # share the same underlying elements.
+    for node in coded_items:
+        node.pop("CodeMeaning", None)
     return comparison
 
 

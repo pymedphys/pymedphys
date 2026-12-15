@@ -22,7 +22,7 @@ from pymedphys._imports import pydicom, pytest
 import pymedphys
 from pymedphys._dicom import dose
 
-from .test_dose_sum import _plan_dose, _round_trip
+from .test_dose_sum import _only_item, _plan_dose, _round_trip, _sequence_items
 
 pytestmark = pytest.mark.pydicom
 SENSITIVE = 0x0008001D
@@ -388,8 +388,6 @@ def test_retained_codes_cannot_acquire_an_imported_definition(
 def test_import_keeps_compatible_diagnoses_and_drops_only_output_signatures(
     tmp_path, identity, scheme, syntax
 ):
-    from .test_dose_sum import _only_item
-
     tag = 0x00081301
     a, b = _diagnosis_sources(tag, syntax, SYNTAXES[1], nested=True, identity=identity)
     a[tag].value[0].CodingSchemeDesignator = scheme
@@ -410,8 +408,6 @@ def test_import_keeps_compatible_diagnoses_and_drops_only_output_signatures(
 
 
 def test_model_translation_preserves_original_code_meaning():
-    from .test_dose_sum import _only_item
-
     sources = []
     for i, syntax in enumerate(SYNTAXES, 1):
         ds = _source(i, syntax, "2.25.101")
@@ -426,6 +422,51 @@ def test_model_translation_preserves_original_code_meaning():
     saved = _round_trip(dose.sum_doses_in_datasets(sources))
     algorithm = _only_item(_only_item(saved, 0x30040080), 0x30040081)
     assert algorithm.AlgorithmFamilyCodeSequence[0].CodeMeaning == "Example"
+
+
+def _model_parameters(ds, units):
+    parameters = []
+    for value, name, unit in zip([1, 2], ["Width", "Depth"], units, strict=True):
+        parameter = pydicom.Dataset()
+        parameter.ValueType = "NUMERIC"
+        parameter.ConceptNameCodeSequence = [_code(name)]
+        parameter.NumericValue = value
+        parameter.MeasurementUnitsCodeSequence = [unit]
+        parameters.append(parameter)
+    model = pydicom.Dataset()
+    model.add_new(0x30040083, "SQ", parameters)
+    ds.add_new(0x30040080, "SQ", [model])
+
+
+@pytest.mark.parametrize("syntax", SYNTAXES)
+@pytest.mark.parametrize("sharing", ["same", "shallow", "equivalent"])
+def test_model_parameters_can_share_a_unit(syntax, sharing):
+    first, second = [_source(i, syntax, None) for i in (1, 2)]
+    mm = _code("mm", "UCUM")
+    mm.CodeMeaning = "millimetre"
+    units = [mm, mm.copy() if sharing == "shallow" else mm]
+    if sharing == "equivalent":
+        units = [_code("length"), _code("length")]
+        for unit in units:
+            unit.EquivalentCodeSequence = [mm]
+    _model_parameters(first, units)
+    # Serialisation makes the two occurrences independent.
+    _model_parameters(second, units)
+    second = _round_trip(second)
+    saved = _round_trip(dose.sum_doses_in_datasets([first, second]))
+    assert mm.CodeMeaning == "millimetre"
+    model = _only_item(saved, 0x30040080)
+    parameters = _sequence_items(model, 0x30040083)
+    assert [item.NumericValue for item in parameters] == [1, 2]
+    for item in parameters:
+        unit = item.MeasurementUnitsCodeSequence[0]
+        if sharing == "equivalent":
+            unit = unit.EquivalentCodeSequence[0]
+        assert (unit.CodeValue, unit.CodeMeaning) == ("mm", "millimetre")
+
+    del mm.CodeMeaning
+    with pytest.raises(ValueError, match="CodeMeaning"):
+        dose.sum_doses_in_datasets([second, first])
 
 
 @pytest.mark.parametrize("identity", [None, "2.25.101"])

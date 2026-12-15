@@ -453,8 +453,10 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 - **Development dose grids and counts.** Gamma and relative addition
   check equivalent dose codes. Raw Gy and cGy differ even under a common
   local code. Summation refuses to redefine retained codes, including
-  those in implicit VR standard sequences. Nested masked arrays now
-  exclude hidden samples from both gamma counts. MetersetMap report
+  those in implicit VR standard sequences. Calculation parameters can
+  share a measurement unit in memory without losing its code meaning
+  during comparison. Nested masked arrays now exclude hidden samples
+  from both gamma counts. MetersetMap report
   labels identify the complete ordered iCOM or TRF selection.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **Compatibility period.** Use `dicom.dose_grid`, named `Grid.interp`

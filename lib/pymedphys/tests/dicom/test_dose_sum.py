@@ -521,15 +521,17 @@ def test_sum_refuses_to_drop_all_sources_when_only_one_lacks_an_identifier(rever
         dose.sum_doses_in_datasets(sources[::-1] if reverse else sources)
 
 
-def _only_item(ds, tag):
+def _sequence_items(ds, tag):
     # Decode the actual implicit SQ bytes independently of the dictionary,
     # which lacks the calculation model and its nested sequences in 3.0.2.
     raw = ds.get_item(tag).value
-    (item,) = (
-        pydicom.values.convert_SQ(raw, True, True)
-        if ds.original_encoding == (True, True) and isinstance(raw, bytes)
-        else ds[tag].value
-    )
+    if ds.original_encoding == (True, True) and isinstance(raw, bytes):
+        return pydicom.values.convert_SQ(raw, True, True)
+    return ds[tag].value
+
+
+def _only_item(ds, tag):
+    (item,) = _sequence_items(ds, tag)
     return item
 
 
