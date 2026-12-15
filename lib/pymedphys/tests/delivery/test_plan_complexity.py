@@ -325,6 +325,67 @@ def test_numeric_storage_preserves_positions_and_motion(tmp_path, implicit, as_n
 
 
 @pytest.mark.parametrize("implicit", [False, True])
+@pytest.mark.parametrize("mode", ["default", "decimal", "numpy"])
+@pytest.mark.parametrize(
+    "middle, final",
+    [
+        ("7e-324", "1e-323"),
+        ("2.1e-308", "3e-308"),  # Only the middle weight is subnormal.
+        ("7e-308", "1e-307"),
+        ("0.7", "1"),
+        ("7", "10"),
+    ],
+)
+def test_weight_scale_preserves_exposure_and_area(
+    tmp_path, implicit, mode, middle, final
+):
+    plan = _export([10, 30, 30], [100] * 3)
+    plan.file_meta.TransferSyntaxUID = (
+        pydicom.uid.ImplicitVRLittleEndian
+        if implicit
+        else pydicom.uid.ExplicitVRLittleEndian
+    )
+    plan.FractionGroupSequence[0].ReferencedBeamSequence[0].BeamMeterset = 100
+    beam = plan.BeamSequence[0]
+    beam.FinalCumulativeMetersetWeight = final
+    beam.ControlPointSequence[1].CumulativeMetersetWeight = middle
+    beam.ControlPointSequence[2].CumulativeMetersetWeight = final
+    path = tmp_path / "weighted.dcm"
+    plan.save_as(path, enforce_file_format=True)
+    assert middle.encode() in path.read_bytes()
+
+    original_numpy = pydicom.config.use_DS_numpy
+    original_decimal = pydicom.config.use_DS_decimal
+    try:
+        pydicom.config.DS_numpy(False)
+        pydicom.config.DS_decimal(mode == "decimal")
+        pydicom.config.DS_numpy(mode == "numpy")
+        saved = pydicom.dcmread(path)
+        if final == "1e-323":
+            # Binary64 rounds 7e-324 / 1e-323 to a ratio of 1/2.
+            with pytest.raises(ValueError, match="Final Cumulative Meterset Weight"):
+                pymedphys.Delivery.from_dicom(saved)
+            with pytest.raises(ValueError, match="Final Cumulative Meterset Weight"):
+                BeamComplexity(ds=saved)
+            return
+
+        delivery = pymedphys.Delivery.from_dicom(saved)
+        np.testing.assert_allclose(delivery.mu, [0, 70, 100], rtol=0, atol=1e-12)
+        # At +20 mm the cell sees half of 70 MU, then all of 30 MU.
+        grid = delivery.metersetmap_grid(
+            leaf_pair_widths=[10] * 10 + [5] * 40 + [10] * 10
+        )
+        assert grid.sel(jaw=0.5, mlc=20).values.item() == pytest.approx(65, abs=1e-12)
+        # Segment starts give 0.7 * 40 + 0.3 * 120 cm².
+        area = BeamComplexity(ds=saved).calcBeamComplexity()[0]["Synthetic"]
+        assert area == pytest.approx(64, abs=1e-12)
+    finally:
+        pydicom.config.DS_numpy(False)
+        pydicom.config.DS_decimal(original_decimal)
+        pydicom.config.DS_numpy(original_numpy)
+
+
+@pytest.mark.parametrize("implicit", [False, True])
 def test_missing_middle_point_cannot_erase_the_aperture_sweep(tmp_path, implicit):
     plan = _export([10, 30, 10], [100] * 3)
     plan.file_meta.TransferSyntaxUID = (

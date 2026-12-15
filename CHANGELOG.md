@@ -67,6 +67,12 @@ scale of individual changes.**
   Repeat earlier depth doses and profiles if the geometry was incomplete
   or tilted. The vertical sampler now rejects tilt and conflicting
   descriptions of the entrance.
+- **Very small meterset scales.** Check the original Final Cumulative
+  Meterset Weight (300A,010E). Below about 2.2 × 10⁻³⁰⁸, rounding could
+  turn 70 MU into 50 MU at an intermediate control point and 65 MU
+  into 75 MU at a map cell in a synthetic 100 MU beam. Obtain a fresh
+  export on a normal scale and repeat delivery and complexity calculations.
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **Incomplete device positions.** Check original plans if a moving
   device was absent at any control point or a STATIC beam changed
   aperture during exposure. The delivery and experimental complexity
@@ -433,7 +439,9 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 
 - **RT Plan control points.** Delivery and experimental complexity now
   require complete participating sequences of at least two points with
-  matching counts and consecutive indices from zero. Delivery refuses
+  matching counts and consecutive indices from zero. Both readers
+  require a final weight of at least `sys.float_info.min`. Individual
+  intermediate weights may be smaller. Delivery refuses
   unrepresentable MU intervals and ambiguous moving beam assignments.
   Check short intervals across beams. Rounding could turn exposure into
   a hold or assign the wrong field. Genuine holds and fixed device
@@ -441,6 +449,7 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   Experimental complexity evaluates every supplied beam. Depth doses
   and profiles check declared control point sequences while retaining
   geometry-only inputs without counts or indices.
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **Development dose grids and counts.** Gamma and relative addition
   check equivalent dose codes. Raw Gy and cGy differ even under a common
   local code. Summation refuses to redefine retained codes, including

@@ -238,7 +238,9 @@ class DeliveryDicom(DeliveryBase):
             whose declared path would be lost. Each non-SETUP beam needs
             a finite, non-negative Beam Meterset. A beam delivering MU
             needs finite, non-decreasing Cumulative Meterset Weights
-            from zero to its positive Final Cumulative Meterset Weight.
+            from zero to its Final Cumulative Meterset Weight. The final
+            weight must be at least ``sys.float_info.min`` to retain full
+            precision in the scale. Intermediate weights may be smaller.
 
         Notes
         -----

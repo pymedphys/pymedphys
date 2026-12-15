@@ -233,6 +233,15 @@ a moving zero-MU template beam. Rounding could turn exposure into a
 hold. Use the original decimal strings when checking the source. Digits
 already lost to rounded input cannot be recovered.
 
+Check the Final Cumulative Meterset Weight (300A,010E) before reusing a
+delivery or complexity score. Below ``sys.float_info.min`` (about
+2.2 × 10⁻³⁰⁸), rounding can change the proportion of MU in each interval
+even when every interval stays positive. For example, ``7e-324`` out of
+``1e-323`` represents 70 MU out of 100, but can read as 50 MU. Obtain
+a fresh export from the planning system with all weights on a common
+scale, such as a final weight of 1. Check each control point against
+the original record and repeat the affected calculations.
+
 Regenerate maps from the source control points. Check each beam number,
 energy, meterset, jaw and leaf position, and rotation direction after
 writing and reading back the plan. A correct total can conceal a transfer

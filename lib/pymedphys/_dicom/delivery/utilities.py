@@ -16,6 +16,7 @@
 
 
 import math
+import sys
 from decimal import Decimal
 
 from pymedphys._imports import numpy as np
@@ -182,6 +183,14 @@ def meterset_from_weights(beam, meterset):
         )
     declared_final = Decimal(str(final))
     final = float(final)
+    # Match the writer's limit on the scale, not on individual weights.
+    # Subnormal rounding can change a ratio of 7/10 to 1/2 even when
+    # both irradiation intervals remain positive.
+    if 0 < final < sys.float_info.min:
+        raise ValueError(
+            "Final Cumulative Meterset Weight is too small to scale "
+            "the control point weights at full precision."
+        )
     weights = np.asarray(raw_weights, dtype=float)
     valid_scale = math.isfinite(final) and final > 0
     if (
