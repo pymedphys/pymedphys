@@ -543,6 +543,11 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 
 ### Contributor facing changes
 
+- **[Contributor facing only]** Six GitHub Actions have been updated across
+  the Claude Code, dependency update, MIDI-B benchmark, pre-commit, and
+  security workflows. Claude Code now restricts which commands it can run
+  on pull requests from authors without write access.
+  [PR #2812](https://github.com/pymedphys/pymedphys/pull/2812)
 - **[Contributor facing only]** PyMedPhys has one written convention for the
   order of coordinates and of array dimensions, and for the words that name
   them, which new code follows. The design note *Coordinates, dimensions, and
