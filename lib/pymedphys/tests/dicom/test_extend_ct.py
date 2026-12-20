@@ -15,7 +15,7 @@
 
 
 from copy import deepcopy
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 from pymedphys._imports import pydicom, pytest
 
@@ -89,6 +89,49 @@ def test_extension_rounds_when_the_integer_part_gains_a_digit(
     _check_saved_location(
         added, tmp_path / "upper.dcm", read_with_ds_mode, False, "10.1234567890123"
     )
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize("implicit", [False, True])
+@pytest.mark.parametrize("precision", [3, 28])
+def test_fractional_ct_extension(tmp_path, read_with_ds_mode, implicit, precision):
+    # The step is 8 tenths of a millimetre. One step beyond -1207 and
+    # -1191 tenths gives -1215 and -1183 tenths respectively.
+    source = _read_reversed_stack(
+        tmp_path, read_with_ds_mode, [-120.7, -119.9, -119.1], implicit
+    )
+    with localcontext() as ctx:
+        ctx.prec = precision
+        ctx.clear_flags()
+        extended = extend(source, 1)
+
+    for index, expected in [(0, "-121.5"), (-1, "-118.3")]:
+        _check_saved_location(
+            extended[index],
+            tmp_path / f"added-{index}.dcm",
+            read_with_ds_mode,
+            implicit,
+            expected,
+        )
+    assert ctx.prec == precision
+    assert not any(ctx.flags.values())
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "count, expected",
+    [
+        (0, [-120.7, -119.9, -119.1]),
+        (2, [-122.3, -121.5, -120.7, -119.9, -119.1, -118.3, -117.5]),
+    ],
+)
+def test_extension_uses_the_requested_number_of_intervals(count, expected):
+    slices = _make_datasets(
+        _uid.generate_uid(), _generate_uids(3), [-120.7, -119.9, -119.1]
+    )
+    extended = extend(list(slices), count)
+    assert [float(ds.ImagePositionPatient[2]) for ds in extended] == expected
 
 
 @pytest.mark.pydicom

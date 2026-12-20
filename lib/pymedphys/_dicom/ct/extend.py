@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019,2021 Cancer Care Associates
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,6 +15,7 @@
 
 import collections
 import copy
+from decimal import Context, Decimal, localcontext
 from typing import Deque, List
 
 from pymedphys._imports import pydicom  # pylint: disable = unused-import
@@ -29,7 +31,9 @@ def extend(
 ) -> Deque["pydicom.Dataset"]:
     """Duplicates the superior and inferior slices of a CT Series.
 
-    Only HFS orientations are currently supported.
+    Only HFS orientations are currently supported. Each end uses the
+    spacing between its two outermost slices. The added z positions
+    are rounded to fit the DICOM Decimal String format (PS3.5 Table 6.2-1).
 
     Parameters
     ----------
@@ -124,25 +128,20 @@ def _replace_uids(dicom_datasets, series_instance_uid=None, sop_instance_uids=No
 
 def _generate_new_slice_locations(dicom_datasets, index_to_copy, number_of_slices):
     if index_to_copy == 0:
-        slice_diff = (
-            dicom_datasets[0].ImagePositionPatient[-1]
-            - dicom_datasets[1].ImagePositionPatient[-1]
-        )
+        neighbour = 1
     elif index_to_copy == len(dicom_datasets) or index_to_copy == -1:
-        slice_diff = (
-            dicom_datasets[-1].ImagePositionPatient[-1]
-            - dicom_datasets[-2].ImagePositionPatient[-1]
-        )
+        neighbour = -2
     else:
         raise ValueError("index_to_copy must be first or last slice")
 
-    new_slice_locations = [
-        dicom_datasets[index_to_copy].ImagePositionPatient[-1] + slice_diff
-    ]
-    for _ in range(number_of_slices - 1):
-        new_slice_locations.append(new_slice_locations[-1] + slice_diff)
-
-    return new_slice_locations
+    # Use the decimal coordinates in all three pydicom reader modes.
+    # Decimal128 precision leaves room beyond the 16-byte DS inputs,
+    # independently of the caller's Decimal context.
+    with localcontext(Context(prec=34)):
+        edge = Decimal(str(dicom_datasets[index_to_copy].ImagePositionPatient[-1]))
+        adjacent = Decimal(str(dicom_datasets[neighbour].ImagePositionPatient[-1]))
+        step = edge - adjacent
+        return [edge + i * step for i in range(1, number_of_slices + 1)]
 
 
 def _get_append_method(dicom_datasets, index_to_copy):

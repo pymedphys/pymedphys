@@ -18,6 +18,12 @@ This project adheres to
 Check the following inputs before reusing a result. The examples give the
 scale of individual changes.**
 
+- **CT extension.** If you used the private CT extension helper, verify
+  the added planes against the original end spacing. With pydicom's
+  Decimal reader at precision 3, extending a 0.8 mm stack could place a
+  plane at −122 mm instead of −121.5 mm. Regenerate affected stacks
+  from the original images.
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **RT Plan identity.** Treat earlier `Delivery.to_dicom` exports as
   unapproved. A change from 20 to 60 MU could keep the original instance
   identifier, approval, and beam dose. Separate the original and derived
@@ -490,6 +496,12 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   limits. [#2824](https://github.com/pymedphys/pymedphys/pull/2824),
   [#2825](https://github.com/pymedphys/pymedphys/pull/2825),
   [#2874](https://github.com/pymedphys/pymedphys/pull/2874)
+- **CT extension.** The private helper now extrapolates the requested
+  number of planes at each end independently of the caller's Decimal
+  precision. Zero adds no planes. Added z positions use the same
+  DICOM Decimal String of at most 16 bytes in `ImagePositionPatient`
+  and `SliceLocation`. Check older extended stacks as described above.
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **DICOM.** Contradictory dose unit codes and unsupported 32-bit Big
   Endian OW encoding are rejected. RT Dose with
   `PixelPaddingValue` or `PixelPaddingRangeLimit` is refused before scaling. The experimental summation app

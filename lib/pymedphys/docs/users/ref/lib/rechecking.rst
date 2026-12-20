@@ -75,6 +75,14 @@ Dose and gamma
   and masks stored padding before rescaling. Recheck the window limits
   and hover values on the measured pixels.
 
+If you used the private CT extension helper, check the added planes
+against the last two original z positions at each end. For example,
+−120.7, −119.9, and −119.1 mm give a step of 0.8 mm. One additional
+plane at each end should give −121.5 and −118.3 mm. Low Decimal
+precision could move these planes. A fractional step could also
+produce an overlong DICOM value. Regenerate affected stacks from the
+original images and check the positions after saving and reopening.
+
 If you used the development gamma counting functions with masked arrays
 inside lists or tuples, recover the original masks and recount. A hidden
 pass of 0.5 beside a visible failure of 2 should give 0 of 1. Earlier
