@@ -205,6 +205,25 @@ def test_relative_location_must_fit_without_rounding(tmp_path, read_with_ds_mode
 
 
 @pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_relative_location_fits_without_a_leading_zero(tmp_path, read_with_ds_mode):
+    # One 1 mm step below the first location fits exactly in 16 bytes.
+    source = _read_reversed_stack(
+        tmp_path,
+        read_with_ds_mode,
+        [1.12, 2.12, 3.12],
+        implicit=True,
+        relative=["0.12345678901234", "1.12345678901234", "2.12345678901234"],
+    )
+    path = tmp_path / "lower.dcm"
+    extend(source, 1)[0].save_as(path, enforce_file_format=True)
+    saved = read_with_ds_mode(path)
+    assert float(saved.ImagePositionPatient[2]) == 0.12
+    assert saved.get_item(0x00201041).value == b"-.87654321098766"
+    assert float(saved.SliceLocation) == -0.87654321098766
+
+
+@pytest.mark.pydicom
 def test_out_of_order():
     initial_sop_instance_uids = _generate_uids(4)
     final_sop_instance_uids = _generate_uids(7)

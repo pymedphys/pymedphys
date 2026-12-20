@@ -122,6 +122,9 @@ def _relative_location(z, offset):
         relative = Decimal(z) + offset
         # Rounding this optional field would change its reference.
         text = str(relative.normalize())
+        if len(text) > 16 and text.startswith(("0.", "-0.")):
+            # A DS can start with a decimal point after the optional sign.
+            text = text.replace("0.", ".", 1)
         if ctx.flags[Inexact] or len(text) > 16:
             return None
         return text
