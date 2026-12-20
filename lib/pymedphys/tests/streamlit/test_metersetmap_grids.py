@@ -148,6 +148,120 @@ def test_report_identifies_sample_and_clipped_gamma_values(tmp_path):
         main.plt.close(figure)
 
 
+@pytest.mark.parametrize(
+    "criterion, passed",
+    [
+        ("1.999999", 0),
+        ("1.9999999999999998", 0),
+        ("2", 6),
+        ("2.0000000000000004", 6),
+        ("2.5", 6),
+    ],
+)
+def test_report_pass_boundary(criterion, passed):
+    pytest.importorskip("streamlit")
+    main = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+    reference = pymedphys.Grid(
+        np.full((2, 3), 100.0), {"jaw": [1, 2], "mlc": [-2, -1, 0]}
+    )
+    evaluation = reference.with_values(reference.values + 2)
+    # Everywhere the closest evaluation point is coincident, so gamma is
+    # 2 MU divided by the criterion in MU. Equality passes.
+    result = pymedphys.gamma(reference, evaluation, float(criterion), 1)
+    assert result.counts.passed == passed
+    summary = main.gamma_summary(result)
+    assert f"Global Gamma ({criterion}% MU / 1 mm, 20% MU cutoff)" in summary
+    assert f"{passed} of 6 analysed points" in summary
+
+
+@pytest.mark.parametrize(
+    "normalisation, percent, cutoff, eligible",
+    [
+        ("100", "20", "20", 6),
+        ("100.00001", "20", "20.000002000000002", 2),
+        ("100", "19.999999999999996", "19.999999999999996", 6),
+        ("100", "20.000000000000004", "20.000000000000004", 2),
+    ],
+)
+def test_report_eligibility_boundary(normalisation, percent, cutoff, eligible):
+    pytest.importorskip("streamlit")
+    main = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+    grid = pymedphys.Grid([[20, 20, 100]] * 2, {"jaw": [1, 2], "mlc": [-2, -1, 0]})
+    result = pymedphys.gamma(
+        grid,
+        grid,
+        2,
+        1,
+        lower_dose_cutoff_percent=float(percent),
+        normalisation_dose=float(normalisation),
+    )
+    # Only the two 100 MU points remain above a cutoff just over 20 MU.
+    # The absolute threshold rounds upwards to the next float if necessary.
+    expected = np.zeros((2, 3))
+    if eligible == 2:
+        expected[:, :2] = np.nan
+    np.testing.assert_array_equal(result.values, expected)
+    summary = main.gamma_summary(result)
+    assert f"{percent}% MU cutoff" in summary
+    assert f"Cutoff {cutoff} MU ({percent}% of {normalisation} MU)" in summary
+    assert f"{eligible} of {eligible} analysed points" in summary
+    assert f"{eligible} eligible points" in summary
+
+
+def test_precise_settings_on_screen_and_in_saved_figure(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    main = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+    grid = pymedphys.Grid([[20, 20, 100]] * 2, {"jaw": [1, 2], "mlc": [-2, -1, 0]})
+    messages, figures = [], []
+    monkeypatch.setattr(main, "calculate_batch_metersetmap", lambda deliveries: grid)
+    monkeypatch.setattr(main.st, "write", messages.append)
+    monkeypatch.setattr(main.st, "pyplot", figures.append)
+    monkeypatch.setattr(main.st, "download_button", lambda *a, **kw: None)
+    field = {"deliveries": [], "patient_id": "synthetic", "identifier": "field"}
+    settings = dict(
+        dose_criterion_percent=1.9999999999999998,
+        distance_criterion_mm=1.0000000000000002,
+        lower_dose_cutoff_percent=20.000000000000004,
+        normalisation_dose=100.00000000000001,
+        gamma_cap=1.0000000000000002,
+        random_subset=2,
+        random_state=17,
+        skip_once_passed=True,
+    )
+    main.run_calculation(field, field, settings, tmp_path / "pdf", tmp_path / "png")
+    assert next(tmp_path.glob("pdf/*.pdf")).stat().st_size
+    assert next(tmp_path.glob("png/*/report.png")).stat().st_size
+
+    (figure,) = figures
+    figure.canvas.draw()
+    (summary,) = [m for m in messages if "Global Gamma" in m]
+    titles = {ax.get_title(): ax.title for ax in figure.axes if ax.get_title()}
+    histogram = titles[summary.replace("  \n", "\n")]
+    (panel,) = [
+        title
+        for text, title in titles.items()
+        if text.startswith("Global Gamma") and title is not histogram
+    ]
+    description = (
+        "Global Gamma (1.9999999999999998% MU / 1.0000000000000002 mm, "
+        "20.000000000000004% MU cutoff)"
+    )
+    assert description in " ".join(summary.split())
+    assert description == " ".join(panel.get_text().split())
+    assert (
+        "Cutoff 20.000000000000007 MU (20.000000000000004% of 100.00000000000001 MU)"
+        in summary
+    )
+    assert "Gamma capped at 1.0000000000000002" in summary
+    assert "Random subset requested 2 (seed 17)" in summary
+    assert "upper bounds" in summary
+    for title in (histogram, panel):
+        bounds = title.get_window_extent()
+        assert 0 <= bounds.xmin < bounds.xmax <= figure.bbox.width
+        assert 0 <= bounds.ymin < bounds.ymax <= figure.bbox.height
+    assert panel.get_window_extent().xmin > figure.bbox.width / 2
+
+
 def test_early_stopping_reports_counts_without_mean_or_maximum():
     pytest.importorskip("streamlit")
     main = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")

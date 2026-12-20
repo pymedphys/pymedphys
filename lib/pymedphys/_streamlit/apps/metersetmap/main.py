@@ -215,14 +215,25 @@ def get_input_data_ui(
     return results
 
 
-def gamma_description(settings):
+def _setting_text(value):
+    """Keep enough digits to recover the calculation value, omitting trailing .0."""
+    return str(float(value)).removesuffix(".0")
+
+
+def gamma_description(settings, *, panel=False):
     """Identify the MU and distance criteria and the lower MU cutoff."""
-    return (
+    parts = (
         f"{settings.normalisation.capitalize()} Gamma "
-        f"({settings.dose_criterion_percent:g}% MU / "
-        f"{settings.distance_criterion_mm:g} mm, "
-        f"{settings.lower_dose_cutoff_percent:g}% MU cutoff)"
+        f"({_setting_text(settings.dose_criterion_percent)}% MU /",
+        f"{_setting_text(settings.distance_criterion_mm)} mm,",
+        f"{_setting_text(settings.lower_dose_cutoff_percent)}% MU cutoff)",
     )
+    description = " ".join(parts)
+    # The gamma map has half the width of the histogram. Keep each
+    # criterion with its units when a long title needs multiple lines.
+    if panel and len(description) > 45:
+        return "\n".join(parts)
+    return description
 
 
 def gamma_statistics(gamma_result):
@@ -255,14 +266,14 @@ def gamma_summary(gamma_result):
     settings = gamma_result.settings
     cap = "No gamma cap"
     if settings.gamma_cap is not None:
-        value = str(float(settings.gamma_cap)).removesuffix(".0")
-        cap = f"Gamma capped at {value}"
+        cap = f"Gamma capped at {_setting_text(settings.gamma_cap)}"
     lines = [
         gamma_description(settings),
         gamma_statistics(gamma_result),
-        f"Cutoff {settings.lower_dose_cutoff:g} MU "
-        f"({settings.lower_dose_cutoff_percent:g}% of {settings.normalisation_dose:g} MU) "
-        f"| {settings.eligible} eligible points | {cap}",
+        f"Cutoff {_setting_text(settings.lower_dose_cutoff)} MU "
+        f"({_setting_text(settings.lower_dose_cutoff_percent)}% of "
+        f"{_setting_text(settings.normalisation_dose)} MU)",
+        f"{settings.eligible} eligible points | {cap}",
     ]
     if settings.random_subset is not None:
         sampling = f"Random subset requested {settings.random_subset}"
@@ -388,7 +399,7 @@ def plot_and_save_results(
 
         plt.sca(axs[3, 1])
         pymedphys.metersetmap.display(gamma_result, cmap="coolwarm", vmin=0, vmax=2)
-        plt.title(gamma_description(gamma_result.settings))
+        plt.title(gamma_description(gamma_result.settings, panel=True))
 
         plt.sca(ax_hist)
         plot_gamma_hist(gamma_result)

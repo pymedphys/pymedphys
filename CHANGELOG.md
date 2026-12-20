@@ -555,7 +555,10 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 - **MetersetMap app.** The app identifies which deliveries are missing
   before starting a comparison. Load both to continue. An empty comparison has
   no pass percentage. Reports identify the sample, clipping, and early
-  stopping. Each run saves a separate image directory and a matching
+  stopping. On-screen and saved reports preserve the criteria, cutoff,
+  normalisation dose, and gamma cap used in the calculation. Check the
+  original settings if different pass counts appeared under the same
+  rounded labels. Each run saves a separate image directory and a matching
   PDF by comparison identifier. Update scripts that used patient-based
   names. Set the image directory in the server configuration.
   Regenerate any report interrupted by a plotting failure.
