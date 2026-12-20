@@ -458,8 +458,8 @@ def depth_dose(depths, dose_dataset, plan_dataset):
     ------
     ValueError
         If the position vector has the wrong rank, a point is outside the
-        grid, the patient or frame identifiers conflict, or the orientation
-        or gantry angle is unsupported.
+        grid, the entrance descriptions disagree, the patient or frame
+        identifiers conflict, or the orientation or gantry angle is unsupported.
     TypeError
         If a position is a Boolean, masked, or non-real value.
     """
@@ -515,8 +515,8 @@ def profile(displacements, depth, direction, dose_dataset, plan_dataset):
     ------
     ValueError
         If the position vector has the wrong rank, a point is outside the
-        grid, the patient or frame identifiers conflict, or the orientation
-        or gantry angle is unsupported.
+        grid, the entrance descriptions disagree, the patient or frame
+        identifiers conflict, or the orientation or gantry angle is unsupported.
     TypeError
         If a position is a Boolean, masked, or non-real value.
     """
@@ -609,9 +609,8 @@ def _contour_slices(polygons, z_dose):
     for polygon in polygons:
         plane = polygon[0, 2]
         i = int(np.searchsorted(sorted_z, plane))
-        # Check two neighbours on each side. If even one more slice
-        # qualifies on either side the match is ambiguous. This avoids
-        # allocating a distance matrix of all contours by all slices.
+        # Check up to two slices below the plane and two at or above it.
+        # A second match makes the assignment ambiguous.
         nearby = order[max(i - 2, 0) : i + 2]
         matches = nearby[np.abs(z_dose[nearby] - plane) <= _NUMERICAL_TOLERANCE_MM]
         if matches.size != 1:
@@ -632,7 +631,10 @@ def _polygon_mask(vertices, xx, yy):
     if polygon.area == 0:
         raise ValueError("The contour must enclose a non-zero area.")
     if not polygon.is_valid:
-        raise ValueError("The contour must be a simple polygon without crossings.")
+        raise ValueError(
+            "The contour must be a simple polygon. Crossings and retraced "
+            "segments, including zero-width keyhole channels, are unsupported."
+        )
 
     # Distance to a closed polygon is zero inside and on its boundary.
     # Recover coincident centres where IPP + index * spacing rounds just
@@ -676,8 +678,9 @@ def get_dose_grid_structure_mask(
     round-off. Matching must give one contour per consecutive slice, in any
     order. Include voxel centres inside the polygon or on an edge or
     vertex, with the same 1e-9 mm numerical allowance. There is no
-    interpolation between contours. Points, open paths, self-intersections,
-    XOR contours, and mixtures are unsupported.
+    interpolation between contours. A keyhole contour must form a simple
+    polygon with a channel of positive width. Retraced segments, crossings,
+    points, open paths, XOR contours, and mixtures are unsupported.
 
     Parameters
     ----------

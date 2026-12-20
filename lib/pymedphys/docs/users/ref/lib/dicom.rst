@@ -171,8 +171,13 @@ z coordinates of any recorded isocentre must match the entrance. If all
 treatment beams omit the entrance, each must instead supply a consistent
 isocentre and source distances. The surface y position is isocentre y plus
 source-to-surface distance minus source-to-axis distance, all in mm.
-When both descriptions are present, their decimal values must agree.
-Resolve any independently rounded coordinates with the source system.
+When both descriptions are present, their decimal values must agree
+exactly. For example, with isocentre y at 0 mm and a source-to-axis
+distance of 1000 mm, a source-to-surface distance of 900.0 mm places
+the entrance at −100 mm. If ``SurfaceEntryPoint`` gives −100.04 mm,
+both queries raise ``ValueError``. Independent rounding could explain
+the difference. Verify the entrance in the planning system and obtain
+a consistent export before sampling.
 After a gantry change, determine the new intersection independently
 before repeating the query.
 

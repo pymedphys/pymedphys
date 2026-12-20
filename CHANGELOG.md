@@ -446,9 +446,13 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   Check short intervals across beams. Rounding could turn exposure into
   a hold or assign the wrong field. Genuine holds and fixed device
   inheritance remain supported. Delivery skips unused setup beams.
-  Experimental complexity evaluates every supplied beam. Depth doses
-  and profiles check declared control point sequences while retaining
-  geometry-only inputs without counts or indices.
+  Experimental complexity evaluates every supplied beam. `depth_dose`
+  and `profile` check declared control point sequences while retaining
+  geometry-only inputs without counts or indices. They require exact
+  agreement between `SurfaceEntryPoint` and the entrance derived from
+  the isocentre and source distances. If independent rounding
+  causes a mismatch, verify the entrance in the planning system and
+  obtain a consistent export.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **Development dose grids and counts.** Gamma and relative addition
   check equivalent dose codes. Raw Gy and cGy differ even under a common
@@ -502,17 +506,21 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   [#2751](https://github.com/pymedphys/pymedphys/pull/2751),
   [#2832](https://github.com/pymedphys/pymedphys/pull/2832),
   [#2878](https://github.com/pymedphys/pymedphys/pull/2878)
-- **Contours and DVHs.** Supply a unique structure name and one
-  CLOSED_PLANAR polygon per consecutive selected plane. Points, open
-  curves, XOR, non-coplanar data, multiple contours per plane, and
-  ambiguous slice matches are refused. Exact matches stay unchanged only
-  on unchanged coordinates. For axial origin z = 5 mm and absolute
+- **Contours and DVHs.** Supply a unique structure name and one simple
+  polygon explicitly marked `CLOSED_PLANAR` per consecutive selected
+  plane. Masks include boundary centres. Keyhole contours need a
+  channel of positive width. Resolve retraced zero-width channels and
+  self-intersections in a validated tool before recalculating DVHs.
+  Points, open curves, XOR, non-coplanar data, multiple contours per
+  plane, and ambiguous slice matches are refused. An exact match can
+  move if coordinates change. For axial origin z = 5 mm and absolute
   offsets [5, 10, 15] mm, an earlier z = 10 mm match to frame zero now
   belongs to frame one. The cumulative DVH counts voxels at or above each
   dose and drops after the maximum. Use finite non-negative physical or
   effective Gy and equal-volume voxels. Unequal slice spacing is refused.
   [#2820](https://github.com/pymedphys/pymedphys/pull/2820),
-  [#2879](https://github.com/pymedphys/pymedphys/pull/2879)
+  [#2879](https://github.com/pymedphys/pymedphys/pull/2879),
+  [#2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **Measured data.** The supported single-frame PROFILER 2 reader gives
   57 X and 83 Y samples at 0.4 cm spacing, centred at X29 and Y42.
   Earlier versions returned 57 points for each axis. Recheck the positions
@@ -527,8 +535,7 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   SOP Instance UID, marks it unapproved, and drops inherited signatures,
   review data, QA assertions, and invalidated dose results. Summed doses omit source
   Image Type and DVH metadata. Partially identified sources and coded
-  dose rates in gray raise an error. Structure masks include boundary
-  centres and reject self-intersections. The viewer skips structures
+  dose rates in gray raise an error. The viewer skips structures
   without a verified common CT frame.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **Pinnacle.** CT export requires original DICOM images and uses opaque

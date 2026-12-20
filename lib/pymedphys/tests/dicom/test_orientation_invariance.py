@@ -105,6 +105,10 @@ def _encode_grid(orientation, axes, pixels, reverse_slices=False):
 def _box_contour(z, box):
     x_min, x_max, y_min, y_max = box
     corners = ((x_min, y_min), (x_max, y_min), (x_max, y_max), (x_min, y_max))
+    return _polygon_contour(z, corners)
+
+
+def _polygon_contour(z, corners):
     return {
         "ContourData": [value for x, y in corners for value in (x, y, z)],
         "ContourGeometricType": "CLOSED_PLANAR",
@@ -768,6 +772,51 @@ def test_polygon_boundary_is_stable_against_decimal_round_off():
         np.testing.assert_array_equal(
             mask, [[[False, False, hit], [False, False, False]]]
         )
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("reverse", [False, True])
+def test_keyhole_channel_must_not_retrace_itself(reverse):
+    # PS3.3 C.8.8.6.3. Join a 10 mm square to a 4 mm cavity at y = 5 mm.
+    def keyhole(half_width):
+        top, bottom = 5 + half_width, 5 - half_width
+        vertices = [
+            (0, 0),
+            (10, 0),
+            (10, 10),
+            (0, 10),
+            (0, top),
+            (3, top),
+            (3, 7),
+            (7, 7),
+            (7, 3),
+            (3, 3),
+            (3, bottom),
+            (0, bottom),
+        ]
+        if reverse:
+            vertices.reverse()
+        return _box_structure([_polygon_contour(0, vertices)])
+
+    shape = (1, 11, 13)
+    ds = rtdose("HFS", position=(0, 0, 0), shape=shape, pixel_spacing=(1, 1))
+    # Include both boundaries. Exclude the nine cavity centres and the
+    # four centres along the open channel, including its two mouths.
+    expected = np.zeros(shape, dtype=bool)
+    expected[0, :, :11] = True
+    expected[0, 4:7, 4:7] = False
+    expected[0, 5, :4] = False
+    actual = dose.get_dose_grid_structure_mask("box", keyhole(0.1), ds)
+    np.testing.assert_array_equal(actual, expected)
+
+    retraced = keyhole(0)
+    for operation in (
+        dose.get_dose_grid_structure_mask,
+        dose.find_dose_within_structure,
+        dose.create_dvh,
+    ):
+        with pytest.raises(ValueError, match="retraced"):
+            operation("box", retraced, ds)
 
 
 @pytest.mark.pydicom

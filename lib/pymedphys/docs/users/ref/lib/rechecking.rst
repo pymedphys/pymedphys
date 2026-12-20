@@ -49,12 +49,17 @@ Dose and gamma
   put the first plane at 10 mm. A contour at 10 mm belongs on the second
   plane. Even a contour with an exact match can therefore move. The matching
   rule preserves unambiguous exact matches only on unchanged coordinates.
-  Supply one closed planar polygon on each consecutive included slice.
+  Supply one explicitly declared ``CLOSED_PLANAR`` polygon on each
+  consecutive included slice. A keyhole contour connects the outer
+  boundary to a hole by a narrow channel. The mask accepts a simple
+  polygon with a positive-width channel and rejects a zero-width
+  channel that retraces the same line.
   Masks include voxel centres on edges and vertices, with 1e-9 mm
   allowed for numerical round-off. Earlier masks could include six or
   two centres on reversing a rectangle around nine centres. Recompute
   affected volume and dose statistics. Resolve open, XOR, multiple,
-  self-intersecting, or retraced contours in a validated tool.
+  self-intersecting, or retraced contours in a validated tool. Check
+  the hole and its boundary before using the resulting mask.
   The cumulative DVH counts equal-volume voxels at or above each threshold.
   It rejects unequal slice spacing and does no partial-volume correction.
 * Verify the viewer against an independent decoder. Check the physical hover

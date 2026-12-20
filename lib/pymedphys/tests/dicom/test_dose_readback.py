@@ -435,6 +435,36 @@ def test_vertical_source_distances_cannot_contradict_an_explicit_surface(tmp_pat
             pymedphys.dicom.profile([0], 0, "crossplane", _sampling_dose(), plan)
 
 
+def test_sampling_requires_agreement_even_when_ssd_may_have_been_rounded():
+    plan = _surface_plan()
+    beam = plan.BeamSequence[0]
+    beam.SourceAxisDistance = 1000
+    point = beam.ControlPointSequence[0]
+    point.IsocenterPosition = [0, 0, 0]
+    point.SurfaceEntryPoint = [0, -100.04, 0]
+    point.SourceToSurfaceDistance = "900.0"
+    shape = (2, 3, 4)
+    dose = rtdose(
+        "HFS",
+        position=(-1, -101, 0),
+        shape=shape,
+        pixel_spacing=(1, 1),
+        pixel_values=np.broadcast_to([[10000], [11000], [12000]], shape),
+    )
+    with pytest.raises(ValueError, match="SurfaceEntryPoint.*rounding"):
+        pymedphys.dicom.depth_dose([0], dose, plan)
+    with pytest.raises(ValueError, match="SurfaceEntryPoint.*rounding"):
+        pymedphys.dicom.profile([0], 0, "crossplane", dose, plan)
+
+    # The confirmed entrance is 0.96 mm beyond the first row at -101 mm.
+    # At 0.1 Gy/mm the dose there is 1 + 0.96 * 0.1 = 1.096 Gy.
+    point.SourceToSurfaceDistance = "899.96"
+    assert pymedphys.dicom.depth_dose([0], dose, plan) == pytest.approx(1.096)
+    assert pymedphys.dicom.profile([0], 0, "crossplane", dose, plan) == pytest.approx(
+        1.096
+    )
+
+
 def test_context_independent_treatment_entrance(tmp_path):
     from decimal import localcontext
 

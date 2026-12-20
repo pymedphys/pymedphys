@@ -153,12 +153,19 @@ def _check_vertical_entrance(beam, surface):
         if iso is None:
             continue
         if (iso.x, iso.z) != (surface.x, surface.z):
-            raise ValueError("SurfaceEntryPoint and isocentre must share x and z.")
+            raise ValueError(
+                "SurfaceEntryPoint and IsocenterPosition must agree exactly in x "
+                "and z. Check the coordinates in the planning system."
+            )
         if sad is not None and ssd is not None:
             if not all(np.isfinite(float(v)) and float(v) > 0 for v in (sad, ssd)):
                 raise ValueError("Source distances must be finite and positive.")
             if _exact_decimal(surface.y) != _entrance_y(iso.y, ssd, sad):
-                raise ValueError("Source distances disagree with SurfaceEntryPoint.")
+                raise ValueError(
+                    "SurfaceEntryPoint y must equal isocentre y plus "
+                    "SourceToSurfaceDistance minus SourceAxisDistance exactly. "
+                    "Check for independent rounding in the planning system."
+                )
 
 
 def get_surface_entry_point_with_fallback(plan) -> Point:
