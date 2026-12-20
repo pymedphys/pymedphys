@@ -15,6 +15,7 @@
 
 
 from copy import deepcopy
+from decimal import Decimal
 
 from pymedphys._imports import pydicom, pytest
 
@@ -28,22 +29,66 @@ from pymedphys._dicom.ct.extend import (
 )
 
 
-@pytest.mark.pydicom
-def test_extend_saved_positions(tmp_path, read_with_ds_mode):
-    slices = _make_datasets(_uid.generate_uid(), _generate_uids(3), [1, 3, 5])
+def _read_reversed_stack(tmp_path, read_with_ds_mode, locations, implicit):
+    slices = _make_datasets(
+        _uid.generate_uid(), _generate_uids(len(locations)), locations
+    )
     paths = []
     for ds in slices:
         ds.SOPClassUID = pydicom.uid.CTImageStorage
+        ds.file_meta.TransferSyntaxUID = (
+            pydicom.uid.ImplicitVRLittleEndian
+            if implicit
+            else pydicom.uid.ExplicitVRLittleEndian
+        )
         path = tmp_path / f"{ds.InstanceNumber}.dcm"
         ds.save_as(path, enforce_file_format=True)
         paths.append(path)
 
-    source = [read_with_ds_mode(path) for path in reversed(paths)]
+    return [read_with_ds_mode(path) for path in reversed(paths)]
+
+
+@pytest.mark.pydicom
+def test_extend_saved_positions(tmp_path, read_with_ds_mode):
+    source = _read_reversed_stack(tmp_path, read_with_ds_mode, [1, 3, 5], implicit=True)
     extended = extend(source, 1)
     assert [list(ds.ImagePositionPatient) for ds in extended] == [
         [0, 0, z] for z in (-1, 1, 3, 5, 7)
     ]
     assert [ds.ImagePositionPatient[-1] for ds in source] == [5, 3, 1]
+
+
+def _check_saved_location(added, path, read_with_ds_mode, implicit, expected):
+    added.save_as(path, enforce_file_format=True)
+    saved = read_with_ds_mode(path)
+    assert saved.original_encoding == (implicit, True)
+    # Inspect the encoded DS components before pydicom decodes them.
+    position = saved.get_item(0x00200032).value.rstrip(b" ").split(b"\\")
+    location = saved.get_item(0x00201041).value.rstrip(b" ")
+    assert all(len(component) <= 16 for component in position), position
+    assert position[2] == location
+    assert Decimal(location.decode("ascii")) == Decimal(expected)
+    assert Decimal(str(added.SliceLocation)) == Decimal(expected)
+    assert float(saved.ImagePositionPatient[2]) == float(expected)
+    assert float(saved.SliceLocation) == float(expected)
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_extension_rounds_when_the_integer_part_gains_a_digit(
+    tmp_path, read_with_ds_mode
+):
+    # Adding 1 mm gives 10.12345678901234, one byte too long for a DS.
+    source = _read_reversed_stack(
+        tmp_path,
+        read_with_ds_mode,
+        [7.12345678901234, 8.12345678901234, 9.12345678901234],
+        implicit=False,
+    )
+    added = extend(source, 1)[-1]
+    _check_saved_location(
+        added, tmp_path / "upper.dcm", read_with_ds_mode, False, "10.1234567890123"
+    )
 
 
 @pytest.mark.pydicom

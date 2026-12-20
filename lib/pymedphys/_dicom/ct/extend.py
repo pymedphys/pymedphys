@@ -21,6 +21,7 @@ from pymedphys._imports import pydicom  # pylint: disable = unused-import
 from pymedphys._dicom import orientation
 from pymedphys._dicom import sorting as _sorting
 from pymedphys._dicom import uid as _uid
+from pymedphys._dicom.compat import format_decimal_string
 
 
 def extend(
@@ -92,12 +93,13 @@ def _copy_slices_and_append(dicom_datasets, index_to_copy, number_of_slices):
     for a_slice_location in new_slice_locations:
         new_slice = copy.deepcopy(dataset_to_copy)
 
-        new_slice.SliceLocation = str(a_slice_location)
+        location = format_decimal_string(float(a_slice_location))
+        new_slice.SliceLocation = location
 
         # pydicom can read multiple decimal strings as an array, but
         # expects a list when assigning them back to the dataset.
         position = list(new_slice.ImagePositionPatient)
-        position[-1] = str(a_slice_location)
+        position[-1] = location
         new_slice.ImagePositionPatient = position
 
         append(new_slice)
