@@ -556,11 +556,11 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   before starting a comparison. Load both to continue. An empty comparison has
   no pass percentage. Reports identify the sample, clipping, and early
   stopping. On-screen and saved reports preserve the criteria, cutoff,
-  normalisation dose, and gamma cap used in the calculation. Check the
-  original settings if different pass counts appeared under the same
-  rounded labels. Each run saves a separate image directory and a matching
-  PDF by comparison identifier. Update scripts that used patient-based
-  names. Set the image directory in the server configuration.
+  normalisation dose, gamma cap, and effective search step fraction.
+  Check the original settings if earlier reports had rounded labels
+  or omitted the search step. Each run saves a separate image directory
+  and a matching PDF by comparison identifier. Update scripts that used
+  patient-based names. Set the image directory in the server configuration.
   Regenerate any report interrupted by a plotting failure.
   Demo Data now downloads [Zenodo record 25195154](https://doi.org/10.5281/zenodo.25195154)
   with the current gamma settings. Existing files stay intact. The app

@@ -137,6 +137,7 @@ def test_report_identifies_sample_and_clipped_gamma_values(tmp_path):
     assert "6 eligible points" in summary
     assert "Cutoff 20 MU (20% of 100 MU)" in summary
     assert "Gamma capped at 5" in summary
+    assert "Search step 0.1 × distance criterion" in summary
     assert "Reported gamma maximum 5.00" in summary
     assert "Random subset requested 3 (seed 17)" in summary
 
@@ -208,33 +209,69 @@ def test_report_eligibility_boundary(normalisation, percent, cutoff, eligible):
     assert f"{eligible} eligible points" in summary
 
 
-def test_precise_settings_on_screen_and_in_saved_figure(tmp_path, monkeypatch):
+def _run_report(tmp_path, monkeypatch, reference, evaluation, settings):
     pytest.importorskip("streamlit")
     main = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
-    grid = pymedphys.Grid([[20, 20, 100]] * 2, {"jaw": [1, 2], "mlc": [-2, -1, 0]})
-    messages, figures = [], []
-    monkeypatch.setattr(main, "calculate_batch_metersetmap", lambda deliveries: grid)
+    maps = iter((reference, evaluation))
+    messages, figures, downloads = [], [], []
+    monkeypatch.setattr(
+        main, "calculate_batch_metersetmap", lambda deliveries: next(maps)
+    )
     monkeypatch.setattr(main.st, "write", messages.append)
     monkeypatch.setattr(main.st, "pyplot", figures.append)
-    monkeypatch.setattr(main.st, "download_button", lambda *a, **kw: None)
-    field = {"deliveries": [], "patient_id": "synthetic", "identifier": "field"}
+    monkeypatch.setattr(
+        main.st, "download_button", lambda label, data, **kw: downloads.append(data)
+    )
+    field = dict(
+        deliveries=[], patient_id="synthetic", patient_name="Test", identifier="field"
+    )
+    main.run_calculation(field, field, settings, tmp_path / "pdf", tmp_path / "png")
+    pdf = next(tmp_path.glob("pdf/*.pdf")).read_bytes()
+    assert pdf.startswith(b"%PDF") and downloads == [pdf]
+    assert next(tmp_path.glob("png/*/report.png")).stat().st_size
+
+    (figure,) = figures
+    (summary,) = [m for m in messages if "Global Gamma" in m]
+    assert summary.replace("  \n", "\n") in [ax.get_title() for ax in figure.axes]
+    return summary, figure
+
+
+@pytest.mark.parametrize("step, passed", [(0.1, 4), (0.01, 6)])
+def test_report_search_step(tmp_path, monkeypatch, step, passed):
+    # The outer rows keep the six eligible points away from the jaw edges.
+    # At x=0, gamma² = x² + (1.504 - 1.125x)² along the evaluation row.
+    # It exceeds 1 at 0.7 and 0.8 mm, but falls below 1 at 0.75 mm.
+    reference = pymedphys.Grid(
+        [[0] * 3, [100] * 3, [100] * 3, [0] * 3],
+        {"jaw": [0, 1, 2, 3], "mlc": [0, 1, 2]},
+    )
+    evaluation = reference.with_values(np.array([[101.504, 100.379, 99.254]] * 4))
+    settings = dict(
+        dose_criterion_percent=1,
+        distance_criterion_mm=1,
+        interpolator="scipy",
+        search_step_fraction=step,
+    )
+    summary, _ = _run_report(tmp_path, monkeypatch, reference, evaluation, settings)
+    assert f"{passed} of 6 analysed points" in summary
+    assert f"Search step {step} × distance criterion" in summary
+
+
+def test_precise_settings_on_screen_and_in_saved_figure(tmp_path, monkeypatch):
+    grid = pymedphys.Grid([[20, 20, 100]] * 2, {"jaw": [1, 2], "mlc": [-2, -1, 0]})
     settings = dict(
         dose_criterion_percent=1.9999999999999998,
         distance_criterion_mm=1.0000000000000002,
         lower_dose_cutoff_percent=20.000000000000004,
         normalisation_dose=100.00000000000001,
         gamma_cap=1.0000000000000002,
+        search_step_fraction=0.10000000000000002,
         random_subset=2,
         random_state=17,
         skip_once_passed=True,
     )
-    main.run_calculation(field, field, settings, tmp_path / "pdf", tmp_path / "png")
-    assert next(tmp_path.glob("pdf/*.pdf")).stat().st_size
-    assert next(tmp_path.glob("png/*/report.png")).stat().st_size
-
-    (figure,) = figures
+    summary, figure = _run_report(tmp_path, monkeypatch, grid, grid, settings)
     figure.canvas.draw()
-    (summary,) = [m for m in messages if "Global Gamma" in m]
     titles = {ax.get_title(): ax.title for ax in figure.axes if ax.get_title()}
     histogram = titles[summary.replace("  \n", "\n")]
     (panel,) = [
@@ -253,6 +290,7 @@ def test_precise_settings_on_screen_and_in_saved_figure(tmp_path, monkeypatch):
         in summary
     )
     assert "Gamma capped at 1.0000000000000002" in summary
+    assert "Search step 0.10000000000000002 × distance criterion" in summary
     assert "Random subset requested 2 (seed 17)" in summary
     assert "upper bounds" in summary
     for title in (histogram, panel):
@@ -260,6 +298,13 @@ def test_precise_settings_on_screen_and_in_saved_figure(tmp_path, monkeypatch):
         assert 0 <= bounds.xmin < bounds.xmax <= figure.bbox.width
         assert 0 <= bounds.ymin < bounds.ymax <= figure.bbox.height
     assert panel.get_window_extent().xmin > figure.bbox.width / 2
+    (header,) = [
+        text
+        for ax in figure.axes
+        for text in ax.texts
+        if "Patient Name" in text.get_text()
+    ]
+    assert histogram.get_window_extent().ymax < header.get_window_extent().ymin
 
 
 def test_early_stopping_reports_counts_without_mean_or_maximum():

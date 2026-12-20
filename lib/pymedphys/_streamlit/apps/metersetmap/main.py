@@ -275,6 +275,9 @@ def gamma_summary(gamma_result):
         f"{_setting_text(settings.normalisation_dose)} MU)",
         f"{settings.eligible} eligible points | {cap}",
     ]
+    if settings.search_step_fraction is not None:
+        step = _setting_text(settings.search_step_fraction)
+        lines.append(f"Search step {step} × distance criterion")
     if settings.random_subset is not None:
         sampling = f"Random subset requested {settings.random_subset}"
         if settings.random_seed is not None:

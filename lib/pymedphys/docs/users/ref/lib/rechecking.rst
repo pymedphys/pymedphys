@@ -319,13 +319,19 @@ current keys. A disabled calculation button means the settings need
 attention.
 
 The on-screen summary, PNG, and PDF preserve the dose and distance
-criteria, cutoff, normalisation dose, and gamma cap. For example,
+criteria, cutoff, normalisation dose, gamma cap, and search step. For example,
 a 2 MU difference at 100 MU passes a global 2%
 criterion and fails at 1.999999% for coincident uniform fields. The
 absolute cutoff can include extra digits because it rounds upwards to
 a representable threshold. Check the original configuration and repeat
 the comparison if a rounded label in an earlier report leaves the
 criterion or the eligible points uncertain.
+
+The search step is a fraction of the distance criterion. With a 1 mm
+criterion, a fraction of 0.1 gives a 0.1 mm step. A finer search can
+find a passing point between samples. When comparing pass counts,
+check the step in both reports or consult the original configuration
+for older reports.
 
 Configure the image directory with the server's ``output.png_directory``
 setting. Advanced Mode displays the configured path. Browser sessions
