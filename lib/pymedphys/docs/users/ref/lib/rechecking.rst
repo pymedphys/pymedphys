@@ -83,6 +83,14 @@ precision could move these planes. A fractional step could also
 produce an overlong DICOM value. Regenerate affected stacks from the
 original images and check the positions after saving and reopening.
 
+Use ``ImagePositionPatient`` for geometry. The optional ``SliceLocation``
+can use a different origin. If the three original locations are 0, 0.8,
+and 1.6 mm, the added locations should be −0.8 and 2.4 mm. The helper
+checks that every original plane has the same offset from patient z.
+It omits the optional field on added planes if any source value is
+missing or inconsistent, or if the relative value would need rounding
+to fit the 16-byte limit.
+
 If you used the development gamma counting functions with masked arrays
 inside lists or tuples, recover the original masks and recount. A hidden
 pass of 0.5 beside a visible failure of 2 should give 0 of 1. Earlier

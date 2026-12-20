@@ -21,8 +21,10 @@ scale of individual changes.**
 - **CT extension.** If you used the private CT extension helper, verify
   the added planes against the original end spacing. With pydicom's
   Decimal reader at precision 3, extending a 0.8 mm stack could place a
-  plane at −122 mm instead of −121.5 mm. Regenerate affected stacks
-  from the original images.
+  plane at −122 mm instead of −121.5 mm. Check the optional `SliceLocation`
+  separately. Added planes could use patient z even when the original
+  series measured from the first plane. Regenerate affected stacks from
+  the original images.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **RT Plan identity.** Treat earlier `Delivery.to_dicom` exports as
   unapproved. A change from 20 to 60 MU could keep the original instance
@@ -498,9 +500,11 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   [#2874](https://github.com/pymedphys/pymedphys/pull/2874)
 - **CT extension.** The private helper now extrapolates the requested
   number of planes at each end independently of the caller's Decimal
-  precision. Zero adds no planes. Added z positions use the same
-  DICOM Decimal String of at most 16 bytes in `ImagePositionPatient`
-  and `SliceLocation`. Check older extended stacks as described above.
+  precision. Zero adds no planes. Added planes preserve a consistent
+  offset between `SliceLocation` and the z component of `ImagePositionPatient`.
+  The helper omits `SliceLocation` on added planes if the offset is
+  uncertain or the relative value would need rounding to fit 16 bytes.
+  Check older extended stacks as described above.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **DICOM.** Contradictory dose unit codes and unsupported 32-bit Big
   Endian OW encoding are rejected. RT Dose with

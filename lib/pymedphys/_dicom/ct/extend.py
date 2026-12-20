@@ -15,7 +15,7 @@
 
 import collections
 import copy
-from decimal import Context, Decimal, localcontext
+from decimal import Context, Decimal, Inexact, InvalidOperation, localcontext
 from typing import Deque, List
 
 from pymedphys._imports import pydicom  # pylint: disable = unused-import
@@ -34,6 +34,9 @@ def extend(
     Only HFS orientations are currently supported. Each end uses the
     spacing between its two outermost slices. The added z positions
     are rounded to fit the DICOM Decimal String format (PS3.5 Table 6.2-1).
+    Added slices retain the optional Slice Location only when the source
+    defines a common offset from patient z (PS3.3 C.7.6.2.1.2) and
+    the relative value can be encoded without changing that offset.
 
     Parameters
     ----------
@@ -53,8 +56,7 @@ def extend(
         orientation.require_dicom_patient_position(ds, "HFS")
 
     sorted_ct_series = _convert_datasets_to_deque(ct_series)
-    _extend_datasets(sorted_ct_series, 0, number_of_slices)
-    _extend_datasets(sorted_ct_series, -1, number_of_slices)
+    _extend_datasets(sorted_ct_series, None, number_of_slices)
 
     return sorted_ct_series
 
@@ -66,7 +68,11 @@ def _extend_datasets(
     series_instance_uid=None,
     sop_instance_uids=None,
 ):
-    _copy_slices_and_append(dicom_datasets, index_to_copy, number_of_slices)
+    # Infer the reference once, before either end contains generated planes.
+    offset = _slice_location_offset(dicom_datasets)
+    ends = (0, -1) if index_to_copy is None else (index_to_copy,)
+    for end in ends:
+        _copy_slices_and_append(dicom_datasets, end, number_of_slices, offset)
     _refresh_instance_numbers(dicom_datasets)
     _replace_uids(
         dicom_datasets,
@@ -84,26 +90,66 @@ def _convert_datasets_to_deque(datasets) -> Deque["pydicom.Dataset"]:
     return dicom_datasets
 
 
-def _copy_slices_and_append(dicom_datasets, index_to_copy, number_of_slices):
+def _slice_location_offset(datasets):
+    """Return the shared Slice Location minus patient z, if established."""
+    offset = None
+    with localcontext(Context(prec=34)) as ctx:
+        for ds in datasets:
+            raw = ds.get("SliceLocation")
+            if raw is None:
+                return None
+            try:
+                location = Decimal(str(raw))
+            except InvalidOperation:
+                return None
+            if not location.is_finite():
+                return None
+            difference = location - Decimal(str(ds.ImagePositionPatient[2]))
+            if ctx.flags[Inexact] or (offset is not None and difference != offset):
+                return None
+            offset = difference
+    return offset
+
+
+def _relative_location(z, offset):
+    """Preserve the offset from the z value actually written to the file."""
+    if offset is None:
+        return None
+    if offset == 0:
+        return z
+
+    with localcontext(Context(prec=34)) as ctx:
+        relative = Decimal(z) + offset
+        # Rounding this optional field would change its reference.
+        text = str(relative.normalize())
+        if ctx.flags[Inexact] or len(text) > 16:
+            return None
+        return text
+
+
+def _copy_slices_and_append(dicom_datasets, index_to_copy, number_of_slices, offset):
     append_method = _get_append_method(dicom_datasets, index_to_copy)
     new_slice_locations = _generate_new_slice_locations(
         dicom_datasets, index_to_copy, number_of_slices
     )
 
     dataset_to_copy = copy.deepcopy(dicom_datasets[index_to_copy])
+    dataset_to_copy.pop("SliceLocation", None)
 
     append = getattr(dicom_datasets, append_method)
 
     for a_slice_location in new_slice_locations:
         new_slice = copy.deepcopy(dataset_to_copy)
 
-        location = format_decimal_string(float(a_slice_location))
-        new_slice.SliceLocation = location
+        z = format_decimal_string(float(a_slice_location))
+        location = _relative_location(z, offset)
+        if location is not None:
+            new_slice.SliceLocation = location
 
         # pydicom can read multiple decimal strings as an array, but
         # expects a list when assigning them back to the dataset.
         position = list(new_slice.ImagePositionPatient)
-        position[-1] = location
+        position[-1] = z
         new_slice.ImagePositionPatient = position
 
         append(new_slice)
