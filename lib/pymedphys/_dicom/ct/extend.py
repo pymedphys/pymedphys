@@ -94,11 +94,11 @@ def _copy_slices_and_append(dicom_datasets, index_to_copy, number_of_slices):
 
         new_slice.SliceLocation = str(a_slice_location)
 
-        image_position_patient_to_copy = copy.deepcopy(
-            dicom_datasets[index_to_copy].ImagePositionPatient
-        )
-        image_position_patient_to_copy[-1] = str(a_slice_location)
-        new_slice.ImagePositionPatient = image_position_patient_to_copy
+        # pydicom can read multiple decimal strings as an array, but
+        # expects a list when assigning them back to the dataset.
+        position = list(new_slice.ImagePositionPatient)
+        position[-1] = str(a_slice_location)
+        new_slice.ImagePositionPatient = position
 
         append(new_slice)
 

@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,7 +16,7 @@
 
 from copy import deepcopy
 
-from pymedphys._imports import pytest
+from pymedphys._imports import pydicom, pytest
 
 from pymedphys._dicom import uid as _uid
 from pymedphys._dicom.create import dicom_dataset_from_dict
@@ -23,7 +24,26 @@ from pymedphys._dicom.ct.extend import (
     _convert_datasets_to_deque,
     _extend_datasets,
     _generate_uids,
+    extend,
 )
+
+
+@pytest.mark.pydicom
+def test_extend_saved_positions(tmp_path, read_with_ds_mode):
+    slices = _make_datasets(_uid.generate_uid(), _generate_uids(3), [1, 3, 5])
+    paths = []
+    for ds in slices:
+        ds.SOPClassUID = pydicom.uid.CTImageStorage
+        path = tmp_path / f"{ds.InstanceNumber}.dcm"
+        ds.save_as(path, enforce_file_format=True)
+        paths.append(path)
+
+    source = [read_with_ds_mode(path) for path in reversed(paths)]
+    extended = extend(source, 1)
+    assert [list(ds.ImagePositionPatient) for ds in extended] == [
+        [0, 0, z] for z in (-1, 1, 3, 5, 7)
+    ]
+    assert [ds.ImagePositionPatient[-1] for ds in source] == [5, 3, 1]
 
 
 @pytest.mark.pydicom

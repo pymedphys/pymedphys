@@ -159,6 +159,8 @@ or frame identifiers. Matching or missing identifiers alone cannot
 establish registration.
 
 Use head-first supine (HFS) geometry with a stationary gantry at zero.
+The dose orientation must equal ``[1, 0, 0, 0, 1, 0]`` exactly, including
+when pydicom reads ``ImageOrientationPatient`` as a NumPy array.
 Each referenced patient setup must identify an HFS position. Depth runs
 along positive patient y. The queries reject non-zero table pitch,
 table roll, or gantry pitch even with an explicit surface point, since

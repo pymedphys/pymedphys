@@ -151,6 +151,42 @@ def _surface_plan(gantry=0):
     return plan
 
 
+@pytest.mark.parametrize("implicit", [True, False])
+@pytest.mark.parametrize("orientation", ["HFS", "HFP"])
+@pytest.mark.parametrize("sampler", ["depth_dose", "profile"])
+def test_sampling_saved_orientation(read_with_ds_mode, implicit, orientation, sampler):
+    plan = _surface_plan()
+    ds = rtdose(orientation, pixel_values=261 + np.arange(60).reshape(3, 4, 5))
+    ds.DoseGridScaling = "0.013"
+    ds.file_meta.TransferSyntaxUID = (
+        pydicom.uid.ImplicitVRLittleEndian
+        if implicit
+        else pydicom.uid.ExplicitVRLittleEndian
+    )
+    ds.SOPClassUID = pydicom.uid.RTDoseStorage
+    ds.SOPInstanceUID = "1.2.3.4"
+    buf = BytesIO()
+    ds.save_as(buf, enforce_file_format=True)
+    buf.seek(0)
+    dose = read_with_ds_mode(buf)
+    assert (
+        isinstance(dose.ImageOrientationPatient, np.ndarray)
+        == pydicom.config.use_DS_numpy
+    )
+
+    def sample():
+        if sampler == "depth_dose":
+            return pymedphys.dicom.depth_dose([0], dose, plan)
+        return pymedphys.dicom.profile([0], 0, "crossplane", dose, plan)
+
+    if orientation == "HFP":
+        with pytest.raises(ValueError, match="Patient position is not HFS"):
+            sample()
+    else:
+        # At (106, -200, 302.5) mm the stored value is 261 + 20 * 1 + 2.
+        assert sample().item() == pytest.approx(3.679)
+
+
 @pytest.mark.parametrize("direction", ["inline", "inplane", "crossline", "crossplane"])
 def test_profiles_follow_the_requested_patient_direction(direction):
     # The stored index is 20 * slice + 5 * row + column. At 3 mm depth
