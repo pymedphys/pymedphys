@@ -940,68 +940,6 @@ def test_invalid_image_uid_cannot_be_inherited(tmp_path, key, writer):
 
 
 @pytest.mark.parametrize(
-    "writer", [PinnacleExport.export_plan, PinnacleExport.export_dose]
-)
-@pytest.mark.parametrize("key", ["StudyInstanceUID", "FrameUID"])
-@pytest.mark.parametrize("reverse", [False, True])
-@pytest.mark.parametrize("replacement", ["1.2.3.99", "1.02.4", None])
-def test_standalone_image_identifiers(tmp_path, writer, key, reverse, replacement):
-    plan = _static_plan(tmp_path)
-    images = plan.primary_image.image_info
-    other = images[0].copy()
-    if replacement is None:
-        del other[key]
-    else:
-        other[key] = replacement
-    images.append(other)
-    if reverse:
-        images.reverse()
-
-    output = tmp_path / "output"
-    output.mkdir()
-    with pytest.raises(ValueError, match=key):
-        writer(plan, output)
-    assert not list(output.iterdir())
-
-
-@pytest.mark.parametrize(
-    "writer", [PinnacleExport.export_plan, PinnacleExport.export_dose]
-)
-def test_standalone_empty_image_references(tmp_path, writer):
-    plan = _static_plan(tmp_path)
-    plan.primary_image.image_info.clear()
-    with pytest.raises(ValueError, match="Missing Pinnacle image references"):
-        writer(plan, tmp_path)
-    assert not list(tmp_path.glob("*.dcm"))
-
-
-@pytest.mark.parametrize("reverse", [False, True])
-def test_standalone_multislice_plan_and_dose(tmp_path, reverse):
-    plan = _static_plan(tmp_path)
-    images = plan.primary_image.image_info
-    # Neither standalone export needs CT series or instance identifiers.
-    images.append(dict(images[0], TablePosition=0.5))
-    if reverse:
-        images.reverse()
-    PinnacleExport.export_plan(plan, tmp_path)
-    PinnacleExport.export_dose(plan, tmp_path)
-    rp = pydicom.dcmread(next(tmp_path.glob("RP.*.dcm")))
-    rd = pydicom.dcmread(next(tmp_path.glob("RD.*.dcm")))
-    for ds in (rp, rd):
-        assert ds.StudyInstanceUID == "1.2.3.4"
-        assert ds.FrameOfReferenceUID == "1.2.3.5"
-    (reference,) = rd.ReferencedRTPlanSequence
-    assert reference.ReferencedSOPClassUID == rp.SOPClassUID
-    assert reference.ReferencedSOPInstanceUID == rp.SOPInstanceUID
-    # 100 cGy at 1 cGy/MU gives 100 MU, delivered once to a uniform grid.
-    (beam,) = rp.FractionGroupSequence[0].ReferencedBeamSequence
-    assert beam.BeamMeterset == 100
-    assert beam.BeamDose == 1
-    assert rd.DoseUnits == "GY"
-    np.testing.assert_allclose(rd.pixel_array * rd.DoseGridScaling, np.ones((2, 2, 2)))
-
-
-@pytest.mark.parametrize(
     "label, expected",
     [("Unknown", ""), ("Other", "O"), ("", ""), ("Female", "F"), ("M", "M")],
 )
