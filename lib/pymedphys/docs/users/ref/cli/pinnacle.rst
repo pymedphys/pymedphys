@@ -32,6 +32,11 @@ To export only RT objects while recovering the original CT, omit
    pymedphys pinnacle export DATA -o OUTPUT -m RTSTRUCT -m RTPLAN -m RTDOSE
 
 RT objects still require an associated primary image in the Pinnacle data.
+Even when exporting a plan or dose alone, supply at least one image
+reference. Every slice must have the same valid study and frame of
+reference identifiers. If either varies, recover the correct references
+from the source before retrying. Reordering the slices cannot resolve
+the conflict.
 
 Supported RT Plans
 ------------------

@@ -53,21 +53,14 @@ from ._metadata import _check_image_uids
 
 def _image_references(image_info):
     """Index one source series by its unique SOP Instance UIDs."""
-    if not image_info:
-        raise ValueError("Missing Pinnacle image references.")
-    keys = ("StudyInstanceUID", "SeriesUID", "FrameUID")
-    first = image_info[0]
-    if not all(first.get(key) for key in keys):
-        raise ValueError("Missing Pinnacle study, series, or frame reference.")
     _check_image_uids(image_info)
+    series = image_info[0].get("SeriesUID")
+    if not series:
+        raise ValueError("Missing Pinnacle series reference.")
     references = {}
     for info in image_info:
         uid = info.get("InstanceUID")
-        if (
-            not uid
-            or uid in references
-            or any(info.get(key) != first[key] for key in keys)
-        ):
+        if not uid or uid in references or info.get("SeriesUID") != series:
             raise ValueError("Inconsistent or duplicate Pinnacle image references.")
         references[uid] = info
     return references

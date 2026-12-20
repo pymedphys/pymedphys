@@ -23,16 +23,13 @@ from pymedphys._imports import pydicom
 
 
 def _check_image_uids(image_info):
-    """Check the syntax of all identifiers provided by the source series."""
+    """Require one study and frame and check every supplied identifier."""
+    if not image_info:
+        raise ValueError("Missing Pinnacle image references.")
+    required = ("StudyInstanceUID", "FrameUID")
     for frame in image_info:
-        for key in (
-            "StudyInstanceUID",
-            "FrameUID",
-            "SeriesUID",
-            "InstanceUID",
-            "ClassUID",
-        ):
-            if key not in frame and key not in ("StudyInstanceUID", "FrameUID"):
+        for key in (*required, "SeriesUID", "InstanceUID", "ClassUID"):
+            if key not in frame and key not in required:
                 continue
             value = frame.get(key)
             if (
@@ -41,6 +38,13 @@ def _check_image_uids(image_info):
                 or not re.fullmatch(pydicom.uid.RE_VALID_UID, value)
             ):
                 raise ValueError(f"Missing or invalid Pinnacle {key}.")
+
+    for key in required:
+        if any(frame[key] != image_info[0][key] for frame in image_info):
+            raise ValueError(
+                f"Inconsistent or duplicate Pinnacle image references. "
+                f"All slices must have the same {key}."
+            )
 
 
 def _set_study_attributes(ds, patient_info):

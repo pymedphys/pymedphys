@@ -542,6 +542,9 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   filenames. Confirm demographics and recover missing planes before
   using the output. CT reconstruction from raw pixels is unsupported.
   Generated RT identifiers change. Re-export each linked set together.
+  Even standalone plan and dose exports require image references from
+  one study and frame. Recover missing or conflicting identifiers from
+  the source before retrying.
   Plan export now requires a supported static photon aperture, matching
   machine calibration, and a usable dose grid for every beam. The CLI
   stages conversions before moving files into the output directory.
