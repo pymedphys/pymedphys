@@ -44,19 +44,19 @@ def _read_archive(path):
     try:
         with lzma.open(path) as f:
             return f.read()
-    except (EOFError, lzma.LZMAError):
-        # A file that cannot be decompressed does not hold any record.
+    except (OSError, EOFError, lzma.LZMAError):
+        # The listener may be able to create files in a shared directory
+        # without being able to read another listener's archive.
         return None
 
 
 def _write_archive(filename, data, output_dir):
     """Write ``data`` to ``filename`` without replacing a different record.
 
-    Two sources can record deliveries of the same patient that start in the
-    same second, and then they share a path. If ``filename`` holds a different
-    record, ``data`` is kept in ``output_dir / "archive_path_collision"``
-    instead, and a warning names both paths. If ``filename`` already holds
-    ``data``, nothing is written.
+    Two sources recording the same patient in the same second share a path.
+    If the existing record differs or cannot be read, the listener keeps the
+    incoming record under ``output_dir / "archive_path_collision"`` and logs
+    both paths. An identical record is skipped when it can be verified.
     """
     candidate = filename
     number = 0
@@ -68,13 +68,19 @@ def _write_archive(filename, data, output_dir):
         except FileExistsError:
             pass
 
-        if _read_archive(candidate) == data:
+        existing = _read_archive(candidate)
+        if existing == data:
             logging.info(
                 "The record is already archived within %(candidate)s.",
                 {"candidate": candidate},
             )
             return candidate
 
+        reason = (
+            "could not be read for comparison"
+            if existing is None
+            else "already holds a different record"
+        )
         occupied = candidate
         number += 1
         collision_dir = output_dir.joinpath(
@@ -83,9 +89,10 @@ def _write_archive(filename, data, output_dir):
         collision_dir.mkdir(parents=True, exist_ok=True)
         candidate = collision_dir.joinpath(f"{filename.stem}_{number}{filename.suffix}")
         logging.warning(
-            "%(occupied)s already holds a different record. Will instead save "
-            "the record within %(candidate)s.",
-            {"occupied": occupied, "candidate": candidate},
+            "%s %s. Will instead save the record within %s.",
+            occupied,
+            reason,
+            candidate,
         )
 
 

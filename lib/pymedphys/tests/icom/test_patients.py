@@ -49,7 +49,7 @@ def _icom_field(key, text):
     return key + len(value).to_bytes(4, "little") + value
 
 
-def _delivery_point(index, identifier, mu):
+def _delivery_point(index, identifier, mu, *, first_leaf=b"1.0"):
     """Build a readable point with a bare or NUL-terminated Patient ID."""
 
     def field(group, element, kind, value):
@@ -67,7 +67,8 @@ def _delivery_point(index, identifier, mu):
         + position(0x011E, b"180.000000")
         + position(0x0120, b"17.5")
         + position(0x00B8, b"MLCX")
-        + position(0x011C, b"1.0") * 160
+        + position(0x011C, first_leaf)
+        + position(0x011C, b"1.0") * 159
         + position(0x00B8, b"ASYMY")
         + position(0x011C, b"-2.0")
         + position(0x011C, b"3.5")
@@ -106,6 +107,39 @@ def test_invalid_ids_in_the_same_second_do_not_overwrite_each_other(tmp_path):
     assert len(archives) == 2
     assert {_decompressed(path) for path in archives} == {first, second}
     assert not list(tmp_path.glob("1234_*/*.xz"))
+
+
+@pytest.mark.parametrize(
+    "identifiers, keep",
+    [
+        ((b"123456", b"123456"), False),
+        ((b"1234+56", b"1234+56"), True),
+        ((b"123456", b"654321"), True),
+    ],
+)
+def test_zero_mu_records_are_kept_for_review_only_when_id_is_ambiguous(
+    tmp_path, identifiers, keep
+):
+    points = [_delivery_point(i, value, b"0.0") for i, value in enumerate(identifiers)]
+    raw = b"".join(points)
+    with pytest.raises(patients.NoMUDelivered):
+        patients.validate_data(raw)
+
+    listener = patients.PatientIcomData(tmp_path)
+    for point in points:
+        listener.update_data(IP, point)
+    listener.update_data(IP, _icom_item(2))
+
+    archives = list(tmp_path.rglob("*.xz"))
+    if keep:
+        (archive,) = archives
+        assert (
+            archive.parent
+            == tmp_path / "unknown_error_in_record" / "invalid_patient_id"
+        )
+        assert _decompressed(archive) == raw
+    else:
+        assert not archives
 
 
 @pytest.mark.parametrize("middle_id", [b"1234+56789", b"9876543210"])
@@ -209,6 +243,38 @@ def _two_recorded_deliveries_of_one_patient():
 def _decompressed(path):
     with lzma.open(path) as f:
         return f.read()
+
+
+def test_unreadable_archive_does_not_prevent_saving_a_second_delivery(
+    tmp_path, monkeypatch, caplog
+):
+    first = [_delivery_point(i, b"123456", mu) for i, mu in enumerate((b"0.0", b"1.5"))]
+    second = [
+        _delivery_point(0, b"123456", b"0.0"),
+        _delivery_point(1, b"123456", b"3.0", first_leaf=b"1.00000000"),
+    ]
+    assert patients.validate_data(b"".join(second)).mu[-1] == 3.0
+    patients.save_patient_data(START, first, tmp_path)
+    original = tmp_path / "123456_TEST, QA" / "20260928_100000.xz"
+    open_archive = lzma.open
+
+    # Two listeners can create files in a shared directory without having
+    # permission to read each other's files.
+    def deny_read(path, mode="rb"):
+        if path == original and mode.startswith("r"):
+            raise PermissionError
+        return open_archive(path, mode)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(lzma, "open", deny_read)
+        patients.save_patient_data(START, second, tmp_path)
+
+    assert _decompressed(original) == b"".join(first)
+    (collision,) = (tmp_path / "archive_path_collision").rglob("*.xz")
+    assert _decompressed(collision) == b"".join(second)
+    assert str(original) in caplog.text
+    assert str(collision) in caplog.text
+    assert "could not be read for comparison" in caplog.text
 
 
 def test_deliveries_that_share_an_archive_path_are_both_kept(tmp_path, caplog):

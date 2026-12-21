@@ -27,17 +27,18 @@ def icom_cli(subparsers):
 
 
 def icom_listen(icom_subparsers):
+    description = (
+        "Connect to an Elekta iCOM stream and archive deliveries by Patient ID "
+        "and name. The listener discards readable zero-MU records with a "
+        "consistent Patient ID. If the ID is unreadable or changes during a "
+        "delivery, the listener keeps the complete record for manual review "
+        "in unknown_error_in_record/invalid_patient_id, even when no monitor "
+        "units were delivered. "
+        "WARNING: This listener is susceptible to the bug "
+        "documented at <https://github.com/pymedphys/pymedphys/issues/849>."
+    )
     parser = icom_subparsers.add_parser(
-        "listen",
-        help=(
-            "Connect to an Elekta iCom stream and store the records to "
-            "a directory. Whenever the Linac delivered MV radiation "
-            "these records will be indexed by Patient ID and name. "
-            "Anytime MV radiation is not delivered, these records are "
-            "discarded. "
-            "WARNING: This listener is susceptible to the bug "
-            "documented at <https://github.com/pymedphys/pymedphys/issues/849>."
-        ),
+        "listen", help=description, description=description
     )
 
     parser.add_argument("ip", help="The IP address of the Linac.")

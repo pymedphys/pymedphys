@@ -452,11 +452,13 @@ archives unchanged. A complete raw capture can be recovered offline.
 The listener checks the entire Patient ID at every supported length. If the
 ID is unreadable or changes within a delivery, the listener warns and keeps
 the whole record in `unknown_error_in_record/invalid_patient_id` for manual
-review.
+review, even when no monitor units were delivered. It still discards
+readable zero-MU records with a consistent Patient ID.
 
-Two linacs can record the same patient in the same second. If a different
-record already occupies the archive path, the listener keeps the new record
-in `archive_path_collision/<patient folder>` and logs both paths. MetersetMap
+Two linacs can record the same patient in the same second. If the existing
+archive differs or cannot be read for comparison, the listener keeps the
+incoming record in `archive_path_collision/<patient folder>` and logs both
+paths. Check for duplicates when comparison was impossible. MetersetMap
 only searches the patient folders. Check both of these separate locations
 when investigating a missing delivery.
 [PR #2826](https://github.com/pymedphys/pymedphys/pull/2826)
