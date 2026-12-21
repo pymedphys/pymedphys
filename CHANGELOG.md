@@ -1045,18 +1045,19 @@ We thank the contributors whose work came together in
   [#2832](https://github.com/pymedphys/pymedphys/pull/2832)),
   MapCHECK coordinates ([#2835](https://github.com/pymedphys/pymedphys/pull/2835)),
   and Pinnacle dose geometry ([#2817](https://github.com/pymedphys/pymedphys/pull/2817)).
-  Marchant [reviewed the delivery, Pinnacle, DICOM dose, and structure
-  changes](https://github.com/pymedphys/pymedphys/pull/2880#issuecomment-7765568750)
+  Marchant also supplied [examples of rounded beam entry positions and
+  keyhole contours](https://github.com/pymedphys/pymedphys/pull/2880#issuecomment-7765568750)
   and identified errors in CT reconstruction from raw Pinnacle pixels.
-  CT export now requires the original DICOM images.
+  Pinnacle CT export requires the original DICOM images.
   [PR #2819](https://github.com/pymedphys/pymedphys/pull/2819),
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 
 We also thank the contributors who made these changes in separate pull requests.
 
-- [Vishu](https://github.com/httpsVishu) made all three electron factor
-  deformability fits use the same explicit bounds, including the test
-  point. The two adjusted fits previously relied on SciPy to infer them.
+- [Vishu](https://github.com/httpsVishu) made the spline bounds explicit
+  for both adjusted fits in `calculate_deformability`. The bounds match
+  those SciPy inferred in 0.41.0 from the data and the test point.
+  The initial fit already used these bounds.
   [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255)
 - [Jeffrey D. Cooney](https://github.com/jdotc1) disabled disk caching in
   the RT viewer and made the dose summation app stop at the first
