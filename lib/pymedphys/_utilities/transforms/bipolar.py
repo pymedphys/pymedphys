@@ -17,11 +17,11 @@ from pymedphys._imports import numpy as np
 
 
 def convert_IEC_angle_to_bipolar(input_angle):
-    angle = np.copy(input_angle)
+    # Unsigned values above 180 would wrap on subtraction.
+    angle = np.array(input_angle, dtype=float, copy=True)
+    angle[angle > 180] -= 360
     if np.all(angle == 180):
         return angle
-
-    angle[angle > 180] = angle[angle > 180] - 360
 
     is_180 = np.where(angle == 180)[0]
     not_180 = np.where(np.invert(angle == 180))[0]
@@ -44,7 +44,7 @@ def convert_IEC_angle_to_bipolar(input_angle):
         raise ValueError(
             "While trying to convert IEC angles to bipolar angles, "
             "unable to automatically determine whether angle is 180 or "
-            f" -180. The input angles were {input_angle}"
+            " -180 because equally close neighbours disagree."
         )
 
     signs = np.sign(angle[closest_left_leaning])

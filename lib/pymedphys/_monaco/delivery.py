@@ -65,9 +65,12 @@ class DeliveryMonaco(
         point at another angle, and stays 180 where that control point
         is at 0 or 360 degrees. An arc that ends at 180 degrees after
         190 degrees therefore ends at -180, and a static segment at 180
-        degrees after it is 180. A selection by gantry angle in
-        ``Delivery.metersetmap`` compares the angles as held, so it
-        needs the angle that the delivery holds.
+        degrees after it is 180. These are one orientation, as +180 and
+        -180 degrees are in the circular rule of ``Delivery.metersetmap``
+        and ``Delivery.to_dicom``, which still refuses an ambiguous
+        transition such as 179 to -179 degrees. A selection by gantry
+        angle in ``Delivery.metersetmap`` selects by shortest circular
+        distance, so 180 and -180 degrees select the same control points.
         """
         read_tel_contents = utility.create_read_monaco_file()
         tel_contents = read_tel_contents(tel_path)

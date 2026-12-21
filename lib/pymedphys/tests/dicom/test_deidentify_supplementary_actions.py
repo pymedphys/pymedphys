@@ -723,6 +723,13 @@ TARGET_UIDS = {
     "(0064,0003)",  # Source Frame of Reference UID
     "(0070,031A)",  # Fiducial UID
 }
+# From 2026e, RT Structure Set, among the IODs reviewed against, uses these
+# two as well, in Structure Set ROI Sequence (3006,0020), so they are no
+# longer the target IODs' alone. Their rules and roles are still checked.
+STRUCTURE_SET_TRACKING = {
+    "(0062,0020)",  # Tracking ID
+    "(0062,0021)",  # Tracking UID
+}
 TARGET_DATES = {
     "(3008,0024)",  # Treatment Control Point Date
     "(3008,0025)",  # Treatment Control Point Time
@@ -763,13 +770,17 @@ def test_the_text_that_only_the_target_iods_use_has_reviewed_rules():
     )
     rules = _rules()
 
-    assert target == (
-        TARGET_OPERATOR_TEXT
-        | TARGET_DEVICE_IDENTITY
-        | TARGET_KEPT_TEXT
-        | TARGET_REMOVED_UNDER_EVERY_OPTION
+    assert (
+        target
+        == (
+            TARGET_OPERATOR_TEXT
+            | TARGET_DEVICE_IDENTITY
+            | TARGET_KEPT_TEXT
+            | TARGET_REMOVED_UNDER_EVERY_OPTION
+        )
+        - STRUCTURE_SET_TRACKING
     )
-    assert len(target) == 16
+    assert len(target) == 15
     for tags, action, options in (
         (TARGET_OPERATOR_TEXT, "X/Z/D", {CLEAN_DESCRIPTORS: "C"}),
         (TARGET_DEVICE_IDENTITY, "X/Z/D", {DEVICE_IDENTITY: "K"}),
@@ -798,7 +809,9 @@ def test_every_uid_and_date_that_the_target_iods_use_has_a_role():
     # Those that none of the IODs reviewed against uses are all listed in
     # Table E.1-1: the UIDs are replaced as identifiers of instances, and the
     # dates and times of treatment move with the subject's other dates.
-    assert target_uids - _used_by(REVIEWED_AGAINST, {"UI"}) == TARGET_UIDS
+    assert target_uids - _used_by(REVIEWED_AGAINST, {"UI"}) == (
+        TARGET_UIDS - STRUCTURE_SET_TRACKING
+    )
     assert target_dates - _used_by(REVIEWED_AGAINST, TEMPORAL_VRS) == TARGET_DATES
     for tag in TARGET_UIDS:
         assert listed[tag].basic_profile == "U", tag
@@ -3109,7 +3122,7 @@ def test_the_options_override_the_basic_profile_action_of_a_rule():
     effective = actions.effective_supplementary_actions([CLEAN_DESCRIPTORS])
     rules = _rules()
 
-    assert effective.edition == "2026d"
+    assert effective.edition == "2026e"
     assert effective.options == (CLEAN_DESCRIPTORS,)
     assert not effective.conflicts
     assert set(effective.actions) == set(rules)

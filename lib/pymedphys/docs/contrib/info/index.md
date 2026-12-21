@@ -10,6 +10,7 @@ release-guide
 workflows
 dependency-update-prs
 lazy-imports
+grid-convention-design
 deidentification-design
 deidentification-requirements
 deidentification-dicom-tables

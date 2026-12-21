@@ -1227,8 +1227,9 @@ Contributors with Write access may queue a PR once its PR checks and review
 requirements pass. GitHub merges it after the merge-group checks pass. Review is
 encouraged for admin-authored PRs too, but an admin may explicitly bypass the
 review ruleset. GitHub grants bypass to the person merging, regardless of the
-PR author. The bypass does not waive the separate CI ruleset or permit direct
-pushes to main.
+PR author. The bypass does not waive the separate CI ruleset or the scientific evidence
+check that the contributor guide requires for some changes, and it does not
+permit direct pushes to main.
 
 By maintainer choice, **Dismiss stale approvals when new commits are pushed**
 and **Require approval of the most recent reviewable push** remain **off**.

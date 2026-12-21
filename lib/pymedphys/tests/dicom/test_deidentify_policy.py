@@ -136,7 +136,7 @@ def test_the_basic_policy_gives_each_attribute_its_basic_profile_action():
 
     assert basic == policy.compose_policy()
     assert basic.preset == "basic"
-    assert basic.edition == "2026d"
+    assert basic.edition == "2026e"
     assert not basic.options
     assert len(basic.actions) == 657
     assert dict(basic.actions) == _basic()
@@ -156,7 +156,7 @@ def test_basic_clean_descriptors_is_the_basic_profile_with_clean_descriptors():
     changed = {tag for tag, action in composed.actions.items() if action != basic[tag]}
 
     assert composed.preset == "basic-clean-descriptors"
-    assert composed.edition == "2026d"
+    assert composed.edition == "2026e"
     assert composed.options == (CLEAN_DESCRIPTORS,)
     assert dict(composed.actions) == dict(effective.actions) == overridden
     assert not effective.conflicts
@@ -646,7 +646,7 @@ def test_a_preset_without_an_option_it_does_not_select_is_refused(
 )
 def test_a_conflict_that_a_new_edition_adds_is_rejected(preset, tag, option, action):
     table = _altered(tag, option, action)
-    assert table.edition == "2026d"
+    assert table.edition == "2026e"
 
     with pytest.raises(policy.PolicyError, match="no precedence") as raised:
         policy.compose_policy(preset, table=table)
@@ -829,9 +829,9 @@ def test_a_single_string_is_not_taken_as_its_characters():
 def test_a_table_of_another_edition_is_rejected():
     table = dataclasses.replace(standard.load_table_e1_1(), edition="2099a")
 
-    with pytest.raises(policy.PolicyError, match="2099a.*2026d"):
+    with pytest.raises(policy.PolicyError, match="2099a.*2026e"):
         policy.compose_policy("basic", table=table)
-    with pytest.raises(policy.PolicyError, match="2099a.*2026d"):
+    with pytest.raises(policy.PolicyError, match="2099a.*2026e"):
         policy.compose_custom_policy([], table=table)
 
 

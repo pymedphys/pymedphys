@@ -65,6 +65,7 @@ DOMAINS = frozenset(
         "reviewed-descriptors",
         "reviewed-roi-names",
         "subject",
+        "tracking-id",
         "uid",
     }
 )

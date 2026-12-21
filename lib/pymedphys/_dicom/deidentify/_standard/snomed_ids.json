@@ -1,17 +1,17 @@
 {
  "schema": "pymedphys-deid-table/1",
  "table": "PS3.16 Table O-1",
- "edition": "2026d",
- "acknowledgement": "DICOM PS3.16 2026d, © NEMA",
+ "edition": "2026e",
+ "acknowledgement": "DICOM PS3.16 2026e, © NEMA",
  "link": "https://www.dicomstandard.org/",
  "notice": "DICOM® is the registered trademark of the National Electrical Manufacturers Association (NEMA) for its standards publications relating to digital communications of medical information. NEMA does not endorse, sponsor, or certify PyMedPhys.",
  "sources": [
   {
    "path": "chtml/part16/chapter_O.html",
-   "sha256": "6ae23902e7053fcad0f1ea866f43c96083bb9f2216efcbb1eeba3090feeb271a"
+   "sha256": "653dd25dfae0d234d59c112aa98b44c162f676614f4029c4bb16ab39ba864bce"
   }
  ],
- "content_sha256": "f68275248e16b60aff1f7425a22fc2c253d8a2d080e27972811879e66a1d17cf",
+ "content_sha256": "89ec06cf887a7f6d8b560832dfdfc5939c01a9e8472cc9deebeccd3dc80d8eb2",
  "rows": [
   {
    "concept_id": "111002",
@@ -820,6 +820,10 @@
   {
    "concept_id": "6538005",
    "snomed_id": "T-46130"
+  },
+  {
+   "concept_id": "6566002",
+   "snomed_id": "T-A6001"
   },
   {
    "concept_id": "6574001",
@@ -22990,6 +22994,254 @@
    "snomed_id": "T-12204"
   },
   {
+   "concept_id": "245256005",
+   "snomed_id": "T-C4012"
+  },
+  {
+   "concept_id": "245257001",
+   "snomed_id": "T-C4207"
+  },
+  {
+   "concept_id": "245258006",
+   "snomed_id": "T-C4208"
+  },
+  {
+   "concept_id": "245259003",
+   "snomed_id": "T-C4209"
+  },
+  {
+   "concept_id": "245260008",
+   "snomed_id": "T-C420A"
+  },
+  {
+   "concept_id": "245261007",
+   "snomed_id": "T-C420B"
+  },
+  {
+   "concept_id": "245262000",
+   "snomed_id": "T-C420C"
+  },
+  {
+   "concept_id": "245263005",
+   "snomed_id": "T-C420D"
+  },
+  {
+   "concept_id": "245264004",
+   "snomed_id": "T-C420E"
+  },
+  {
+   "concept_id": "245265003",
+   "snomed_id": "T-C420F"
+  },
+  {
+   "concept_id": "245266002",
+   "snomed_id": "T-C4213"
+  },
+  {
+   "concept_id": "245267006",
+   "snomed_id": "T-C4214"
+  },
+  {
+   "concept_id": "245268001",
+   "snomed_id": "T-C4215"
+  },
+  {
+   "concept_id": "245269009",
+   "snomed_id": "T-C4711"
+  },
+  {
+   "concept_id": "245270005",
+   "snomed_id": "T-C4712"
+  },
+  {
+   "concept_id": "245271009",
+   "snomed_id": "T-C4713"
+  },
+  {
+   "concept_id": "245272002",
+   "snomed_id": "T-C4714"
+  },
+  {
+   "concept_id": "245273007",
+   "snomed_id": "T-C4715"
+  },
+  {
+   "concept_id": "245274001",
+   "snomed_id": "T-C4716"
+  },
+  {
+   "concept_id": "245275000",
+   "snomed_id": "T-C4717"
+  },
+  {
+   "concept_id": "245276004",
+   "snomed_id": "T-C436A"
+  },
+  {
+   "concept_id": "245277008",
+   "snomed_id": "T-C436B"
+  },
+  {
+   "concept_id": "245278003",
+   "snomed_id": "T-C436C"
+  },
+  {
+   "concept_id": "245279006",
+   "snomed_id": "T-C436D"
+  },
+  {
+   "concept_id": "245280009",
+   "snomed_id": "T-C436E"
+  },
+  {
+   "concept_id": "245281008",
+   "snomed_id": "T-C436F"
+  },
+  {
+   "concept_id": "245282001",
+   "snomed_id": "T-C4371"
+  },
+  {
+   "concept_id": "245283006",
+   "snomed_id": "T-C4372"
+  },
+  {
+   "concept_id": "245284000",
+   "snomed_id": "T-C4403"
+  },
+  {
+   "concept_id": "245285004",
+   "snomed_id": "T-C4405"
+  },
+  {
+   "concept_id": "245286003",
+   "snomed_id": "T-C4406"
+  },
+  {
+   "concept_id": "245287007",
+   "snomed_id": "T-C4407"
+  },
+  {
+   "concept_id": "245288002",
+   "snomed_id": "T-C4408"
+  },
+  {
+   "concept_id": "245289005",
+   "snomed_id": "T-C4409"
+  },
+  {
+   "concept_id": "245290001",
+   "snomed_id": "T-C440A"
+  },
+  {
+   "concept_id": "245291002",
+   "snomed_id": "T-C440B"
+  },
+  {
+   "concept_id": "245292009",
+   "snomed_id": "T-C440C"
+  },
+  {
+   "concept_id": "245293004",
+   "snomed_id": "T-C440D"
+  },
+  {
+   "concept_id": "245294005",
+   "snomed_id": "T-C4605"
+  },
+  {
+   "concept_id": "245295006",
+   "snomed_id": "T-C4606"
+  },
+  {
+   "concept_id": "245296007",
+   "snomed_id": "T-C4607"
+  },
+  {
+   "concept_id": "245297003",
+   "snomed_id": "T-C4608"
+  },
+  {
+   "concept_id": "245298008",
+   "snomed_id": "T-C4609"
+  },
+  {
+   "concept_id": "245299000",
+   "snomed_id": "T-C460A"
+  },
+  {
+   "concept_id": "245300008",
+   "snomed_id": "T-C460B"
+  },
+  {
+   "concept_id": "245301007",
+   "snomed_id": "T-C460C"
+  },
+  {
+   "concept_id": "245302000",
+   "snomed_id": "T-C460D"
+  },
+  {
+   "concept_id": "245303005",
+   "snomed_id": "T-C460E"
+  },
+  {
+   "concept_id": "245304004",
+   "snomed_id": "T-C460F"
+  },
+  {
+   "concept_id": "245305003",
+   "snomed_id": "T-C4618"
+  },
+  {
+   "concept_id": "245306002",
+   "snomed_id": "T-C4619"
+  },
+  {
+   "concept_id": "245307006",
+   "snomed_id": "T-C461A"
+  },
+  {
+   "concept_id": "245308001",
+   "snomed_id": "T-C461B"
+  },
+  {
+   "concept_id": "245309009",
+   "snomed_id": "T-C461C"
+  },
+  {
+   "concept_id": "245310004",
+   "snomed_id": "T-C461D"
+  },
+  {
+   "concept_id": "245311000",
+   "snomed_id": "T-C461E"
+  },
+  {
+   "concept_id": "245312007",
+   "snomed_id": "T-C4814"
+  },
+  {
+   "concept_id": "245313002",
+   "snomed_id": "T-C4815"
+  },
+  {
+   "concept_id": "245314008",
+   "snomed_id": "T-C4816"
+  },
+  {
+   "concept_id": "245315009",
+   "snomed_id": "T-C4817"
+  },
+  {
+   "concept_id": "245316005",
+   "snomed_id": "T-C4818"
+  },
+  {
+   "concept_id": "245317001",
+   "snomed_id": "T-C4819"
+  },
+  {
    "concept_id": "245321008",
    "snomed_id": "T-C4235"
   },
@@ -23020,6 +23272,10 @@
   {
    "concept_id": "245346008",
    "snomed_id": "T-C447A"
+  },
+  {
+   "concept_id": "245353004",
+   "snomed_id": "T-C4628"
   },
   {
    "concept_id": "245544005",
@@ -24202,6 +24458,10 @@
    "snomed_id": "T-A1509"
   },
   {
+   "concept_id": "264016003",
+   "snomed_id": "T-C437A"
+  },
+  {
    "concept_id": "264045001",
    "snomed_id": "R-42142"
   },
@@ -24762,12 +25022,88 @@
    "snomed_id": "T-AB74A"
   },
   {
+   "concept_id": "279749002",
+   "snomed_id": "T-C4203"
+  },
+  {
+   "concept_id": "279750002",
+   "snomed_id": "T-C4204"
+  },
+  {
+   "concept_id": "279752005",
+   "snomed_id": "T-C4205"
+  },
+  {
+   "concept_id": "279754006",
+   "snomed_id": "T-C4206"
+  },
+  {
+   "concept_id": "279760006",
+   "snomed_id": "T-C4812"
+  },
+  {
+   "concept_id": "279763008",
+   "snomed_id": "T-C4813"
+  },
+  {
    "concept_id": "279784003",
    "snomed_id": "T-C4452"
   },
   {
    "concept_id": "279795009",
    "snomed_id": "T-C4401"
+  },
+  {
+   "concept_id": "279798006",
+   "snomed_id": "T-C4603"
+  },
+  {
+   "concept_id": "279800004",
+   "snomed_id": "T-C4402"
+  },
+  {
+   "concept_id": "279801000",
+   "snomed_id": "T-C4604"
+  },
+  {
+   "concept_id": "279802007",
+   "snomed_id": "T-C400C"
+  },
+  {
+   "concept_id": "279804008",
+   "snomed_id": "T-C4854"
+  },
+  {
+   "concept_id": "279806005",
+   "snomed_id": "T-D3008"
+  },
+  {
+   "concept_id": "279807001",
+   "snomed_id": "T-C4701"
+  },
+  {
+   "concept_id": "279809003",
+   "snomed_id": "T-C4702"
+  },
+  {
+   "concept_id": "279812000",
+   "snomed_id": "T-C4364"
+  },
+  {
+   "concept_id": "279813005",
+   "snomed_id": "T-C400D"
+  },
+  {
+   "concept_id": "279814004",
+   "snomed_id": "T-C4366"
+  },
+  {
+   "concept_id": "279816002",
+   "snomed_id": "T-C4367"
+  },
+  {
+   "concept_id": "279818001",
+   "snomed_id": "T-C4368"
   },
   {
    "concept_id": "279866008",
@@ -25152,6 +25488,10 @@
   {
    "concept_id": "303111005",
    "snomed_id": "R-422A5"
+  },
+  {
+   "concept_id": "303139006",
+   "snomed_id": "T-C4415"
   },
   {
    "concept_id": "303270005",
@@ -25732,6 +26072,14 @@
   {
    "concept_id": "314730000",
    "snomed_id": "T-C4414"
+  },
+  {
+   "concept_id": "314731001",
+   "snomed_id": "T-C463C"
+  },
+  {
+   "concept_id": "314732008",
+   "snomed_id": "T-C463D"
   },
   {
    "concept_id": "314736006",
@@ -29410,6 +29758,10 @@
    "snomed_id": "T-D0829"
   },
   {
+   "concept_id": "410872002",
+   "snomed_id": "F-61E9F"
+  },
+  {
    "concept_id": "410937004",
    "snomed_id": "F-61E2A"
   },
@@ -31196,6 +31548,10 @@
   {
    "concept_id": "443115002",
    "snomed_id": "F-8612F"
+  },
+  {
+   "concept_id": "443159006",
+   "snomed_id": "T-C401B"
   },
   {
    "concept_id": "443160001",

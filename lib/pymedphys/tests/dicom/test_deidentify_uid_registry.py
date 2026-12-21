@@ -47,19 +47,22 @@ UID_LOADERS = {
 }
 
 
-def test_the_uid_tables_have_every_row_of_the_2026d_tables():
-    # Counts measured from the published 2026d Annex A.
+def test_the_uid_tables_have_every_row_of_the_2026e_tables():
+    # Counts measured from the published 2026e Annex A.
     uids = uid_registry.load_uid_values()
     context_groups = uid_registry.load_context_group_uids()
 
     assert {label: len(load().rows) for label, load in UID_LOADERS.items()} == {
         "Table A-1": 468,
         "Table A-2": 28,
-        "Table A-3": 1470,
+        "Table A-3": 1475,
         "Table A-4": 24,
     }
     assert collections.Counter(uid.uid_type for uid in uids.rows) == {
-        "SOP Class": 314,
+        # 2026e types the Storage SOP Classes, which 2026d typed SOP Class.
+        "Storage SOP Class": 124,
+        "SOP Class": 102,
+        "Image Storage SOP Class": 88,
         "Transfer Syntax": 63,
         "LDAP OID": 39,
         "Well-known SOP Instance": 19,
@@ -80,8 +83,8 @@ def test_the_uid_tables_have_every_row_of_the_2026d_tables():
 def test_the_uid_tables_carry_their_edition_and_acknowledgement(label):
     table = UID_LOADERS[label]()
 
-    assert table.edition == "2026d"
-    assert table.acknowledgement == "DICOM PS3.6 2026d, \u00a9 NEMA"
+    assert table.edition == "2026e"
+    assert table.acknowledgement == "DICOM PS3.6 2026e, \u00a9 NEMA"
 
 
 @pytest.mark.parametrize(
@@ -263,7 +266,16 @@ def test_the_uid_tables_agree_with_pydicom():
         if uid in frames:
             ours = ("Well-known frame of reference", frames[uid].keyword, False)
         elif uid in uids:
-            ours = (uids[uid].uid_type, uids[uid].keyword, uids[uid].retired)
+            # pydicom types every SOP Class "SOP Class", as editions before
+            # 2026e did; a release that gives the specific type is compared
+            # as it is.
+            uid_type_ours = uids[uid].uid_type
+            if (
+                uid_type == "SOP Class"
+                and uid_type_ours in uid_registry.SOP_CLASS_UID_TYPES
+            ):
+                uid_type_ours = "SOP Class"
+            ours = (uid_type_ours, uids[uid].keyword, uids[uid].retired)
         else:
             ours = None
         if ours != (uid_type, keyword, retired == "Retired"):

@@ -57,8 +57,8 @@ def test_the_table_has_every_row_of_the_2026d_table():
 def test_the_table_carries_its_edition_and_acknowledgement():
     table = sop_classes.load_storage_sop_classes()
 
-    assert table.edition == "2026d"
-    assert table.acknowledgement == "DICOM PS3.4 2026d, © NEMA"
+    assert table.edition == "2026e"
+    assert table.acknowledgement == "DICOM PS3.4 2026e, © NEMA"
 
 
 @pytest.mark.parametrize(
@@ -118,7 +118,7 @@ def test_every_storage_sop_class_is_a_current_sop_class_in_ps3_6():
     registered = {
         uid.uid: uid
         for uid in uid_registry.load_uid_values().rows
-        if uid.uid_type == "SOP Class"
+        if uid.uid_type in uid_registry.SOP_CLASS_UID_TYPES
     }
 
     for row in sop_classes.load_storage_sop_classes().rows:

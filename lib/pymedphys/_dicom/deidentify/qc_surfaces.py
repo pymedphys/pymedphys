@@ -31,7 +31,7 @@ renders:
   dose levels.
 
 A volume whose axes lie along the patient's three directions, with its
-slices stacked along the normal, is placed by a :class:`Grid`; any other,
+slices stacked along the normal, is placed by an :class:`AlignedGrid`; any other,
 such as one with a gantry tilt, sheared, or oblique, by a :class:`Stacked`
 volume, which :mod:`~pymedphys._dicom.deidentify.stack_sampling` samples
 by the same nearest-neighbour rule along its slices' normal and within
@@ -210,7 +210,7 @@ class Threshold(enum.Enum):
 
 
 @dataclasses.dataclass(frozen=True)
-class Grid:
+class AlignedGrid:
     """Where a volume's voxels lie along the patient's axes, and its threshold.
 
     Attributes
@@ -246,7 +246,7 @@ def grid(
     threshold: Threshold,
     scale: float = 1.0,
     signed: bool = False,
-) -> Grid:
+) -> AlignedGrid:
     """Return the grid of a volume whose axes lie along the patient's axes.
 
     Parameters
@@ -270,7 +270,7 @@ def grid(
 
     Returns
     -------
-    Grid
+    AlignedGrid
     """
     axes = tuple(int(np.argmax(np.abs(direction))) for direction in directions)
     if len(axes) != 3 or len(set(axes)) != 3:
@@ -284,7 +284,7 @@ def grid(
         tuple(float(value) for value in np.sign(direction[axis]) * distance)
         for direction, axis, distance in zip(directions, axes, distances)
     )
-    return Grid(
+    return AlignedGrid(
         (axes[0], axes[1], axes[2]), (slices, rows, columns), threshold, scale, signed
     )
 
@@ -412,14 +412,14 @@ class Placed(NamedTuple):
 class Surface:
     """Samples a volume slice by slice, and renders its skin surface.
 
-    A :class:`Grid`'s volume is sampled one index along each of its axes at
+    An :class:`AlignedGrid`'s volume is sampled one index along each of its axes at
     a time, and a :class:`Stacked` volume's by
     :mod:`~pymedphys._dicom.deidentify.stack_sampling`, to the same voxels
     by the same rule where its axes lie along the patient's, with every
     slice drawn (:class:`~.stack_sampling.SampledVolume`).
     """
 
-    def __init__(self, volume: Grid | Stacked) -> None:
+    def __init__(self, volume: AlignedGrid | Stacked) -> None:
         # Import after the shared grid helpers are defined to avoid a cycle.
         # pylint: disable-next=import-outside-toplevel
         from . import stack_sampling as sampling
@@ -698,7 +698,7 @@ class Surface:
             return np.concatenate(
                 [part.values for part in sampled], axis=self._slabs.axis
             )
-        assert isinstance(self._grid, Grid)
+        assert isinstance(self._grid, AlignedGrid)
         samples = -self._lows if below else self._samples
         return np.transpose(
             samples, [self._grid.axes.index(axis) for axis in (2, 1, 0)]
@@ -981,7 +981,7 @@ def side_by_side(tiles: Sequence[np.ndarray]) -> np.ndarray:
     return np.concatenate(parts, axis=1)
 
 
-def too_large(volume: Grid | Stacked) -> bool:
+def too_large(volume: AlignedGrid | Stacked) -> bool:
     """Whether a volume is too large to render, as :class:`Surface` finds
     before it samples any of it."""
     if isinstance(volume, Stacked):
@@ -991,7 +991,7 @@ def too_large(volume: Grid | Stacked) -> bool:
     return _sampling(volume)[0]
 
 
-def sampled_voxels(volume: Grid | Stacked) -> int:
+def sampled_voxels(volume: AlignedGrid | Stacked) -> int:
     """How many float32 samples a :class:`Surface` holds until rendered:
     none for a volume too large to render, and both ladders for signed dose.
     """
@@ -1006,7 +1006,7 @@ def sampled_voxels(volume: Grid | Stacked) -> int:
     return size * (2 if volume.threshold is Threshold.DOSE and volume.signed else 1)
 
 
-def _sampling(volume: Grid) -> tuple[bool, float, tuple[np.ndarray, ...]]:
+def _sampling(volume: AlignedGrid) -> tuple[bool, float, tuple[np.ndarray, ...]]:
     """Whether a volume is too large to render, the side of its voxels, and
     for each of its axes the index sampled at each voxel along its patient
     axis, none where it is too large."""
@@ -1032,7 +1032,7 @@ def voxel_side(
 
     ``minimum``, or the volume's smallest spacing where that is larger,
     enlarged where needed to keep each axis within ``maximum_voxels``
-    voxels, if given. ``coordinates`` are a :class:`Grid`'s.
+    voxels, if given. ``coordinates`` are an :class:`AlignedGrid`'s.
     """
     spacings = [
         float(np.abs(np.diff(values)).min())

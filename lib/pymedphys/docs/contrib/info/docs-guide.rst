@@ -98,7 +98,7 @@ Source files and publishing
 Edit pages under ``lib/pymedphys/docs``. Three files are copied into that tree
 by ``pymedphys dev docs --prep`` and by the normal build:
 
-* Edit the root ``README.rst`` for the homepage's imported introduction.
+* Edit the root ``README.rst`` for the home page's introduction and team roster.
 * Edit the root ``CONTRIBUTING.md`` for the contributor landing page.
 * Edit the root ``CHANGELOG.md`` for release notes.
 

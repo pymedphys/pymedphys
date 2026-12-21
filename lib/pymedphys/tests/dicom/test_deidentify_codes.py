@@ -51,17 +51,17 @@ CODE_LOADERS = {
 }
 
 
-def test_the_code_tables_have_every_row_of_the_2026d_tables():
-    # Counts measured from the published 2026d PS3.16.
+def test_the_code_tables_have_every_row_of_the_2026e_tables():
+    # Counts measured from the published 2026e PS3.16.
     schemes = codes.load_coding_schemes().rows
 
     assert {label: len(load().rows) for label, load in CODE_LOADERS.items()} == {
-        "Table 8-1": 66,
+        "Table 8-1": 67,
         "Table 8-2": 8,
         "Table CID 7050": 13,
         "Table CID 7005": 11,
     }
-    assert sum(not scheme.uid for scheme in schemes) == 10
+    assert sum(not scheme.uid for scheme in schemes) == 11
     assert sum(not scheme.name for scheme in schemes) == 10
 
 
@@ -69,8 +69,8 @@ def test_the_code_tables_have_every_row_of_the_2026d_tables():
 def test_the_code_tables_carry_their_edition_and_acknowledgement(label):
     table = CODE_LOADERS[label]()
 
-    assert table.edition == "2026d"
-    assert table.acknowledgement == "DICOM PS3.16 2026d, © NEMA"
+    assert table.edition == "2026e"
+    assert table.acknowledgement == "DICOM PS3.16 2026e, © NEMA"
 
 
 @pytest.mark.parametrize(
@@ -285,13 +285,13 @@ def test_the_context_groups_agree_with_pydicom(cid):
     assert ours == expected
 
 
-def test_table_o_1_maps_every_snomed_code_dicom_has_used_in_2026d():
-    # 8,162 rows published in 2026d, one of them twice.
+def test_table_o_1_maps_every_snomed_code_dicom_has_used_in_2026e():
+    # 8,251 rows published in 2026e, one of them twice.
     table = codes.load_snomed_ids()
 
-    assert table.edition == "2026d"
-    assert table.acknowledgement == "DICOM PS3.16 2026d, © NEMA"
-    assert len(table.rows) == 8161
+    assert table.edition == "2026e"
+    assert table.acknowledgement == "DICOM PS3.16 2026e, © NEMA"
+    assert len(table.rows) == 8250
     assert table.rows[0] == codes.SnomedId("111002", "T-B7000")
     assert codes.SnomedId("69536005", "T-D1100") in table.rows
     assert codes.SnomedId("117617002", "P3-44150") in table.rows

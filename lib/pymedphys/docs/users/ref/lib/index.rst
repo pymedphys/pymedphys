@@ -9,9 +9,12 @@ itself. Below is the documentation for a range of these libraries.
     :maxdepth: 2
 
     ../../../genindex
+    coordinate-systems
     dicom
     delivery
+    rechecking
     gamma
+    grid
     interp
     mosaiq
     metersetmap

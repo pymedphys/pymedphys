@@ -1,17 +1,17 @@
 {
  "schema": "pymedphys-deid-table/1",
  "table": "PS3.16 Table 8-1",
- "edition": "2026d",
- "acknowledgement": "DICOM PS3.16 2026d, © NEMA",
+ "edition": "2026e",
+ "acknowledgement": "DICOM PS3.16 2026e, © NEMA",
  "link": "https://www.dicomstandard.org/",
  "notice": "DICOM® is the registered trademark of the National Electrical Manufacturers Association (NEMA) for its standards publications relating to digital communications of medical information. NEMA does not endorse, sponsor, or certify PyMedPhys.",
  "sources": [
   {
    "path": "chtml/part16/chapter_8.html",
-   "sha256": "14b5472ced78b0271643725b54a259ab943aafd20dc3d0ba43e6f2e7698c3471"
+   "sha256": "379801bd7f320d301de2477e2d248bd03fa189fd3823c26cfb57612a491476af"
   }
  ],
- "content_sha256": "662366d0e21876ad424e8fa93f2f30f4912df38f293e7a4f8604b7868cd9e338",
+ "content_sha256": "dd21d32ef4c0e8f507c84ddc9c7a17cbfe1e741634ccfdba0371675b43f4112d",
  "rows": [
   {
    "designator": "ACR",
@@ -108,6 +108,14 @@
    "responsible_organization": "DICOM",
    "resources": "DOC: http://dicom.nema.org/medical/dicom/current/output/chtml/part06/chapter_A.html FHIR: http://dicom.nema.org/resources/ontology/DCMUID",
    "description": ""
+  },
+  {
+   "designator": "EFO",
+   "uid": "",
+   "name": "Experimental Factor Ontology",
+   "responsible_organization": "",
+   "resources": "DOC: http://www.ebi.ac.uk/efo/ OWL: http://www.ebi.ac.uk/efo/efo.owl",
+   "description": "Code Values in DICOM are of the form \"nnnnnnn\" without any prefix \"EFO_\", since that would be redundant with the Coding Scheme Designator (0008,0102) Value. See Malone et al \"Modeling Sample Variables with an Experimental Factor Ontology\". Bioinformatics 2010, 26(8):1112-1118. doi:10.1093/bioinformatics/btq099."
   },
   {
    "designator": "FMA",
@@ -215,7 +223,7 @@
   },
   {
    "designator": "ISO3166_1",
-   "uid": "2.16.1",
+   "uid": "1.0.3166.1.2.2",
    "name": "ISO 3166-1",
    "responsible_organization": "ISO",
    "resources": "",
@@ -275,7 +283,7 @@
    "name": "",
    "responsible_organization": "",
    "resources": "",
-   "description": "ISO/IEEE 11073 Medical Device Nomenclature, including all its subsections ([ISO/IEEE 11073-10101], [ISO/IEEE 11073-10101a], [ISO/IEEE 11073-10102], etc.), encoded as decimal strings <partition>:<element>"
+   "description": "ISO/IEEE 11073 Medical Device Nomenclature, including all its subsections ( [ISO/IEEE 11073-10101], [ISO/IEEE 11073-10102], etc.), encoded as decimal strings <partition>:<element>"
   },
   {
    "designator": "MDNS",
@@ -499,7 +507,7 @@
    "name": "SNOMED CT",
    "responsible_organization": "SNOMED International",
    "resources": "DOC: http://www.snomed.org/",
-   "description": "[SNOMED], using the \"SNOMED-RT style\" Code Values (see Section 8.1) Note HL7 uses \"SNM\" for the symbolic name. This Coding Scheme is deprecated. The use of \"SNOMED-RT style\" Code Values is no longer authorized by SNOMED except for creation by legacy devices, legacy objects in archives, and receiving systems that need to understand them."
+   "description": "[SNOMED], using the \"SNOMED-RT style\" Code Values (see Section 8.1) Note HL7 uses \"SNM\" for the symbolic name. This Coding Scheme is deprecated. The use of \"SNOMED-RT style\" Code Values is no longer authorized by SNOMED except for creation by legacy devices, legacy objects in archives, and receiving systems that need to understand them. The same Coding Scheme UID (0008,010C) and Coding Scheme Name (0008,0115) are used for SRT as for SCT, because even though the Code Values are different, the concepts to which they refer are the same."
   },
   {
    "designator": "UBERON",

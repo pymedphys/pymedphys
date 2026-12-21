@@ -135,9 +135,7 @@ def test_cutoff_sweep_changes_selection_without_changing_dose_fields(small_case)
         (low, low_kwargs, low_meta),
         (high, high_kwargs, high_meta),
     ]:
-        cutoff = (
-            kwargs["lower_percent_dose_cutoff"] / 100 * kwargs["global_normalisation"]
-        )
+        cutoff = kwargs["lower_percent_dose_cutoff"]
         assert metadata["eligible_points"] == np.count_nonzero(args[1] >= cutoff)
         assert metadata["eligible_points"] >= metadata["target_eligible_points"]
         assert (

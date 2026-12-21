@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
-from . import dummy_values
+from . import dummy_values, tracking_ids
 from .conformance import ConformanceStatement
 from .conformance_prose import code, join
 from .element_rules import IOD_DEFINED_VRS, KEPT_VRS
@@ -68,7 +68,43 @@ def reviewed_items(named: Callable[[str], str]) -> list[str]:
             + elsewhere
         )
     lines.append(_icc_profile(named))
+    lines.append(_tracking_id(named))
     return lines
+
+
+def _tracking_id(named: Callable[[str], str]) -> str:
+    """Describe the token that D writes in place of Tracking ID."""
+    first, _ = dummy_values.CONSTANTS["UT"]
+    return (
+        f"D on {named(tracking_ids.TRACKING_ID)} writes, for each value, "
+        f"`{tracking_ids.TOKEN_PREFIX}` and {tracking_ids.TOKEN_LETTERS} "
+        "letters from A to P. In upper case, they encode the first "
+        f"{tracking_ids.TOKEN_LETTERS * 4} bits of the keyed digest of the "
+        "value, without trailing spaces or NUL, with its case folded, and "
+        f"{tracking_ids.TOKEN_LETTERS} bits of the keyed digest of the value "
+        "as it is decide which of them are in lower case. The value's VR, "
+        "UT, makes case and leading spaces significant, as do the PS3.16 "
+        "templates that give a Tracking Identifier directly, such as TID "
+        "1411, which requires it to match the Tracking ID of the segment "
+        "measured, while TID 4108, which TID 1401, TID 1402, and the CAD "
+        "templates include for the same purpose, compares tracking "
+        "identifiers ignoring case. So values that are equal give equal "
+        "tokens, values that are equal only when case is ignored give tokens "
+        "that are equal only when case is ignored, and other values give "
+        "tokens that differ, but for a chance collision of digests. Compare "
+        "tokens as the source's labels are compared: exactly, or ignoring "
+        "case only where TID 4108 gives them. The "
+        "token depends on the value and the key alone. Within a run, and "
+        "across runs under one project key, a value always gives the same "
+        "token, so an observation of a tracked finding has the same token in "
+        "every instance that tracks it, as it had the same label. Separate "
+        "domains that reuse a label, such as the findings of two patients, "
+        "get the same token, as they had the same label: match findings by "
+        "their tokens only within the domain in which their labels are "
+        "unique, such as one patient or study, as in the source. Where the "
+        "attribute has no value, or "
+        f"an empty one, D writes `{first}`, as for other text."
+    )
 
 
 def _reviewed_place(tag: str) -> tuple[str, ...]:

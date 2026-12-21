@@ -1,17 +1,17 @@
 {
  "schema": "pymedphys-deid-table/1",
  "table": "PS3.3 Module Attributes",
- "edition": "2026d",
- "acknowledgement": "DICOM PS3.3 2026d, © NEMA",
+ "edition": "2026e",
+ "acknowledgement": "DICOM PS3.3 2026e, © NEMA",
  "link": "https://www.dicomstandard.org/",
  "notice": "DICOM® is the registered trademark of the National Electrical Manufacturers Association (NEMA) for its standards publications relating to digital communications of medical information. NEMA does not endorse, sponsor, or certify PyMedPhys.",
  "sources": [
   {
    "path": "html/part03.html",
-   "sha256": "6756c17c08913360c729b666277fb6eed6fda5d1d5b9fde427bbf27c6c1feec6"
+   "sha256": "46e420b06932fae3bb0359e08327a42a313b6065a97274c9260a86987ad0fa67"
   }
  ],
- "content_sha256": "60f97cd6c6084f81ce6073c4cb83817d0a2e49cc6a7207e0f732956cbf644b37",
+ "content_sha256": "f083a969dc64af01372078f7682a619f6bf4631180fafd469989e17902e5f546",
  "rows": [
   {
    "label": "Table 8.8-1",
@@ -360,7 +360,7 @@
      "depth": 0,
      "name": "Numeric Value",
      "tag": "(0040,A30A)",
-     "type": "1C",
+     "type": "2C",
      "include": ""
     },
     {
@@ -388,6 +388,20 @@
      "depth": 0,
      "name": "Measurement Units Code Sequence",
      "tag": "(0040,08EA)",
+     "type": "1C",
+     "include": ""
+    },
+    {
+     "depth": 1,
+     "name": "",
+     "tag": "",
+     "type": "",
+     "include": "Table 8.8-1"
+    },
+    {
+     "depth": 0,
+     "name": "Numeric Value Qualifier Code Sequence",
+     "tag": "(0040,A301)",
      "type": "1C",
      "include": ""
     },
@@ -5266,6 +5280,20 @@
     },
     {
      "depth": 0,
+     "name": "Institution Code Sequence",
+     "tag": "(0008,0082)",
+     "type": "3",
+     "include": ""
+    },
+    {
+     "depth": 1,
+     "name": "",
+     "tag": "",
+     "type": "",
+     "include": "Table 8.8-1"
+    },
+    {
+     "depth": 0,
      "name": "Institution Address",
      "tag": "(0008,0081)",
      "type": "3",
@@ -6933,6 +6961,13 @@
      "depth": 0,
      "name": "In-concatenation Total Number",
      "tag": "(0020,9163)",
+     "type": "3",
+     "include": ""
+    },
+    {
+     "depth": 0,
+     "name": "Total Number of Frames in Concatenation",
+     "tag": "(0020,9168)",
      "type": "3",
      "include": ""
     },
@@ -8984,6 +9019,13 @@
      "name": "Concatenation Frame Offset Number",
      "tag": "(0020,9228)",
      "type": "1C",
+     "include": ""
+    },
+    {
+     "depth": 0,
+     "name": "Total Number of Frames in Concatenation",
+     "tag": "(0020,9168)",
+     "type": "3",
      "include": ""
     },
     {
@@ -14909,6 +14951,48 @@
     },
     {
      "depth": 0,
+     "name": "RT Assertions Sequence",
+     "tag": "(0044,0110)",
+     "type": "3",
+     "include": ""
+    },
+    {
+     "depth": 1,
+     "name": "",
+     "tag": "",
+     "type": "",
+     "include": "Table 10.30-1"
+    },
+    {
+     "depth": 1,
+     "name": "Referenced Series Sequence",
+     "tag": "(0008,1115)",
+     "type": "1C",
+     "include": ""
+    },
+    {
+     "depth": 2,
+     "name": "Series Instance UID",
+     "tag": "(0020,000E)",
+     "type": "1",
+     "include": ""
+    },
+    {
+     "depth": 2,
+     "name": "Referenced Instance Sequence",
+     "tag": "(0008,114A)",
+     "type": "1C",
+     "include": ""
+    },
+    {
+     "depth": 3,
+     "name": "",
+     "tag": "",
+     "type": "",
+     "include": "Table 10-11"
+    },
+    {
+     "depth": 0,
      "name": "Referenced Frame of Reference Sequence",
      "tag": "(3006,0010)",
      "type": "3",
@@ -15042,6 +15126,20 @@
     },
     {
      "depth": 1,
+     "name": "Tracking ID",
+     "tag": "(0062,0020)",
+     "type": "1C",
+     "include": ""
+    },
+    {
+     "depth": 1,
+     "name": "Tracking UID",
+     "tag": "(0062,0021)",
+     "type": "1C",
+     "include": ""
+    },
+    {
+     "depth": 1,
      "name": "Referenced Frame of Reference UID",
      "tag": "(3006,0024)",
      "type": "1",
@@ -15116,6 +15214,20 @@
      "tag": "",
      "type": "",
      "include": "Table C.17-3b"
+    },
+    {
+     "depth": 1,
+     "name": "RT Assertions Sequence",
+     "tag": "(0044,0110)",
+     "type": "3",
+     "include": ""
+    },
+    {
+     "depth": 2,
+     "name": "",
+     "tag": "",
+     "type": "",
+     "include": "Table 10.30-1"
     },
     {
      "depth": 1,
@@ -32182,6 +32294,13 @@
     },
     {
      "depth": 0,
+     "name": "Pupil Size",
+     "tag": "(0046,0044)",
+     "type": "3",
+     "include": ""
+    },
+    {
+     "depth": 0,
      "name": "Pupil Dilated",
      "tag": "(0022,000D)",
      "type": "2",
@@ -34908,6 +35027,20 @@
      "tag": "(0062,0021)",
      "type": "1C",
      "include": ""
+    },
+    {
+     "depth": 0,
+     "name": "Conceptual Volume Identification Sequence",
+     "tag": "(3010,00A0)",
+     "type": "3",
+     "include": ""
+    },
+    {
+     "depth": 1,
+     "name": "",
+     "tag": "",
+     "type": "",
+     "include": "Table 10.33-1"
     },
     {
      "depth": 0,

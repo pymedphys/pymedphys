@@ -122,6 +122,7 @@ from .run_qc import (
     PixelRiskMaterial,
     RedactionMaterial,
     ReferenceFindingMaterial,
+    ReplacedDefinitionMaterial,
     RoiNameMaterial,
     SearchMaterial,
     SeriesEvidence,
@@ -448,6 +449,7 @@ class ReleaseReporter:
             descriptors=descriptor_counts(material),
             annotations=annotation_counts(material),
             icc_profiles=icc_profile_counts(outcomes, material),
+            replaced_definitions=replaced_definition_counts(outcomes, material),
             pixel_regions=(
                 pixel_regions(outcomes, material)
                 if CLEAN_PIXEL_DATA in self._policy.options
@@ -998,6 +1000,35 @@ def icc_profile_counts(
             else:
                 replaced[item.refusal] = replaced.get(item.refusal, 0) + 1
     return release_report.IccProfileCounts(cleaned=cleaned, replaced=replaced)
+
+
+def replaced_definition_counts(
+    outcomes: Sequence[object], material: Mapping[int, Sequence[object]]
+) -> tuple[release_report.ReplacedDefinitions, ...]:
+    """Count the definition UIDs replaced in the released and held instances.
+
+    Each input's
+    :class:`~pymedphys._dicom.deidentify.run_qc.ReplacedDefinitionMaterial`
+    says how many of one element's UIDs that name a definition the pinned
+    tables do not register, so U replaced them (D-003). The counts are by
+    attribute, in tag order, without the values. An identical copy of an
+    input is the same instance, so it is not counted again.
+    """
+    shown = {
+        getattr(outcome, "position")
+        for outcome in outcomes
+        if getattr(outcome, "status").value in release_report.PIXEL_RISK_DISPOSITIONS
+        and getattr(outcome, "duplicate_of") is None
+    }
+    counts: dict[str, int] = {}
+    for position in sorted(shown & set(material)):
+        for item in material[position]:
+            if isinstance(item, ReplacedDefinitionMaterial):
+                counts[item.attribute] = counts.get(item.attribute, 0) + item.replaced
+    return tuple(
+        release_report.ReplacedDefinitions(attribute, count)
+        for attribute, count in sorted(counts.items())
+    )
 
 
 def annotation_counts(material: Mapping[int, Sequence[object]]) -> AnnotationCounts:

@@ -297,18 +297,20 @@ def test_a_collimator_held_at_180_after_a_dynamic_run_is_written_without_rotatio
 ):
     # A dynamic run that turns the collimator from 190 to 180 degrees is
     # converted as one run, so it ends at -180, and the static record at 180
-    # after it reads +180: the same angle in two signed forms (PS3.3
-    # C.8.8.14.5). Equal angles with a direction of rotation would be a full
-    # turn (C.8.8.14.8), so the zero-MU gap between the two and the static
-    # interval must have no rotation, and only the turn from 190 to 180
-    # degrees is written as one.
+    # after it reads +180: the same orientation in two signed forms (+180 and
+    # -180 are one orientation, PS3.3 C.8.8.14.5). Equal orientations with a
+    # direction of rotation would be a full turn (C.8.8.14.8), so the zero-MU
+    # gap between the two and the static interval must have no rotation. The
+    # dynamic samples deliver 0 and 30 MU and the static record 50 MU, so the
+    # cumulative MU is [0, 30, 30, 80].
     records = [
-        _tel_record(0.0, 10.0 * number, collimator=angle, static=False)
-        for number, angle in ((1, 190.0), (2, 180.0))
+        _tel_record(0.0, units, collimator=angle, static=False)
+        for units, angle in ((0.0, 190.0), (30.0, 180.0))
     ]
     records.append(_tel_record(0.0, 50.0, collimator=180.0))
     delivery = _delivery_from_records(tmp_path, records)
 
+    assert np.array_equal(delivery.mu, [0.0, 30.0, 30.0, 80.0])
     assert np.array_equal(delivery.collimator, [-170.0, -180.0, 180.0, 180.0])
 
     written = delivery.to_dicom(_template_plan(0.0))
@@ -320,8 +322,44 @@ def test_a_collimator_held_at_180_after_a_dynamic_run_is_written_without_rotatio
         180.0,
         180.0,
     ]
-    # The sense of the turn from 190 to 180 depends on how the collimator is
-    # viewed, so only the absence of rotation after it is asserted.
     directions = [point.BeamLimitingDeviceRotationDirection for point in control_points]
-    assert directions[0] != "NONE"
-    assert directions[1:] == ["NONE", "NONE", "NONE"]
+    assert directions == ["CW", "NONE", "NONE", "NONE"]
+
+    referenced = written.FractionGroupSequence[0].ReferencedBeamSequence[0]
+    assert float(referenced.BeamMeterset) == 80.0
+
+
+@pytest.mark.pydicom
+def test_two_static_collimator_settings_190_and_180_are_refused_in_one_beam(tmp_path):
+    # Two separate static records at collimator 190 and 180 read -170 and 180.
+    # Written into one template beam, the collimator would turn by 350 degrees
+    # across a zero-MU gap, and the delivery does not say which way. The
+    # writer refuses that input rather than giving it a direction.
+    records = [
+        _tel_record(0.0, 30.0, collimator=190.0),
+        _tel_record(0.0, 50.0, collimator=180.0),
+    ]
+    delivery = _delivery_from_records(tmp_path, records)
+
+    assert np.array_equal(delivery.collimator, [-170.0, -170.0, 180.0, 180.0])
+
+    with pytest.raises(ValueError, match="step of more than 180 degrees"):
+        delivery.to_dicom(_template_plan(0.0))
+
+
+@pytest.mark.parametrize(
+    "gantry_angles", [(90.0, 180.0, 0.0), (0.0, 180.0, 90.0), (170.0, 180.0, 0.0)]
+)
+def test_static_segments_through_a_half_turn_are_converted_one_by_one(
+    tmp_path, gantry_angles
+):
+    # The segment at 180 lies between segments on opposite sides, so a
+    # conversion over all three would find no sign for it. Each static
+    # segment is converted on its own and reads 180, with no error.
+    delivery = _delivery_from_records(
+        tmp_path, [_tel_record(angle, 50.0) for angle in gantry_angles]
+    )
+
+    expected = [angle for angle in gantry_angles for _ in range(2)]
+    assert np.array_equal(delivery.gantry, expected)
+    assert delivery.gantry[2] == delivery.gantry[3] == 180.0

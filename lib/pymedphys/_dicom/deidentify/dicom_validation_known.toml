@@ -114,14 +114,21 @@ option's code even where the IOD does not define it.
 validator = "dciodvfy"
 severity = "warning"
 message = "Attribute is not present in standard DICOM IOD"
-paths = ["(0044,0110)/*"]
+paths = [
+  "(0044,0110)/*",
+  "(3006,0020)/(0044,0110)/(0044,0103)/(0040,1101)/(0008,0100)",
+  "(3006,0020)/(0044,0110)/(0044,0103)/(0040,1101)/(0008,0102)",
+  "(3006,0020)/(0044,0110)/(0044,0103)/(0040,1101)/(0008,0104)",
+]
 category = "validator"
 reason = """
 RT Assertions Sequence (0044,0110) is newer than the dicom3tools snapshot,
-which therefore knows no attribute below it. The findings are the elements
-of the dummy Person Identification Code Sequence (0040,1101) item that the
-Basic Profile's action D writes there; dicom-validator, which reads the
-pinned edition, finds nothing there.
+which therefore knows no attribute below it, at the top level or, from
+DICOM 2026e, in an item of an RT Structure Set's Structure Set ROI Sequence
+(3006,0020). The findings are the elements of the dummy Person
+Identification Code Sequence (0040,1101) item that the Basic Profile's
+action D writes there; dicom-validator, which reads the pinned edition,
+finds nothing there.
 """
 
 [[difference]]

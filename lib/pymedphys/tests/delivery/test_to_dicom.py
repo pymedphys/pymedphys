@@ -226,11 +226,15 @@ def _assert_positions_are_the_deliverys(written):
         for control_point, (_, mlc) in zip(
             beam.ControlPointSequence, DELIVERED["control_points"], strict=True
         ):
-            assert len(control_point.BeamLimitingDevicePositionSequence) == 2
-            assert _positions_by_device(control_point) == {
-                "ASYMY": DELIVERED["jaw"],
-                "MLCX": mlc,
-            }
+            # Leaves move only during the hold, so they appear at every
+            # point. The fixed jaw positions are inherited from CP0.
+            expected = {"MLCX": mlc}
+            if control_point.ControlPointIndex == 0:
+                expected["ASYMY"] = DELIVERED["jaw"]
+            assert len(control_point.BeamLimitingDevicePositionSequence) == len(
+                expected
+            )
+            assert _positions_by_device(control_point) == expected
 
 
 def _assert_reads_back_as(written, delivery):
@@ -637,19 +641,55 @@ def test_to_dicom_refuses_a_half_arc_template():
         ("BeamLimitingDeviceAngle", "BeamLimitingDeviceRotationDirection"),
     ],
 )
-@pytest.mark.parametrize(("end_angle", "direction"), [(180.0, "CW"), (-180.0, "CC")])
+@pytest.mark.parametrize(
+    ("start_angle", "end_angle", "direction"),
+    [(180.0, 180.0, "CW"), (180.0, -180.0, "CC"), (177.3, 537.3, "CW")],
+)
 def test_from_dicom_refuses_an_explicit_full_revolution(
-    angle_keyword, direction_keyword, end_angle, direction
+    angle_keyword, direction_keyword, start_angle, end_angle, direction
 ):
     plan = _two_control_point_plan((180.0, 180.0), (180.0, 180.0))
     first, last = plan.BeamSequence[0].ControlPointSequence
     setattr(first, direction_keyword, direction)
+    setattr(first, angle_keyword, start_angle)
     setattr(last, angle_keyword, end_angle)
 
     with pytest.raises(
         ValueError, match=f"{direction_keyword} specifies a full revolution"
     ):
         pymedphys.Delivery.from_dicom(plan)
+
+
+@pytest.mark.parametrize("end_angle", [180.0, 900.0])
+def test_to_dicom_refuses_an_imported_half_turn_during_irradiation(end_angle):
+    source = _two_control_point_plan((0.0, 0.0), (0.0, end_angle))
+    delivery = pymedphys.Delivery.from_dicom(source)
+
+    np.testing.assert_array_equal(delivery.mu, [0, 50])
+    with pytest.raises(ValueError, match="collimator turns by 180 degrees"):
+        delivery.to_dicom(source)
+
+
+@pytest.mark.parametrize("angles", [(152.2, 872.2), (872.2, 152.2)])
+def test_to_dicom_keeps_equivalent_decimal_collimator_angles_stationary(angles):
+    source = _two_control_point_plan((0.0, 0.0), angles)
+    source_points = source.BeamSequence[0].ControlPointSequence
+    source_points[0].BeamLimitingDeviceRotationDirection = "NONE"
+
+    written = pymedphys.Delivery.from_dicom(source).to_dicom(source)
+
+    written_points = written.BeamSequence[0].ControlPointSequence
+    np.testing.assert_allclose(
+        [float(point.BeamLimitingDeviceAngle) % 360 for point in written_points],
+        [152.2, 152.2],
+        rtol=0,
+        atol=1e-12,
+    )
+    assert [point.BeamLimitingDeviceRotationDirection for point in written_points] == [
+        "NONE",
+        "NONE",
+    ]
+    assert [float(m) for m in _metersets(written)[0]] == [0.0, 50.0]
 
 
 def test_a_stationary_collimator_at_180_is_not_written_as_a_full_turn():
@@ -685,25 +725,18 @@ def test_a_stationary_collimator_at_180_is_not_written_as_a_full_turn():
     assert [float(m) for m in _metersets(written)[0]] == [0.0, 50.0]
 
 
-def test_a_metersetmap_by_angle_needs_the_angle_as_the_delivery_holds_it():
-    # The angles are compared as held, from -180 to 180, without wrapping.
-    monitor_units = _delivery().mu
+def test_a_metersetmap_by_angle_accepts_either_posterior_encoding():
     positions = _delivery()
-    jaw = np.tile([-10.0, 10.0], (len(monitor_units), 1))
 
     def _by_angle(gantry, angles):
         delivery = pymedphys.Delivery(
-            monitor_units, gantry, [0.0] * 8, positions.mlc, jaw
+            positions.mu, gantry, [0.0] * 8, positions.mlc, [[10.0, 10.0]] * 8
         )
-
         return delivery.metersetmap(gantry_angles=angles, leaf_pair_widths=(10,) * 4)
 
-    # 179 selects the beam held at +180, and not the one held at -180.
-    assert len(_by_angle([180.0] * 8, (179,)).shape) == 2
-    with pytest.raises(AssertionError):
-        _by_angle([-180.0] * 8, (179,))
-    assert len(_by_angle([-180.0] * 8, (-180,)).shape) == 2
-
-    # A requested angle with no control points raises ValueError.
-    with pytest.raises(ValueError):
+    posterior = _by_angle([180.0] * 8, (179,))
+    assert np.max(posterior) > 0
+    np.testing.assert_array_equal(_by_angle([-180.0] * 8, (179,)), posterior)
+    np.testing.assert_array_equal(_by_angle([-180.0] * 8, (-180,)), posterior)
+    with pytest.raises(ValueError, match="No control points"):
         _by_angle([0.0] * 4 + [180.0] * 4, (0, 180, 90))

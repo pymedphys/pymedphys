@@ -1,62 +1,62 @@
 {
  "schema": "pymedphys-deid-table/1",
  "table": "PS3.15 Annex E paragraphs containing shall",
- "edition": "2026d",
- "acknowledgement": "DICOM PS3.15 2026d, © NEMA",
+ "edition": "2026e",
+ "acknowledgement": "DICOM PS3.15 2026e, © NEMA",
  "link": "https://www.dicomstandard.org/",
  "notice": "DICOM® is the registered trademark of the National Electrical Manufacturers Association (NEMA) for its standards publications relating to digital communications of medical information. NEMA does not endorse, sponsor, or certify PyMedPhys.",
  "sources": [
   {
    "path": "chtml/part15/chapter_E.html",
-   "sha256": "cb214710fce798ed3688b4cb1d6b2d62ebd254e6946aa3efb3fc14038a41d58d"
+   "sha256": "81d76c4a5954168f862945dd025e242fdac6394fd0a5c52f8a3f93a2a35e1813"
   },
   {
    "path": "chtml/part15/sect_E.2.html",
-   "sha256": "a531a1b3a2800f4a3b458da4342c9593caf123c4a63d52891d5375dc4c4f2852"
+   "sha256": "6e0ebdb98494190ce84b3329aa29aaeca65bd46957f876f390e369e9d520470b"
   },
   {
    "path": "chtml/part15/sect_E.3.html",
-   "sha256": "4632ccf53339f22200870d337ba5d3214d9521827a4a856e00261d64b9c17e9b"
+   "sha256": "8e4709d0317409469ea6375e05ab4b2143be2270c31a83b1ecce18a4f8715218"
   },
   {
    "path": "chtml/part15/sect_E.3.2.html",
-   "sha256": "833c887370775884439566f302c9cadf5f2d019d9220352ccaaabedafa514f62"
+   "sha256": "5fb0258310d7c45e48253cae8f0a54c4d52c383d95823b5737a7e337fddac0e8"
   },
   {
    "path": "chtml/part15/sect_E.3.3.html",
-   "sha256": "e6774d9abb2929ca89550dbcdeb3183bada55f6b78f33e3eed0101b2b1d60d4b"
+   "sha256": "c6d6f70c6010b8506476c676b931d7bde5b3c8ed904e8861c2ff9b7a82d1120c"
   },
   {
    "path": "chtml/part15/sect_E.3.4.html",
-   "sha256": "d3bf68bd69f8623b34060b7599630634634bcd1a1bcefaf7112ef7847f15d3c9"
+   "sha256": "d115cceeb57f618b4cbb9247ef88f6770a6a305c6c8989b0c89f7d33eae3b943"
   },
   {
    "path": "chtml/part15/sect_E.3.5.html",
-   "sha256": "43b1753b409cdc57ae7e7ede37c38e2fa9b173c2b793fd8ad4ffc4d3ebc7af44"
+   "sha256": "a39cf73920304e20b6ea06ae53d9b7e3c6f0549b364e0683a8f4420fdb62cff9"
   },
   {
    "path": "chtml/part15/sect_E.3.6.html",
-   "sha256": "383d3e53c8b31d8e75e38769faa662e7f72c16fda15ddafeb7e643b9d9becad4"
+   "sha256": "3b606f39d8e949f3b048033d68ef6e236e67e6792999be647bed6cf4676152ec"
   },
   {
    "path": "chtml/part15/sect_E.3.7.html",
-   "sha256": "5831237c2a2ac8133536287341b92f8e933b5062a84a6bb2ea565b075dd755ec"
+   "sha256": "37718f150d643828becad903e2a2d310284460eb5a20697871af7afb0fe17b38"
   },
   {
    "path": "chtml/part15/sect_E.3.8.html",
-   "sha256": "69c61c790299838082f0e9471fed8a2560012a3daa339944ac78139db554fd63"
+   "sha256": "1d2f6b4ddeef5b562bba137bbe61bf353c6044f6b9b94bc79b1d5323e9178a08"
   },
   {
    "path": "chtml/part15/sect_E.3.9.html",
-   "sha256": "eb72f4d70acffc480977797bf94533a06242d0b8838bfd650933af0dc406072c"
+   "sha256": "8eb5aee83e04dd98b3f02078c10aa1fb89256364fe43206240cbd25895404d2b"
   },
   {
    "path": "chtml/part15/sect_E.3.10.html",
-   "sha256": "101ac4aedd9d45fba8adaa35cab22820d6c0cbda82cdf51d7456f4bf3dafe3a0"
+   "sha256": "fbe78a642090a1c68099ce4fb31d1498167a1cc2078875e4951b0cbb24ebfb53"
   },
   {
    "path": "chtml/part15/sect_E.3.11.html",
-   "sha256": "374f953bbe0bda7e8029b14d532b2f5b1648140b74ec329fe45c521dfc7f048f"
+   "sha256": "91cb360446283a7ab5a39a82a0272d9f989fc315e602397572dcd77a16fcc2e0"
   }
  ],
  "content_sha256": "3a16f7d9ac88b5ba882b6d7eb793682d3a74e2f04c819df7c9d4b17efb5d065c",

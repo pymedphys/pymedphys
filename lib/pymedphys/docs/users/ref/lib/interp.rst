@@ -9,6 +9,18 @@ Summary
 .. automodule:: pymedphys.interpolate
     :no-members:
 
+Coordinate keywords in 0.42
+---------------------------
+Use ``coords_known`` for a sequence of known coordinate vectors and
+``coords_interp`` for a sequence of query vectors. The one-dimensional
+function :func:`pymedphys.interpolate.interp_linear_1d` takes a single
+vector as ``coord_known``.
+
+Existing positional calls keep their order. The earlier keywords
+``axes_known``, ``axes_interp``, and ``axis_known`` still work. Give each
+argument once, even when explicitly passing ``None``. Passing both names
+for one argument raises ``TypeError``.
+
 .. _Performance Comparison Between Implementations:
 
 Performance Comparison Between Implementations
@@ -39,10 +51,24 @@ Interpolation - High Level Interface (Recommended)
 
 Interpolation - Low Level Interfaces
 ------------------------------------
-It generally shouldn't be necessary to use these in lieu of
-`pymedphys.interpolate.interp()`, since running `interp()` with
-`skip_checks=True` will produce similar speed performance. See
-`Performance Comparison Between Implementations`_
+Use the dimension-specific functions when the known coordinates are
+unevenly spaced. :func:`pymedphys.interpolate.interp` requires even
+spacing, including with ``skip_checks=True``. All four functions accept
+points in rows, with one column per dimension of the values array.
+
+From 0.42 the dimension-specific functions check the input arrays before
+calling a compiled kernel. They reject inconsistent shapes, unsupported
+array dtypes, and coordinate vectors that violate the documented
+requirements. Known coordinates need at least two entries and finite,
+positive spacings. Integer and float32 vectors that convert exactly to
+float64 are accepted. For large integers subtract the same origin from
+both coordinate sets before converting. Python integers avoid unsigned
+wraparound. For example, with ``origin = 2**53``, use
+``np.array([int(x) - origin for x in vector], dtype=float)`` for each
+known and query vector on that dimension.
+Inputs outside these requirements could previously give incorrect results
+or cause reads beyond the array. ``interp(..., skip_checks=True)`` also
+checks shapes and representability, while skipping the bounds error.
 
 .. autofunction:: pymedphys.interpolate.interp_linear_1d
 

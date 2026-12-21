@@ -9,7 +9,7 @@
 in Python. We build high quality, transparent software together via peer review
 and open source distribution. Open code is better science.**
 
-|build| |pypi| |python| |license|
+|build| |pypi| |python| `Licences and notices`_
 
 .. |build| image:: https://github.com/pymedphys/pymedphys/actions/workflows/ci.yml/badge.svg?branch=main
    :target: https://github.com/pymedphys/pymedphys/actions/workflows/ci.yml
@@ -19,10 +19,6 @@ and open source distribution. Open code is better science.**
 
 .. |python| image:: https://img.shields.io/pypi/pyversions/pymedphys
     :target: https://pypi.org/project/pymedphys/
-
-.. |license| image:: https://img.shields.io/pypi/l/pymedphys
-    :target: https://choosealicense.com/licenses/apache-2.0/
-
 
 What is PyMedPhys?
 ==================
@@ -42,12 +38,11 @@ PyMedPhys supports three main ways of working:
 Beta level of development
 *************************
 
-PyMedPhys is currently within the ``beta`` stage of its life-cycle. It will
-stay in this stage until the version number leaves ``0.x.x`` and enters
-``1.x.x``. While PyMedPhys is in ``beta`` stage, **no API is guaranteed to be
-stable from one release to the next.** Upgrading ``pymedphys`` can therefore
-break existing scripts or workflows. We try to stay ahead of that by
-documenting breaking changes in the `Release Notes`_.
+PyMedPhys is in beta. Minor releases can change public interfaces. From
+``0.42.0``, the `gamma stability policy`_ covers the documented options,
+result attributes, and point-counting rules. The `gamma migration guide`_
+shows how to update scripts written for ``0.41.0``. The `Release Notes`_
+flag changes to numerical results and identify calculations to repeat.
 
 Start here
 **********
@@ -162,6 +157,8 @@ Run automated tests with:
     uv run -- pymedphys dev tests
 
 
+.. START_OF_TEAM
+
 Our Team
 ========
 
@@ -214,6 +211,8 @@ support.
 .. _`Derek Lane`: https://github.com/dg1an3
 .. _`DLaneAtElekta`: https://github.com/DLaneAtElekta
 
+* `Chen-Yang Su <https://github.com/chenyangsu>`_
+
 * `Marchant Van der Walt <https://github.com/kkushsyndrome-stack>`_
 
 * `Vishu`_
@@ -222,6 +221,11 @@ support.
 .. _`Vishu`: https://github.com/httpsVishu
 
 * `Matthew Ward <https://github.com/MattAWard>`_
+
+* `Guopei Zhu`_
+    * Shanghai Ninth People's Hospital, China
+
+.. _`Guopei Zhu`: https://github.com/antica1
 
 Contributor acknowledgements
 ****************************
@@ -275,40 +279,6 @@ See the `GitHub contributor history`_ for more contributors.
 
 .. _`GitHub contributor history`: https://github.com/pymedphys/pymedphys/graphs/contributors
 
-Third-party content
-*******************
-
-PyMedPhys includes third-party code and data under their own licences, whose
-files the package lists in its metadata.
-
-PyMedPhys's DICOM de-identification includes tables generated from the DICOM
-Standard, edition 2026d, and rule files that name its attributes and codes:
-
-* DICOM PS3.3 2026d, © NEMA
-* DICOM PS3.4 2026d, © NEMA
-* DICOM PS3.6 2026d, © NEMA
-* DICOM PS3.15 2026d, © NEMA
-* DICOM PS3.16 2026d, © NEMA
-
-The National Electrical Manufacturers Association (NEMA) publishes the DICOM
-Standard at https://www.dicomstandard.org/. The tables were extracted
-automatically from the published DICOM Standard and may contain errors. The
-published Standard is authoritative. PyMedPhys regenerates the tables for each
-new edition of the DICOM Standard.
-
-DICOM® is the registered trademark of the National Electrical Manufacturers
-Association (NEMA) for its standards publications relating to digital
-communications of medical information. NEMA does not endorse, sponsor, or
-certify PyMedPhys.
-
-Some of PyMedPhys's data tables include LOINC codes, which carry this notice:
-
-This material contains content from LOINC (http://loinc.org). LOINC is
-copyright © Regenstrief Institute, Inc. and the Logical Observation
-Identifiers Names and Codes (LOINC) Committee and is available at no cost
-under the license at http://loinc.org/license. LOINC® is a registered United
-States trademark of Regenstrief Institute, Inc.
-
 ..
    Unfortunately :target: being a variable name is no longer supported by
    GitHub within README.rst files. So... unfortunately we have some duplication
@@ -349,11 +319,54 @@ States trademark of Regenstrief Institute, Inc.
 
 .. _`Hansraj College`: https://hansrajcollege.ac.in/
 
+.. END_OF_TEAM
+
+Third-party content
+*******************
+
+PyMedPhys's own code is licensed under Apache-2.0. The distributions also
+include MIT-licensed code, the TCIA Private Tag Dictionary under CC-BY-3.0,
+and LOINC content under its own licence. The `package metadata`_ lists the
+combined licence expression and the licence and notice files shipped with
+the package.
+
+PyMedPhys's DICOM de-identification includes tables generated from the DICOM
+Standard, edition 2026e, and rule files that name its attributes and codes:
+
+* DICOM PS3.3 2026e, © NEMA
+* DICOM PS3.4 2026e, © NEMA
+* DICOM PS3.6 2026e, © NEMA
+* DICOM PS3.15 2026e, © NEMA
+* DICOM PS3.16 2026e, © NEMA
+
+The National Electrical Manufacturers Association (NEMA) publishes the DICOM
+Standard at https://www.dicomstandard.org/. The tables were extracted
+automatically from the published DICOM Standard and may contain errors. The
+published Standard is authoritative. PyMedPhys regenerates the tables for each
+new edition of the DICOM Standard.
+
+DICOM® is the registered trademark of the National Electrical Manufacturers
+Association (NEMA) for its standards publications relating to digital
+communications of medical information. NEMA does not endorse, sponsor, or
+certify PyMedPhys.
+
+Some of PyMedPhys's data tables include LOINC codes, which carry this notice:
+
+This material contains content from LOINC (http://loinc.org). LOINC is
+copyright © Regenstrief Institute, Inc. and the Logical Observation
+Identifiers Names and Codes (LOINC) Committee and is available at no cost
+under the license at http://loinc.org/license. LOINC® is a registered United
+States trademark of Regenstrief Institute, Inc.
+
 .. _`Astropy Project`: https://www.astropy.org/
 .. _`PyPI`: https://pypi.org/project/pymedphys/
 .. _`GitHub`: https://github.com/pymedphys/pymedphys
 
 .. _`Release Notes`: https://github.com/pymedphys/pymedphys/blob/main/CHANGELOG.md
+.. _`gamma stability policy`: https://docs.pymedphys.com/en/latest/users/ref/lib/gamma.html#what-is-stable
+.. _`gamma migration guide`: https://docs.pymedphys.com/en/latest/users/ref/lib/gamma.html#moving-from-versions-before-0-42-0
+.. _`Licences and notices`: https://github.com/pymedphys/pymedphys#third-party-content
+.. _`package metadata`: https://github.com/pymedphys/pymedphys/blob/main/pyproject.toml
 
 .. _`Statement of Need`: https://docs.pymedphys.com/en/latest/statement-of-need.html
 .. _`What PyMedPhys can do`: https://docs.pymedphys.com/en/latest/users/get-started/what-pymedphys-can-do.html

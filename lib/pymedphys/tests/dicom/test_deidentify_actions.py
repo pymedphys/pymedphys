@@ -52,7 +52,7 @@ def test_the_basic_profile_alone_gives_each_attribute_its_profile_action():
     effective = actions.effective_actions()
 
     assert not effective.options
-    assert effective.edition == "2026d"
+    assert effective.edition == "2026e"
     assert not effective.conflicts
     assert len(effective.actions) == 657
     assert dict(effective.actions) == {row.tag: row.basic_profile for row in _rows()}
