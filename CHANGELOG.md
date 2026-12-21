@@ -1016,6 +1016,8 @@ Shapely 1.7 or later, and toml.
 
 ### News around this release
 
+#### Contributor acknowledgements
+
 We thank the contributors whose work came together in
 [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880).
 
@@ -1077,12 +1079,15 @@ We also thank the contributors who made these changes in separate pull requests.
   [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
 
+#### Project news
+
 - The project overview now links to the gamma stability policy and migration examples for 0.41.0 scripts. Its licence summary identifies the terms covering the bundled code and data. [PR #2855](https://github.com/pymedphys/pymedphys/pull/2855)
 
 - The README and documentation home page share a team roster that lists the
   maintainers, thanks recent contributors, and records earlier contributions.
   [PR #2799](https://github.com/pymedphys/pymedphys/pull/2799), [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033),
-  [PR #2854](https://github.com/pymedphys/pymedphys/pull/2854)
+  [PR #2854](https://github.com/pymedphys/pymedphys/pull/2854),
+  [PR #2883](https://github.com/pymedphys/pymedphys/pull/2883)
 - PyMedPhys no longer has a Discourse group. Forum-like conversation and
   collaboration have moved to [GitHub Discussions](https://github.com/pymedphys/pymedphys/discussions).
   [PR #1896](https://github.com/pymedphys/pymedphys/pull/1896)
