@@ -52,3 +52,18 @@ Before upgrading, convert each legacy file, even if it opens without error.
 2. Check all site names, folder names, and paths.
 3. Save each file as UTF-8. In Notepad, choose **Save as** and set
    **Encoding** to **UTF-8**.
+
+Saving settings
+---------------
+
+Mosaiq setup and experimental pseudonymisation write a temporary file
+beside the destination, then replace the destination in one operation.
+If a write fails, the previous file remains intact. The account saving
+the file needs permission to create and replace files in that directory.
+Symbolic links still point to the updated file. A save stops if the file
+has several hard links, because replacement would update only one name.
+
+On POSIX systems a new file is private to the user. Replacing an existing
+file preserves its owner, group, and ordinary permission bits or fails.
+If you use custom access control lists, check directory inheritance and
+the permissions of the replacement file.

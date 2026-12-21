@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Derek Lane
 
@@ -23,6 +24,7 @@ Mosaiq connectivity.
 # pylint: disable = redefined-outer-name, import-outside-toplevel
 
 import functools
+import os
 import pathlib
 from typing import Dict, Iterator, List, Tuple
 
@@ -416,3 +418,33 @@ def test_configured_sql_connection_is_not_shared_between_sessions(
     utl.assert_no_exception(first_session)
     assert _connected(first_session) == [expected]
     assert connections == [expected, expected]
+
+
+def test_failed_replace_keeps_previous_config(config_dir, monkeypatch):
+    from pymedphys._streamlit.utilities import mosaiq as st_mosaiq
+
+    target = config_dir / "shared" / "settings.toml"
+    target.parent.mkdir()
+    original = b"version = 0\n"
+    target.write_bytes(original)
+    (config_dir / "config.toml").write_text(
+        "redirect = 'shared/settings.toml'\n", encoding="utf-8"
+    )
+
+    def fail_replace(source, destination):
+        assert pathlib.Path(source).parent == target.parent
+        assert destination == target
+        assert target.read_bytes() == original
+        update = toml.loads(pathlib.Path(source).read_text(encoding="utf-8"))
+        assert update["site"][0]["name"] == "Ávila"
+        raise PermissionError("replacement failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_replace)
+        with pytest.raises(PermissionError, match="replacement failed"):
+            st_mosaiq.save_mosaiq_config_to_file("Ávila", HOSTNAME)
+
+    assert target.read_bytes() == original
+    assert not list(target.parent.glob("*.tmp"))
+    assert st_mosaiq.save_mosaiq_config_to_file("Ávila", HOSTNAME) == target
+    assert pmp_config.get_config()["site"][0]["name"] == "Ávila"

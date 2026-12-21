@@ -152,8 +152,7 @@ def test_saving_the_pepper_and_epoch_jitter_keeps_the_config_utf8(
     config_dir, monkeypatch
 ):
     # TOML files are UTF-8, whatever the platform's default encoding.
-    for module in (pmp_config, strategy):
-        monkeypatch.setattr(module, "open", _open_in_cp1252, raising=False)
+    monkeypatch.setattr(pmp_config, "open", _open_in_cp1252, raising=False)
     config_path = config_dir / "config.toml"
     target = config_dir / "shared.toml"
     original = "[[site]]\nname = 'Ávila'\n"
@@ -436,3 +435,37 @@ def _test_pseudonymise_cli_for_file(tmp_path, test_file_path):
 
     finally:
         remove_file(temp_filepath)
+
+
+@pytest.mark.parametrize("get_setting", [get_pepper, get_epoch_jitter])
+def test_partial_write_keeps_existing_settings(config_dir, monkeypatch, get_setting):
+    path = config_dir / "config.toml"
+    original = "name = 'Ávila'\n".encode("utf-8-sig")
+    path.write_bytes(original)
+
+    def interrupted_dump(_config, stream):
+        stream.write("incomplete = ")
+        raise OSError("interrupted save")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(toml, "dump", interrupted_dump)
+        with pytest.raises(OSError, match="interrupted save"):
+            get_setting()
+
+    assert path.read_bytes() == original
+    assert not list(config_dir.glob("*.tmp"))
+    get_setting()
+    assert pmp_config.get_config()["name"] == "Ávila"
+
+
+def test_read_failure_does_not_replace_existing_settings(config_dir, monkeypatch):
+    path = config_dir / "config.toml"
+    path.write_bytes(b"version = 0\n")
+
+    def unreadable(*args, **kwargs):
+        raise PermissionError("cannot read settings")
+
+    monkeypatch.setattr(pmp_config, "open", unreadable, raising=False)
+    with pytest.raises(PermissionError, match="cannot read settings"):
+        get_pepper()
+    assert path.read_bytes() == b"version = 0\n"

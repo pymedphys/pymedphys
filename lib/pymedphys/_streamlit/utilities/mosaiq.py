@@ -18,7 +18,7 @@ from typing import Any, Dict, Literal, Optional, Tuple, cast
 from pymedphys._imports import streamlit as st
 from pymedphys._imports import toml
 
-from pymedphys._config import get_config_path
+from pymedphys import _config
 from pymedphys._mosaiq import connect as _connect
 from pymedphys._mosaiq import credentials as _credentials
 
@@ -137,7 +137,7 @@ def save_mosaiq_config_to_file(
         redirects elsewhere, this is the file it redirects to, since that is
         the one the config is read from.
     """
-    config_path = get_config_path()
+    config_path = _config.get_config_path()
 
     # Load existing config or create new one
     if config_path.exists():
@@ -177,10 +177,7 @@ def save_mosaiq_config_to_file(
         }
         config["site"].append(new_site)
 
-    # Write the updated config back to file
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(config_path, "w", encoding="utf-8") as f:
-        toml.dump(config, f)
+    _config.save_config(config_path, config)
 
     # get_config is memoised, so without this the app keeps reading the
     # config from before the save.

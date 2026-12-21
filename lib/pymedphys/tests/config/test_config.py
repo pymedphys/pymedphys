@@ -183,3 +183,29 @@ def test_migrate_windows_1252_from_the_original_bytes(tmp_path, legacy, decoded)
 
     path.write_text(original.decode("cp1252"), encoding="utf-8")
     assert _config.get_config(tmp_path) == {"name": legacy.decode("cp1252")}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file permissions only")
+def test_replacement_preserves_permissions_and_symlinks(tmp_path):
+    path = tmp_path / "config.toml"
+    target = tmp_path / "shared" / "settings.toml"
+    path.symlink_to(target)
+    _config.save_config(path, {"version": 0})
+    assert path.is_symlink()
+    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+    target.chmod(0o640)
+    _config.save_config(path, {"version": 1})
+    assert path.is_symlink()
+    assert stat.S_IMODE(target.stat().st_mode) == 0o640
+    assert _config.get_config(tmp_path) == {"version": 1}
+
+
+def test_replacement_refuses_to_split_hard_links(tmp_path):
+    path = _write(tmp_path / "config.toml", "version = 0\n")
+    other = tmp_path / "shared.toml"
+    other.hardlink_to(path)
+    with pytest.raises(ValueError, match="hard links"):
+        _config.save_config(path, {"version": 1})
+    assert path.samefile(other)
+    assert _config.get_config(tmp_path) == {"version": 0}

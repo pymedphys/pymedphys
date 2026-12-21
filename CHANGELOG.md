@@ -741,7 +741,9 @@ stored as zeros count towards the mean.
   Windows-1252 file, a lone `F4` raises `UnicodeDecodeError`, while
   `C2 A3` silently changes `Â£` to `£`. Mosaiq setup writes UTF-8 to the
   selected file. Experimental pseudonymisation writes UTF-8 to the
-  per-user file.
+  per-user file. Both replace the file after writing a complete copy.
+  Allow creation and replacement in the destination directory. Use
+  symbolic links or TOML redirects instead of multiple hard links.
   [PR #2827](https://github.com/pymedphys/pymedphys/pull/2827)
 - A relative `redirect` in `~/.pymedphys/config.toml` is now resolved against
   the directory of the config file that contains it. Previously it was

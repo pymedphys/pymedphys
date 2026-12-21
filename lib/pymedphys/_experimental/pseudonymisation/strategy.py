@@ -22,9 +22,9 @@ import random
 import secrets
 from decimal import Decimal
 
-from pymedphys._imports import pydicom, toml
+from pymedphys._imports import pydicom
 
-from pymedphys._config import get_config, get_config_dir
+from pymedphys._config import get_config, get_config_dir, save_config
 from pymedphys._dicom.anonymise import get_baseline_keyword_vr_dict
 from pymedphys._dicom.uid import PYMEDPHYS_ROOT_UID
 
@@ -59,7 +59,7 @@ def _get_pepper():
         _config = get_config()
         pseudo_config = _config["pseudo"]
         pepper = pseudo_config["pepper"].encode("ASCII")
-    except (KeyError, OSError):
+    except (KeyError, FileNotFoundError):
         pepper = secrets.token_urlsafe(32).encode("ASCII")
         _config_dir = get_config_dir()
         config_path = _config_dir.joinpath("config.toml")
@@ -75,8 +75,7 @@ def _get_pepper():
         if "pepper" not in pseudo_config:
             pseudo_config["pepper"] = pepper.decode("ASCII")
 
-        with open(config_path, "w", encoding="utf-8") as f:
-            toml.dump(_config, f)
+        save_config(config_path, _config)
 
     return pepper
 
@@ -100,7 +99,7 @@ def _get_epoch_jitter():
         _config = get_config()
         pseudo_config = _config["pseudo"]
         epoch_jitter = pseudo_config["epoch_jitter"]
-    except (KeyError, OSError):
+    except (KeyError, FileNotFoundError):
         random.seed()
         epoch_jitter = random.randrange(0, 1000)
         _config_dir = get_config_dir()
@@ -117,8 +116,7 @@ def _get_epoch_jitter():
         if "epoch_jitter" not in pseudo_config:
             pseudo_config["epoch_jitter"] = epoch_jitter
 
-        with open(config_path, "w", encoding="utf-8") as f:
-            toml.dump(_config, f)
+        save_config(config_path, _config)
 
     return epoch_jitter
 

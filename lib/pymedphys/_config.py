@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,7 +14,9 @@
 # limitations under the License.
 
 
+import os
 import pathlib
+import tempfile
 
 from pymedphys._imports import toml
 
@@ -77,3 +80,44 @@ def get_config_path(path=None) -> pathlib.Path:
 def get_config(path=None):
     with open(get_config_path(path), encoding="utf-8-sig") as f:
         return toml.load(f)
+
+
+def save_config(path: pathlib.Path, config: dict) -> None:
+    """Replace a configuration file only after writing all the UTF-8 text."""
+    # Follow filesystem links as opening the original file for writing did.
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        # Replacing a directory entry alone would bypass a read-only file.
+        with open(path, "r+", encoding="utf-8") as current:
+            previous = os.fstat(current.fileno())
+    except FileNotFoundError:
+        previous = None
+
+    if previous and previous.st_nlink > 1:
+        raise ValueError("Cannot atomically update a config with multiple hard links.")
+
+    descriptor, name = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+    )
+    temporary = pathlib.Path(name)
+    try:
+        with open(descriptor, "w", encoding="utf-8") as stream:
+            toml.dump(config, stream)
+            stream.flush()
+            if previous is not None and os.name == "posix":
+                _preserve_permissions(descriptor, previous)
+            os.fsync(descriptor)
+
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _preserve_permissions(descriptor: int, previous: os.stat_result) -> None:
+    # A shared config must not transfer access to a different group.
+    created = os.fstat(descriptor)
+    if (created.st_uid, created.st_gid) != (previous.st_uid, previous.st_gid):
+        os.fchown(descriptor, previous.st_uid, previous.st_gid)
+    os.fchmod(descriptor, previous.st_mode & 0o777)
