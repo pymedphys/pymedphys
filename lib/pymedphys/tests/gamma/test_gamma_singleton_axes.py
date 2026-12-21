@@ -22,7 +22,7 @@ perpendicular distance to it, and not depend on where the origin is.
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
-import pymedphys
+from pymedphys.tests.gamma._fixtures import gamma_from_arrays
 
 INTERPOLATORS = ["pymedphys", "scipy"]
 OUTSIDE = "ignore:.*outside the evaluation grid:UserWarning"
@@ -79,7 +79,7 @@ def test_volume_against_a_plane_matches_the_analytic_minimum(
     x = np.array([-2.5, 0.0, 1.1])
     reference_dose = 1.0 + 0.01 * np.sin(np.add.outer(np.add.outer(z, y), x))
 
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         (z, y, x),
         reference_dose,
         (np.array([PLANE_Z]), Y, X),
@@ -91,7 +91,7 @@ def test_volume_against_a_plane_matches_the_analytic_minimum(
         normalisation=normalisation,
         interpolator=interpolator,
         memory_budget_bytes=2**14,
-    ).gamma
+    ).values
 
     points = np.stack(np.meshgrid(z, y, x, indexing="ij"), axis=-1).reshape(-1, 3)
     doses = reference_dose.ravel()
@@ -112,7 +112,7 @@ def test_plane_gamma_does_not_depend_on_the_origin(interpolator, origin):
 
     results = []
     for shift in (0.0, origin):
-        result = pymedphys.gamma(
+        result = gamma_from_arrays(
             tuple(np.array([c]) for c in reference_points[0] + shift),
             reference_dose[:1].reshape(1, 1, 1),
             (np.array([PLANE_Z + shift]), Y + shift, X + shift),
@@ -120,7 +120,7 @@ def test_plane_gamma_does_not_depend_on_the_origin(interpolator, origin):
             3,
             DTA,
             interpolator=interpolator,
-        ).gamma
+        ).values
         results.append(result.item())
 
     np.testing.assert_allclose(results[1], results[0], rtol=0, atol=1e-9)
@@ -137,7 +137,7 @@ def test_the_fixed_axis_can_be_any_axis(interpolator, fixed_axis):
     evaluation_axes = (np.array([PLANE_Z]), Y, X)
     evaluation_dose = _plane_dose()[None]
 
-    expected = pymedphys.gamma(
+    expected = gamma_from_arrays(
         (z, y, x),
         reference_dose,
         evaluation_axes,
@@ -145,11 +145,11 @@ def test_the_fixed_axis_can_be_any_axis(interpolator, fixed_axis):
         3,
         DTA,
         interpolator=interpolator,
-    ).gamma
+    ).values
 
     order = [1, 2]
     order.insert(fixed_axis, 0)
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         tuple((z, y, x)[i] for i in order),
         np.transpose(reference_dose, order),
         tuple(evaluation_axes[i] for i in order),
@@ -157,7 +157,7 @@ def test_the_fixed_axis_can_be_any_axis(interpolator, fixed_axis):
         3,
         DTA,
         interpolator=interpolator,
-    ).gamma
+    ).values
 
     np.testing.assert_allclose(
         result, np.transpose(expected, order), rtol=0, atol=1e-12
@@ -170,10 +170,10 @@ def test_coplanar_plane_matches_native_two_dimensional_gamma(interpolator):
     x = np.array([-1.5, 0.3, 1.8])
     reference_dose = 1.0 + 0.02 * np.cos(np.add.outer(y, x))
 
-    native = pymedphys.gamma(
+    native = gamma_from_arrays(
         (y, x), reference_dose, (Y, X), _plane_dose(), 3, DTA, interpolator=interpolator
-    ).gamma
-    embedded = pymedphys.gamma(
+    ).values
+    embedded = gamma_from_arrays(
         (np.array([PLANE_Z]), y, x),
         reference_dose[None],
         (np.array([PLANE_Z]), Y, X),
@@ -181,7 +181,7 @@ def test_coplanar_plane_matches_native_two_dimensional_gamma(interpolator):
         3,
         DTA,
         interpolator=interpolator,
-    ).gamma
+    ).values
 
     np.testing.assert_allclose(embedded[0], native, rtol=0, atol=1e-12)
 
@@ -192,7 +192,7 @@ def test_line_of_evaluation_points(interpolator):
     # An evaluation line along z at (y, x) = (0.5, -1), with uniform dose.
     line_z = np.linspace(-2.0, 2.0, 9)
     reference = (np.array([-3.0, 0.0, 1.0]), np.array([0.5, 2.5]), np.array([-1.0]))
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         reference,
         np.ones((3, 2, 1)),
         (line_z, np.array([0.5]), np.array([-1.0])),
@@ -200,7 +200,7 @@ def test_line_of_evaluation_points(interpolator):
         3,
         3,
         interpolator=interpolator,
-    ).gamma
+    ).values
 
     z, y, x = np.meshgrid(*reference, indexing="ij")
     distance = np.sqrt(
@@ -218,7 +218,7 @@ def test_single_evaluation_point(interpolator, dimensions):
     reference_dose = np.full((3,) * dimensions, 1.0)
     reference_dose[(1,) * dimensions] = 1.02
 
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         reference_axes,
         reference_dose,
         tuple(np.array([value]) for value in point),
@@ -226,7 +226,7 @@ def test_single_evaluation_point(interpolator, dimensions):
         3,
         3,
         interpolator=interpolator,
-    ).gamma
+    ).values
 
     grid = np.stack(np.meshgrid(*reference_axes, indexing="ij"), axis=-1)
     distance = np.linalg.norm(grid - point, axis=-1)
@@ -247,7 +247,7 @@ def test_plane_with_gamma_cap_and_several_criteria(interpolator):
         "interpolator": interpolator,
     }
 
-    uncapped = pymedphys.gamma(
+    uncapped = gamma_from_arrays(
         (z, y, x),
         reference_dose,
         (np.array([PLANE_Z]), Y, X),
@@ -256,7 +256,7 @@ def test_plane_with_gamma_cap_and_several_criteria(interpolator):
         [DTA, 3.0],
         **common,
     )
-    capped = pymedphys.gamma(
+    capped = gamma_from_arrays(
         (z, y, x),
         reference_dose,
         (np.array([PLANE_Z]), Y, X),
@@ -275,8 +275,8 @@ def test_plane_with_gamma_cap_and_several_criteria(interpolator):
             limited.settings.dose_criterion_percent
             == free.settings.dose_criterion_percent
         )
-        assert np.all(np.isfinite(free.gamma))
-        np.testing.assert_array_equal(limited.gamma <= 1, free.gamma <= 1)
-        np.testing.assert_allclose(limited.gamma, np.minimum(free.gamma, 2))
+        assert np.all(np.isfinite(free.values))
+        np.testing.assert_array_equal(limited.values <= 1, free.values <= 1)
+        np.testing.assert_allclose(limited.values, np.minimum(free.values, 2))
         # Beyond the plane by 30 mm, only the perpendicular distance matters.
-        assert np.all(free.gamma[2] >= 30 / distance_criterion)
+        assert np.all(free.values[2] >= 30 / distance_criterion)

@@ -205,6 +205,32 @@ Pass the resulting plain array to the grid.
 A grid holds coordinates as float64 (see below), whatever their dtype, and
 refuses two that become one value, naming both as given where it can.
 
+For a query with ``sel``, ``sample``, or ``interp``, positions must be
+exactly representable in float64. Otherwise a position just outside the
+grid could appear to lie on its last point. For large absolute coordinates,
+subtract the same integer origin from the source and query positions
+**before** constructing the grid. Use Python integers for the subtraction
+to avoid overflow in fixed-width NumPy types. For example, with positions
+``[2**53, 2**53 + 4]`` and query ``2**53 + 1``, subtracting ``2**53`` gives
+``[0, 4]`` and ``1``. Keep the origin so that the original physical positions
+can be recovered.
+
+Exact subsets of an integer field keep their original dtype. Mixing a
+coincident sample with interpolated points raises an error if the result
+would round that exact sample. When integer values cannot be represented
+exactly as float64, intermediate interpolation uses fractions. This costs
+time and memory but keeps a small signed difference intact through later
+dimensions. The final interpolated values still round to float64.
+
+The coincident-sample check gives no relative error bound for interpolation
+of signed data. For example, take values ``[[2**53, 1], [-2**53, 1]]``
+with both coordinate vectors ``[0, 1]``. At the centre, each weight is
+one quarter, so the exact answer is 0.5. All four values fit float64,
+but rounding a row average before cancelling the large terms can give
+0.25 with ``sample`` and 0.5 after transposition. This also affects integer
+arrays of exactly representable values. Check small residuals against
+higher precision arithmetic before interpreting their magnitude or sign.
+
 **Every point needs a known position.** Coordinates are first checked for their
 form, as values are, and then as coordinates: along each dimension, they must be
 one-dimensional, real, finite, and strictly ascending or strictly descending,
@@ -277,9 +303,144 @@ the coordinates must already be in the stated system, and two grids that
 both state ``"DICOM patient"`` can still belong to different frames of
 reference, such as two scans of one patient.
 
+Working with named dimensions
+=============================
+
+Use a dimension name to select a plane, line or single point. A slice
+keeps the dimension, even if only one index is selected. An integer
+removes the dimension from the array and records its position in
+``fixed_coords``. Both forms retain the physical location.
+
+.. code-block:: python
+
+    plane = dose.isel(z=2)
+    z_position = plane.fixed_coords["z"]
+    line = plane.isel(y=1).ascending()
+    slab = dose.isel(z=slice(2, 3))
+    point = dose.isel(z=2, y=1, x=0)
+    value = point.values.item()
+
+Use ``grid.shape``, ``grid.ndim``, ``grid.size`` and ``grid.dtype`` directly.
+``grid.bounds`` gives the lowest and highest sample centres for each name,
+including fixed positions. ``grid.spacing`` reports positive steps in coordinate
+units. A step of ``None`` means a singleton or uneven dimension. A uniform grid
+may have different steps along different dimensions. Steps exceeding the
+finite range of float64 are reported as positive infinity.
+
+For a physical coordinate, use ``sel``. Exact selection is the default.
+If the z samples are 0, 2.5 and 5 mm, the following selections pick the
+same stored slice.
+
+.. code-block:: python
+
+    plane = dose.sel(z=2.5)
+    nearby = dose.sel(z=3, method="nearest", tolerance=0.5)
+    assert nearby.fixed_coords["z"] == 2.5
+
+Nearest selection refuses requests outside the grid. At a tie it chooses
+the lower physical coordinate, even for a descending vector. A tolerance
+limits the distance along each selected dimension separately. Fixed positions
+must always match exactly, even with a tolerance.
+
+After checking that both datasets describe the same physical frame and
+quantity, use ``reorder_like`` for pointwise arithmetic. It permutes and
+reverses dimensions as required. Coordinates must agree exactly by default.
+An explicit ``atol`` allows an absolute difference per coordinate and keeps
+the original positions. The check uses the grid coordinates alone. DICOM
+operations that combine datasets must still check their encoded geometry.
+
+.. code-block:: python
+
+    aligned = evaluation.reorder_like(dose)
+    difference = dose.with_values(aligned.values - dose.values)
+
+Interpolating to new positions
+==============================
+
+Use ``interp`` for every combination of new coordinates. Omitted dimensions
+stay unchanged, a scalar fixes a dimension, and a vector keeps it. The
+target vectors may increase or decrease. Use ``resample_like`` to adopt the
+coordinates and dimension order of another grid. Both methods preserve the
+input dtype when every target is an existing sample. If any position lies
+between samples, floating-point arithmetic can round integers beyond
+``2**53``. A request that would round an exact sample in the same output
+raises ``ValueError``. Use ``sel`` to select those samples separately.
+
+.. code-block:: python
+
+    plane = dose.interp(z=1.5)
+    patch = plane.interp(y=[2, 3], x=[0, 1])  # four values on a grid
+    on_reference = evaluation.resample_like(dose)
+
+Both methods use linear interpolation within the source bounds. A missing
+value propagates only where it contributes. Dose keeps the source units and
+type. Interpolated gamma values have no measured pass counts and give a
+plain grid. To obtain pass counts on a different reference, recompute gamma.
+
+``resample_like`` checks the coordinate system and all coordinate names.
+A fixed position can become a singleton dimension at the same position.
+Establish physical alignment and compatible units separately. Passing two
+grids directly to gamma allows the search to use their original samples.
+
+For an array of values at individual points, use ``sample``.
+``sample`` uses multilinear interpolation and refuses points outside the grid.
+An exact hit only uses the value at that coordinate, even beside NaN or
+infinity. Exact subsets retain their dtype. If a mixture of exact and
+interpolated samples would round an exact integer, select those points
+separately with ``sel``. Two equal-length
+vectors specify pairs. Sparse arrays specify a Cartesian product. For
+example, the following positions must lie within the plane.
+
+.. code-block:: python
+
+    import numpy as np
+
+    pairs = plane.sample(x=[0, 1], y=[2, 3])
+    yy, xx = np.ix_([2, 3], [0, 1])
+    four_values = plane.sample(x=xx, y=yy)
+    at_dose_points = evaluation.sample(**dose.meshgrid())
+
+``meshgrid()`` returns arrays keyed by name, including the positions of fixed
+dimensions. The arrays do not carry a coordinate system. Confirm alignment
+and units before passing them between grids.
+
+Summarising samples
+===================
+
+Use ``min``, ``max``, ``mean``, ``std`` or ``sum`` for the samples as stored.
+A mean weights every sample equally. For values 2, 2, 2 and 0 at positions
+0, 1, 2 and 10 mm the mean is 1.5. Integrating the linear segments over
+those 10 mm and dividing by the length would give 1.2. The standard
+deviation uses the population denominator. Integer sums raise
+``OverflowError`` if the result exceeds the 64-bit result type. Means and
+standard deviations use at least float64 precision. For example, the integers
+``2**53`` and ``2**53 + 1`` both round to the same float64, giving a standard
+deviation of zero. Complex samples support sums, means and real-valued
+standard deviations based on the magnitudes of deviations. Extrema require
+real or Boolean samples.
+
+.. code-block:: python
+
+    peak = dose.max_point()
+    peak_value = peak.values.item()
+    position = peak.fixed_coords
+    projection = dose.max(dim="z")
+    profile = dose.mean(dim=("y", "x"))
+
+A full reduction gives a scalar. A partial reduction gives a plain grid with
+surviving dimensions and existing fixed positions. A projected dimension
+has no single location. In contrast, ``max_point()`` and ``min_point()`` select
+actual samples with their original metadata. Ties favour the lowest
+coordinates in z, y, x order, followed by other names alphabetically.
+
+On every grid, a reduction skips NaNs by default and warns once if any
+occur. Pass ``skipna=True`` to skip them silently or ``skipna=False`` to
+propagate them. All-missing groups give NaN, even for a sum. A missing
+extremum has no position and point selection raises ``ValueError``.
+
 ***
 API
 ***
 
 .. autoclass:: pymedphys.Grid
-    :members: values, coords, dims, coordinate_system, transpose, with_coordinate_system
+    :members: values, coords, dims, shape, ndim, size, dtype, spacing, bounds, is_uniform, sel, min, max, mean, std, sum, min_point, max_point, fixed_coords, coordinate_system, transpose, ascending, isel, drop_fixed, with_values, reorder_like, interp, resample_like, meshgrid, sample, with_coordinate_system

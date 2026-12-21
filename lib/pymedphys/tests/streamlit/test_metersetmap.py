@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,27 +15,45 @@
 
 """The MetersetMap Comparison app driven through ``AppTest``.
 
-These scenarios reproduce the retired Cypress specification against the demo
-configuration: the status indicators, then a Monaco reference paired with an
-iCOM evaluation for two demo patients. One of them goes on to run the
-comparison, which is where the app calls ``pymedphys.gamma``.
+The demo scenarios reproduce the retired Cypress specification against the
+demo configuration: the status indicators, then a Monaco reference paired with
+an iCOM evaluation for two demo patients. One of them goes on to run the
+comparison, which is where the app calls ``pymedphys.gamma``. The remaining
+scenarios use the bundled file upload configuration and synthetic data, so they
+need no download.
 """
 
+import io
 import re
+import tomllib
 
-from pymedphys._imports import pytest
+from pymedphys._imports import pydicom, pytest
+
+from pymedphys._dicom import create
 
 from . import apptest_utilities as utl
 
 pytest.importorskip("streamlit")
 
-pytestmark = pytest.mark.usefixtures("demo_working_directory")
+needs_demo_data = pytest.mark.usefixtures("demo_working_directory")
 
 ICOM_TIMESTAMPS_LABEL = "Select iCOM delivery timestamp(s)"
 GAMMA_SUMMARY = re.compile(
-    r"Local Gamma \(2%/0\.5mm, 20% dose cutoff\) \| Passed: (?P<percent>[\d.]+)% "
-    r"\((?P<passed>\d+) of (?P<analysed>\d+) points\)"
+    r"Local Gamma \(2% MU / 0\.5 mm, 20% MU cutoff\)\s+Passed (?P<percent>[\d.]+)% "
+    r"\((?P<passed>\d+) of (?P<analysed>\d+) analysed points\)"
 )
+
+
+def test_downloaded_demo_has_current_gamma_settings(demo_directory):
+    """Check the archive before the app can translate a legacy configuration."""
+    with (demo_directory / "config.toml").open("rb") as config:
+        assert tomllib.load(config)["gamma"] == {
+            "dose_criterion_percent": 2,
+            "distance_criterion_mm": 0.5,
+            "normalisation": "local",
+            "gamma_cap": 5,
+            "lower_dose_cutoff_percent": 20,
+        }
 
 
 def _load_demo_metersetmap():
@@ -43,20 +62,6 @@ def _load_demo_metersetmap():
     utl.assert_no_exception(app_test)
 
     return app_test
-
-
-def _raised_apart_from_missing_imagemagick(app_test) -> list[str]:
-    """What the app raised, leaving out its notice that ImageMagick is missing.
-
-    After a comparison the app converts its report to PDF with ImageMagick.
-    Where that program is not installed, the app shows this one notice in
-    place of the PDF, and the comparison is complete.
-    """
-    return [
-        element.value
-        for element in app_test.exception
-        if "Please install Image Magick" not in element.value
-    ]
 
 
 def _assert_overview(app_test, total_mu: str, patient_name: str) -> None:
@@ -70,6 +75,7 @@ def _assert_overview(app_test, total_mu: str, patient_name: str) -> None:
     assert set(names) == {patient_name}, names
 
 
+@needs_demo_data
 def test_status_indicators_report_each_linac():
     app_test = _load_demo_metersetmap()
     utl.widget(
@@ -82,6 +88,7 @@ def test_status_indicators_report_each_linac():
         assert utl.count_containing(app_test, linac) == 2
 
 
+@needs_demo_data
 def test_patient_979797_from_blue_with_one_icom_record():
     app_test = _load_demo_metersetmap()
 
@@ -96,6 +103,7 @@ def test_patient_979797_from_blue_with_one_icom_record():
     _assert_overview(app_test, "426.7", "PHYSICS, Test")
 
 
+@needs_demo_data
 def test_patient_989898_plan_3abut_with_one_icom_record():
     app_test = _load_demo_metersetmap()
 
@@ -110,6 +118,7 @@ def test_patient_989898_plan_3abut_with_one_icom_record():
     _assert_overview(app_test, "150.0", "PHYSICS, Mock")
 
 
+@needs_demo_data
 def test_patient_989898_plan_3abut_with_two_icom_records():
     app_test = _load_demo_metersetmap()
 
@@ -124,11 +133,16 @@ def test_patient_989898_plan_3abut_with_two_icom_records():
     _assert_overview(app_test, "150.0", "PHYSICS, Mock")
 
 
-@pytest.mark.usefixtures("demo_gamma_table")
+@needs_demo_data
 def test_advanced_mode_offers_the_configured_gamma_options():
     app_test = _load_demo_metersetmap()
     utl.widget(app_test.sidebar.checkbox, "Run in Advanced Mode").check().run()
     utl.assert_no_exception(app_test)
+
+    # A remote session cannot choose a path on the Streamlit host.
+    assert "png output directory" not in [
+        widget.label for widget in app_test.text_input
+    ]
 
     # The demo comparison's 2%, 0.5 mm, local gamma, capped at 5.
     number_inputs = app_test.sidebar.number_input
@@ -138,7 +152,7 @@ def test_advanced_mode_offers_the_configured_gamma_options():
     assert utl.widget(number_inputs, "Gamma cap").value == 5
 
 
-@pytest.mark.usefixtures("demo_gamma_table")
+@needs_demo_data
 def test_running_the_comparison_reports_gamma_with_its_counts():
     app_test = _load_demo_metersetmap()
 
@@ -149,10 +163,12 @@ def test_running_the_comparison_reports_gamma_with_its_counts():
         ["2020-04-29 07:47:29"]
     ).run()
     utl.widget(app_test.button, "Run Calculation").click().run()
-    raised = _raised_apart_from_missing_imagemagick(app_test)
-    assert not raised, f"The app raised: {raised}"
+    utl.assert_no_exception(app_test)
+    assert any(
+        button.label == "Download PDF" for button in app_test.get("download_button")
+    )
 
-    # The demo comparison: 2%, 0.5 mm, local normalisation, a 20% dose cutoff.
+    # The demo comparison: 2%, 0.5 mm, local normalisation, a 20% MU cutoff.
     summaries = [
         match
         for text in utl.markdown_values(app_test)
@@ -164,4 +180,180 @@ def test_running_the_comparison_reports_gamma_with_its_counts():
     assert float(summaries[0]["percent"]) == pytest.approx(
         100 * passed / analysed, abs=0.005
     )
+    assert utl.count_containing(app_test, "Gamma capped at 5") == 1
+    assert utl.count_containing(app_test, f"{analysed} eligible points") == 1
     assert utl.count_containing(app_test, "Saved:") == 1
+
+
+def test_recording_label_covers_order_repeats_and_later_recordings():
+    from pymedphys._streamlit.apps.metersetmap import _deliveries
+
+    def label(*streams):
+        digests = [_deliveries.recording_digest(stream) for stream in streams]
+        return _deliveries.recording_label("TRF", digests)
+
+    assert label(b"a", b"b") == label(b"a", b"b")
+    assert len({label(b"a", second) for second in (b"a", b"b", b"c")}) == 3
+    assert label(b"a", b"b") != label(b"b", b"a")
+    assert label(b"a") != label(b"a", b"a")
+
+
+def test_split_recording_report_identifies_all_inputs(demo_working_directory):
+    pdfium = pytest.importorskip("pypdfium2")
+    times = ["2020-04-29 07:45:59", "2020-04-29 07:44:44"]
+    fingerprints = set()
+    for count, passed in [(1, 14400), (2, 43090)]:
+        existing = set(demo_working_directory.rglob("comparison-*.pdf"))
+        app = _load_demo_metersetmap()
+        utl.widget(app.text_input, "Patient ID").input("989898").run()
+        plan = utl.widget(app.radio, "Select a Monaco plan")
+        plan.set_value(utl.option_containing(plan.options, "3ABUT")).run()
+        utl.widget(app.multiselect, ICOM_TIMESTAMPS_LABEL).set_value(
+            times[:count]
+        ).run()
+        utl.widget(app.button, "Run Calculation").click().run()
+        utl.assert_no_exception(app)
+        (path,) = set(demo_working_directory.rglob("comparison-*.pdf")) - existing
+        with pdfium.PdfDocument(path) as pdf:
+            report = " ".join(pdf[0].get_textpage().get_text_bounded().split())
+        assert f"({passed} of 43440 analysed points)" in report
+        noun = "recording" if count == 1 else "recordings"
+        match = re.search(
+            rf"Evaluation: iCOM \({count} {noun}, ([0-9a-f]{{16}})\)", report
+        )
+        assert match, report
+        assert str(demo_working_directory) not in report
+        fingerprints.add(match[1])
+    assert len(fingerprints) == 2
+
+
+def _load_file_upload_metersetmap():
+    app_test = utl.load_app("metersetmap")
+    utl.widget(app_test.sidebar.radio, "Config Mode").set_value(
+        "File Upload/Download Only"
+    ).run()
+    utl.assert_no_exception(app_test)
+
+    return app_test
+
+
+def _open_field_plan() -> bytes:
+    """A synthetic RT Plan file: one beam of 100 MU through a 100 mm x 100 mm field.
+
+    It holds what ``Delivery.from_dicom`` reads, with the 80 leaf pair MLCX
+    and ASYMY jaws that it supports.
+    """
+    leaf_pairs = 80
+    leaf_boundaries = [float(mm) for mm in (-200, *range(-195, 200, 5), 200)]
+    jaw_positions = {"RTBeamLimitingDeviceType": "ASYMY", "LeafJawPositions": [-50, 50]}
+    mlc_positions = {
+        "RTBeamLimitingDeviceType": "MLCX",
+        "LeafJawPositions": [-50] * leaf_pairs + [50] * leaf_pairs,
+    }
+    plan = create.dicom_dataset_from_dict(
+        {
+            "SOPClassUID": pydicom.uid.RTPlanStorage,
+            "SOPInstanceUID": pydicom.uid.generate_uid(),
+            "PatientID": "SYNTHETIC",
+            "PatientName": "SYNTHETIC^PLAN",
+            "RTPlanName": "OPEN FIELD",
+            "FractionGroupSequence": [
+                {
+                    "FractionGroupNumber": 1,
+                    "ReferencedBeamSequence": [
+                        {"ReferencedBeamNumber": 1, "BeamMeterset": 100}
+                    ],
+                }
+            ],
+            "BeamSequence": [
+                {
+                    "BeamNumber": 1,
+                    "FinalCumulativeMetersetWeight": 1,
+                    "BeamLimitingDeviceSequence": [
+                        {
+                            "RTBeamLimitingDeviceType": "ASYMY",
+                            "NumberOfLeafJawPairs": 1,
+                        },
+                        {
+                            "RTBeamLimitingDeviceType": "MLCX",
+                            "NumberOfLeafJawPairs": leaf_pairs,
+                            "LeafPositionBoundaries": leaf_boundaries,
+                        },
+                    ],
+                    "NumberOfControlPoints": 2,
+                    "ControlPointSequence": [
+                        {
+                            "ControlPointIndex": 0,
+                            "CumulativeMetersetWeight": 0,
+                            "GantryAngle": 0,
+                            "BeamLimitingDeviceAngle": 0,
+                            "BeamLimitingDevicePositionSequence": [
+                                jaw_positions,
+                                mlc_positions,
+                            ],
+                        },
+                        {"ControlPointIndex": 1, "CumulativeMetersetWeight": 1},
+                    ],
+                }
+            ],
+        }
+    )
+    buffer = io.BytesIO()
+    pydicom.dcmwrite(buffer, plan, enforce_file_format=True)
+
+    return buffer.getvalue()
+
+
+def _assert_calculation_asks_for(app_test, missing: str) -> None:
+    """The calculation stopped before it began, asking for the missing deliveries."""
+    shown = [(element.proto.type, element.value) for element in app_test.exception]
+
+    assert [exception_type for exception_type, _ in shown] == ["InputRequired"], shown
+    assert shown[0][1].startswith(f"There are no {missing} deliveries to compare.")
+    assert utl.count_containing(app_test, "Calculating") == 0
+
+
+def test_run_calculation_without_deliveries_asks_for_both():
+    app_test = _load_file_upload_metersetmap()
+
+    utl.widget(app_test.button, "Run Calculation").click().run()
+
+    _assert_calculation_asks_for(app_test, "reference or evaluation")
+
+
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_run_calculation_without_evaluation_deliveries_asks_for_them():
+    app_test = _load_file_upload_metersetmap()
+    utl.widget(app_test.file_uploader, "Upload DICOM RT Plan File").set_value(
+        ("plan.dcm", _open_field_plan(), "application/dicom")
+    ).run()
+    utl.assert_no_exception(app_test)
+    assert "100.0" in utl.code_values(app_test, "Total MU")
+
+    utl.widget(app_test.button, "Run Calculation").click().run()
+
+    _assert_calculation_asks_for(app_test, "evaluation")
+
+
+def test_empty_monaco_search_does_not_select_a_nonexistent_plan(tmp_path, monkeypatch):
+    from pymedphys._streamlit.apps.metersetmap import _config, _dicom
+
+    monkeypatch.setattr(_dicom.st, "radio", lambda *a, **kw: a[1][1])
+    monkeypatch.setattr(_dicom.st, "text_input", lambda *a, **kw: "")
+    monkeypatch.setattr(_dicom.st, "write", lambda *a, **kw: None)
+    monkeypatch.setattr(_dicom.st_misc, "site_picker", lambda *a, **kw: "site")
+    monkeypatch.setattr(
+        _config, "get_dicom_export_locations", lambda config: {"site": tmp_path}
+    )
+    result = _dicom.dicom_input_method({})
+    assert isinstance(result, dict) and not result
+
+
+def test_invalid_plan_upload_leaves_no_delivery():
+    app_test = _load_file_upload_metersetmap()
+    utl.widget(app_test.file_uploader, "Upload DICOM RT Plan File").set_value(
+        ("invalid.dcm", b"not a plan", "application/dicom")
+    ).run()
+    assert [item.proto.type for item in app_test.exception] == ["WrongFileType"]
+    assert utl.code_values(app_test, "Total MU") == ["0", "0"]
+    assert utl.count_containing(app_test, "Calculating") == 0

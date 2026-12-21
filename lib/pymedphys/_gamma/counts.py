@@ -26,10 +26,11 @@ from dataclasses import dataclass
 
 from pymedphys._imports import numpy as np
 
+from pymedphys._grid.grid import Grid
+
 RESULT_IS_NOT_AN_ARRAY = (
-    "pymedphys.gamma returns a result, not an array. Use result.gamma for the "
-    "gamma values, and result.passed, result.analysed and "
-    "result.percent_passed for the summary."
+    "Pass result.values for the gamma values of a grid. A GammaGrid also "
+    "reports its passed and analysed counts and percent_passed."
 )
 
 _NO_ANALYSED_POINTS = (
@@ -37,16 +38,6 @@ _NO_ANALYSED_POINTS = (
     "gamma value is NaN or masked; check the lower dose cutoff, random_subset, "
     "and any mask."
 )
-
-
-class ResultMarker:
-    """Marks an object that holds gamma values without being an array.
-
-    The counting functions accept arrays. Given one of these, they say where
-    the array and the counts are instead of failing inside NumPy.
-    """
-
-    __slots__ = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +91,31 @@ class GammaPassCounts:
         return 100 * int(self.passed) / int(self.analysed)
 
 
+def _preserve_masks(values, ancestors=()):
+    """Stack from the inside out before NumPy can discard an inner mask."""
+    if isinstance(values, Grid):
+        raise TypeError(RESULT_IS_NOT_AN_ARRAY)
+    if isinstance(values, Mapping):
+        raise TypeError(
+            "gamma is a mapping, not an array of gamma values. Pass one array "
+            "at a time, for example each of its values."
+        )
+    # NumPy also treats objects with just len and indexed access as
+    # sequences. Read each row once, leaving array providers and scalar
+    # values in their original precision.
+    if isinstance(values, (str, bytes, memoryview)) or hasattr(values, "__array__"):
+        return values
+    if not (hasattr(values, "__len__") and hasattr(values, "__getitem__")):
+        return values
+    if id(values) in ancestors:
+        raise ValueError("A gamma sequence cannot contain itself.")
+    ancestors = (*ancestors, id(values))
+    parts = [_preserve_masks(values[i], ancestors) for i in range(len(values))]
+    if any(np.ma.isMaskedArray(item) for item in parts):
+        return np.ma.stack(parts)
+    return parts
+
+
 def gamma_pass_counts(gamma) -> GammaPassCounts:
     """Count the analysed reference points of a gamma array and those that pass.
 
@@ -107,8 +123,8 @@ def gamma_pass_counts(gamma) -> GammaPassCounts:
     that :func:`pymedphys.gamma` did not analyse (below the lower dose
     cutoff, not selected by ``random_subset``, or with NaN dose left out by
     ``exclude_nan_reference``), so they are left out of both counts, as are
-    the masked values of a masked array. Positive infinity is an analysed
-    point that fails.
+    the masked values of a masked array, including arrays nested in lists
+    and tuples. Positive infinity is an analysed point that fails.
 
     Every NaN is taken to mark a point that was not analysed. Gamma from other
     software, or from :func:`pymedphys.gamma` before version 0.42.0, can also
@@ -118,7 +134,7 @@ def gamma_pass_counts(gamma) -> GammaPassCounts:
     Parameters
     ----------
     gamma : array_like
-        Gamma values of any shape, such as the ``gamma`` array of a result
+        Gamma values of any shape, such as the ``values`` array of a result
         from :func:`pymedphys.gamma`, or any part of it, such as the points
         within a region of interest.
 
@@ -141,21 +157,14 @@ def gamma_pass_counts(gamma) -> GammaPassCounts:
     --------
     pymedphys.gamma_percent_passed : The percentage alone.
     """
-    if isinstance(gamma, ResultMarker) or (
-        isinstance(gamma, (list, tuple))
-        and any(isinstance(item, ResultMarker) for item in gamma)
-    ):
-        raise TypeError(RESULT_IS_NOT_AN_ARRAY)
-
-    if isinstance(gamma, Mapping):
-        raise TypeError(
-            "gamma is a mapping, not an array of gamma values. Pass one array "
-            "at a time, for example each of its values."
-        )
-
     # Masked values, like NaN, were not analysed.
-    gamma = np.ma.filled(np.ma.asarray(gamma, dtype=float), np.nan)
-    analysed_gamma = gamma[~np.isnan(gamma)]
+    # Compare in the supplied precision. Narrowing longdouble to float64
+    # can turn the next value above one into a pass.
+    array = np.ma.asarray(_preserve_masks(gamma))
+    if array.dtype.kind not in "biuf":
+        raise TypeError("Gamma values must be real numbers.")
+    unmasked = array.compressed()
+    analysed_gamma = unmasked[~np.isnan(unmasked)]
 
     negative = np.count_nonzero(analysed_gamma < 0)
     if negative:
@@ -181,7 +190,7 @@ def gamma_percent_passed(gamma) -> float:
     Parameters
     ----------
     gamma : array_like
-        Gamma values of any shape, such as the ``gamma`` array of a result
+        Gamma values of any shape, such as the ``values`` array of a result
         from :func:`pymedphys.gamma`, or any part of it.
 
     Returns

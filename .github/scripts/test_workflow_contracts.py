@@ -927,6 +927,15 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("unit-tests", needs(jobs("ci.yml")["summary"]))
         self.assertIn("unit-tests", needs(jobs("release.yml")["publish-pypi"]))
 
+    def test_validator_install_uses_the_same_ubuntu_sources_for_both_commands(self):
+        action = WORKFLOWS.parent / "actions/setup-dicom-validators/action.yml"
+        setup = action.read_text(encoding="utf-8")
+        self.assertIn("ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources", setup)
+        self.assertIn("Dir::Etc::sourcelist=${ubuntu_sources}", setup)
+        self.assertIn("Dir::Etc::sourceparts=-", setup)
+        self.assertIn('apt-get "${apt_options[@]}" update', setup)
+        self.assertIn('apt-get "${apt_options[@]}" install', setup)
+
     def test_the_dicom_validators_must_run(self):
         job = jobs("unit-tests.yml")["dicom-validators"]
         # The corpus tests skip without the validators unless required.

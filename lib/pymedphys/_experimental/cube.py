@@ -231,10 +231,11 @@ def dose_inside_cube(x_dose, y_dose, z_dose, dose, cube):
     y_outside = (y_dose < bounding_box[0][0]) | (y_dose > bounding_box[0][1])
     z_outside = (z_dose < bounding_box[2][0]) | (z_dose > bounding_box[2][1])
 
-    xx, yy, zz = np.meshgrid(
-        x_dose[np.invert(x_outside)],
+    yy, xx, zz = np.meshgrid(
         y_dose[np.invert(y_outside)],
+        x_dose[np.invert(x_outside)],
         z_dose[np.invert(z_outside)],
+        indexing="ij",
     )
 
     where_x = np.where(np.invert(x_outside))[0]
