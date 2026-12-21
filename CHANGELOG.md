@@ -115,6 +115,13 @@ scale of individual changes.**
   recording with the original selection. Repeat uncertain comparisons.
   New iCOM and TRF labels include a count and a short fingerprint of all
   recordings in selection order.
+- **iCOM.** Check for missing deliveries, unexpected folder names, and
+  shortened Patient IDs. Verify suspect records against the original ID.
+  A 10-byte ID could prevent archiving, and an unsupported character could
+  shorten `1234+56` to `1234`. Copy complete raw captures from `live` promptly,
+  including the messages that delimit the delivery. Only the latest 256
+  messages per linac are kept. See "iCOM fields 10 bytes long" below.
+  [PR #2826](https://github.com/pymedphys/pymedphys/pull/2826)
 - **Pinnacle.** Re-export CT, RT Dose, and RT Structure Set together.
   Check the prescription point, the first and last planes, and referenced
   CT instances against original images. Recheck unequal spacing,
@@ -443,6 +450,40 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 
 `pymedphys.gamma` raises `TypeError`, naming the dose and its dtype, for a dose that does not hold bool, integer, or real floating-point values, such as complex, object, or text values. v0.41.0 accepted a complex reference dose and, with the SciPy interpolator, complex, object, text, and bytes evaluation doses holding numbers. A complex dose is refused even when its imaginary parts are zero; pass `dose.real` where that is intended. A dose in extended precision holding a value beyond the range of float64, such as 1e400, raises the `ValueError` for infinite doses during calculation. A grid requires the caller to resolve a dose mask explicitly before calculation. [PR #2848](https://github.com/pymedphys/pymedphys/pull/2848)
 
+### iCOM fields 10 bytes long
+
+Earlier versions skipped fields whose length byte was 10, the byte for a
+newline. `pymedphys icom listen`, `pymedphys.Delivery.from_icom`, and the apps
+that use iCOM records now read these fields. The upgrade leaves existing
+archives unchanged. A complete raw capture can be recovered offline.
+
+- The listener missed deliveries with a 10-byte Patient ID and used
+  `<Patient ID>_None` for a 10-byte Patient Name. IDs and names of 9 or 10
+  characters can be affected, depending on whether the length includes a
+  terminating NUL. Later deliveries with a recovered name go to
+  `<Patient ID>_<Patient Name>`. MetersetMap finds both folders.
+- `Delivery.from_icom` silently returned `None` for 10-byte gantry and
+  collimator angles. It raised an error for 10-byte meterset, leaf, and jaw
+  values, so the listener kept these records under `unknown_error_in_record`.
+  It now archives readable deliveries in the patient's folder.
+
+The listener checks the entire Patient ID at every supported length. If the
+ID is unreadable or changes within a delivery, the listener warns and keeps
+the whole record in `unknown_error_in_record/invalid_patient_id` for manual
+review, even when no monitor units (MU) were delivered.
+
+With a consistent Patient ID, the listener discards readable records with
+two or more samples and no increase in MU. It keeps a single readable sample
+even at zero MU. One reading alone cannot show how much was delivered.
+
+Two linacs can record the same patient in the same second. If the existing
+archive differs or cannot be read for comparison, the listener keeps the
+incoming record in `archive_path_collision/<patient folder>` and logs both
+paths. Check for duplicates when comparison was impossible. MetersetMap
+only searches the patient folders. Check both of these separate locations
+when investigating a missing delivery.
+[PR #2826](https://github.com/pymedphys/pymedphys/pull/2826)
+
 ### Mosaiq treatment sessions follow Mosaiq's rule
 
 The private Mosaiq session helpers in `pymedphys._mosaiq.sessions` now group
@@ -677,6 +718,12 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 - Experimental pseudonymisation now writes Person Name values within DICOM's limit of 64 characters per component group (PS3.5 Table 6.2-1). Previously the family, given, and middle names were each replaced with a hash of about 40 characters, even when empty, so every pseudonymised name was about 126 characters long and pydicom warned about it. Each non-empty name is now the first 20 characters of the same hash, and empty names stay empty. A retained name prefix or suffix is cut to the room left in the 64 characters. Pseudonymised names therefore differ from those written by earlier versions. To link earlier output to new output, truncate each of its family, given, and middle names to 20 characters, and treat the hash an empty name produced as empty. This applies to `pymedphys.experimental.pseudonymisation`, the `pymedphys experimental dicom pseudonymise` command, and the DICOM Pseudonymisation app. [PR #1944](https://github.com/pymedphys/pymedphys/pull/1944)
 - `pymedphys dicom listen` stores objects whose Patient ID contains `% / \ : * ? " < > |` or a control character in a folder with those characters encoded, for example `AB%2F123` for the Patient ID `AB/123`, which earlier versions stored in the nested folders `AB/123`. Objects stored before upgrading stay where they are, so move them, or allow for both layouts, if your workflow finds a patient's files by folder name. [PR #2152](https://github.com/pymedphys/pymedphys/pull/2152)
 - On Linux and macOS, `pymedphys icom listen` now names the archive folder of a patient whose ID or name contains a double quote with `%22` in its place, for example `123456_SMITH, JOHN %22JACK%22`, so later deliveries for such a patient go to a new folder. Earlier versions kept the double quote, which Windows does not allow. [PR #2154](https://github.com/pymedphys/pymedphys/pull/2154)
+- iCOM now reads 10-byte fields. The listener archives deliveries and patient
+  names it previously missed, and `pymedphys.Delivery.from_icom` returns
+  previously missing angles. The listener sets aside records with unreadable
+  or inconsistent Patient IDs of any length and preserves distinct records
+  that share an archive path. See "iCOM fields 10 bytes long" above.
+  [PR #2826](https://github.com/pymedphys/pymedphys/pull/2826)
 
 ### New features and enhancements
 
