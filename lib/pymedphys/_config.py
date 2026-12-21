@@ -50,9 +50,12 @@ def get_config_path(path=None) -> pathlib.Path:
     if path is None:
         path = get_config_dir()
 
-    path = pathlib.Path(path)
+    return _config_chain(pathlib.Path(path) / "config.toml")[-1]
 
-    config_path: pathlib.Path = path.joinpath("config.toml")
+
+def _config_chain(config_path: pathlib.Path) -> list[pathlib.Path]:
+    """Include every redirect and the final path, even if it does not exist."""
+    chain = [config_path]
     visited = set()
 
     while config_path.exists():
@@ -76,8 +79,9 @@ def get_config_path(path=None) -> pathlib.Path:
         # A relative redirect is relative to the file that contains it, not
         # to the directory PyMedPhys happened to be started from.
         config_path = config_path.parent.joinpath(redirect)
+        chain.append(config_path)
 
-    return config_path
+    return chain
 
 
 def get_config(path=None):
@@ -92,28 +96,37 @@ def _lock_path(path: pathlib.Path) -> pathlib.Path:
 
 @contextlib.contextmanager
 def config_for_update(*, per_user: bool = False):
-    """Hold the writer locks from redirect selection through the caller's save.
+    """Keep the selected configuration reachable through the caller's save.
 
-    Pseudonymisation can replace the per-user redirect itself. Mosaiq
-    follows it, so it must also coordinate with other users of the target.
+    A Mosaiq save through A -> B -> C must lock B as well as A and C.
+    Otherwise a pseudonymisation save rooted at B can replace B's redirect
+    with a copy of C that lacks the new site. Pseudonymisation writes only
+    its own root and needs only read access to the source it copies.
     """
     root = get_config_dir() / "config.toml"
-    root_lock = _lock_path(root)
-    with contextlib.ExitStack() as locks:
-        locks.enter_context(exclusive_lock(root_lock))
-        source = get_config_path(root.parent)
-        destination = root if per_user else source
-        target_lock = _lock_path(destination)
-        if target_lock != root_lock:
-            locks.enter_context(exclusive_lock(target_lock))
+    while True:
+        paths = [root] if per_user else _config_chain(root)
+        lock_paths = {_lock_path(path) for path in paths}
+        with contextlib.ExitStack() as locks:
+            # Acquire exclusive locks in the same order for every writer.
+            for lock_path in sorted(lock_paths):
+                locks.enter_context(exclusive_lock(lock_path))
 
-        # Another writer may have updated the target while we waited.
-        try:
-            with open(source, encoding="utf-8-sig") as stream:
-                config = toml.load(stream)
-        except FileNotFoundError:
-            config = {} if per_user else {"version": 0}
-        yield destination, config
+            # A redirect may have changed while we waited. Start again
+            # without holding any locks if the new chain needs another one.
+            chain = _config_chain(root)
+            if not per_user and any(_lock_path(p) not in lock_paths for p in chain):
+                continue
+
+            source = chain[-1]
+            try:
+                with open(source, encoding="utf-8-sig") as stream:
+                    config = toml.load(stream)
+            except FileNotFoundError:
+                config = {} if per_user else {"version": 0}
+            destination = root if per_user else source
+            yield destination, config
+            return
 
 
 def save_config(path: pathlib.Path, config: dict) -> None:

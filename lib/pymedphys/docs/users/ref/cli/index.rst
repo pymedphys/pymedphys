@@ -62,11 +62,17 @@ Two updates to the same Mosaiq site use the last saved connection details.
 Other sites and settings survive. The first writer to create a pepper or
 date offset stores the value that later callers use.
 
-Keep the hidden lock file next to the per-user configuration file
-(``.config.toml.lock``). Mosaiq also uses a lock beside a redirected
-destination. Give writers access to these files. The operating system
-releases the lock when the writer closes the file or exits. An editor
-that ignores these locks can still overwrite changes.
+If A redirects to B and B redirects to C, Mosaiq setup through A locks
+all three files. This keeps the site visible through A even if another
+session saves its first pseudonymisation setting in B, replacing the
+redirect there. Pseudonymisation locks its own per-user file and needs
+only read access to the files it copies settings from.
+
+Keep each lock file beside its configuration file (for example,
+``.config.toml.lock``). Give Mosaiq setup permission to create and open
+these files at every redirect and at the destination. The operating
+system releases a lock when the writer closes the file or exits.
+An editor that ignores these locks can still overwrite changes.
 
 Both tools write a temporary file beside the destination, then replace
 the destination in one operation.

@@ -15,6 +15,7 @@
 
 """Reading a PyMedPhys ``config.toml`` and following its ``redirect`` entries."""
 
+import contextlib
 import functools
 import os
 import pathlib
@@ -103,6 +104,38 @@ def test_config_path_may_be_a_redirect_target_not_yet_created(tmp_path):
     _redirect(tmp_path / "config.toml", "shared/config.toml")
 
     assert _config.get_config_path(tmp_path) == tmp_path / "shared" / "config.toml"
+
+
+def test_save_rechecks_intermediate_redirects_even_when_target_is_unchanged(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(_config, "config_dir_path", lambda: tmp_path)
+    target = _write(tmp_path / "final.toml", "version = 1\n")
+    root = _redirect(tmp_path / "config.toml", "final.toml")
+    middle = _redirect(tmp_path / "another.toml", "final.toml")
+    held = []
+    lock = _config.exclusive_lock
+
+    @contextlib.contextmanager
+    def insert_redirect_before_first_lock(path):
+        if not held:
+            _redirect(root, middle.name)
+        with lock(path):
+            held.append(path.name)
+            try:
+                yield
+            finally:
+                held.pop()
+
+    monkeypatch.setattr(_config, "exclusive_lock", insert_redirect_before_first_lock)
+    with _config.config_for_update() as (path, config):
+        assert path == target
+        assert held == [".another.toml.lock", ".config.toml.lock", ".final.toml.lock"]
+        config["version"] = 2
+        _config.save_config(path, config)
+
+    assert not held
+    assert _config.get_config() == {"version": 2}
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX directory permissions only")

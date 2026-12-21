@@ -506,34 +506,54 @@ def test_concurrent_sites_share_a_redirect_target(config_dir, monkeypatch):
 
 
 @pytest.mark.parametrize("site_first", [True, False])
+@pytest.mark.parametrize("intermediate", [False, True], ids=["same-root", "chained"])
 def test_site_and_pseudonymisation_saves_share_a_lock(
-    config_dir, monkeypatch, site_first
+    config_dir, monkeypatch, site_first, intermediate
 ):
     from pymedphys._experimental.pseudonymisation import strategy
     from pymedphys._streamlit.utilities.mosaiq import save_mosaiq_config_to_file
 
-    target = config_dir / "shared.toml"
+    # A follows B to C. A first-time pseudonymisation save can replace
+    # B's redirect while Mosaiq is writing the site to C.
+    user = threading.local()
+    monkeypatch.setattr(pmp_config, "config_dir_path", lambda: user.directory)
+    pseudo_dir = config_dir
+    if intermediate:
+        pseudo_dir = config_dir / "B"
+        pseudo_dir.mkdir()
+        (config_dir / "config.toml").write_text(
+            "redirect = 'B/config.toml'\n", encoding="utf-8-sig"
+        )
+
+    target = pseudo_dir / "shared.toml"
     target.write_text("version = 1\n", encoding="utf-8")
-    (config_dir / "config.toml").write_text(
+    (pseudo_dir / "config.toml").write_text(
         "redirect = 'shared.toml'\n", encoding="utf-8"
     )
 
     def save_site():
+        user.directory = config_dir
         return save_mosaiq_config_to_file("Ávila", HOSTNAME)
+
+    def save_offset():
+        user.directory = pseudo_dir
+        return get_jitter()
 
     get_jitter = strategy._get_epoch_jitter  # pylint: disable=protected-access
     get_jitter.cache_clear()
     try:
         if site_first:
-            path, jitter = _overlap_saves(monkeypatch, save_site, get_jitter)
+            path, jitter = _overlap_saves(monkeypatch, save_site, save_offset)
             assert path == target
         else:
-            jitter, path = _overlap_saves(monkeypatch, get_jitter, save_site)
-            assert path == config_dir / "config.toml"
+            jitter, path = _overlap_saves(monkeypatch, save_offset, save_site)
+            assert path == pseudo_dir / "config.toml"
+            assert target.read_text(encoding="utf-8") == "version = 1\n"
     finally:
         get_jitter.cache_clear()
 
-    config = pmp_config.get_config()
+    assert pmp_config.get_config_path(config_dir) == pseudo_dir / "config.toml"
+    config = pmp_config.get_config(config_dir)
     assert config["version"] == 1
     assert config["pseudo"]["epoch_jitter"] == jitter
     assert config["site"][0]["name"] == "Ávila"

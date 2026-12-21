@@ -743,7 +743,8 @@ stored as zeros count towards the mean.
   selected file. Experimental pseudonymisation writes UTF-8 to the
   per-user file. Both lock updates and replace the file after writing a
   complete copy, so simultaneous saves retain unrelated settings. Allow
-  creation of lock files and replacement of the destination. Use
+  Mosaiq setup to create lock files beside every redirect and the final
+  file. Both tools need permission to replace their destination. Use
   symbolic links or TOML redirects instead of multiple hard links.
   [PR #2827](https://github.com/pymedphys/pymedphys/pull/2827)
 - A relative `redirect` in `~/.pymedphys/config.toml` is now resolved against
