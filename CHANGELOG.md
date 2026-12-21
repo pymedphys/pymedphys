@@ -48,27 +48,23 @@ URL delimiters, avoiding connection failures or unintended destinations.
 
 ### Mosaiq mean session offsets include zero offsets
 
-The private `pymedphys._mosaiq.sessions.mean_session_offset_for_site` left out
-every session whose offset was zero in all three directions, and averaged the
-other sessions' offsets only. With n of a site's N session offsets at zero,
-each component of the mean was N/(N - n) times its correct value: offsets of
-(2, 0, 0) and (0, 0, 0) gave a mean of (2, 0, 0) instead of (1, 0, 0), and a
-site whose offsets were all zero gave `None`, as if it had no offsets, instead
-of (0, 0, 0). Zero offsets now count towards the mean. Sessions without an
-offset are still left out, and so is a session whose selected offset record has
-any translation missing (SQL NULL, which the database driver returns as
-`None`), as the mean cannot use an incomplete vector: a record with all three
-translations NULL is left out as before, and a record with only some missing is
-now left out instead of raising `TypeError` when its other translations were
-not all zero. The mean treats a stored zero as a known value and NULL as
-missing. No public schema reference was found for how Mosaiq's image review and
-third-party offset entry store a blank translation, so this relies on SQL NULL
-being `None`; a database that stores a blank as 0 is counted as a zero offset.
-**Recalculate mean session offsets for sites with any session offset of
-(0, 0, 0).** `session_offsets_for_site` lists each session's offset, including
-zero offsets, so it shows which sites are affected. A site's mean changes by
-the factor (N - n)/N, or from `None` to (0, 0, 0), only when n of its N
-complete offsets are (0, 0, 0). [PR #2823](https://github.com/pymedphys/pymedphys/pull/2823)
+**Recalculate site means if any session had a recorded offset of (0, 0, 0).**
+Use `session_offsets_for_site` to check the individual offsets. The private
+`pymedphys._mosaiq.sessions.mean_session_offset_for_site` previously left
+zero vectors out of the mean. For example, (2, 0, 0) and (0, 0, 0) gave
+(2, 0, 0). They now give (1, 0, 0).
+
+If n of N complete offsets are zero and `0 < n < N`, multiply the previous
+mean by (N - n)/N to get the corrected mean. A component that was already
+zero because opposite shifts cancelled stays zero. If all complete offsets
+are zero, the result is now (0, 0, 0) instead of `None`.
+
+Sessions without an offset or with any translation missing from the selected
+record are excluded. A partly missing vector with a non-zero component
+previously raised `TypeError`. The function returns `None` when no complete
+offsets remain. It treats SQL NULL as missing and a stored zero as known.
+Check how your Mosaiq installation stores blank translations, as blanks
+stored as zeros count towards the mean. [PR #2823](https://github.com/pymedphys/pymedphys/pull/2823)
 
 ### Head & neck DVH constraint library
 
@@ -835,7 +831,7 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define one ASYMY and one MLCX device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
-- The private `pymedphys._mosaiq.sessions.mean_session_offset_for_site` returns a mean closer to zero for sites with a complete session offset of (0, 0, 0), and (0, 0, 0) instead of `None` for a site whose complete session offsets are all zero; a record with some translations NULL no longer raises `TypeError`; see "Mosaiq mean session offsets include zero offsets" above. [PR #2823](https://github.com/pymedphys/pymedphys/pull/2823)
+- The private `pymedphys._mosaiq.sessions.mean_session_offset_for_site` counts complete zero offsets in the mean. It returns (0, 0, 0) instead of `None` if all complete offsets are zero and skips records with any missing translation. See "Mosaiq mean session offsets include zero offsets" above. [PR #2823](https://github.com/pymedphys/pymedphys/pull/2823)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 - `pymedphys gui` now serves only the computer that runs it. It listens on `127.0.0.1` instead of every network interface, and accepts the WebSocket connections that run the apps only when they are addressed to `localhost` or `127.0.0.1`, which protects those connections against DNS rebinding. To serve other computers, for example from a department server, pass the address to listen on with the new `--address` option, such as `pymedphys gui --address 0.0.0.0`. The apps have no login and handle patient data, so anyone who can reach that address and port can use them, over unencrypted HTTP. The GUI also turns off Streamlit's usage statistics. It passes these settings to Streamlit on the command line, so they override Streamlit's configuration files and environment variables: a `server.address` set there no longer takes effect; use `--address` instead. See [Graphical apps](https://docs.pymedphys.com/en/latest/users/ref/cli/gui.html). [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166), [PR #2167](https://github.com/pymedphys/pymedphys/pull/2167)
 - `pymedphys[mosaiq]` no longer installs attrs, scikit-learn, SQLAlchemy, or toml. Install `pymedphys[trf,mosaiq]` to identify TRF files against Mosaiq, and `pymedphys[user]` for everything else. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
