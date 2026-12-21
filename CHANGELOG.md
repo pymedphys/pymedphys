@@ -232,6 +232,11 @@ scale of individual changes.**
 - **Mosaiq.** Recheck session counts and offsets, including treatments
   exactly three hours apart. Two same-day treatments at 08:00 and 11:00
   now form one session at the default interval, previously two. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
+- **Mosaiq mean offsets.** Recalculate site means if any session had a
+  recorded offset of (0, 0, 0). The private `mean_session_offset_for_site`
+  helper averaged (2, 0, 0) and (0, 0, 0) as (2, 0, 0). It now gives
+  (1, 0, 0). Use `session_offsets_for_site` to check the individual offsets.
+  [PR #2823](https://github.com/pymedphys/pymedphys/pull/2823)
 
 **Update every gamma call.** Supply two named grids and read the
 `GammaGrid` through `result.values`, `result.coords`, and `result.counts`.
@@ -507,6 +512,27 @@ treatments across midnight, QA-mode deliveries, or a department interval
 other than 3 hours. Sites treated once a day at the default interval give
 the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 
+### Mosaiq mean session offsets include zero offsets
+
+The private `pymedphys._mosaiq.sessions.mean_session_offset_for_site` previously
+left zero vectors out of the mean. Changes to the offset search window can
+select a different record for the same session. Recalculate the mean from
+the individual offsets unless both versions selected the same offset records.
+
+With the same records, if n of N complete offsets are zero and `0 < n < N`,
+multiply the previous mean by (N - n)/N to get the corrected mean. A
+component that was already zero because opposite shifts cancelled stays
+zero. If all complete offsets are zero, the result is now (0, 0, 0)
+instead of `None`.
+
+Sessions without an offset or with any translation missing from the selected
+record are excluded. A partly missing vector with a non-zero component
+previously raised `TypeError`. The function returns `None` when no complete
+offsets remain. It treats SQL NULL as missing and a stored zero as known.
+Check how your Mosaiq installation stores blank translations, as blanks
+stored as zeros count towards the mean.
+[PR #2823](https://github.com/pymedphys/pymedphys/pull/2823)
+
 ### (Potentially) breaking changes
 
 - **DICOM deletion.** `pymedphys dicom anonymise`,
@@ -552,6 +578,8 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   only for an in-plane comparison. Replacing values, interpolation of
   gamma, and reductions can discard specialised metadata. Use counts
   on a selected `GammaGrid` before deriving other fields.
+  [PR #2870](https://github.com/pymedphys/pymedphys/pull/2870),
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **Angles and assignment.** Supply distinct spatial targets. Signed
   ±180° denote one spatial position. Selection uses shortest circular
   distance and keeps a whole positive-MU run together. Splits require
@@ -665,6 +693,11 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define exactly one ASYMY and one MLCX device and no other limiting device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
+- The private `pymedphys._mosaiq.sessions.mean_session_offset_for_site` counts
+  complete zero offsets in the mean. It returns (0, 0, 0) instead of `None`
+  if all complete offsets are zero and skips records with any missing
+  translation. See "Mosaiq mean session offsets include zero offsets" above.
+  [PR #2823](https://github.com/pymedphys/pymedphys/pull/2823)
 - `pymedphys gui` now serves only the computer that runs it. It listens on `127.0.0.1` instead of every network interface, and accepts the WebSocket connections that run the apps only when they are addressed to `localhost` or `127.0.0.1`, which protects those connections against DNS rebinding. To serve other computers, for example from a department server, pass the address to listen on with the new `--address` option, such as `pymedphys gui --address 0.0.0.0`. The apps have no login and handle patient data, so anyone who can reach that address and port can use them, over unencrypted HTTP. The GUI also turns off Streamlit's usage statistics. It passes these settings to Streamlit on the command line, so they override Streamlit's configuration files and environment variables: a `server.address` set there no longer takes effect; use `--address` instead. See [Graphical apps](https://docs.pymedphys.com/en/latest/users/ref/cli/gui.html). [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166), [PR #2167](https://github.com/pymedphys/pymedphys/pull/2167)
 - `pymedphys[mosaiq]` no longer installs attrs, scikit-learn, SQLAlchemy, or toml. Install `pymedphys[trf,mosaiq]` to identify TRF files against Mosaiq, and `pymedphys[user]` for everything else. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
 - PyMedPhys 0.42.0 drops the `comparables`, `dev`, `docs`, `doctests`, and
@@ -1095,12 +1128,79 @@ Shapely 1.7 or later, and toml.
 
 ### News around this release
 
+#### Contributor acknowledgements
+
+We thank the contributors whose work came together in
+[PR #2880](https://github.com/pymedphys/pymedphys/pull/2880).
+
+- [Jeffrey D. Cooney](https://github.com/jdotc1) kept summed RT Dose
+  downloads out of shared static files and uploaded filenames out of
+  error messages in the dose summation app.
+  [PR #2746](https://github.com/pymedphys/pymedphys/pull/2746),
+  [PR #2751](https://github.com/pymedphys/pymedphys/pull/2751)
+- [Chen-Yang Su](https://github.com/chenyangsu) corrected gantry angle
+  selection across ±180° in MetersetMaps and tested that each period
+  of irradiation stays together.
+  [PR #2765](https://github.com/pymedphys/pymedphys/pull/2765)
+- [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+  contributed fixes and tests for beam selection and rotation
+  ([#2813](https://github.com/pymedphys/pymedphys/pull/2813),
+  [#2815](https://github.com/pymedphys/pymedphys/pull/2815),
+  [#2843](https://github.com/pymedphys/pymedphys/pull/2843)).
+  The MetersetMap contributions cover crossed leaves and jaws and
+  tests for unequal leaf widths
+  ([#2824](https://github.com/pymedphys/pymedphys/pull/2824),
+  [#2825](https://github.com/pymedphys/pymedphys/pull/2825)).
+  Other contributions cover contour matching, dose summation, and the RT viewer
+  ([#2820](https://github.com/pymedphys/pymedphys/pull/2820),
+  [#2828](https://github.com/pymedphys/pymedphys/pull/2828),
+  [#2832](https://github.com/pymedphys/pymedphys/pull/2832)),
+  MapCHECK coordinates ([#2835](https://github.com/pymedphys/pymedphys/pull/2835)),
+  and Pinnacle dose geometry ([#2817](https://github.com/pymedphys/pymedphys/pull/2817)).
+  Marchant also supplied [examples of rounded beam entry positions and
+  keyhole contours](https://github.com/pymedphys/pymedphys/pull/2880#issuecomment-7765568750)
+  and identified errors in CT reconstruction from raw Pinnacle pixels.
+  Pinnacle CT export requires the original DICOM images.
+  [PR #2819](https://github.com/pymedphys/pymedphys/pull/2819),
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+
+We also thank the contributors who made these changes in separate pull requests.
+
+- [Vishu](https://github.com/httpsVishu) made the spline bounds explicit
+  for both adjusted fits in `calculate_deformability`. The bounds match
+  those SciPy inferred in 0.41.0 from the data and the test point.
+  The initial fit already used these bounds.
+  [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255)
+- [Jeffrey D. Cooney](https://github.com/jdotc1) disabled disk caching in
+  the RT viewer and made the dose summation app stop at the first
+  patient ID mismatch. The Monaco archive filter now
+  ignores case when excluding `*.dcm`, `*.dicom`, and `demographic.*`.
+  Check archive contents before sharing them.
+  [PR #2745](https://github.com/pymedphys/pymedphys/pull/2745),
+  [PR #2747](https://github.com/pymedphys/pymedphys/pull/2747),
+  [PR #2748](https://github.com/pymedphys/pymedphys/pull/2748)
+- Jeffrey also limited reuse of Mosaiq connections to the current
+  Streamlit session and removed shared caching of query rows in the
+  Mosaiq to CSV app. Sites still control access to the database.
+  [PR #2750](https://github.com/pymedphys/pymedphys/pull/2750),
+  [PR #2752](https://github.com/pymedphys/pymedphys/pull/2752)
+- Jeffrey made new `~/.pymedphys` directories private on POSIX systems.
+  Review existing permissions separately. Diagnostic ZIP copies now skip
+  occupied filenames, and the DICOM listener rejects series directories
+  that resolve outside the configured storage folder.
+  [PR #2683](https://github.com/pymedphys/pymedphys/pull/2683),
+  [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
+  [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
+
+#### Project news
+
 - The project overview now links to the gamma stability policy and migration examples for 0.41.0 scripts. Its licence summary identifies the terms covering the bundled code and data. [PR #2855](https://github.com/pymedphys/pymedphys/pull/2855)
 
 - The README and documentation home page share a team roster that lists the
   maintainers, thanks recent contributors, and records earlier contributions.
   [PR #2799](https://github.com/pymedphys/pymedphys/pull/2799), [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033),
-  [PR #2854](https://github.com/pymedphys/pymedphys/pull/2854)
+  [PR #2854](https://github.com/pymedphys/pymedphys/pull/2854),
+  [PR #2883](https://github.com/pymedphys/pymedphys/pull/2883)
 - PyMedPhys no longer has a Discourse group. Forum-like conversation and
   collaboration have moved to [GitHub Discussions](https://github.com/pymedphys/pymedphys/discussions).
   [PR #1896](https://github.com/pymedphys/pymedphys/pull/1896)
@@ -1147,7 +1247,14 @@ Shapely 1.7 or later, and toml.
 - **[Contributor facing only]** Merge-queue validation uses the quick Ubuntu/Python 3.14 unit matrix while retaining every integration, database and security check. Main, releases and PRs labelled `full-test` retain the full OS/Python matrix. This avoids repeating all 12 environments immediately before and after each merge; platform failures discovered on main are corrected or reverted there. [PR #2249](https://github.com/pymedphys/pymedphys/pull/2249)
 - **[Contributor facing only]** CI no longer runs on a push to `main`: the merge queue updates `main` to the commit its merge group already tested, and each merge's run had put the full OS/Python matrix's jobs ahead of the next merge group, which then reached the queue's two-hour limit. The full matrix, with every other CI check, runs on `main` each night at 15:37 UTC instead, and anyone with write access can start the same run on any branch from the **Actions** tab. A failure of the nightly or a manual run on `main` opens or comments on the "CI failed on main" issue, and a later run waits for a running nightly or manual run instead of cancelling it. The security scan still runs on each push to `main`, and no time limit changes. [PR #2591](https://github.com/pymedphys/pymedphys/pull/2591)
 - **[Contributor facing only]** The merge queue no longer loses runners to builds it has abandoned or to a selection step that chooses nothing. When the queue drops a merge group, because a group ahead of it failed or timed out, the new `Merge Queue Cleanup` workflow cancels that group's unfinished CI and security runs; until now they ran on for hours and held runners that the rebuilt groups needed, so those groups reached the queue's time limit in turn. Merge groups also skip the `changes` job of CI and the security scan, which always chose every check there, so their checks start without first waiting for a runner for it; the summaries require every check to run and pass in a merge group. Pull requests choose their checks as before. [PR #2686](https://github.com/pymedphys/pymedphys/pull/2686)
-- **[Contributor facing only]** TCIA page-fetch tests now verify that the HTML byte limit accepts an exactly sized response, rejects oversized responses after a bounded read without retrying, and closes both response streams. [PR #2697](https://github.com/pymedphys/pymedphys/pull/2697)
+- **[Contributor facing only]** [Jeffrey D. Cooney](https://github.com/jdotc1)
+  added checks for duplicate filenames in Imaging Data Commons downloads
+  and a 1 MiB limit on the TCIA index page read by the MIDI-B answer key
+  tool. The TCIA tests check that a response at the limit succeeds, an
+  oversized response fails without retrying, and both streams close.
+  [PR #2680](https://github.com/pymedphys/pymedphys/pull/2680),
+  [PR #2681](https://github.com/pymedphys/pymedphys/pull/2681),
+  [PR #2697](https://github.com/pymedphys/pymedphys/pull/2697)
 - **[Contributor facing only]** Merge-group builds no longer run the de-identification corpus with the `dicom` extra alone or at the NumPy and pandas minimum versions. Those twelve jobs took most of each build's runner time, and the risks they check, a package missing from the extra or a behaviour that differs at the minimum versions, change with dependency inputs, so they now run nightly, on manual runs and releases, with the `full-test` label, and on pull requests that change dependency inputs, CI configuration, `_extras.py`, `_imports/` or `_vendor/`. The Ubuntu/Python 3.14 run still runs every corpus test on every pull request and merge group, and a new static test, run with every unit-test run, fails when DICOM code imports an optional package that neither the `dicom` extra nor the base install provides. The DICOM validation jobs' dicom3tools install now has time limits and three attempts, so a hung package-index download no longer holds the job to its time limit. [PR #2688](https://github.com/pymedphys/pymedphys/pull/2688)
 - **[Contributor facing only]** Merge groups no longer run the Windows and macOS tests of the CI tooling in `.github/scripts`; on 23 Nov 2026 a shortage of GitHub's macOS runners left one such job without a runner and dropped a merge group. Pull requests that change the tooling, main's nightly and manual runs, and releases still run them on both platforms, and Ubuntu's tooling tests still run in every merge group. [PR #2689](https://github.com/pymedphys/pymedphys/pull/2689)
 - **[Contributor facing only]** The unit tests' `ct-defacing-variants` part builds each of its module's runs on one pytest worker. Its tests move, unchanged, into two classes by the runs they share, and the part runs with `--dist loadscope`, which keeps each class on one worker, so only the defaced run that both classes compare with is built on both; with `worksteal`, both workers could build any of the runs, each taking minutes, which took the part past its 30-minute limit at the NumPy and pandas minimum versions. Every other part keeps `worksteal`, and no time limit changes. [PR #2692](https://github.com/pymedphys/pymedphys/pull/2692)
