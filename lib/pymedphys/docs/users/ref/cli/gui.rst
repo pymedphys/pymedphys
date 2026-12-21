@@ -56,10 +56,12 @@ appears as ``YAMADA, Tarou``.
 
 - A family name alone takes priority. ``Yamada=山田^太郎`` gives ``YAMADA``.
   An explicitly empty given name keeps the comma, as in ``Sample^^Middle``.
-- With no alphabetic name, the first other form containing ``^`` supplies
-  the label. For example, ``=山田^太郎`` gives ``山田, 太郎``. Otherwise the
-  first form with text appears in upper case.
-- An empty name appears as ``(no patient name)``.
+- MetersetMap skips forms with neither a family nor a given name.
+  If it skips the alphabetic form, it prefers the first usable form
+  containing ``^`` (``=山田^太郎`` gives ``山田, 太郎``). Otherwise it shows
+  the first available family name in upper case. For example,
+  ``=山田=^^ミドル`` gives ``山田`` because the last form has only a middle name.
+- If no form has a family or given name, the label is ``(no patient name)``.
 
 Check the patient ID against the source plan, especially if a font cannot
 display the name. Recheck earlier reports whose labels mixed forms. The

@@ -687,9 +687,9 @@ stored as zeros count towards the mean.
 - **Patient names.** The MetersetMap and experimental Electrons apps
   format only the part before the first `=` in a multipart name.
   The MetersetMap DICOM importer keeps an alphabetic surname alone
-  (`Yamada=山田^太郎` gives `YAMADA`). With no alphabetic group it can
-  use a later form (`=山田^太郎` gives `山田, 太郎`). Empty names show
-  `(no patient name)`. The private `convert_patient_name` raises
+  (`Yamada=山田^太郎` gives `YAMADA`). It skips forms without a family
+  or given name (`=山田=^^ミドル` gives `山田`). If none qualifies, it
+  shows `(no patient name)`. The private `convert_patient_name` raises
   `ValueError` if the first group lacks a recognised separator.
   [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)

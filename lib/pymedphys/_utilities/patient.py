@@ -50,13 +50,20 @@ def convert_patient_name(original_patient_name):
 NO_PATIENT_NAME_LABEL = "(no patient name)"
 
 
+def _has_family_or_given_name(group):
+    # A middle name, prefix, or suffix alone would format as just ", ".
+    separator = "^" if "^" in group else ", "
+    return any(part.strip() for part in group.split(separator, 2)[:2])
+
+
 def convert_dicom_patient_name_for_display(person_name):
     """Format a DICOM Person Name as a label, whatever component groups it has.
 
     Prefer the alphabetic group, including a family name on its own.
     DICOM PS3.5 Section 6.2.1.2 permits an absent alphabetic group.
-    In that case, use a later group containing a component separator,
-    then the first group with text. An empty name gets a placeholder.
+    Ignore groups with neither a family nor a given name. If the alphabetic
+    group is unusable, prefer a later group with a caret, then the first
+    remaining family name. Use a placeholder if none qualifies.
 
     Parameters
     ----------
@@ -70,13 +77,13 @@ def convert_dicom_patient_name_for_display(person_name):
         unusual name still loads.
     """
     alphabetic, *other_groups = str(person_name).split("=")
-    if alphabetic.strip(" ^"):
+    if _has_family_or_given_name(alphabetic):
         try:
             return convert_patient_name(alphabetic)
         except ValueError:
             return alphabetic.strip().upper()
 
-    groups = [group for group in other_groups if group.strip(" ^")]
+    groups = [group for group in other_groups if _has_family_or_given_name(group)]
     for group in groups:
         if "^" in group:
             return convert_patient_name(group)

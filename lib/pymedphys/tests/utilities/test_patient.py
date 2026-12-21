@@ -106,8 +106,15 @@ def test_convert_patient_name_without_alphabetic_given_name(person_name):
         # An alphabetic group is formatted as before
         ("Yamada^Tarou=山田^太郎=やまだ^たろう", "YAMADA, Tarou"),
         ("Sample^^Middle=山田^太郎", "SAMPLE, "),
-        # The alphabetic group is absent: first group that has a "^"
+        # Only the first two components of each group appear in the label.
         ("=山田^太郎=やまだ^たろう", "山田, 太郎"),
+        ("=山田=^^ミドル", "山田"),
+        ("=山田=^たろう", ", たろう"),
+        ("^^Middle=山田^太郎", "山田, 太郎"),
+        ("^^Middle=山田=やまだ", "山田"),
+        ("= ^ ^Middle=やまだ", "やまだ"),
+        ("^^Middle=^^ミドル=^^^Dr", NO_PATIENT_NAME_LABEL),
+        ("=^^Middle", NO_PATIENT_NAME_LABEL),
         # The alphabetic group has a family name only
         ("Sample=山田^太郎", "SAMPLE"),
         ("Sample=山田^太郎=やまだ^たろう", "SAMPLE"),
