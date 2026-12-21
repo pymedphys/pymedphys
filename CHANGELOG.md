@@ -105,6 +105,11 @@ scale of individual changes.**
   reuse the preceding score. Check beam types and control point order
   against the original plan. The supported geometry requires Millennium
   120 leaf boundaries.
+- **MetersetMap searches.** Recheck the files selected for comparisons
+  that used wildcards or brackets in a patient ID. A search for `PAT*`
+  could include another patient’s records. Repeat any uncertain comparison
+  with one full ID as stored in the filename or folder.
+  [PR #2787](https://github.com/pymedphys/pymedphys/pull/2787)
 - **MetersetMaps.** Recompute integer sweeps, crossed apertures, and
   unequal-width leaf banks. A 200 mm sweep over 100 MU could give
   100 MU at the centre instead of 50 MU. Its corrected integral is
@@ -590,6 +595,13 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880),
   [#2817](https://github.com/pymedphys/pymedphys/pull/2817),
   [#2819](https://github.com/pymedphys/pymedphys/pull/2819)
+- **Patient ID searches.** MetersetMap matches one full ID literally in
+  Monaco DICOM exports, iCOM archives, and indexed TRF files. `*`, `?`,
+  and brackets no longer expand patterns. Directory separators, NUL,
+  `.`, and `..` as standalone components are refused. Use the stored
+  prefix if export or indexing changed the ID. Platform case rules still
+  apply. [PR #2673](https://github.com/pymedphys/pymedphys/pull/2673),
+  [PR #2787](https://github.com/pymedphys/pymedphys/pull/2787)
 - **MetersetMap app.** The app identifies which deliveries are missing
   before starting a comparison. Load both to continue. An empty comparison has
   no pass percentage. Reports identify the sample, clipping, and early

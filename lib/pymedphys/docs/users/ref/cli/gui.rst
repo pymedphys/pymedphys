@@ -45,6 +45,21 @@ without ``--address``, ``server.allowedHosts`` to Streamlit on the command
 line, so these settings override Streamlit's configuration files and
 environment variables.
 
+Finding MetersetMap records
+---------------------------
+
+When searching Monaco DICOM exports, iCOM archives, or indexed TRF files,
+enter one full patient ID as stored before the underscore in the filename
+or folder. Check the stored prefix if export or indexing changed the ID.
+The search follows the platform's usual case rules. For example, on
+Windows, ``pat001`` normally finds ``PAT001_plan.dcm``.
+
+The search treats ``*``, ``?``, and brackets literally. It rejects directory
+separators, a null character, and the IDs ``.`` and ``..``. Check the records
+used in earlier comparisons that relied on patterns. A wildcard could
+select files from several patients. Verify each selection against the
+source records and repeat uncertain comparisons.
+
 Command line options
 --------------------
 
