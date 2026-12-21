@@ -48,7 +48,39 @@ URL delimiters, avoiding connection failures or unintended destinations.
 
 ### iCOM fields 10 bytes long
 
-**Check the iCOM archive for missing deliveries and unexpected folder names.** The upgrade applies to messages as they are processed and leaves the archives written by earlier versions as they are. The listener's `live` folder keeps the latest 256 raw messages from each linac, so a recent delivery that an earlier version did not archive can still be recovered from them: copy any complete raw capture promptly, including the messages that delimit the delivery, before newer messages replace it, so that it can be recovered offline. `pymedphys icom listen`, `pymedphys.Delivery.from_icom` and the apps that use iCOM records now read iCOM fields whose value is 10 bytes long. Earlier versions did not match such a field's length, 10, which is the byte for a newline, and treated the field as missing. The listener did not archive a delivery whose Patient ID field was 10 bytes long, and named the archive folder `<Patient ID>_None` when the Patient Name field was; `Delivery.from_icom` returned `None` for gantry and collimator angles of 10 bytes. None of these raised an error. Meterset, leaf and jaw values of 10 bytes did raise an error, so the listener archived those deliveries under `unknown_error_in_record`; it now archives them like any other delivery. Patient IDs and names of 9 or 10 characters can be affected, depending on how the iCOM stream stores them. Later deliveries for a patient whose name was affected go to a new folder, `<Patient ID>_<Patient Name>`; the MetersetMap app finds both folders. An archive is named after the start second of its delivery. The listener no longer replaces a different record that already has the same path, which two linacs can share when they record the same patient in the same second: it keeps the new record in `archive_path_collision/<patient folder>` and logs a warning that names both files. The MetersetMap app does not list records in `archive_path_collision`, because it searches only the patient folders. Fields of any other length are read as before. [PR #2826](https://github.com/pymedphys/pymedphys/pull/2826)
+**Check for missing deliveries, shortened Patient IDs, and unexpected archive
+folders.** Verify the full ID against the original record before using a
+suspect delivery. The upgrade leaves existing archives unchanged. The
+listener's `live` folder holds the last 256 raw messages from each linac.
+To recover a missed delivery offline, copy a complete capture, including the
+messages that delimit the delivery, before newer messages replace it.
+
+Earlier versions skipped fields whose length byte was 10, the byte for a
+newline. These fields are now read by `pymedphys icom listen`,
+`pymedphys.Delivery.from_icom`, and the apps that use iCOM records.
+
+- The listener missed deliveries with a 10-byte Patient ID and used
+  `<Patient ID>_None` for a 10-byte Patient Name. IDs and names of 9 or 10
+  characters can be affected, depending on whether the length includes a
+  terminating NUL. Later deliveries with a recovered name go to
+  `<Patient ID>_<Patient Name>`. MetersetMap finds both folders.
+- `Delivery.from_icom` silently returned `None` for 10-byte gantry and
+  collimator angles. It raised an error for 10-byte meterset, leaf, and jaw
+  values, so the listener kept these records under `unknown_error_in_record`.
+  It now archives readable deliveries in the patient's folder.
+
+The listener checks the entire Patient ID at every supported length. An
+unsupported character could previously shorten an ID such as `1234+56` to
+`1234`, making the delivery appear under another patient's ID. If an ID is
+unreadable or changes within a delivery, the listener warns and keeps the
+whole record in `unknown_error_in_record/invalid_patient_id` for manual review.
+
+Two linacs can record the same patient in the same second. If a different
+record already occupies the archive path, the listener keeps the new record
+in `archive_path_collision/<patient folder>` and logs both paths. MetersetMap
+only searches the patient folders. Check both of these separate locations
+when investigating a missing delivery.
+[PR #2826](https://github.com/pymedphys/pymedphys/pull/2826)
 
 ### Head & neck DVH constraint library
 
@@ -815,7 +847,12 @@ An evaluation dose of any real dtype is calculated in float64 too. In v0.41.0, t
 
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define one ASYMY and one MLCX device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
-- iCOM fields whose value is 10 bytes long are now read rather than treated as missing; see "iCOM fields 10 bytes long" above. `pymedphys icom listen` archives deliveries that it did not archive before, names archive folders after Patient Names that it recorded as `None`, and archives in the patient's folder deliveries that it put under `unknown_error_in_record`. It keeps, rather than replaces, a different record that already has the same archive path. `pymedphys.Delivery.from_icom` returns gantry and collimator angles that it returned as `None`. [PR #2826](https://github.com/pymedphys/pymedphys/pull/2826)
+- iCOM now reads 10-byte fields. The listener archives deliveries and patient
+  names it previously missed, and `pymedphys.Delivery.from_icom` returns
+  previously missing angles. The listener sets aside records with unreadable
+  or inconsistent Patient IDs of any length and preserves distinct records
+  that share an archive path. See "iCOM fields 10 bytes long" above.
+  [PR #2826](https://github.com/pymedphys/pymedphys/pull/2826)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 - `pymedphys gui` now serves only the computer that runs it. It listens on `127.0.0.1` instead of every network interface, and accepts the WebSocket connections that run the apps only when they are addressed to `localhost` or `127.0.0.1`, which protects those connections against DNS rebinding. To serve other computers, for example from a department server, pass the address to listen on with the new `--address` option, such as `pymedphys gui --address 0.0.0.0`. The apps have no login and handle patient data, so anyone who can reach that address and port can use them, over unencrypted HTTP. The GUI also turns off Streamlit's usage statistics. It passes these settings to Streamlit on the command line, so they override Streamlit's configuration files and environment variables: a `server.address` set there no longer takes effect; use `--address` instead. See [Graphical apps](https://docs.pymedphys.com/en/latest/users/ref/cli/gui.html). [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166), [PR #2167](https://github.com/pymedphys/pymedphys/pull/2167)
 - `pymedphys[mosaiq]` no longer installs attrs, scikit-learn, SQLAlchemy, or toml. Install `pymedphys[trf,mosaiq]` to identify TRF files against Mosaiq, and `pymedphys[user]` for everything else. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)

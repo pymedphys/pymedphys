@@ -15,6 +15,9 @@
 
 import logging
 import lzma
+import struct
+
+from pymedphys._imports import pytest
 
 from pymedphys._data import download
 from pymedphys._icom import patients
@@ -44,6 +47,91 @@ def _icom_field(key, text):
     value, and the value, which ends in a NUL."""
     value = text.encode() + b"\x00"
     return key + len(value).to_bytes(4, "little") + value
+
+
+def _delivery_point(index, identifier, mu):
+    """Build a readable point with a bare or NUL-terminated Patient ID."""
+
+    def field(group, element, kind, value):
+        key = struct.pack("<HH", group, element) + kind
+        return key + len(value).to_bytes(4, "little") + value
+
+    def position(element, value):
+        return field(0x300A, element, b"DS\x00R", value)
+
+    return (
+        _icom_item(index)
+        + field(0x0010, 0x0020, b"LO\x00P", identifier)
+        + field(0x0010, 0x0010, b"PN\x00P", b"TEST, QA")
+        + field(0x3008, 0x0032, b"DS\x00R", mu)
+        + position(0x011E, b"180.000000")
+        + position(0x0120, b"17.5")
+        + position(0x00B8, b"MLCX")
+        + position(0x011C, b"1.0") * 160
+        + position(0x00B8, b"ASYMY")
+        + position(0x011C, b"-2.0")
+        + position(0x011C, b"3.5")
+    )
+
+
+@pytest.mark.parametrize("identifier", [b"1234+5678\x00", b"1234+56789"])
+def test_invalid_id_cannot_archive_a_readable_delivery_under_its_prefix(
+    tmp_path, caplog, identifier
+):
+    listener = patients.PatientIcomData(tmp_path)
+    points = [
+        _delivery_point(i, identifier, mu) for i, mu in enumerate((b"0.0", b"1.5"))
+    ]
+    raw = b"".join(points)
+    assert patients.validate_data(raw).mu[-1] == 1.5
+    for point in points:
+        listener.update_data(IP, point)
+    listener.update_data(IP, _icom_item(2))
+
+    # MetersetMap searches for this shorter ID using the same glob.
+    assert not list(tmp_path.glob("1234_*/*.xz"))
+    (archive,) = tmp_path.rglob("*.xz")
+    assert archive.parent.name == "invalid_patient_id"
+    assert _decompressed(archive) == raw
+    assert "Patient ID" in caplog.text
+
+
+def test_invalid_ids_in_the_same_second_do_not_overwrite_each_other(tmp_path):
+    first = _icom_item(0, patient_id="1234+5678")
+    second = _icom_item(0, patient_id="1234/5678")
+    for item in (first, second, second):
+        patients.save_patient_data(START, [item], tmp_path)
+
+    archives = sorted(tmp_path.rglob("*.xz"))
+    assert len(archives) == 2
+    assert {_decompressed(path) for path in archives} == {first, second}
+    assert not list(tmp_path.glob("1234_*/*.xz"))
+
+
+@pytest.mark.parametrize("middle_id", [b"1234+56789", b"9876543210"])
+def test_ambiguous_delivery_stays_together_until_the_next_delimiter(
+    tmp_path, middle_id
+):
+    listener = patients.PatientIcomData(tmp_path)
+    valid = b"1234567890"
+    points = [
+        _delivery_point(0, valid, b"0.0"),
+        _delivery_point(1, middle_id, b"1.5"),
+        _delivery_point(2, valid, b"3.0"),
+    ]
+    for point in points:
+        listener.update_data(IP, point)
+    listener.update_data(IP, _icom_item(3))
+    (quarantined,) = tmp_path.rglob("*.xz")
+    assert quarantined.parent.name == "invalid_patient_id"
+    assert _decompressed(quarantined) == b"".join(points)
+
+    following = [_delivery_point(4, valid, b"0.0"), _delivery_point(5, valid, b"2.0")]
+    for point in following:
+        listener.update_data(IP, point)
+    listener.update_data(IP, _icom_item(6))
+    (archive,) = tmp_path.glob("1234567890_*/*.xz")
+    assert _decompressed(archive) == b"".join(following)
 
 
 def test_patient_folder_name_is_valid_on_windows(tmp_path):

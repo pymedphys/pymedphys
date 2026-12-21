@@ -89,16 +89,48 @@ def _write_archive(filename, data, output_dir):
         )
 
 
+def _delivery_patient_id(patient_data):
+    """Only file a delivery under an ID that agrees across all its messages."""
+    patient_id = None
+    try:
+        for item in patient_data:
+            _, current_id = extract.extract(item, "Patient ID")
+            if current_id is None:
+                return None
+            if patient_id is not None and current_id != patient_id:
+                return None
+            patient_id = current_id
+    except extract.InvalidPatientID:
+        return None
+
+    return patient_id
+
+
 def save_patient_data(start_timestamp, patient_data, output_dir: pathlib.Path):
-    _, patient_id = extract.extract(patient_data[0], "Patient ID")
+    reformatted_timestamp = (
+        start_timestamp.replace(":", "").replace("T", "_").replace("-", "")
+    )
+    data = b"".join(patient_data)
+    patient_id = _delivery_patient_id(patient_data)
+    if patient_id is None:
+        directory = output_dir / "unknown_error_in_record" / "invalid_patient_id"
+        directory.mkdir(parents=True, exist_ok=True)
+        filename = directory / f"{reformatted_timestamp}.xz"
+        logging.warning(
+            "Invalid or inconsistent Patient ID. Saving the record within %s.",
+            filename,
+        )
+        _write_archive(filename, data, output_dir)
+        return
 
     logging.debug(
         "When preparing patient record to be saved, the patient id was %(patient_id)s",
         {"patient_id": patient_id},
     )
 
-    for data in patient_data:
-        _, patient_name = extract.extract(data, "Patient Name")
+    patient_name = None
+    for item in patient_data:
+        _, patient_name = extract.extract(item, "Patient Name")
         if patient_name is not None:
             break
 
@@ -117,14 +149,7 @@ def save_patient_data(start_timestamp, patient_data, output_dir: pathlib.Path):
         {"patient_dir": patient_dir},
     )
 
-    reformatted_timestamp = (
-        start_timestamp.replace(":", "").replace("T", "_").replace("-", "")
-    )
     filename = patient_dir.joinpath(f"{reformatted_timestamp}.xz")
-
-    data = b""
-    for item in patient_data:
-        data += item
 
     try:
         delivery = validate_data(data)
@@ -186,7 +211,14 @@ class PatientIcomData:
             self._data[ip] = [data]
 
         timestamp = data[8:26].decode()
-        shrunk_data, patient_id = extract.extract(data, "Patient ID")
+        try:
+            shrunk_data, patient_id = extract.extract(data, "Patient ID")
+            has_patient = patient_id is not None
+        except extract.InvalidPatientID:
+            # An unreadable ID is not an end marker. Keep the delivery together
+            # so save_patient_data can set the whole record aside.
+            shrunk_data, patient_id = data, None
+            has_patient = True
         shrunk_data, patient_name = extract.extract(shrunk_data, "Patient Name")
         shrunk_data, machine_id = extract.extract(shrunk_data, "Machine ID")
         logging.info(  # pylint: disable = logging-fstring-interpolation
@@ -200,7 +232,7 @@ class PatientIcomData:
         except KeyError:
             usage_start = None
 
-        if patient_id is not None:
+        if has_patient:
             if usage_start is None:
                 self._current_patient_data[ip] = []
 
