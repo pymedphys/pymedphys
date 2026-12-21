@@ -211,6 +211,8 @@ support.
 .. _`Derek Lane`: https://github.com/dg1an3
 .. _`DLaneAtElekta`: https://github.com/DLaneAtElekta
 
+* `Chen-Yang Su <https://github.com/chenyangsu>`_
+
 * `Marchant Van der Walt <https://github.com/kkushsyndrome-stack>`_
 
 * `Vishu`_
