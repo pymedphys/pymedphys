@@ -260,6 +260,19 @@ def test_mean_session_offset_counts_zero_offsets(monkeypatch, offsets, expected)
     assert (None if mean is None else mean.tolist()) == expected
 
 
+def test_mean_uses_the_offsets_selected_in_each_session_window():
+    # The first window starts at 09:00:30. Dropping the seconds would
+    # select 6 instead of 2, even though the two sessions are unchanged.
+    tx = [at(10) + timedelta(seconds=30), at(10, days=1)]
+    offsets = [
+        (at(9) + timedelta(seconds=10), 6.0, 0.0, 0.0),
+        (at(9.5), 2.0, 0.0, 0.0),
+        (at(9.5, days=1), 0.0, 0.0, 0.0),
+    ]
+    mean = mean_session_offset_for_site(FakeConnection(tx, offsets=offsets), 1)
+    np.testing.assert_array_equal(mean, [1.0, 0.0, 0.0])
+
+
 def mean_offset_from_rows(rows):
     """Mean offset for one session per row, each imaged just before treatment"""
     tx = [at(10, days=day) for day in range(len(rows))]

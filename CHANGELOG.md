@@ -451,11 +451,15 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 ### Mosaiq mean session offsets include zero offsets
 
 The private `pymedphys._mosaiq.sessions.mean_session_offset_for_site` previously
-left zero vectors out of the mean. For the same selected sessions, if n of N
-complete offsets are zero and `0 < n < N`, multiply the previous mean by
-(N - n)/N to get the corrected mean. A component that was already zero
-because opposite shifts cancelled stays zero. If all complete offsets are
-zero, the result is now (0, 0, 0) instead of `None`.
+left zero vectors out of the mean. Changes to the offset search window can
+select a different record for the same session. Recalculate the mean from
+the individual offsets unless both versions selected the same offset records.
+
+With the same records, if n of N complete offsets are zero and `0 < n < N`,
+multiply the previous mean by (N - n)/N to get the corrected mean. A
+component that was already zero because opposite shifts cancelled stays
+zero. If all complete offsets are zero, the result is now (0, 0, 0)
+instead of `None`.
 
 Sessions without an offset or with any translation missing from the selected
 record are excluded. A partly missing vector with a non-zero component
