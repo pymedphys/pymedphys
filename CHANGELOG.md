@@ -452,8 +452,11 @@ archives unchanged. A complete raw capture can be recovered offline.
 The listener checks the entire Patient ID at every supported length. If the
 ID is unreadable or changes within a delivery, the listener warns and keeps
 the whole record in `unknown_error_in_record/invalid_patient_id` for manual
-review, even when no monitor units were delivered. It still discards
-readable zero-MU records with a consistent Patient ID.
+review, even when no monitor units (MU) were delivered.
+
+With a consistent Patient ID, the listener discards readable records with
+two or more samples and no increase in MU. It keeps a single readable sample
+even at zero MU. One reading alone cannot show how much was delivered.
 
 Two linacs can record the same patient in the same second. If the existing
 archive differs or cannot be read for comparison, the listener keeps the

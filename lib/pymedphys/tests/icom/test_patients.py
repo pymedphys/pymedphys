@@ -109,6 +109,19 @@ def test_invalid_ids_in_the_same_second_do_not_overwrite_each_other(tmp_path):
     assert not list(tmp_path.glob("1234_*/*.xz"))
 
 
+@pytest.mark.parametrize("reading", [b"0.0", b"5.0"])
+def test_listener_keeps_a_single_readable_sample(tmp_path, reading):
+    # A single reading gives no interval over which to measure an increase.
+    point = _delivery_point(0, b"1234567890", reading)
+    listener = patients.PatientIcomData(tmp_path)
+    listener.update_data(IP, point)
+    listener.update_data(IP, _icom_item(1))
+
+    (archive,) = tmp_path.rglob("*.xz")
+    assert archive.parent == tmp_path / "1234567890_TEST, QA"
+    assert _decompressed(archive) == point
+
+
 @pytest.mark.parametrize(
     "identifiers, keep",
     [
@@ -117,7 +130,7 @@ def test_invalid_ids_in_the_same_second_do_not_overwrite_each_other(tmp_path):
         ((b"123456", b"654321"), True),
     ],
 )
-def test_zero_mu_records_are_kept_for_review_only_when_id_is_ambiguous(
+def test_two_zero_mu_samples_are_kept_for_review_only_when_id_is_ambiguous(
     tmp_path, identifiers, keep
 ):
     points = [_delivery_point(i, value, b"0.0") for i, value in enumerate(identifiers)]

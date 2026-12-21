@@ -29,8 +29,10 @@ def icom_cli(subparsers):
 def icom_listen(icom_subparsers):
     description = (
         "Connect to an Elekta iCOM stream and archive deliveries by Patient ID "
-        "and name. The listener discards readable zero-MU records with a "
-        "consistent Patient ID. If the ID is unreadable or changes during a "
+        "and name. With a consistent Patient ID, the listener discards readable "
+        "records with two or more samples and no increase in monitor units (MU). "
+        "It keeps a single readable sample even at zero MU. "
+        "If the ID is unreadable or changes during a "
         "delivery, the listener keeps the complete record for manual review "
         "in unknown_error_in_record/invalid_patient_id, even when no monitor "
         "units were delivered. "
