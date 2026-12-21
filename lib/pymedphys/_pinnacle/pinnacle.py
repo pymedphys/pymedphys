@@ -208,8 +208,12 @@ class PinnacleExport:
                 The file system path where the DICOM object should be
                 exported to.
             skip_pattern : str, optional
-                A regular expression specifying which ROIs to skip
-                For example: RadCalc|normal_tissue
+                Regular expression applied with ``re.match`` to the exported
+                ROI name. PyMedPhys reads ``plan.roi`` as ISO 8859-1
+                (Latin-1) and replaces each byte from 0x80 to 0x9F with
+                ``?`` before matching. Use ``[?]`` to match a literal question
+                mark, for example ``Cord[?]s``. The filter excludes matching
+                ROIs and leaves points of interest unchanged.
 
         Notes
         -----

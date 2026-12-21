@@ -143,6 +143,12 @@ scale of individual changes.**
   peak from 32.10 to 22.16 Gy. Recover all grids and repeat the export
   in a clean directory. New dose files include the required Part 10
   file meta information group length and version.
+- **Pinnacle structures.** Check earlier exports for missing or garbled
+  accents and `?` in ROI names. Verify the image header and try saved
+  filters on a test export. A changed name can omit a wanted structure
+  or include one you meant to skip. Check for names that now coincide
+  and regenerate affected linked files together.
+  [PR #2796](https://github.com/pymedphys/pymedphys/pull/2796)
 - **Pinnacle RT Plans.** Compare every earlier export with the native
   plan before reuse. The last aperture could replace the entire arc.
   Static exports could place leaves on the wrong bank, encode the wrong
@@ -650,6 +656,13 @@ stored as zeros count towards the mean.
   dose rates in gray raise an error. The viewer skips structures
   without a verified common CT frame.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **Pinnacle text.** Image headers and `plan.roi` now use ISO 8859-1
+  (Latin-1) on every platform. A Latin-1 `é` survives export. UTF-8
+  `é` reads as `Ã©`. In ROI names bytes `0x80` to `0x9F` become `?`
+  before filtering, with a warning for each affected exported ROI.
+  Match a literal question mark with `[?]` in `--roiskip` or
+  `PinnacleExport.export_struct`’s `skip_pattern`.
+  [PR #2796](https://github.com/pymedphys/pymedphys/pull/2796)
 - **Pinnacle.** CT export requires original DICOM images and uses opaque
   filenames. Confirm demographics and recover missing planes before
   using the output. CT reconstruction from raw pixels is unsupported.
