@@ -46,14 +46,25 @@ def dose_from_dataset(ds):
 
 
 def load_yx_from_dicom(ds):
-    resolution = np.array(ds.PixelSpacing).astype(float)
-    dx = resolution[0]
-    x = ds.ImagePositionPatient[0] + np.arange(0, ds.Columns * dx, dx)
+    # The independent planar reader below is specific to these axial files.
+    # DICOM PS3.3 C.7.6.2 gives row spacing before column spacing.
+    assert tuple(ds.ImageOrientationPatient) == (1, 0, 0, 0, 1, 0)
+    row_spacing, column_spacing = map(float, ds.PixelSpacing)
+    x = float(ds.ImagePositionPatient[0]) + np.arange(ds.Columns) * column_spacing
+    y = float(ds.ImagePositionPatient[1]) + np.arange(ds.Rows) * row_spacing
+    return {"y": y, "x": x}
 
-    dy = resolution[1]
-    y = ds.ImagePositionPatient[1] + np.arange(0, ds.Rows * dy, dy)
 
-    return y, x
+@pytest.mark.pydicom
+def test_planar_reader_distinguishes_row_and_column_spacing():
+    ds = pydicom.Dataset()
+    ds.Rows, ds.Columns = 2, 3
+    ds.ImagePositionPatient = [-10, 4, 6]
+    ds.ImageOrientationPatient = [1, 0, 0, 0, 1, 0]
+    ds.PixelSpacing = [2.5, 0.5]
+    coords = load_yx_from_dicom(ds)
+    np.testing.assert_array_equal(coords["y"], [4, 6.5])
+    np.testing.assert_array_equal(coords["x"], [-10, -9.5, -9])
 
 
 def run_gamma(
@@ -70,17 +81,11 @@ def run_gamma(
     ds_ref = pydicom.dcmread(filepath_ref)
     ds_eval = pydicom.dcmread(filepath_eval)
 
-    axes_reference = load_yx_from_dicom(ds_ref)
-    dose_reference = dose_from_dataset(ds_ref)
-
-    axes_evaluation = load_yx_from_dicom(ds_eval)
-    dose_evaluation = dose_from_dataset(ds_eval)
-
+    reference = pymedphys.Grid(dose_from_dataset(ds_ref), load_yx_from_dicom(ds_ref))
+    evaluation = pymedphys.Grid(dose_from_dataset(ds_eval), load_yx_from_dicom(ds_eval))
     return pymedphys.gamma(
-        axes_reference,
-        dose_reference,
-        axes_evaluation,
-        dose_evaluation,
+        reference,
+        evaluation,
         dose_criterion,
         distance_criterion,
         lower_dose_cutoff_percent=20,
@@ -190,4 +195,4 @@ def test_multi_inputs():
         alone = run_gamma(
             *files, dose_criterion=pair[0], distance_criterion=pair[1], **options
         )
-        np.testing.assert_array_equal(result.gamma, alone.gamma, err_msg=str(pair))
+        np.testing.assert_array_equal(result.values, alone.values, err_msg=str(pair))

@@ -11,6 +11,8 @@ itself. Below is the documentation for a range of these libraries.
     ../../../genindex
     coordinate-systems
     dicom
+    delivery
+    rechecking
     gamma
     grid
     interp

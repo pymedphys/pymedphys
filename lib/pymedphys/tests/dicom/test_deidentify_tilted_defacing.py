@@ -476,8 +476,11 @@ def test_dose_beside_a_tilted_ct_keeps_only_what_the_ct_keeps_in_the_block(
     scan, data = TILTED[scan_name], _files(scan_name)
     region = _region(scan_name)
     # An axial dose grid over the face, at 2.5 mm.
-    x, y, z = np.meshgrid(
-        np.arange(-60, 61, 2.5), np.arange(-110, -40, 2.5), np.arange(0, 100, 2.5)
+    y, x, z = np.meshgrid(
+        np.arange(-110, -40, 2.5),
+        np.arange(-60, 61, 2.5),
+        np.arange(0, 100, 2.5),
+        indexing="ij",
     )
     points = np.column_stack([x.ravel(), y.ravel(), z.ravel()])
     points = points[_block().contains(points)]

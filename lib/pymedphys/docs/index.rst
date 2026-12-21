@@ -11,6 +11,9 @@
 .. _`GitHub`: https://github.com/pymedphys/pymedphys
 
 .. _`Release Notes`: release-notes.html
+.. _`gamma stability policy`: users/ref/lib/gamma.html#what-is-stable
+.. _`gamma migration guide`: users/ref/lib/gamma.html#moving-from-versions-before-0-42-0
+.. _`Licences and notices`: https://github.com/pymedphys/pymedphys#third-party-content
 .. _`Statement of Need`: statement-of-need.html
 
 .. _`What PyMedPhys can do`: users/get-started/what-pymedphys-can-do.html
