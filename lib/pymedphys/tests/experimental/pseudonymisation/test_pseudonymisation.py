@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020 Stuart Swerdloff, Simon Biggs
 
@@ -13,18 +14,22 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import functools
 import logging
 import os
 import pathlib
 import subprocess
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from os.path import exists
 from os.path import join as pjoin
 from shutil import copyfile
 
-from pymedphys._imports import pydicom, pytest
+from pymedphys._imports import pydicom, pytest, toml
 
 import pymedphys._utilities.test as pmp_test_utils
+from pymedphys import _config as pmp_config
 from pymedphys._dicom.anonymise import (
     anonymise_dataset,
     anonymise_file,
@@ -33,6 +38,7 @@ from pymedphys._dicom.anonymise import (
 )
 from pymedphys._dicom.constants.core import DICOM_SOP_CLASS_NAMES_MODE_PREFIXES
 from pymedphys._dicom.utilities import remove_file
+from pymedphys._experimental.pseudonymisation import strategy
 from pymedphys.experimental import pseudonymisation as pseudonymisation_api
 from pymedphys.tests.dicom.test_anonymise import (
     copy_test_file_into,
@@ -118,6 +124,54 @@ def test_pseudonymise_leaves_patient_sex_unchanged(tmp_path):
         ds_output = pydicom.dcmread(output_file, force=True)
         assert ds_output.PatientSex == "F"
         assert ds_output.PatientID != ds_input.PatientID
+
+
+# The strategy stores these secrets in config.toml and caches them.
+get_pepper = strategy._get_pepper  # pylint: disable = protected-access
+get_epoch_jitter = strategy._get_epoch_jitter  # pylint: disable = protected-access
+
+
+# Python's default on Western European versions of Windows, unless its UTF-8 mode
+# is on, whatever the platform; a call that names an encoding overrides it.
+_open_in_cp1252 = functools.partial(open, encoding="cp1252")
+
+
+@pytest.fixture(name="config_dir")
+def fixture_config_dir(tmp_path, monkeypatch):
+    """An empty ``~/.pymedphys``, with no pepper or epoch jitter cached."""
+    directory = tmp_path / ".pymedphys"
+    directory.mkdir()
+    monkeypatch.setattr(pmp_config, "config_dir_path", lambda: directory)
+
+    get_pepper.cache_clear()
+    get_epoch_jitter.cache_clear()
+    yield directory
+    get_pepper.cache_clear()
+    get_epoch_jitter.cache_clear()
+
+
+def test_saving_the_pepper_and_epoch_jitter_keeps_the_config_utf8(
+    config_dir, monkeypatch
+):
+    # TOML files are UTF-8, whatever the platform's default encoding.
+    monkeypatch.setattr(pmp_config, "open", _open_in_cp1252, raising=False)
+    config_path = config_dir / "config.toml"
+    target = config_dir / "shared.toml"
+    original = "[[site]]\nname = 'Ávila'\n"
+    target.write_text(original, encoding="utf-8-sig")
+    config_path.write_text("redirect = 'shared.toml'\n", encoding="utf-8")
+
+    # Both settings are saved in the per-user file, even after a redirect.
+
+    pepper = get_pepper()
+    assert pmp_config.get_config()["site"] == [{"name": "Ávila"}]
+    epoch_jitter = get_epoch_jitter()
+    assert target.read_text(encoding="utf-8-sig") == original
+
+    assert toml.loads(config_path.read_text(encoding="utf-8")) == {
+        "site": [{"name": "Ávila"}],
+        "pseudo": {"pepper": pepper.decode("ascii"), "epoch_jitter": epoch_jitter},
+    }
 
 
 @pytest.mark.pydicom
@@ -383,3 +437,71 @@ def _test_pseudonymise_cli_for_file(tmp_path, test_file_path):
 
     finally:
         remove_file(temp_filepath)
+
+
+@pytest.mark.parametrize("get_setting", [get_pepper, get_epoch_jitter])
+def test_partial_write_keeps_existing_settings(config_dir, monkeypatch, get_setting):
+    path = config_dir / "config.toml"
+    original = "name = 'Ávila'\n".encode("utf-8-sig")
+    path.write_bytes(original)
+
+    def interrupted_dump(_config, stream):
+        stream.write("incomplete = ")
+        raise OSError("interrupted save")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(toml, "dump", interrupted_dump)
+        with pytest.raises(OSError, match="interrupted save"):
+            get_setting()
+
+    assert path.read_bytes() == original
+    assert not list(config_dir.glob("*.tmp"))
+    get_setting()
+    assert pmp_config.get_config()["name"] == "Ávila"
+
+
+def test_read_failure_does_not_replace_existing_settings(config_dir, monkeypatch):
+    path = config_dir / "config.toml"
+    path.write_bytes(b"version = 0\n")
+
+    def unreadable(*args, **kwargs):
+        raise PermissionError("cannot read settings")
+
+    monkeypatch.setattr(pmp_config, "open", unreadable, raising=False)
+    with pytest.raises(PermissionError, match="cannot read settings"):
+        get_pepper()
+    assert path.read_bytes() == b"version = 0\n"
+
+
+def test_simultaneous_first_use_returns_one_saved_pepper(config_dir, monkeypatch):
+    path = config_dir / "config.toml"
+    path.write_text("version = 0\n", encoding="utf-8")
+    both_read = threading.Barrier(2)
+
+    def read_before_update():
+        snapshot = pmp_config.get_config()
+        both_read.wait(timeout=10)
+        return snapshot
+
+    monkeypatch.setattr(strategy, "get_config", read_before_update)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(get_pepper) for _ in range(2)]
+        first, second = (result.result(timeout=10) for result in results)
+
+    assert (
+        first == second == pmp_config.get_config()["pseudo"]["pepper"].encode("ascii")
+    )
+
+
+def test_existing_settings_need_no_write_access(config_dir):
+    target = config_dir / "shared.toml"
+    target.write_text(
+        "[pseudo]\npepper = 'example'\nepoch_jitter = 0\n", encoding="utf-8"
+    )
+    path = config_dir / "config.toml"
+    path.write_text("redirect = 'shared.toml'\n", encoding="utf-8")
+
+    assert get_pepper() == b"example"
+    assert get_epoch_jitter() == 0
+    assert path.read_text(encoding="utf-8") == "redirect = 'shared.toml'\n"
+    assert set(config_dir.iterdir()) == {path, target}

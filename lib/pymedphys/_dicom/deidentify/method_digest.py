@@ -208,6 +208,7 @@ OUTSIDE_MODULES = (
     "_nomenclature/tg263.py",
     "_nomenclature/tg263_published.py",
     "_utilities/filehash",
+    "_utilities/filesystem.py",
     "_vendor/apipkg",
     "_version.py",
 )
