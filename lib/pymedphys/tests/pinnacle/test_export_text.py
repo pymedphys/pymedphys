@@ -52,12 +52,12 @@ def utf8_default_open(monkeypatch):
 def test_image_header_is_read_as_latin_1(tmp_path):
     """Read the image header as ISO 8859-1 (Latin-1), whatever the default encoding.
 
-    The exporter reads Pinnacle's other text files as ISO 8859-1, the
-    character set that its DICOM files declare (ISO_IR 100). Decoded with
-    the locale's encoding instead, these letters cannot be read where that
-    encoding is UTF-8, as on Linux and macOS, and the image, RTSTRUCT,
-    RTPLAN and RTDOSE exports read this header. Byte 0x81, which code page
-    1252 cannot decode, is the control character U+0081 in ISO 8859-1.
+    The other Pinnacle text readers use ISO 8859-1, and the generated RT
+    objects declare ISO_IR 100. A UTF-8 default could prevent image
+    listing and RTSTRUCT, RTPLAN, or RTDOSE export from reading this
+    Latin-1 header. Copying the original CT files needs no header read.
+    Byte 0x81, which code page 1252 cannot decode, is the control
+    character U+0081 in ISO 8859-1.
     """
     header = "patient_position : HFS\ndb_name : Synthétique^Zoë\x81\n"
     (tmp_path / "ImageSet_0.header").write_bytes(header.encode("iso-8859-1"))
