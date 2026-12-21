@@ -75,6 +75,11 @@ scale of individual changes.**
   Repeat earlier depth doses and profiles if the geometry was incomplete
   or tilted. The vertical sampler now rejects tilt and conflicting
   descriptions of the entrance.
+- **TRF couch angles.** Decode the original logfiles again if you used
+  isocentric table angles from `pymedphys.trf.read` or `pymedphys trf to-csv`
+  in v0.40.0 or v0.41.0. A recorded 359° could appear as 358°. Regenerate
+  affected table CSV files too.
+  [PR #2830](https://github.com/pymedphys/pymedphys/pull/2830)
 - **Very small meterset scales.** Check the original Final Cumulative
   Meterset Weight (300A,010E). Below about 2.2 × 10⁻³⁰⁸, rounding could
   turn 70 MU into 50 MU at an intermediate control point and 65 MU
@@ -250,6 +255,19 @@ before repeating depth doses or profiles. The exporter refuses to rebuild
 beams with a Beam Delivery Duration Limit or planned verification images.
 Have the planning team reassess the protective limit and any acquisition
 instructions. A 20 MU exposure can outlast a revised 5 MU beam.
+
+### TRF isocentric table angles
+
+`pymedphys.trf.read` and `pymedphys trf to-csv` again return
+`Table Isocentric/Scaled Actual (deg)` as recorded in the logfile.
+Since v0.40.0 they returned a value one degree smaller in magnitude for
+118 of the 360 whole-degree angles from 0° to 359°. For example, 3° became
+2°, 12° became 11°, and 359° became 358°. A negative angle of -3° became
+-2°. Multiples of 10°, such as 0°, 90°, and 270°, were unaffected.
+This correction affects only the couch angle column.
+`pymedphys.Delivery.from_trf` does not use this column, so correcting it
+leaves deliveries and their MetersetMaps unchanged.
+[PR #2830](https://github.com/pymedphys/pymedphys/pull/2830)
 
 ### Corrected DICOM RT Dose coordinates
 
@@ -492,6 +510,10 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   [#2765](https://github.com/pymedphys/pymedphys/pull/2765),
   [#2843](https://github.com/pymedphys/pymedphys/pull/2843),
   [#2815](https://github.com/pymedphys/pymedphys/pull/2815)
+- `pymedphys.trf.read` and `pymedphys trf to-csv` return the recorded couch
+  angle for values previously reported one degree too small in magnitude.
+  See "TRF isocentric table angles" above.
+  [PR #2830](https://github.com/pymedphys/pymedphys/pull/2830)
 - **Apertures.** The named and array interfaces now use the same
   floating-point motion, cumulative leaf boundaries, and independent
   jaw and leaf clipping. Check crossings against device-specific
