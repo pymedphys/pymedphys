@@ -14,11 +14,14 @@
 # limitations under the License.
 
 
+import contextlib
 import os
 import pathlib
 import tempfile
 
 from pymedphys._imports import toml
+
+from pymedphys._utilities.filesystem import exclusive_lock
 
 is_cli = False
 
@@ -80,6 +83,37 @@ def get_config_path(path=None) -> pathlib.Path:
 def get_config(path=None):
     with open(get_config_path(path), encoding="utf-8-sig") as f:
         return toml.load(f)
+
+
+def _lock_path(path: pathlib.Path) -> pathlib.Path:
+    target = path.resolve()
+    return target.with_name(f".{target.name}.lock")
+
+
+@contextlib.contextmanager
+def config_for_update(*, per_user: bool = False):
+    """Hold the writer locks from redirect selection through the caller's save.
+
+    Pseudonymisation can replace the per-user redirect itself. Mosaiq
+    follows it, so it must also coordinate with other users of the target.
+    """
+    root = get_config_dir() / "config.toml"
+    root_lock = _lock_path(root)
+    with contextlib.ExitStack() as locks:
+        locks.enter_context(exclusive_lock(root_lock))
+        source = get_config_path(root.parent)
+        destination = root if per_user else source
+        target_lock = _lock_path(destination)
+        if target_lock != root_lock:
+            locks.enter_context(exclusive_lock(target_lock))
+
+        # Another writer may have updated the target while we waited.
+        try:
+            with open(source, encoding="utf-8-sig") as stream:
+                config = toml.load(stream)
+        except FileNotFoundError:
+            config = {} if per_user else {"version": 0}
+        yield destination, config
 
 
 def save_config(path: pathlib.Path, config: dict) -> None:

@@ -20,6 +20,8 @@ import os
 import pathlib
 import subprocess
 import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from os.path import exists
 from os.path import join as pjoin
 from shutil import copyfile
@@ -469,3 +471,37 @@ def test_read_failure_does_not_replace_existing_settings(config_dir, monkeypatch
     with pytest.raises(PermissionError, match="cannot read settings"):
         get_pepper()
     assert path.read_bytes() == b"version = 0\n"
+
+
+def test_simultaneous_first_use_returns_one_saved_pepper(config_dir, monkeypatch):
+    path = config_dir / "config.toml"
+    path.write_text("version = 0\n", encoding="utf-8")
+    both_read = threading.Barrier(2)
+
+    def read_before_update():
+        snapshot = pmp_config.get_config()
+        both_read.wait(timeout=10)
+        return snapshot
+
+    monkeypatch.setattr(strategy, "get_config", read_before_update)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(get_pepper) for _ in range(2)]
+        first, second = (result.result(timeout=10) for result in results)
+
+    assert (
+        first == second == pmp_config.get_config()["pseudo"]["pepper"].encode("ascii")
+    )
+
+
+def test_existing_settings_need_no_write_access(config_dir):
+    target = config_dir / "shared.toml"
+    target.write_text(
+        "[pseudo]\npepper = 'example'\nepoch_jitter = 0\n", encoding="utf-8"
+    )
+    path = config_dir / "config.toml"
+    path.write_text("redirect = 'shared.toml'\n", encoding="utf-8")
+
+    assert get_pepper() == b"example"
+    assert get_epoch_jitter() == 0
+    assert path.read_text(encoding="utf-8") == "redirect = 'shared.toml'\n"
+    assert set(config_dir.iterdir()) == {path, target}

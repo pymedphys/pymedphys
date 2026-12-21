@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,7 +17,6 @@ import pathlib
 from typing import Any, Dict, Literal, Optional, Tuple, cast
 
 from pymedphys._imports import streamlit as st
-from pymedphys._imports import toml
 
 from pymedphys import _config
 from pymedphys._mosaiq import connect as _connect
@@ -137,47 +137,22 @@ def save_mosaiq_config_to_file(
         redirects elsewhere, this is the file it redirects to, since that is
         the one the config is read from.
     """
-    config_path = _config.get_config_path()
+    with _config.config_for_update() as (config_path, config):
+        sites = config.setdefault("site", [])
+        for site in sites:
+            if site.get("name") == site_name:
+                break
+        else:
+            site = {"name": site_name}
+            sites.append(site)
 
-    # Load existing config or create new one
-    if config_path.exists():
-        with open(config_path, encoding="utf-8-sig") as f:
-            config = toml.load(f)
-    else:
-        config = {"version": 0}
-
-    # Ensure 'site' key exists as a list
-    if "site" not in config:
-        config["site"] = []
-
-    # Check if site already exists and update it, or add new site
-    site_exists = False
-    for site_config in config["site"]:
-        if site_config.get("name") == site_name:
-            # Update existing site
-            if "mosaiq" not in site_config:
-                site_config["mosaiq"] = {}
-            site_config["mosaiq"]["hostname"] = hostname
-            site_config["mosaiq"]["port"] = port
-            site_config["mosaiq"]["database"] = database
-            site_config["mosaiq"]["alias"] = f"{site_name} Mosaiq SQL Server"
-            site_exists = True
-            break
-
-    if not site_exists:
-        # Add new site configuration
-        new_site = {
-            "name": site_name,
-            "mosaiq": {
-                "hostname": hostname,
-                "port": port,
-                "database": database,
-                "alias": f"{site_name} Mosaiq SQL Server",
-            },
-        }
-        config["site"].append(new_site)
-
-    _config.save_config(config_path, config)
+        site.setdefault("mosaiq", {}).update(
+            hostname=hostname,
+            port=port,
+            database=database,
+            alias=f"{site_name} Mosaiq SQL Server",
+        )
+        _config.save_config(config_path, config)
 
     # get_config is memoised, so without this the app keeps reading the
     # config from before the save.

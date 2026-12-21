@@ -56,8 +56,20 @@ Before upgrading, convert each legacy file, even if it opens without error.
 Saving settings
 ---------------
 
-Mosaiq setup and experimental pseudonymisation write a temporary file
-beside the destination, then replace the destination in one operation.
+Mosaiq setup and experimental pseudonymisation take turns saving settings.
+Each writer reads the latest settings under a lock before updating them.
+Two updates to the same Mosaiq site use the last saved connection details.
+Other sites and settings survive. The first writer to create a pepper or
+date offset stores the value that later callers use.
+
+Keep the hidden lock file next to the per-user configuration file
+(``.config.toml.lock``). Mosaiq also uses a lock beside a redirected
+destination. Give writers access to these files. The operating system
+releases the lock when the writer closes the file or exits. An editor
+that ignores these locks can still overwrite changes.
+
+Both tools write a temporary file beside the destination, then replace
+the destination in one operation.
 If a write fails, the previous file remains intact. The account saving
 the file needs permission to create and replace files in that directory.
 Symbolic links still point to the updated file. A save stops if the file
@@ -65,5 +77,8 @@ has several hard links, because replacement would update only one name.
 
 On POSIX systems a new file is private to the user. Replacing an existing
 file preserves its owner, group, and ordinary permission bits or fails.
-If you use custom access control lists, check directory inheritance and
-the permissions of the replacement file.
+For a shared configuration, use the file owner's account for saves.
+Group write access alone may be insufficient. If you use custom access
+control lists, check directory inheritance and the permissions of the
+replacement file. On Windows, if another program has the file open and
+prevents replacement, close it and retry the save.

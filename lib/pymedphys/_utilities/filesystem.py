@@ -15,8 +15,48 @@
 
 import contextlib
 import string
+import sys
 
 # pylint: disable = import-error
+
+
+@contextlib.contextmanager
+def exclusive_lock(lock_path):
+    """Hold an exclusive lock on a lock file, shared by every process.
+
+    Each open of the lock file is a separate owner, so threads in one
+    process also take turns. Keep the file in place between updates so
+    waiters lock the same file. The operating system releases it when the
+    lock file is closed, including when a process dies, so it cannot be left
+    stale.
+    """
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+b") as lock_file:
+        if sys.platform == "win32":
+            import msvcrt  # pylint: disable = import-error
+
+            while True:
+                # Lock the first byte, which may lie beyond the end of the
+                # empty file. LK_LOCK gives up after about ten seconds.
+                lock_file.seek(0)
+                try:
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    continue
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def get_detached_file_descriptor(filepath):

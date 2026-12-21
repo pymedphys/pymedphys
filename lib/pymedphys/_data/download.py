@@ -22,7 +22,6 @@ import json
 import logging
 import os
 import pathlib
-import sys
 import tempfile
 import urllib.error
 import urllib.parse
@@ -34,6 +33,7 @@ from pymedphys._imports import tqdm
 
 import pymedphys._utilities.filehash
 from pymedphys import _config as pmp_config
+from pymedphys._utilities.filesystem import exclusive_lock
 
 from . import retry, zenodo
 
@@ -460,7 +460,7 @@ def extraction_lock(extract_directory):
     data cache, while it downloads or repairs the archive, opens it, and
     extracts it.
     """
-    return _exclusive_lock(
+    return exclusive_lock(
         _sidecar_path(pathlib.Path(extract_directory), EXTRACTION_LOCK_SUFFIX)
     )
 
@@ -470,46 +470,7 @@ def download_lock(filepath):
 
     ``data_path`` holds it for each cached file.
     """
-    return _exclusive_lock(_sidecar_path(pathlib.Path(filepath), DOWNLOAD_LOCK_SUFFIX))
-
-
-@contextlib.contextmanager
-def _exclusive_lock(lock_path):
-    """Hold an exclusive lock on a lock file, shared by every process.
-
-    Processes that share the data cache, such as parallel test workers, take
-    it in turn. Each open of the lock file is a separate owner, so threads in
-    one process also take turns. The operating system releases it when the
-    lock file is closed, including when a process dies, so it cannot be left
-    stale.
-    """
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "a+b") as lock_file:
-        if sys.platform == "win32":
-            import msvcrt  # pylint: disable = import-error
-
-            while True:
-                # Lock the first byte, which may lie beyond the end of the
-                # empty file. LK_LOCK gives up after about ten seconds.
-                lock_file.seek(0)
-                try:
-                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
-                    break
-                except OSError:
-                    continue
-            try:
-                yield
-            finally:
-                lock_file.seek(0)
-                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+    return exclusive_lock(_sidecar_path(pathlib.Path(filepath), DOWNLOAD_LOCK_SUFFIX))
 
 
 def _extraction_is_current(zip_file, extract_directory, archive_hash, marker):

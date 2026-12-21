@@ -24,7 +24,7 @@ from decimal import Decimal
 
 from pymedphys._imports import pydicom
 
-from pymedphys._config import get_config, get_config_dir, save_config
+from pymedphys._config import config_for_update, get_config, save_config
 from pymedphys._dicom.anonymise import get_baseline_keyword_vr_dict
 from pymedphys._dicom.uid import PYMEDPHYS_ROOT_UID
 
@@ -34,91 +34,38 @@ DICOM_DATE_FORMAT_STR = "%Y%m%d"
 DICOM_DATETIME_FORMAT_STR = "%Y%m%d%H%M%S.%f"
 
 
+def _get_or_create_setting(key, generate):
+    # Reading an existing value should also work with a read-only config.
+    try:
+        return get_config()["pseudo"][key]
+    except (KeyError, FileNotFoundError):
+        pass
+
+    with config_for_update(per_user=True) as (path, config):
+        # Another caller may have saved this key since the first read.
+        settings = config.setdefault("pseudo", {})
+        if key not in settings:
+            settings[key] = generate()
+            save_config(path, config)
+        return settings[key]
+
+
 @functools.lru_cache()
 def _get_pepper():
-    """
-    pepper is seasoning for a hash, but isn't quite salt because the pepper is not
-    going to be stored along with the hashed value (as is done with passwords).
-    We store the pepper in the user's pymedphys configuration data so it is consistent
-    between runs of pseudonymisation, but it's not available with the pseudonymised data.
-    The value of pepper (or salt) is to make the hashed data less susceptible to a rainbow table attack.
-
-    Look for pseudo_pepper value in the .pymedphys configuration file
-    If not present, generate a pseudorandom pepper value, attempt to save it to the config file
-    provide back either the value previously stored or just generated.
-
-    Returns
-    -------
-    Bytes representing the pepper (which were stored as ASCII)
-
-    """
-    pepper = b"mynotveryprotectivepeppertest"
-
-    _config = None
-    try:
-        _config = get_config()
-        pseudo_config = _config["pseudo"]
-        pepper = pseudo_config["pepper"].encode("ASCII")
-    except (KeyError, FileNotFoundError):
-        pepper = secrets.token_urlsafe(32).encode("ASCII")
-        _config_dir = get_config_dir()
-        config_path = _config_dir.joinpath("config.toml")
-        if _config is None:
-            _config = dict()
-
-        if "pseudo" in _config:
-            pseudo_config = _config["pseudo"]
-        else:
-            pseudo_config = dict()
-            _config["pseudo"] = pseudo_config
-
-        if "pepper" not in pseudo_config:
-            pseudo_config["pepper"] = pepper.decode("ASCII")
-
-        save_config(config_path, _config)
-
-    return pepper
+    """Keep the same private pepper across pseudonymisation runs."""
+    pepper = _get_or_create_setting("pepper", lambda: secrets.token_urlsafe(32))
+    return pepper.encode("ASCII")
 
 
 @functools.lru_cache()
 def _get_epoch_jitter():
-    """
-    A value from 0 to 1000 days used to make it harder for an attacker to directly determine
-    the original dates in the pseudonymised object
-    First attempt to read it from the pymedphys configuration file
-    Otherwise generate a random integer between 0 and 1000, write that to the config file
-    provide back either the value read or the value generated
+    """Reuse the stored offset in days when shifting dates."""
 
-    Returns
-    -------
-        a value from 0 to 1000
-    """
-    epoch_jitter = 0
-    _config = None
-    try:
-        _config = get_config()
-        pseudo_config = _config["pseudo"]
-        epoch_jitter = pseudo_config["epoch_jitter"]
-    except (KeyError, FileNotFoundError):
+    def generate():
         random.seed()
-        epoch_jitter = random.randrange(0, 1000)
-        _config_dir = get_config_dir()
-        config_path = _config_dir.joinpath("config.toml")
-        if _config is None:
-            _config = dict()
+        return random.randrange(0, 1000)
 
-        if "pseudo" in _config:
-            pseudo_config = _config["pseudo"]
-        else:
-            pseudo_config = dict()
-            _config["pseudo"] = pseudo_config
-
-        if "epoch_jitter" not in pseudo_config:
-            pseudo_config["epoch_jitter"] = epoch_jitter
-
-        save_config(config_path, _config)
-
-    return epoch_jitter
+    return _get_or_create_setting("epoch_jitter", generate)
 
 
 def get_pseudonymous_replacement_value(keyword, value):
