@@ -481,6 +481,8 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   only for an in-plane comparison. Replacing values, interpolation of
   gamma, and reductions can discard specialised metadata. Use counts
   on a selected `GammaGrid` before deriving other fields.
+  [PR #2870](https://github.com/pymedphys/pymedphys/pull/2870),
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 - **Angles and assignment.** Supply distinct spatial targets. Signed
   ±180° denote one spatial position. Selection uses shortest circular
   distance and keeps a whole positive-MU run together. Splits require
@@ -1013,6 +1015,40 @@ Shapely 1.7 or later, and toml.
   Refresh both environments from their updated dependency files. [PR #2444](https://github.com/pymedphys/pymedphys/pull/2444)
 
 ### News around this release
+
+We thank the contributors whose work came together in
+[PR #2880](https://github.com/pymedphys/pymedphys/pull/2880).
+
+- [Jeffrey D. Cooney](https://github.com/jdotc1) kept summed RT Dose
+  downloads out of shared static files and uploaded filenames out of
+  error messages in the dose summation app.
+  [PR #2746](https://github.com/pymedphys/pymedphys/pull/2746),
+  [PR #2751](https://github.com/pymedphys/pymedphys/pull/2751)
+- [Chen-Yang Su](https://github.com/chenyangsu) corrected gantry angle
+  selection across ±180° in MetersetMaps and tested that each period
+  of irradiation stays together.
+  [PR #2765](https://github.com/pymedphys/pymedphys/pull/2765)
+- [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+  contributed fixes and tests for beam selection and rotation
+  ([#2813](https://github.com/pymedphys/pymedphys/pull/2813),
+  [#2815](https://github.com/pymedphys/pymedphys/pull/2815),
+  [#2843](https://github.com/pymedphys/pymedphys/pull/2843)).
+  The MetersetMap contributions cover crossed leaves and jaws and
+  tests for unequal leaf widths
+  ([#2824](https://github.com/pymedphys/pymedphys/pull/2824),
+  [#2825](https://github.com/pymedphys/pymedphys/pull/2825)).
+  Other contributions cover contour matching, dose summation, and the RT viewer
+  ([#2820](https://github.com/pymedphys/pymedphys/pull/2820),
+  [#2828](https://github.com/pymedphys/pymedphys/pull/2828),
+  [#2832](https://github.com/pymedphys/pymedphys/pull/2832)),
+  MapCHECK coordinates ([#2835](https://github.com/pymedphys/pymedphys/pull/2835)),
+  and Pinnacle dose geometry ([#2817](https://github.com/pymedphys/pymedphys/pull/2817)).
+  Marchant [reviewed the delivery, Pinnacle, DICOM dose, and structure
+  changes](https://github.com/pymedphys/pymedphys/pull/2880#issuecomment-7765568750)
+  and identified errors in CT reconstruction from raw Pinnacle pixels.
+  CT export now requires the original DICOM images.
+  [PR #2819](https://github.com/pymedphys/pymedphys/pull/2819),
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 
 - The project overview now links to the gamma stability policy and migration examples for 0.41.0 scripts. Its licence summary identifies the terms covering the bundled code and data. [PR #2855](https://github.com/pymedphys/pymedphys/pull/2855)
 
