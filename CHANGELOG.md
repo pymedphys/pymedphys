@@ -227,6 +227,11 @@ scale of individual changes.**
 - **Mosaiq.** Recheck session counts and offsets, including treatments
   exactly three hours apart. Two same-day treatments at 08:00 and 11:00
   now form one session at the default interval, previously two. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
+- **Mosaiq mean offsets.** Recalculate site means if any session had a
+  recorded offset of (0, 0, 0). The private `mean_session_offset_for_site`
+  helper averaged (2, 0, 0) and (0, 0, 0) as (2, 0, 0). It now gives
+  (1, 0, 0). Use `session_offsets_for_site` to check the individual offsets.
+  [PR #2823](https://github.com/pymedphys/pymedphys/pull/2823)
 
 **Update every gamma call.** Supply two named grids and read the
 `GammaGrid` through `result.values`, `result.coords`, and `result.counts`.
@@ -502,6 +507,27 @@ treatments across midnight, QA-mode deliveries, or a department interval
 other than 3 hours. Sites treated once a day at the default interval give
 the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 
+### Mosaiq mean session offsets include zero offsets
+
+The private `pymedphys._mosaiq.sessions.mean_session_offset_for_site` previously
+left zero vectors out of the mean. Changes to the offset search window can
+select a different record for the same session. Recalculate the mean from
+the individual offsets unless both versions selected the same offset records.
+
+With the same records, if n of N complete offsets are zero and `0 < n < N`,
+multiply the previous mean by (N - n)/N to get the corrected mean. A
+component that was already zero because opposite shifts cancelled stays
+zero. If all complete offsets are zero, the result is now (0, 0, 0)
+instead of `None`.
+
+Sessions without an offset or with any translation missing from the selected
+record are excluded. A partly missing vector with a non-zero component
+previously raised `TypeError`. The function returns `None` when no complete
+offsets remain. It treats SQL NULL as missing and a stored zero as known.
+Check how your Mosaiq installation stores blank translations, as blanks
+stored as zeros count towards the mean.
+[PR #2823](https://github.com/pymedphys/pymedphys/pull/2823)
+
 ### (Potentially) breaking changes
 
 - **RT Plan control points.** Delivery and experimental complexity now
@@ -653,6 +679,11 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define exactly one ASYMY and one MLCX device and no other limiting device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
+- The private `pymedphys._mosaiq.sessions.mean_session_offset_for_site` counts
+  complete zero offsets in the mean. It returns (0, 0, 0) instead of `None`
+  if all complete offsets are zero and skips records with any missing
+  translation. See "Mosaiq mean session offsets include zero offsets" above.
+  [PR #2823](https://github.com/pymedphys/pymedphys/pull/2823)
 - `pymedphys gui` now serves only the computer that runs it. It listens on `127.0.0.1` instead of every network interface, and accepts the WebSocket connections that run the apps only when they are addressed to `localhost` or `127.0.0.1`, which protects those connections against DNS rebinding. To serve other computers, for example from a department server, pass the address to listen on with the new `--address` option, such as `pymedphys gui --address 0.0.0.0`. The apps have no login and handle patient data, so anyone who can reach that address and port can use them, over unencrypted HTTP. The GUI also turns off Streamlit's usage statistics. It passes these settings to Streamlit on the command line, so they override Streamlit's configuration files and environment variables: a `server.address` set there no longer takes effect; use `--address` instead. See [Graphical apps](https://docs.pymedphys.com/en/latest/users/ref/cli/gui.html). [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166), [PR #2167](https://github.com/pymedphys/pymedphys/pull/2167)
 - `pymedphys[mosaiq]` no longer installs attrs, scikit-learn, SQLAlchemy, or toml. Install `pymedphys[trf,mosaiq]` to identify TRF files against Mosaiq, and `pymedphys[user]` for everything else. [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
 - PyMedPhys 0.42.0 drops the `comparables`, `dev`, `docs`, `doctests`, and
