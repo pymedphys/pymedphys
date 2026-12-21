@@ -141,7 +141,7 @@ def save_mosaiq_config_to_file(
 
     # Load existing config or create new one
     if config_path.exists():
-        with open(config_path) as f:
+        with open(config_path, encoding="utf-8-sig") as f:
             config = toml.load(f)
     else:
         config = {"version": 0}
@@ -179,7 +179,7 @@ def save_mosaiq_config_to_file(
 
     # Write the updated config back to file
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(config_path, "w") as f:
+    with open(config_path, "w", encoding="utf-8") as f:
         toml.dump(config, f)
 
     # get_config is memoised, so without this the app keeps reading the

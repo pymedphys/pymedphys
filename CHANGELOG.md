@@ -217,6 +217,11 @@ scale of individual changes.**
   80 MU at the centre. [PR #2765](https://github.com/pymedphys/pymedphys/pull/2765)
   One row could lose the entire 10 MU of a 10 MU field. A split
   could omit all the MU delivered across the angle boundary. [PR #2864](https://github.com/pymedphys/pymedphys/pull/2864)
+- **Configuration files.** Open the original `~/.pymedphys/config.toml`
+  and each redirect target in its original encoding. Check the site names
+  and paths, then save each file as UTF-8. Legacy text can change even
+  when the file opens. See the [conversion instructions](https://docs.pymedphys.com/en/latest/users/ref/cli/index.html#configuration-file-encoding).
+  [PR #2827](https://github.com/pymedphys/pymedphys/pull/2827)
 - **Mosaiq.** Recheck session counts and offsets, including treatments
   exactly three hours apart. Two same-day treatments at 08:00 and 11:00
   now form one session at the default interval, previously two. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
@@ -657,6 +662,13 @@ the same sessions. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
   any other scheme. Previously every scheme that `urllib` supports, including
   `ftp`, was passed through unchecked.
   [PR #2034](https://github.com/pymedphys/pymedphys/pull/2034)
+- **Configuration encoding.** PyMedPhys reads UTF-8 with an optional
+  byte-order mark at every redirect and at the destination. In a legacy
+  Windows-1252 file, a lone `F4` raises `UnicodeDecodeError`, while
+  `C2 A3` silently changes `Â£` to `£`. Mosaiq setup writes UTF-8 to the
+  selected file. Experimental pseudonymisation writes UTF-8 to the
+  per-user file.
+  [PR #2827](https://github.com/pymedphys/pymedphys/pull/2827)
 - A relative `redirect` in `~/.pymedphys/config.toml` is now resolved against
   the directory of the config file that contains it. Previously it was
   resolved against the directory PyMedPhys was started from, so the same
