@@ -1369,6 +1369,15 @@ Pydicom coverage metadata requires at least one executed test; reports containin
 [PR #2714](https://github.com/pymedphys/pymedphys/pull/2714)
 
 
+- `pymedphys.zip_data_paths()` refuses ZIP members with parent traversal,
+  absolute or drive-qualified paths, Windows-reserved device names, invalid
+  filename characters, trailing dots or spaces, and case-insensitive path
+  collisions, as well as existing symlink or hard-link extraction targets.
+  Archive validation errors omit filenames that may identify patients; unsafe
+  archives now raise `ValueError`. Valid root entries and duplicate member
+  names continue to work, and extraction preserves caller-managed edits.
+  [PR #2625](https://github.com/pymedphys/pymedphys/pull/2625)
+
 ## [0.41.0]
 
 ### New features and enhancements
