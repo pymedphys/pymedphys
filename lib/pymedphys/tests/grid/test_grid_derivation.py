@@ -123,11 +123,12 @@ def test_apply_with_only_integers_gives_a_view_without_dimensions():
     assert applied[()] == values[1, 2, 0]
 
 
-def test_derive_refuses_an_integer_selection_until_isel_exists():
+def test_derive_fixes_the_position_of_an_integer_selection():
     rearrangement = Rearrangement(selection=(slice(None), 1, slice(None)), order=(0, 2))
-
-    with pytest.raises(NotImplementedError):
-        make_grid()._derive(rearrangement)
+    plane = make_grid()._derive(rearrangement)
+    assert plane.fixed_coords == {"y": Y[1]}
+    assert plane.dims == ("z", "x")
+    np.testing.assert_array_equal(plane.values, stored_values()[:, 1, :])
 
 
 @pytest.mark.parametrize(
@@ -375,7 +376,7 @@ def test_a_subclass_that_does_not_override_the_hook_fails_loudly():
         _ = derived._label
 
 
-# The slot for fixed coordinates, which stays empty until isel exists.
+# Fixed coordinates retained on selection.
 
 
 def _with_fixed_coordinate():

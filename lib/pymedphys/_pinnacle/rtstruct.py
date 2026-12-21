@@ -43,12 +43,15 @@ import os
 import random
 import re
 import time
+from decimal import Decimal
 
 from pymedphys._imports import pydicom
 from pymedphys._pinnacle.pinnacle_exceptions import MissingCTImageError
 
-from pymedphys._dicom.compat import ensure_transfer_syntax
+from pymedphys._dicom.compat import ensure_transfer_syntax, format_decimal_string
 
+from ._geometry import _patient_position, _point_mm
+from ._metadata import _set_study_attributes, _series_uid
 from .constants import (
     GImplementationClassUID,
     GTransferSyntaxUID,
@@ -57,6 +60,7 @@ from .constants import (
     RTStructSOPClassUID,
     colors,
 )
+from .image import _image_references
 
 
 # Determine which point to use for the iso center and set this value in
@@ -123,6 +127,30 @@ def find_iso_center(plan):
     plan.logger.debug("Isocenter: %s", iso_center)
 
 
+def _set_image_reference(contour, image_info, native_z):
+    """Reference a unique source plane in Pinnacle's native centimetres.
+
+    A contour and its slice position can each round to six places in cm.
+    Allow their combined rounding bound, using decimal arithmetic at the
+    edge. The optional image reference is absent for off-plane points.
+    """
+    matches = [
+        info
+        for info in image_info
+        if abs(Decimal(str(info["TablePosition"])) - Decimal(str(native_z)))
+        <= Decimal("0.000001")
+    ]
+    if not matches:
+        return
+    if len(matches) != 1:
+        raise ValueError("Multiple CT planes match the same Pinnacle contour.")
+    source = matches[0]
+    reference = pydicom.dataset.Dataset()
+    reference.ReferencedSOPClassUID = source.get("ClassUID", pydicom.uid.CTImageStorage)
+    reference.ReferencedSOPInstanceUID = source["InstanceUID"]
+    contour.ContourImageSequence = [reference]
+
+
 # Read points and insert them into the dicom dataset
 def read_points(ds, plan):
     plan.roi_count = 0
@@ -137,29 +165,10 @@ def read_points(ds, plan):
         roi_contour.ROIDisplayColor = colors[point["Color"]]
         roi_contour.ContourSequence = pydicom.sequence.Sequence()
         contour = pydicom.dataset.Dataset()
-        contour.ContourData = refpoint
+        contour.ContourData = [format_decimal_string(value) for value in refpoint]
         contour.ContourGeometricType = "POINT"
         contour.NumberOfContourPoints = 1
-        contour.ContourImageSequence = pydicom.sequence.Sequence()
-
-        contour_image = pydicom.dataset.Dataset()
-
-        closestvalue = abs(
-            float(plan.primary_image.image_info[0]["TablePosition"])
-            - float(refpoint[-1])
-        )
-        for s in plan.primary_image.image_info:
-            if (
-                abs(float(s["TablePosition"]) - (-float(refpoint[-1] / 10)))
-                <= closestvalue
-            ):
-                closestvalue = abs(
-                    float(s["TablePosition"]) - (-float(refpoint[-1] / 10))
-                )
-                contour_image.ReferencedSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
-                contour_image.ReferencedSOPInstanceUID = s["InstanceUID"]
-
-        contour.ContourImageSequence.append(contour_image)
+        _set_image_reference(contour, plan.primary_image.image_info, point["ZCoord"])
 
         roi_contour.ContourSequence.append(contour)
         ds.ROIContourSequence.append(roi_contour)
@@ -167,7 +176,7 @@ def read_points(ds, plan):
         structure_set_roi = pydicom.dataset.Dataset()
         structure_set_roi.ROINumber = plan.roi_count
         structure_set_roi.ROIName = point["Name"]
-        plan.logger.info("Exporting point: %s", point["Name"])
+        plan.logger.info("Exporting point.")
 
         # Not sure what this is for, just basing off template, should look into further
         structure_set_roi.ROIGenerationAlgorithm = "SEMIAUTOMATIC"
@@ -209,8 +218,11 @@ def read_roi(ds, plan, skip_pattern):
     flag_points = (
         False  # bool value to tell me if I want to read the line in as point values
     )
-    plan.logger.debug("Reading ROI from: %s", path_roi)
+    plan.logger.debug("Reading Pinnacle regions of interest.")
     first_points = []
+    curvenum = None
+    roiinterpretedtype = None
+    native_z = None
     with open(path_roi) as f:
         for _, line in enumerate(f, 1):
             if flag_skip_roi:
@@ -228,45 +240,26 @@ def read_roi(ds, plan, skip_pattern):
                 numfind = int(line.find("curve") + 5)
                 line = line[numfind : len(line)]
                 line = line.strip()
-                curvenum = int(line)
-
-                ds.ROIContourSequence[plan.roi_count - 1].ContourSequence[
-                    int(curvenum) - 1
-                ].NumberOfContourPoints = int(len(points) / 3)
-
-                ds.ROIContourSequence[plan.roi_count - 1].ContourSequence[
+                if native_z is None or int(line) != curvenum:
+                    raise ValueError("Invalid or empty Pinnacle contour.")
+                contour = ds.ROIContourSequence[plan.roi_count - 1].ContourSequence[
                     curvenum - 1
-                ].ContourData = points
-                ds.ROIContourSequence[plan.roi_count - 1].ContourSequence[
-                    int(curvenum) - 1
-                ].ContourImageSequence = pydicom.sequence.Sequence()
-                contour_image = pydicom.dataset.Dataset()
-
-                closestvalue = abs(
-                    float(plan.primary_image.image_info[0]["TablePosition"])
-                    - float(points[-1])
-                )
-                for s in plan.primary_image.image_info:
-                    if (
-                        abs(float(s["TablePosition"]) - (-float(points[-1] / 10)))
-                        <= closestvalue
-                    ):
-                        closestvalue = abs(
-                            float(s["TablePosition"]) - (-float(points[-1] / 10))
-                        )
-                        contour_image.ReferencedSOPClassUID = (
-                            "1.2.840.10008.5.1.4.1.1.2"
-                        )
-                        contour_image.ReferencedSOPInstanceUID = s["InstanceUID"]
-
-                ds.ROIContourSequence[plan.roi_count - 1].ContourSequence[
-                    int(curvenum) - 1
-                ].ContourImageSequence.append(contour_image)
-
+                ]
+                contour.NumberOfContourPoints = len(points) // 3
+                contour.ContourData = [format_decimal_string(value) for value in points]
+                _set_image_reference(contour, plan.primary_image.image_info, native_z)
+                curvenum = None
+                native_z = None
                 del points[:]
                 flag_points = False
             if flag_points:
-                curr_points = line.split(" ")
+                curr_points = line.split()
+                if len(curr_points) != 3:
+                    raise ValueError("Expected three Pinnacle coordinates per point.")
+                if native_z is None:
+                    native_z = Decimal(curr_points[2])
+                elif Decimal(curr_points[2]) != native_z:
+                    raise ValueError("Cannot export a non-coplanar Pinnacle contour.")
 
                 if curr_points == first_points:
                     # These points are the exact same as the first point, skip it!
@@ -275,43 +268,20 @@ def read_roi(ds, plan, skip_pattern):
                 if len(first_points) == 0:
                     first_points = curr_points
 
-                if image_header["patient_position"] == "HFS":
-                    curr_points = [
-                        float(curr_points[0]) * 10,
-                        -float(curr_points[1]) * 10,
-                        -float(curr_points[2]) * 10,
-                    ]
-                elif image_header["patient_position"] == "HFP":
-                    curr_points = [
-                        -float(curr_points[0]) * 10,
-                        float(curr_points[1]) * 10,
-                        -float(curr_points[2]) * 10,
-                    ]
-                elif image_header["patient_position"] == "FFP":
-                    curr_points = [
-                        float(curr_points[0]) * 10,
-                        float(curr_points[1]) * 10,
-                        float(curr_points[2]) * 10,
-                    ]
-                elif image_header["patient_position"] == "FFS":
-                    curr_points = [
-                        -float(curr_points[0]) * 10,
-                        -float(curr_points[1]) * 10,
-                        float(curr_points[2]) * 10,
-                    ]
-
-                if len(points) == 3:
-                    points[0] = round(points[0], 5)
-                    points[1] = round(points[1], 5)
-                    points[2] = round(points[2], 5)
-
-                points = points + curr_points
+                points.extend(
+                    _point_mm(
+                        image_header["patient_position"],
+                        float(curr_points[0]),
+                        float(curr_points[1]),
+                        float(curr_points[2]),
+                    )
+                )
             if "Beginning of ROI" in line:  # Start of ROI
                 ROIName = line[22:].rstrip()
-                plan.logger.debug("Start of ROI [%s]", ROIName)
+                plan.logger.debug("Start of ROI.")
 
                 if re.match(skip_pattern, ROIName):
-                    plan.logger.info("Skipping ROI [%s]", ROIName)
+                    plan.logger.info("Skipping ROI.")
                     flag_skip_roi = True
                     continue
 
@@ -321,7 +291,7 @@ def read_roi(ds, plan, skip_pattern):
                 roi_contour = pydicom.dataset.Dataset()
                 roi_contour.ReferencedROINumber = str(plan.roi_count)
                 ds.ROIContourSequence.append(roi_contour)
-                ds.StructureSetROISequence.append(roi_contour)
+                ds.StructureSetROISequence.append(pydicom.dataset.Dataset())
                 rt_roi_observations = pydicom.dataset.Dataset()
                 ds.RTROIObservationsSequence.append(rt_roi_observations)
                 ds.StructureSetROISequence[
@@ -340,7 +310,7 @@ def read_roi(ds, plan, skip_pattern):
                     plan.roi_count - 1
                 ].ContourSequence = pydicom.sequence.Sequence()
                 roiinterpretedtype = "ORGAN"
-                plan.logger.info("Exporting ROI: %s", ROIName)
+                plan.logger.info("Exporting ROI.")
             if "roiinterpretedtype:" in line:
                 roiinterpretedtype = line.split(" ")[-1].replace("\n", "")
             if "color:" in line:
@@ -359,6 +329,8 @@ def read_roi(ds, plan, skip_pattern):
                     ]
 
             if "}; // End of ROI" in line:  # end of ROI found
+                if roiinterpretedtype is None:
+                    raise ValueError("Missing Pinnacle ROI definition.")
                 ds.RTROIObservationsSequence[
                     plan.roi_count - 1
                 ].ObservationNumber = plan.roi_count
@@ -369,18 +341,22 @@ def read_roi(ds, plan, skip_pattern):
                     plan.roi_count - 1
                 ].RTROIInterpretedType = roiinterpretedtype
                 ds.RTROIObservationsSequence[plan.roi_count - 1].ROIInterpreter = ""
-                # add to ROI observation sequence
+                roiinterpretedtype = None
             if "volume =" in line:
                 vol = re.findall(r"[-+]?\d*\.\d+|\d+", line)[0]
-                ds.StructureSetROISequence[plan.roi_count - 1].ROIVolume = vol
+                ds.StructureSetROISequence[
+                    plan.roi_count - 1
+                ].ROIVolume = format_decimal_string(float(vol))
             if "//  Curve " in line:  # found a curve
                 first_points = []
-                curvenum = re.findall(r"[-+]?\d*\.\d+|\d+", line)[0]
+                curvenum = int(re.findall(r"[-+]?\d*\.\d+|\d+", line)[0])
                 contour = pydicom.dataset.Dataset()
                 ds.ROIContourSequence[plan.roi_count - 1].ContourSequence.append(
                     contour
                 )
             if "num_points =" in line:
+                if curvenum is None:
+                    raise ValueError("Missing Pinnacle contour definition.")
                 npts = re.findall(r"[-+]?\d*\.\d+|\d+", line)[0]
                 ds.ROIContourSequence[plan.roi_count - 1].ContourSequence[
                     int(curvenum) - 1
@@ -390,8 +366,6 @@ def read_roi(ds, plan, skip_pattern):
                 ].NumberOfContourPoints = npts
             if "points=" in line:
                 flag_points = True
-
-    plan.logger.debug("patient pos: %s", image_header["patient_position"])
 
     return ds
 
@@ -404,6 +378,12 @@ def convert_struct(plan, export_path, skip_pattern):
         )
         raise MissingCTImageError("Plan has no primary image associated with it.")
 
+    references = _image_references(plan.primary_image.image_info)
+    _patient_position(plan)
+    plan.logger.warning(
+        "The RT Structure Set references original DICOM images. Verify "
+        "that every referenced instance is available before using the set."
+    )
     patient_info = plan.pinnacle.patient_info
 
     struct_sop_instuid = plan.struct_inst_uid
@@ -424,7 +404,7 @@ def convert_struct(plan, export_path, skip_pattern):
         struct_filename, {}, file_meta=file_meta, preamble=b"\x00" * 128
     )
 
-    struct_series_instuid = pydicom.uid.generate_uid()
+    struct_series_instuid = _series_uid(plan, struct_sop_instuid)
     ds.ReferencedStudySequence = pydicom.sequence.Sequence()
 
     # not sure what I want here, going off of template dicom file
@@ -451,10 +431,9 @@ def convert_struct(plan, export_path, skip_pattern):
     ds.SeriesInstanceUID = struct_series_instuid
 
     ds.PatientID = patient_info["MedicalRecordNumber"]
-    ds.ReferringPhysiciansName = patient_info["ReferringPhysician"]
     ds.PhysiciansOfRecord = patient_info["RadiationOncologist"]
     ds.StudyDescription = patient_info["Comment"]
-    ds.PatientSex = patient_info["Gender"][0]
+    _set_study_attributes(ds, patient_info)
     ds.PatientBirthDate = patient_info["DOB"]
     ds.StructureSetLabel = plan.plan_info["PlanName"]
     ds.StudyID = plan.primary_image.image["StudyID"]
@@ -516,9 +495,11 @@ def convert_struct(plan, export_path, skip_pattern):
         0
     ].RTReferencedSeriesSequence[0].ContourImageSequence = pydicom.sequence.Sequence()
 
-    for info in plan.primary_image.image_info:
+    for info in references.values():
         contour_image = pydicom.dataset.Dataset()
-        contour_image.ReferencedSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+        contour_image.ReferencedSOPClassUID = info.get(
+            "ClassUID", pydicom.uid.CTImageStorage
+        )
         contour_image.ReferencedSOPInstanceUID = info["InstanceUID"]
         ds.ReferencedFrameOfReferenceSequence[0].RTReferencedStudySequence[
             0
@@ -546,7 +527,7 @@ def convert_struct(plan, export_path, skip_pattern):
     # present before the file is written.
     ensure_transfer_syntax(ds)
 
-    # Save the RTDose Dicom File
+    # Save the RT Structure Set.
     output_file = os.path.join(export_path, struct_filename)
-    plan.logger.info("Creating Struct file: %s", output_file)
+    plan.logger.info("Creating RT Structure Set file.")
     ds.save_as(output_file, enforce_file_format=True)

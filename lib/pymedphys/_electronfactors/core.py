@@ -475,7 +475,7 @@ def create_transformed_mesh(width_data, length_data, factor_data):
         np.floor(np.min(length_data)) - 1, np.ceil(np.max(length_data)) + 1, 0.1
     )
 
-    xx, yy = np.meshgrid(x, y)
+    yy, xx = np.meshgrid(y, x, indexing="ij")
 
     zz = spline_model_with_deformability(
         xx,

@@ -20,6 +20,7 @@ from pymedphys._imports import pydicom
 from . import anonymise, coords, create
 from .compat import ensure_transfer_syntax
 from .coords import _DoseGridGeometry
+from .dose_io import dose_from_dataset
 
 # pylint: disable=W0201
 
@@ -89,7 +90,7 @@ class DicomDose(DicomBase):
 
     @property
     def values(self):
-        return self.dataset.pixel_array * self.dataset.DoseGridScaling
+        return dose_from_dataset(self.dataset)
 
     @property
     def units(self):

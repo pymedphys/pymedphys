@@ -14,8 +14,12 @@
 
 import os
 import warnings
+from typing import TYPE_CHECKING
 
 from pymedphys._imports import numpy as np
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
 
 # Frames in the gamma package are skipped when a warning is attributed, so
 # that it names the line that called pymedphys.gamma.
@@ -27,59 +31,134 @@ def warn_caller(message: str) -> None:
     warnings.warn(message, UserWarning, skip_file_prefixes=(_GAMMA_PACKAGE,))
 
 
-def run_input_checks(axes_reference, dose_reference, axes_evaluation, dose_evaluation):
-    """Check that the axes and doses fit together.
+def run_input_checks(
+    reference_coords, reference_values, evaluation_coords, evaluation_values
+):
+    """Check coordinate lengths against both dose arrays.
 
-    Returns the reference and evaluation axes as tuples.
+    Returns the reference and evaluation coordinates as tuples.
     """
 
-    if not isinstance(axes_evaluation, tuple) or not isinstance(axes_reference, tuple):
-        if isinstance(axes_evaluation, np.ndarray) and isinstance(
-            axes_reference, np.ndarray
+    if not isinstance(evaluation_coords, tuple) or not isinstance(
+        reference_coords, tuple
+    ):
+        if isinstance(evaluation_coords, np.ndarray) and isinstance(
+            reference_coords, np.ndarray
         ):
             if (
-                len(np.shape(axes_evaluation)) == 1
-                and len(np.shape(axes_reference)) == 1
+                len(np.shape(evaluation_coords)) == 1
+                and len(np.shape(reference_coords)) == 1
             ):
-                axes_evaluation = (axes_evaluation,)
-                axes_reference = (axes_reference,)
+                evaluation_coords = (evaluation_coords,)
+                reference_coords = (reference_coords,)
 
             else:
                 raise ValueError(
-                    "axes_reference and axes_evaluation may be single NumPy "
+                    "reference_coords and evaluation_coords may be single NumPy "
                     "arrays only for one-dimensional doses, where each is a "
                     "1D array. Otherwise pass a tuple of 1D arrays."
                 )
         else:
             raise ValueError(
-                "axes_reference and axes_evaluation must each be a tuple with "
+                "reference_coords and evaluation_coords must each be a tuple with "
                 "one 1D array of coordinates for each dimension of the dose, "
                 "in the order of its dimensions. For one-dimensional doses a "
                 "single 1D NumPy array is also accepted for each."
             )
 
-    reference_coords_shape = tuple(len(item) for item in axes_reference)
-    if reference_coords_shape != np.shape(dose_reference):
+    reference_coords_shape = tuple(len(item) for item in reference_coords)
+    if reference_coords_shape != np.shape(reference_values):
         raise ValueError(
-            "Length of items in axes_reference ({}) does not match the "
-            "shape of dose_reference ({})".format(
-                reference_coords_shape, np.shape(dose_reference)
+            "Length of items in reference_coords ({}) does not match the "
+            "shape of reference_values ({})".format(
+                reference_coords_shape, np.shape(reference_values)
             )
         )
 
-    evaluation_coords_shape = tuple(len(item) for item in axes_evaluation)
-    if evaluation_coords_shape != np.shape(dose_evaluation):
+    evaluation_coords_shape = tuple(len(item) for item in evaluation_coords)
+    if evaluation_coords_shape != np.shape(evaluation_values):
         raise ValueError(
-            "Length of items in axes_evaluation does not match the "
-            "shape of dose_evaluation"
+            "Length of items in evaluation_coords does not match the "
+            "shape of evaluation_values"
         )
 
     if not (
-        len(np.shape(dose_evaluation))
-        == len(np.shape(dose_reference))
-        == len(axes_evaluation)
-        == len(axes_reference)
+        len(np.shape(evaluation_values))
+        == len(np.shape(reference_values))
+        == len(evaluation_coords)
+        == len(reference_coords)
     ):
         raise ValueError("The dimensions of the input data do not match")
 
-    return axes_reference, axes_evaluation
+    return reference_coords, evaluation_coords
+
+
+def dose_as_float64(
+    dose: "npt.ArrayLike", name: str, *, copy: bool
+) -> "npt.NDArray[np.float64]":
+    """``dose`` as a float64 array, refusing anything but real numbers.
+
+    Gamma is calculated in float64 whatever the dtype a dose is stored in, so
+    a result equals the result for the same values cast to float64. The cast
+    is exact for bool, float16, float32, and integers up to ``2**53`` in
+    magnitude. Extended precision is rounded, and a value too large to round
+    to a finite float64 becomes infinite, which :func:`check_finite_doses`
+    then refuses where it is not masked, and where it is positive under the
+    reference's mask. ``copy=True`` always returns a new array.
+
+    A masked array stays masked, so that the finite checks and the default
+    normalisation dose honour its mask as they did before the cast, apart
+    from positive infinity in the reference. Only the dtype changes here.
+    """
+    array = dose if isinstance(dose, np.ma.MaskedArray) else np.asarray(dose)
+    masked = isinstance(array, np.ma.MaskedArray)
+    if array.dtype.kind not in "biuf":
+        raise TypeError(
+            f"{name} must hold real numbers (bool, integer, or floating point), "
+            f"but its dtype is {array.dtype}."
+        )
+
+    # Rounding is the cast's purpose, whatever the caller's error settings:
+    # an overflow becomes an infinite dose, which the finite checks report,
+    # and an underflow is rounding below float64's normal range.
+    with np.errstate(over="ignore", under="ignore"):
+        if masked:
+            return np.ma.array(array, dtype=np.float64, copy=copy)
+        if copy:
+            return np.array(array, dtype=np.float64)
+        return np.asarray(array, dtype=np.float64)
+
+
+def check_finite_doses(reference_values, evaluation_values, exclude_nan_reference):
+    """Reject doses gamma cannot use, saying how to express the intent."""
+    # The search compares the values under a mask with the cutoff too, and
+    # positive infinity is above every cutoff, so it would be eligible for
+    # analysis and gamma could not be found for it. Negative infinity is
+    # never eligible.
+    if np.any(np.isinf(reference_values)) or (
+        isinstance(reference_values, np.ma.MaskedArray)
+        and np.any(np.isposinf(np.ma.getdata(reference_values)))
+    ):
+        raise ValueError(
+            "reference.values must be finite. The grid contains infinite values."
+        )
+
+    if not exclude_nan_reference and np.any(np.isnan(reference_values)):
+        raise ValueError(
+            "reference.values must be finite. The grid contains NaN values. To leave "
+            "those reference points out of the analysis, pass "
+            "exclude_nan_reference=True; they are then reported as NaN."
+        )
+
+    if np.all(np.isnan(reference_values)):
+        raise ValueError("There are no finite samples in reference.values to analyse.")
+
+    if not np.all(np.isfinite(evaluation_values)):
+        raise ValueError(
+            "evaluation.values must be finite. The grid contains NaN or infinite "
+            "values. Gamma searches the evaluation dose between grid points, "
+            "so it cannot skip missing values. Crop the evaluation grid to "
+            "the region with valid dose. If the missing values are "
+            "unmeasured points, use the measurement as the reference instead, "
+            "with exclude_nan_reference=True."
+        )

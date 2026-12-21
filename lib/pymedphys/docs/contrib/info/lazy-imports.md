@@ -49,7 +49,7 @@ The details:
 
 - The command is quoted, so shells such as zsh, the default on macOS, do not treat the square brackets as a file pattern.
 - It pins the installed version, so pip adds the extra's packages without upgrading PyMedPhys.
-- On a development version, which is not on PyPI, the message instead suggests installing the extra from the source checkout, for example `python -m pip install -e ".[user]"`, so that pip does not replace the development version with a release.
+- On a development version, the message instead suggests installing the extra from the source checkout, for example `python -m pip install -e ".[user]"`, so that pip does not replace the development version with a release. For a published development build, the exact version can also be pinned if the extra is available on that build.
 - The error's `name` attribute is the missing package, for example `"numpy"`.
 - The extra is found from the generated `lib/pymedphys/dependency-extra.txt`, using the distribution's name rather than the name it is imported under. `sklearn`, for example, comes from `scikit-learn`.
 - The message suggests `user` even when a narrow extra, such as `dicom`, also has the package. One missing package usually means the rest of a feature is missing too, and PyMedPhys cannot tell which feature is being used, whereas `user` always covers it.

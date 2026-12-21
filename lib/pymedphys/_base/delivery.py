@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Chen-Yang Su
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -34,13 +36,44 @@ DeliveryNamedTuple = namedtuple(
 )
 
 
+# A subtraction at 360 degrees can lose several binary64 ulps. Use the
+# same numerical allowance for field selection and template matching.
+GANTRY_ANGLE_ROUND_OFF = 1e-12
+
+
+def gantry_separation(first, last):
+    """Shortest angular distance in degrees, independent of signed encoding."""
+    first = np.remainder(np.asarray(first, dtype=float), 360)
+    last = np.remainder(np.asarray(last, dtype=float), 360)
+    difference = np.abs(first - last)
+    return np.minimum(difference, 360 - difference)
+
+
+def _owner_of_run(distances, tolerance):
+    """Choose a field covering the entire run, or report a tie."""
+    eligible = np.flatnonzero(np.all(distances <= tolerance, axis=1))
+    if not len(eligible):
+        return None
+    if len(eligible) == 1:
+        return eligible[0]
+
+    best = eligible[np.argmin(distances[eligible, 0])]
+    others = eligible[eligible != best]
+    if not np.all(distances[best] + GANTRY_ANGLE_ROUND_OFF < distances[others]):
+        raise ValueError(
+            "Gantry angle assignment is ambiguous. More than one field covers "
+            "the entire run and none is closest at every control point."
+        )
+    return best
+
+
 class DeliveryBase(DeliveryNamedTuple):
     @property
     def mu(self):
         return self.monitor_units
 
     @classmethod
-    def combine(cls, *args):
+    def combine(cls: Type[DeliveryGeneric], *args) -> DeliveryGeneric:
         first = cls(*args[0])
 
         if len(args) == 1:
@@ -62,7 +95,9 @@ class DeliveryBase(DeliveryNamedTuple):
                 except KeyError:
                     collection[field] = getattr(delivery_data, field)
 
-        mu = np.concatenate([[0], np.diff(collection["monitor_units"])])
+        mu = np.concatenate(
+            [[0], np.diff(np.asarray(collection["monitor_units"], dtype=float))]
+        )
         mu[mu < 0] = 0
         collection["monitor_units"] = np.cumsum(mu)
 
@@ -139,52 +174,59 @@ class DeliveryBase(DeliveryNamedTuple):
     def _gantry_angle_masks(
         self, gantry_angles, gantry_tol, allow_missing_angles=False
     ):
-        masks = [
-            self._gantry_angle_mask(gantry_angle, gantry_tol)
-            for gantry_angle in gantry_angles
-        ]
+        gantry = np.asarray(self.gantry, dtype=float)
+        angles = np.asarray(gantry_angles, dtype=float)
+        tolerance = float(gantry_tol)
+        if angles.ndim != 1 or not angles.size or not np.all(np.isfinite(angles)):
+            raise ValueError("Request one or more finite gantry angles.")
+        if not np.isfinite(tolerance) or tolerance < 0:
+            raise ValueError("The gantry tolerance must be finite and non-negative.")
+        if not np.all(np.isfinite(gantry)):
+            raise ValueError("Retained gantry readings must be finite.")
+        pairs = np.triu_indices(len(angles), k=1)
+        if np.any(
+            gantry_separation(angles[pairs[0]], angles[pairs[1]])
+            <= GANTRY_ANGLE_ROUND_OFF
+        ):
+            raise ValueError("Duplicate gantry angles refer to the same orientation.")
+
+        distances = gantry_separation(angles[:, None], gantry)
+        increments = np.diff(np.asarray(self.mu, dtype=float))
+        if not np.all(np.isfinite(increments)) or np.any(increments < 0):
+            raise ValueError("Cumulative MU must be finite and non-decreasing.")
+
+        masks = np.zeros_like(distances, dtype=bool)
+        boundaries = np.flatnonzero(increments == 0) + 1
+        for run in np.split(np.arange(len(gantry)), boundaries):
+            if len(run) < 2:
+                continue
+            owner = _owner_of_run(distances[:, run], tolerance + GANTRY_ANGLE_ROUND_OFF)
+            if owner is None:
+                raise ValueError(
+                    "No single requested field covers the whole positive-MU run "
+                    f"at retained control points {run[0]} to {run[-1]} within "
+                    "the gantry tolerance."
+                )
+            masks[owner, run] = True
 
         for mask in masks:
-            if np.all(mask == 0):
-                continue
-
-            # TODO: Apply mask by more than just gantry angle to appropriately
-            # extract beam index even when multiple beams have the same gantry
-            # angle
-            is_duplicate_gantry_angles = (
-                np.sum(np.abs(np.diff(np.concatenate([[0], mask, [0]])))) != 2
-            )
-
-            if is_duplicate_gantry_angles:
-                raise ValueError("Duplicate gantry angles not yet supported")
-
-        try:
-            assert np.all(np.sum(masks, axis=0) == 1), (
-                "Not all beams were captured by the gantry tolerance of  {}".format(
-                    gantry_tol
+            if not allow_missing_angles and not np.any(mask):
+                raise ValueError(
+                    "No control points were captured for a requested gantry angle."
                 )
-            )
-        except AssertionError:
-            if not allow_missing_angles:
-                print("Allowable gantry angles = {}".format(gantry_angles))
-                gantry = np.asarray(self.gantry)
-                out_of_tolerance = np.unique(
-                    gantry[np.sum(masks, axis=0) == 0]
-                ).tolist()
-                print(
-                    "The gantry angles out of tolerance were {}".format(
-                        out_of_tolerance
-                    )
-                )
-
-                raise
+            if np.any(np.diff(np.flatnonzero(mask)) != 1):
+                raise ValueError("A gantry angle recurs after a different field.")
 
         return masks
 
     def _gantry_angle_mask(self, gantry_angle, gantry_angle_tol):
-        near_angle = np.abs(np.array(self.gantry) - gantry_angle) <= gantry_angle_tol
-        assert np.all(np.diff(np.where(near_angle)[0]) == 1)
-
+        near_angle = gantry_separation(self.gantry, gantry_angle) <= (
+            float(gantry_angle_tol) + GANTRY_ANGLE_ROUND_OFF
+        )
+        if np.any(np.diff(np.flatnonzero(near_angle)) != 1):
+            raise ValueError("A gantry angle recurs after a different field.")
+        if np.any((near_angle[1:] != near_angle[:-1]) & (np.diff(self.mu) != 0)):
+            raise ValueError("Cannot split a positive-MU run between gantry angles.")
         return near_angle
 
     def _apply_mask_to_delivery_data(self: DeliveryGeneric, mask) -> DeliveryGeneric:
@@ -200,9 +242,9 @@ class DeliveryBase(DeliveryNamedTuple):
         except IndexError:
             return cls(*new_delivery_data)
 
-        new_delivery_data[0] = np.round(
-            np.asarray(new_delivery_data[0]) - first_monitor_unit_item,
-            decimals=7,
+        # Rebasing a field must not round a small non-zero interval to zero.
+        new_delivery_data[0] = np.asarray(new_monitor_units, dtype=float) - float(
+            first_monitor_unit_item
         )
 
         return cls(*new_delivery_data)

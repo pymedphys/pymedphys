@@ -16,7 +16,8 @@ name = "a-demo-site-name"
 [output]
 png_directory = '~/pymedphys-gui-metersetmap'
 
-# Options for pymedphys.gamma, under its option names.
+# Each report compares one MU criterion and one distance criterion.
+# Use a single positive number for each. Omit gamma_cap for no cap.
 [gamma]
 dose_criterion_percent = 2
 distance_criterion_mm = 0.5

@@ -55,9 +55,85 @@ def test_mlc_positions_from_nested_lists_are_converted():
         # up to that maximum.
         ((0.0, 90.0), 3.0),
         ((0.0, 4.0, 90.0), 1.9),
+        ((30.5, 30.7), 0.0),
+        ((-179, 180), 0.4),
+        ((181, -180), 0.4),
+        ((0, 359.8), 0.0),
+        ((10, -540, 901), 0.4),
     ],
 )
 def test_gantry_tolerance_from_template_beam_angles(gantry_angles, expected):
     tolerance = utilities.gantry_tol_from_gantry_angles(gantry_angles)
 
     assert tolerance == pytest.approx(expected)
+
+
+def test_gantry_tolerance_refuses_spacing_below_the_inclusive_boundary():
+    with pytest.raises(ValueError, match="at least 0.2 degrees"):
+        utilities.gantry_tol_from_gantry_angles((30.5, 30.699999))
+
+
+@pytest.mark.parametrize(
+    "angles, converted, gantry_direction, collimator_direction",
+    [
+        ([179.0, 181.0], ["179.0", "181.0"], "CW", "CC"),
+        ([181.0, 179.0], ["181.0", "179.0"], "CC", "CW"),
+        ([174.0, 181.0], ["174.0", "181.0"], "CW", "CC"),
+        ([177.0, 179.0], ["177.0", "179.0"], "CW", "CC"),
+        ([179.0, 177.0], ["179.0", "177.0"], "CC", "CW"),
+        ([190.0, 380.0], ["190.0", "380.0"], "CW", "CC"),
+        ([180.0, -180.0], ["180.0", "180.0"], "NONE", "NONE"),
+    ],
+)
+def test_angles_with_a_continuous_path_use_the_device_viewpoint(
+    angles, converted, gantry_direction, collimator_direction
+):
+    for device, direction in (
+        ("gantry", gantry_direction),
+        ("collimator", collimator_direction),
+    ):
+        angles_out, movement = utilities.angle_dd2dcm(angles, device)
+
+        assert angles_out == converted
+        assert movement == [direction, "NONE"]
+
+
+@pytest.mark.parametrize("device", ["gantry", "collimator"])
+@pytest.mark.parametrize(
+    "angles", [[179, -179], [-179, 179], [174, -179], [-179, 174], [-170, 20]]
+)
+def test_signed_endpoints_cannot_establish_the_direction(angles, device):
+    with pytest.raises(
+        ValueError, match=f"Cannot determine the {device} rotation direction"
+    ):
+        utilities.angle_dd2dcm(angles, device)
+
+
+@pytest.mark.parametrize("dtype", [np.int16, np.int32, np.float32])
+def test_angles_of_a_narrow_type_do_not_overflow(dtype):
+    # 180 and 183 degrees are on one side of 180: the 3 degree turn increases
+    # the angle. Their difference is taken in floating point.
+    angles = np.array([180, 183], dtype=dtype)
+
+    _, gantry = utilities.angle_dd2dcm(angles, "gantry")
+    _, collimator = utilities.angle_dd2dcm(angles, "collimator")
+
+    assert gantry == ["CW", "NONE"]
+    assert collimator == ["CC", "NONE"]
+
+
+def test_an_unknown_device_is_refused():
+    with pytest.raises(ValueError, match="gantry"):
+        utilities.angle_dd2dcm([0.0, 1.0], "table")
+
+
+def test_converting_negative_int8_angles_keeps_the_endpoints():
+    angles, movement = utilities.angle_dd2dcm(np.array([-90, -89], dtype=np.int8))
+
+    assert angles == ["270", "271"]
+    assert movement == ["CW", "NONE"]
+
+
+def test_large_unsigned_angle_cannot_be_cast_to_a_different_orientation():
+    with pytest.raises(ValueError, match="exactly representable"):
+        utilities.angle_dd2dcm(np.array([0, np.iinfo(np.uint64).max], dtype=np.uint64))

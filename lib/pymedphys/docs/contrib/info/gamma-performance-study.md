@@ -26,8 +26,13 @@ use a different schedule and must not be pooled with the new audit.
 
 ## Start
 
-Use Git, Python 3.12 and a checkout containing PR #2066. Both source revisions
-must exist locally; a shallow clone may need a fetch. From the repository root:
+The following command reproduces the historical environment for PR #2066
+on Python 3.12. Its NumPy 1.26.4 pin is below the 0.42.0 minimum of 2.0.
+Use a separate environment for that historical comparison. For a 0.42.0
+audit use the candidate's locked environment for both sources, omit the
+historical installation step, and record the exact package versions.
+Do not pool timings across the two environments. Both revisions must
+exist locally. A shallow clone may need a fetch.
 
 ```console
 python -m pip install -r examples/gamma-scaling-requirements.txt

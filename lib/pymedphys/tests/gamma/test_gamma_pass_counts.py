@@ -19,7 +19,7 @@ import dataclasses
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 
-import pymedphys
+from pymedphys.tests.gamma._fixtures import gamma_from_arrays
 from pymedphys import GammaPassCounts, gamma_pass_counts, gamma_percent_passed
 
 
@@ -27,8 +27,8 @@ def test_counts_of_a_gamma_calculation():
     axis = np.arange(5.0)
     reference = np.array([0.1, 1.0, 1.0, 1.0, 1.0])
     evaluation = np.array([0.1, 1.0, 1.02, 1.05, 1.0])
-    result = pymedphys.gamma(axis, reference, axis, evaluation, 3, 0.1)
-    gamma = result.gamma
+    result = gamma_from_arrays(axis, reference, axis, evaluation, 3, 0.1)
+    gamma = result.values
 
     # The first point is below the cutoff; 1.05 fails even at its neighbours.
     assert np.isnan(gamma[0])
@@ -43,15 +43,15 @@ def test_nan_reference_points_left_out_of_gamma_are_not_counted():
     axis = np.arange(5.0)
     reference = np.array([np.nan, 1.0, 1.0, 1.0, 1.0])
     evaluation = np.array([1.0, 1.0, 1.02, 1.05, 1.0])
-    result = pymedphys.gamma(
+    result = gamma_from_arrays(
         axis, reference, axis, evaluation, 3, 0.1, exclude_nan_reference=True
     )
-    gamma = result.gamma
+    gamma = result.values
 
     assert np.isnan(gamma[0])
     assert gamma_pass_counts(gamma) == GammaPassCounts(passed=3, analysed=4)
     assert gamma_percent_passed(gamma) == pytest.approx(75)
-    assert (result.passed, result.analysed, result.eligible) == (3, 4, 4)
+    assert (result.passed, result.analysed, result.settings.eligible) == (3, 4, 4)
 
 
 def test_gamma_of_exactly_one_passes():
@@ -96,13 +96,15 @@ def test_negative_gamma_is_rejected(function, negative):
 def test_results_are_rejected_in_favour_of_their_arrays(function):
     axis = np.arange(5.0)
     dose = np.ones(5)
-    results = pymedphys.gamma(axis, dose, axis, dose, [2, 3], 3)
+    results = gamma_from_arrays(axis, dose, axis, dose, [2, 3], 3)
 
-    with pytest.raises(TypeError, match=r"result\.gamma"):
+    with pytest.raises(TypeError, match=r"result\.values"):
         function(results)
-    with pytest.raises(TypeError, match=r"result\.gamma"):
+    with pytest.raises(TypeError, match=r"result\.values"):
         function(results[0])
-    assert gamma_percent_passed(results[0].gamma) == pytest.approx(100)
+    with pytest.raises(TypeError, match=r"result\.values"):
+        function([[results[0]]])
+    assert gamma_percent_passed(results[0].values) == pytest.approx(100)
 
 
 @pytest.mark.parametrize("function", [gamma_pass_counts, gamma_percent_passed])
@@ -175,8 +177,8 @@ def test_counts_are_plain_integers():
 def _subset(**kwargs):
     axis = np.arange(50.0)
     dose = np.ones(50)
-    result = pymedphys.gamma(axis, dose, axis, dose, 3, 3, random_subset=10, **kwargs)
-    return ~np.isnan(result.gamma)
+    result = gamma_from_arrays(axis, dose, axis, dose, 3, 3, random_subset=10, **kwargs)
+    return ~np.isnan(result.values)
 
 
 def test_random_subset_selects_the_requested_number_of_points():
@@ -211,3 +213,68 @@ def test_without_random_state_numpys_global_seed_still_applies():
     first = _subset()
     np.random.seed(42)
     np.testing.assert_array_equal(_subset(), first)
+
+
+def test_count_at_one_does_not_narrow_extended_precision():
+    above = np.nextafter(np.longdouble(1), np.longdouble(2))
+    counts = gamma_pass_counts(np.ma.array([1, above, -1], mask=[False, False, True]))
+    assert (counts.passed, counts.analysed) == (1, 2)
+
+
+@pytest.mark.parametrize("mask,passed", [([True, False], 0), ([False, True], 1)])
+def test_hidden_pass_or_failure_stays_hidden_at_any_depth(mask, passed):
+    values = np.ma.array([0.5, 2.0], mask=mask)
+    for data in (values, [values], [[values]], (([values],),), np.ma.stack([values])):
+        assert gamma_pass_counts(data) == GammaPassCounts(passed, 1)
+        assert gamma_percent_passed(data) == 100 * passed
+
+
+def test_nested_masks_mix_with_arrays_and_retain_extended_precision():
+    above = np.nextafter(np.longdouble(1), np.longdouble(2))
+    hidden = np.ma.array([-1, above, 1], mask=[True, False, False])
+    data = [(hidden,), ([np.inf, np.nan, 0.5],)]
+    assert gamma_pass_counts(data) == GammaPassCounts(2, 4)
+    assert gamma_percent_passed(data) == 50
+    assert gamma_pass_counts([[np.ma.masked, 1]]) == GammaPassCounts(1, 1)
+
+
+def test_all_nested_values_excluded():
+    values = [[np.ma.array([0.5, 2], mask=True)]]
+    assert gamma_pass_counts(values) == GammaPassCounts(0, 0)
+    with pytest.raises(ValueError, match="No reference point was analysed"):
+        gamma_percent_passed(values)
+
+
+def test_ragged_masked_arrays_cannot_lose_their_masks():
+    with pytest.raises(ValueError):
+        gamma_pass_counts([[np.ma.array([0.5, 2], mask=[True, False])], [[1]]])
+
+
+@pytest.mark.parametrize("masked", [True, False])
+def test_indexed_sequences_are_read_once_before_conversion(masked):
+    class Rows:
+        def __init__(self):
+            self.reads = 0
+
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            if index != 0:
+                raise IndexError
+            self.reads += 1
+            assert self.reads == 1
+            if masked:
+                return np.ma.array([0.5, 2], mask=[True, False])
+            return [2]
+
+    rows = Rows()
+    assert gamma_pass_counts([rows]) == GammaPassCounts(0, 1)
+    assert rows.reads == 1
+
+
+def test_recursive_gamma_list_is_rejected():
+    values = []
+    values.append(values)
+    with pytest.raises(ValueError, match="itself"):
+        gamma_pass_counts(values)

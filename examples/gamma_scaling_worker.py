@@ -203,10 +203,11 @@ def gamma_call(options):
 
     The options here use the names from before version 0.42.0, so that one
     worker can time revisions on either side of it. From 0.42.0 the function
-    takes renamed options and returns a result, whose gamma attribute is the
-    array that earlier revisions returned.
+    takes two grids and returns a GammaGrid. Development revisions with four
+    array inputs and a structured result are also supported for comparison.
     """
-    if "dose_criterion_percent" not in inspect.signature(pymedphys.gamma).parameters:
+    parameters = inspect.signature(pymedphys.gamma).parameters
+    if "dose_criterion_percent" not in parameters:
         return dict(options), "array", lambda returned: returned
     translated = {}
     for name, value in options.items():
@@ -216,7 +217,23 @@ def gamma_call(options):
             translated["search_step_fraction"] = 1 / value
         else:
             translated[RENAMED_OPTIONS.get(name, name)] = value
+    if "reference" in parameters and "evaluation" in parameters:
+        return translated, "grid", lambda returned: returned.values
     return translated, "result", lambda returned: returned.gamma
+
+
+def gamma_arguments(interface, coords_ref, values_ref, coords_eval, values_eval):
+    if interface != "grid":
+        return coords_ref, values_ref, coords_eval, values_eval
+
+    def grid(coords, values):
+        if not isinstance(coords, tuple):
+            coords = (coords,)
+        return pymedphys.Grid(
+            values, {f"d{index}": points for index, points in enumerate(coords)}
+        )
+
+    return grid(coords_ref, values_ref), grid(coords_eval, values_eval)
 
 
 def main():
@@ -238,15 +255,14 @@ def main():
     axes, reference, evaluation, options = inputs(config)
     input_hash = digest_arrays((*axes, reference, evaluation))
     call_options, interface, as_array = gamma_call(options)
+    call_args = gamma_arguments(interface, axes, reference, axes, evaluation)
     warmup_start = time.perf_counter()
-    expected = as_array(
-        pymedphys.gamma(axes, reference, axes, evaluation, **call_options)
-    )
+    expected = as_array(pymedphys.gamma(*call_args, **call_options))
     warmup_seconds = time.perf_counter() - warmup_start
     times = []
     for _ in range(config["repeats"]):
         start = time.perf_counter()
-        returned = pymedphys.gamma(axes, reference, axes, evaluation, **call_options)
+        returned = pymedphys.gamma(*call_args, **call_options)
         times.append(time.perf_counter() - start)
         gamma = as_array(returned)
         # Every timed call must reproduce the full warm-up array exactly.

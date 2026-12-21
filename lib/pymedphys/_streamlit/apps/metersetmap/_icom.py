@@ -24,7 +24,6 @@ from pymedphys._streamlit.utilities import exceptions as _exceptions
 from pymedphys._utilities import patient as utl_patient
 
 
-@st.cache_data
 def load_icom_stream(icom_path):
     with lzma.open(icom_path, "r") as f:
         contents = f.read()
@@ -47,7 +46,7 @@ def icom_input_method(
     config, patient_id="", key_namespace="", advanced_mode=False, **_
 ):
     """Streamlit GUI method to facilitate iCOM data provision to the
-    mudensity GUI.
+    MetersetMap comparison app.
 
     Notes
     -----
@@ -96,9 +95,8 @@ def icom_input_method(
             is a list of ``pathlib.Path``s that point to the
             user selected icom deliveries.
         identifier
-            is a short human readable string that is to be printed
-            on the PDF report. Here it is a string that contains the words
-            iCOM and the first filepath name chosen.
+            is the PDF label with the number of iCOM recordings and a short
+            fingerprint of their contents in selection order.
         deliveries
             is a list of ``pymedphys.Delivery`` objects that
             are parsed from the loaded iCOM data.
@@ -173,11 +171,6 @@ def icom_input_method(
         st.write(f"All timestamps = `{timestamps}`")
         raise
 
-    icom_filenames = [
-        path.replace(" ", "_").replace("-", "").replace(":", "")
-        for path in selected_icom_deliveries
-    ]
-
     icom_paths = []
     for selected in selected_icom_deliveries:
         icom_paths.append(choice_path_map[selected])
@@ -204,11 +197,6 @@ def icom_input_method(
         icom_streams, _deliveries.delivery_from_icom
     )
 
-    if selected_icom_deliveries:
-        identifier = f"iCOM ({icom_filenames[0]})"
-    else:
-        identifier = None
-
     if len(deliveries) == 0:
         st.write(_exceptions.InputRequired("Please select at least one iCOM delivery"))
         st.stop()
@@ -219,7 +207,9 @@ def icom_input_method(
         "patient_name": patient_name,
         "selected_icom_deliveries": selected_icom_deliveries,
         "data_paths": icom_paths,
-        "identifier": identifier,
+        "identifier": _deliveries.recording_label(
+            "iCOM", [_deliveries.recording_digest(stream) for stream in icom_streams]
+        ),
         "deliveries": deliveries,
     }
 
