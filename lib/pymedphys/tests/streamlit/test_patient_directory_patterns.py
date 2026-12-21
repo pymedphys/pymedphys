@@ -140,3 +140,29 @@ def test_invalid_patient_id_stops_before_search(tmp_path, monkeypatch, query):
     assert ui.error.call_count == 3
     glob.assert_not_called()
     ui.multiselect.assert_not_called()
+
+
+def test_icom_search_finds_both_patient_folders_after_name_recovery(
+    tmp_path, monkeypatch
+):
+    # A 10-byte name can now replace None in the archive folder (#2826).
+    # Only ordinary patient folders belong in the timestamp selector.
+    query = "PAT0000001"
+    for folder, second in [
+        (f"{query}_None", 1),
+        (f"{query}_SYNTHETICX", 2),
+        (f"archive_path_collision/{query}_SYNTHETICX", 3),
+        ("unknown_error_in_record/invalid_patient_id", 4),
+        ("PAT0000002_SYNTHETICX", 5),
+    ]:
+        path = tmp_path / folder / f"20261122_09300{second}.xz"
+        path.parent.mkdir(parents=True)
+        path.touch()
+    ui, config = _search_setup(tmp_path, monkeypatch, query)
+    ui.multiselect.side_effect = SelectionOffered
+    with pytest.raises(SelectionOffered):
+        _icom.icom_input_method(config, patient_id=query)
+    assert ui.multiselect.call_args.args[1] == [
+        "2026-11-22 09:30:02",
+        "2026-11-22 09:30:01",
+    ]
