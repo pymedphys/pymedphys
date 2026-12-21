@@ -1050,6 +1050,33 @@ We thank the contributors whose work came together in
   [PR #2819](https://github.com/pymedphys/pymedphys/pull/2819),
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 
+We also thank the contributors who made these changes in separate pull requests.
+
+- [Vishu](https://github.com/httpsVishu) made all three electron factor
+  deformability fits use the same explicit bounds, including the test
+  point. The two adjusted fits previously relied on SciPy to infer them.
+  [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255)
+- [Jeffrey D. Cooney](https://github.com/jdotc1) disabled disk caching in
+  the RT viewer and made the dose summation app stop at the first
+  patient ID mismatch. The Monaco archive filter now
+  ignores case when excluding `*.dcm`, `*.dicom`, and `demographic.*`.
+  Check archive contents before sharing them.
+  [PR #2745](https://github.com/pymedphys/pymedphys/pull/2745),
+  [PR #2747](https://github.com/pymedphys/pymedphys/pull/2747),
+  [PR #2748](https://github.com/pymedphys/pymedphys/pull/2748)
+- Jeffrey also limited reuse of Mosaiq connections to the current
+  Streamlit session and removed shared caching of query rows in the
+  Mosaiq to CSV app. Sites still control access to the database.
+  [PR #2750](https://github.com/pymedphys/pymedphys/pull/2750),
+  [PR #2752](https://github.com/pymedphys/pymedphys/pull/2752)
+- Jeffrey made new `~/.pymedphys` directories private on POSIX systems.
+  Review existing permissions separately. Diagnostic ZIP copies now skip
+  occupied filenames, and the DICOM listener rejects series directories
+  that resolve outside the configured storage folder.
+  [PR #2683](https://github.com/pymedphys/pymedphys/pull/2683),
+  [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
+  [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
+
 - The project overview now links to the gamma stability policy and migration examples for 0.41.0 scripts. Its licence summary identifies the terms covering the bundled code and data. [PR #2855](https://github.com/pymedphys/pymedphys/pull/2855)
 
 - The README and documentation home page share a team roster that lists the
@@ -1102,7 +1129,14 @@ We thank the contributors whose work came together in
 - **[Contributor facing only]** Merge-queue validation uses the quick Ubuntu/Python 3.14 unit matrix while retaining every integration, database and security check. Main, releases and PRs labelled `full-test` retain the full OS/Python matrix. This avoids repeating all 12 environments immediately before and after each merge; platform failures discovered on main are corrected or reverted there. [PR #2249](https://github.com/pymedphys/pymedphys/pull/2249)
 - **[Contributor facing only]** CI no longer runs on a push to `main`: the merge queue updates `main` to the commit its merge group already tested, and each merge's run had put the full OS/Python matrix's jobs ahead of the next merge group, which then reached the queue's two-hour limit. The full matrix, with every other CI check, runs on `main` each night at 15:37 UTC instead, and anyone with write access can start the same run on any branch from the **Actions** tab. A failure of the nightly or a manual run on `main` opens or comments on the "CI failed on main" issue, and a later run waits for a running nightly or manual run instead of cancelling it. The security scan still runs on each push to `main`, and no time limit changes. [PR #2591](https://github.com/pymedphys/pymedphys/pull/2591)
 - **[Contributor facing only]** The merge queue no longer loses runners to builds it has abandoned or to a selection step that chooses nothing. When the queue drops a merge group, because a group ahead of it failed or timed out, the new `Merge Queue Cleanup` workflow cancels that group's unfinished CI and security runs; until now they ran on for hours and held runners that the rebuilt groups needed, so those groups reached the queue's time limit in turn. Merge groups also skip the `changes` job of CI and the security scan, which always chose every check there, so their checks start without first waiting for a runner for it; the summaries require every check to run and pass in a merge group. Pull requests choose their checks as before. [PR #2686](https://github.com/pymedphys/pymedphys/pull/2686)
-- **[Contributor facing only]** TCIA page-fetch tests now verify that the HTML byte limit accepts an exactly sized response, rejects oversized responses after a bounded read without retrying, and closes both response streams. [PR #2697](https://github.com/pymedphys/pymedphys/pull/2697)
+- **[Contributor facing only]** [Jeffrey D. Cooney](https://github.com/jdotc1)
+  added checks for duplicate filenames in Imaging Data Commons downloads
+  and a 1 MiB limit on the TCIA index page read by the MIDI-B answer key
+  tool. The TCIA tests check that a response at the limit succeeds, an
+  oversized response fails without retrying, and both streams close.
+  [PR #2680](https://github.com/pymedphys/pymedphys/pull/2680),
+  [PR #2681](https://github.com/pymedphys/pymedphys/pull/2681),
+  [PR #2697](https://github.com/pymedphys/pymedphys/pull/2697)
 - **[Contributor facing only]** Merge-group builds no longer run the de-identification corpus with the `dicom` extra alone or at the NumPy and pandas minimum versions. Those twelve jobs took most of each build's runner time, and the risks they check, a package missing from the extra or a behaviour that differs at the minimum versions, change with dependency inputs, so they now run nightly, on manual runs and releases, with the `full-test` label, and on pull requests that change dependency inputs, CI configuration, `_extras.py`, `_imports/` or `_vendor/`. The Ubuntu/Python 3.14 run still runs every corpus test on every pull request and merge group, and a new static test, run with every unit-test run, fails when DICOM code imports an optional package that neither the `dicom` extra nor the base install provides. The DICOM validation jobs' dicom3tools install now has time limits and three attempts, so a hung package-index download no longer holds the job to its time limit. [PR #2688](https://github.com/pymedphys/pymedphys/pull/2688)
 - **[Contributor facing only]** Merge groups no longer run the Windows and macOS tests of the CI tooling in `.github/scripts`; on 23 Nov 2026 a shortage of GitHub's macOS runners left one such job without a runner and dropped a merge group. Pull requests that change the tooling, main's nightly and manual runs, and releases still run them on both platforms, and Ubuntu's tooling tests still run in every merge group. [PR #2689](https://github.com/pymedphys/pymedphys/pull/2689)
 - **[Contributor facing only]** The unit tests' `ct-defacing-variants` part builds each of its module's runs on one pytest worker. Its tests move, unchanged, into two classes by the runs they share, and the part runs with `--dist loadscope`, which keeps each class on one worker, so only the defaced run that both classes compare with is built on both; with `worksteal`, both workers could build any of the runs, each taking minutes, which took the part past its 30-minute limit at the NumPy and pandas minimum versions. Every other part keeps `worksteal`, and no time limit changes. [PR #2692](https://github.com/pymedphys/pymedphys/pull/2692)
