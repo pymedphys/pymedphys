@@ -189,15 +189,15 @@ def convert_positional_items(
     # dataframe1 = dataframe.iloc[:, np.r_[0:column_start_index, column_end_index:-1]] # Useful to slice non continuously.
     dataframe1 = dataframe.iloc[:, 0:column_start_index]
 
-    # Divide the remaining columns until 'Mlc Status/Actual Value (None)'.
-    # This include Gantry, Collimator, Couch as well as Diaphragms Leaves and DLGs (in Agility).
-    dataframe2 = dataframe.iloc[:, column_start_index:column_end_index].divide(10)
+    # Read the angle from the same slice so that an unexpected column order
+    # cannot introduce a second copy when the slices are joined.
+    positional_items = dataframe.iloc[:, column_start_index:column_end_index]
+    dataframe2 = positional_items.divide(10)
 
-    # The isocentric table angle is recorded in whole degrees, so it keeps
-    # the value read from the file, as the default integer type so that
-    # arithmetic on it cannot wrap around the 16 bits of the stored value.
+    # The isocentric table angle is recorded in whole degrees. Keep the
+    # default integer type for arithmetic on 16-bit source values.
     table_isocentric = "Table Isocentric/Scaled Actual (deg)"
-    dataframe2[table_isocentric] = dataframe[table_isocentric].astype(int)
+    dataframe2[table_isocentric] = positional_items[table_isocentric].astype(int)
 
     # Remaining columns post 'Mlc Status/Actual Value (None)'.
     dataframe3 = dataframe.iloc[:, column_end_index:]

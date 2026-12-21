@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018 Simon Biggs
 
@@ -106,8 +107,8 @@ def _synthetic_trf(item_parts, rows, version=3):
     The header holds the date, time zone, field and machine, each preceded
     by its length in one byte, then the MU as a float64, the version and the
     number of columns as int32, and the pair of int16 item parts that names
-    each column. Each table row is one int16 value per column, preceded by
-    an int64 timestamp from version 2 on.
+    each column. Table values are int16 in versions 1 to 3 and int32 in
+    version 4. From version 2, an int64 timestamp precedes each row.
     """
 
     def with_length(text):
@@ -122,16 +123,17 @@ def _synthetic_trf(item_parts, rows, version=3):
         + np.array([version, len(item_parts)], dtype=np.int32).tobytes()
         + np.array(item_parts, dtype=np.int16).tobytes()
     )
+    value_dtype = np.int32 if version == 4 else np.int16
     table = b"".join(
         (np.array([timestamp], dtype=np.int64).tobytes() if version > 1 else b"")
-        + np.array(row, dtype=np.int16).tobytes()
+        + np.array(row, dtype=value_dtype).tobytes()
         for timestamp, row in enumerate(rows)
     )
 
     return header + table
 
 
-@pytest.mark.parametrize("version", [1, 3])
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
 def test_the_isocentric_table_angle_is_read_as_recorded(version):
     # The gantry angle is recorded in tenths of a degree, so 1805 is 180.5
     # degrees. The isocentric table angle is recorded in whole degrees.
@@ -148,11 +150,15 @@ def test_the_isocentric_table_angle_is_read_as_recorded(version):
     table_angles = [0, 3, 7, 12, 90, 270, 358, 359, -3]
     # Radiation on (42), no dose, wedge out (2) and the gantry at 180.5 degrees.
     rows = [(42, 0, 0, 2, 1805, angle) for angle in table_angles]
+    if version == 4:
+        item_parts.append((2170, 111))  # Mlc Status ends the positional columns
+        rows = [(*row, 1) for row in rows]
 
     _, table = pymedphys.trf.read(
         io.BytesIO(_synthetic_trf(item_parts, rows, version=version))
     )
 
+    assert table.columns.is_unique
     table_angle = table["Table Isocentric/Scaled Actual (deg)"]
     np.testing.assert_array_equal(table_angle, table_angles)
     assert table_angle.dtype == np.dtype(int)
@@ -160,3 +166,19 @@ def test_the_isocentric_table_angle_is_read_as_recorded(version):
     # centidegrees, which does not fit in 16 bits.
     assert (table_angle * 100).max() == 35900
     np.testing.assert_array_equal(table["Step Gantry/Scaled Actual (deg)"], 180.5)
+
+
+def test_rejects_isocentric_angle_after_mlc_status():
+    """An angle outside the positional columns must not be copied into them."""
+    item_parts = [
+        (2543, 111),  # Linac State
+        (2238, 111),  # Step Dose
+        (2162, 101),  # Dose raw value
+        (2541, 111),  # Wedge Position
+        (2224, 129),  # Step Gantry scaled actual
+        (2170, 111),  # Mlc Status
+        (2226, 129),  # Table Isocentric scaled actual
+    ]
+    rows = [(42, 0, 0, 2, 1805, 1, 359)]
+    with pytest.raises(KeyError, match="Table Isocentric"):
+        pymedphys.trf.read(io.BytesIO(_synthetic_trf(item_parts, rows, version=4)))
