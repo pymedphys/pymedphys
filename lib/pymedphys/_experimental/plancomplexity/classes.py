@@ -16,7 +16,7 @@ Metrics
 
 ModulationComplexity
     Has methods to calculate the Leaf Sequence Variability and Aperture Area
-    Variability as defined in the publication ??????? This calculation assumes
+    Variability. This experimental calculation assumes
     the VMAT definition i.e. the average of two control points to take into
     account the moving jaws/leaves in between CP. This should still work for
     step/shoot IMRT as these have two CP/segment where the jaw/MLC positions
@@ -33,7 +33,6 @@ BeamComplexity - Has methods which calculate:
 *******************************************************************************
 """
 
-import math
 from math import pi
 
 from pymedphys._imports import numpy as np
@@ -73,42 +72,15 @@ class Metrics:
 
 
 def _calcLSV(left, right, y1, y2, indices):
-    leftMax = abs(np.nanmax(left) - np.nanmin(left))
-    rightMax = abs(np.nanmax(right) - np.nanmin(right))
-    lsvLeft = 0
-    lsvRight = 0
-    leafDiffSum = 0
-    leaves = 0
-    assert len(left) == len(right)
-    for l in range(len(left) - 1):  # looping through each leaf
-        if indices[l] > float(y1) or indices[l] < float(y2):
-            continue
-        leafDiff = abs(left[l] - left[l + 1])
-        leafDiffSum_ = leftMax - leafDiff
-        leafDiffSum = leafDiffSum + leafDiffSum_
-        leaves = leaves + 1
-    try:  # handling for divide by 0 errors i.e. this factor needs to = 1 if no modulation
-        lsvLeft = leafDiffSum / (leaves * leftMax)
-    except ZeroDivisionError:
-        lsvLeft = 1
+    visible = (indices <= float(y1)) & (indices >= float(y2))
 
-    leafDiffSum = 0
-    leaves = 0
-    for l in range(len(right) - 1):
-        leafDiff = abs(right[l] - right[l + 1])
-        if math.isnan(leafDiff):
-            continue
-        leafDiffSum_ = rightMax - leafDiff
-        leafDiffSum = leafDiffSum + leafDiffSum_
-        leaves = leaves + 1
+    def variability(bank):
+        positions = bank[visible]
+        if len(positions) < 2 or np.ptp(positions) == 0:
+            return 1.0
+        return 1 - np.mean(np.abs(np.diff(positions))) / np.ptp(positions)
 
-    try:
-        lsvRight = leafDiffSum / (leaves * rightMax)
-    except ZeroDivisionError:
-        lsvRight = 1
-
-    lsvSegment = lsvLeft * lsvRight
-    return lsvSegment
+    return variability(left) * variability(right)
 
 
 class ModulationComplexity(Metrics):
@@ -129,13 +101,10 @@ class ModulationComplexity(Metrics):
             leafSep = abs(right[l] - left[l])
             if leafSep > 0.5:
                 leafSepSum = leafSepSum + leafSep
-        try:
-            m = self.maxSepSum.get(beamName)
-            aavSegment = leafSepSum / m
-        except (ZeroDivisionError, RuntimeWarning):
-            aavSegment = 1
-
-        return aavSegment
+        maximum = self.maxSepSum[beamName]
+        if maximum <= 0:
+            raise ValueError("Modulation requires a non-empty beam aperture.")
+        return leafSepSum / maximum
 
     def calcMCSs(self, b):
         mcsBeam = 0
@@ -172,6 +141,8 @@ class ModulationComplexity(Metrics):
             indices = self.mlcData.get(b)[c + 1][:, 0]
             A = self.mlcData.get(b)[c + 1][:, 1]
             B = self.mlcData.get(b)[c + 1][:, 2]
+            y1 = self.jawData.get(b)[c + 1][3, 1]
+            y2 = self.jawData.get(b)[c + 1][2, 1]
             lsvSeg_ = self.calcLSV(A, B, y1, y2, indices)
             aavSeg_ = self.calcAAV(A, B, b, y1, y2, indices)
 
@@ -195,8 +166,10 @@ class ModulationComplexity(Metrics):
             #            print("Printing the beam type: ",beamType)
             if beamType == "STATIC":
                 mcs = self.calcMCSs(b)
-            if beamType == "DYNAMIC":
+            elif beamType == "DYNAMIC":
                 mcs = self.calcMCSv(b)
+            else:
+                raise ValueError("Modulation requires STATIC or DYNAMIC BeamType.")
             mcsBeam[b] = mcs
             beamTypes[b] = beamType
         print("Done.")
@@ -206,63 +179,27 @@ class ModulationComplexity(Metrics):
 #            print(f"MCS for beam {b}: ",round(mcsBeam,3))
 
 
+def _open_strips(indices, left, right, y1, y2):
+    # Keep the metric's 1 mm minimum gap. A leaf row is selected by its
+    # centre, so cuts through part of a leaf are a discretisation.
+    return (indices <= float(y1)) & (indices >= float(y2)) & (right - left >= 1)
+
+
 def _calcApertureArea(indices, A, B, y1, y2):
-    AASeg = 0
-    for i in range(0, 60):
-        if indices[i] > float(y1) or indices[i] < float(y2):
-            continue
-        if abs(A[i] - B[i]) < 1:
-            continue
-        AA_leafPair = abs(A[i] - B[i]) * MLCdata.TrueBeamThick[i]
-        AA_leafPair = AA_leafPair / 100  # converting to cm
-        AASeg = AASeg + AA_leafPair
-    return AASeg
+    rows = _open_strips(indices, A, B, y1, y2)
+    heights = np.asarray(MLCdata.TrueBeamThick)
+    return np.sum((B - A)[rows] * heights[rows]) / 100  # mm² to cm²
 
 
 def _calcAperturePerim(indices, A, B, y1, y2):
-    edgesSeg = 0
-    endsSeg = 0
-    for i in range(0, 60):
-        # ignore leaf paris which are behind the jaws
-        if indices[i] > float(y1) or indices[i] < float(y2):
-            continue
-
-        # check if leaf pair is open to get the contribution of the leaf
-        # ends to the perimeter as twice the leaf thickness which is looked
-        # up from the MLCData.py file
-        if abs(A[i] - B[i]) > 5:
-            endsSeg = endsSeg + 2 * MLCdata.TrueBeamThick[i]
-
-        # work out the contribution of the leaf edges to the perimeter
-        # Calculated by looking at the leaves above and below and checking
-        # whether any part of either edge is contributing to the shape of the
-        # segment. For the first and last leaf pairs there is no leaf above/below
-        # so these need to be ignored.
-        if i == 0:  # no leaf above so only checking one side
-            if A[i + 1] < A[i]:
-                edgesSeg = edgesSeg + abs(A[i + 1] - A[i])
-            if B[i + 1] > B[i]:
-                edgesSeg = edgesSeg + abs(B[i + 1] - B[i])
-            continue
-        if i == 60:  # no leaf below so only checking one side
-            if A[i - 1] < A[i]:
-                edgesSeg = edgesSeg + abs(A[i - 1] - A[i])
-            if B[i - 1] > B[i]:
-                edgesSeg = edgesSeg + abs(B[i - 1] - B[i])
-            continue
-
-        # checking both sides of each lead
-        if A[i + 1] < A[i]:
-            edgesSeg = edgesSeg + abs(A[i + 1] - A[i])
-        if A[i - 1] > A[i]:
-            edgesSeg = edgesSeg + abs(A[i - 1] - A[i])
-        if B[i + 1] < B[i]:
-            edgesSeg = edgesSeg + abs(B[i + 1] - B[i])
-        if B[i + 1] > B[i]:
-            edgesSeg = edgesSeg + abs(B[i + 1] - B[i])
-
-    APSeg = (edgesSeg + endsSeg) / 10  # divide by 10 to convert to cm
-    return APSeg
+    # Each rectangular strip contributes four sides. Subtract the
+    # shared edge twice wherever two adjacent openings overlap.
+    rows = _open_strips(indices, A, B, y1, y2)
+    heights = np.asarray(MLCdata.TrueBeamThick)
+    half = np.sum((B - A + heights)[rows])
+    overlap = np.minimum(B[:-1], B[1:]) - np.maximum(A[:-1], A[1:])
+    shared = np.maximum(0, overlap[rows[:-1] & rows[1:]])
+    return 2 * (half - np.sum(shared)) / 10  # mm to cm
 
 
 class BeamComplexity(Metrics):
@@ -282,6 +219,8 @@ class BeamComplexity(Metrics):
 
     def calcApertureIrregularity(self, indices, A, B, y1, y2):
         AASeg = self.calcApertureArea(indices, A, B, y1, y2)
+        if AASeg <= 0:
+            raise ValueError("Irregularity requires a non-empty segment aperture.")
         APSeg = self.calcAperturePerim(indices, A, B, y1, y2)
         AISeg = (APSeg * APSeg) / (4 * pi * AASeg)
         return AASeg, APSeg, AISeg
@@ -299,14 +238,14 @@ class BeamComplexity(Metrics):
 
             indices = self.mlcData.get(b)[0][:, 0]
             unionArea = self.calcApertureArea(indices, aMax, bMax, 200, -200)
-            controlPoints = len(self.mlcData.get(b))
-            for c in range(0, controlPoints):
+            for c, w in self.segWeightData[b].items():
+                if w == 0:
+                    continue
                 indices = self.mlcData.get(b)[c][:, 0]
                 A = self.mlcData.get(b)[c][:, 1]
                 B = self.mlcData.get(b)[c][:, 2]
                 y1 = self.jawData.get(b)[c][3, 1]
                 y2 = self.jawData.get(b)[c][2, 1]
-                w = self.segWeightData.get(b)[c]
 
                 AASeg = self.calcApertureArea(indices, A, B, y1, y2)
                 AABeam = AABeam + (AASeg * w)

@@ -15,6 +15,7 @@
 
 from typing import Dict, List, Literal
 
+from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom  # pylint: disable = unused-import
 
 DicomPatientPosition = Literal[  # DICOM Patient Position Attribute (0x0018,5100)
@@ -104,7 +105,9 @@ def require_dicom_patient_position(
     except AttributeError:
         pass
 
-    if image_orientation_patient != required_image_orientation_patient:
+    if not np.array_equal(
+        image_orientation_patient, required_image_orientation_patient
+    ):
         raise ValueError(
             f"Patient position is not {patient_position}. "
             "For this to be the case the ImageOrientationPatient tag "

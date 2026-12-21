@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -209,9 +210,16 @@ class PinnacleExport:
             skip_pattern : str, optional
                 A regular expression specifying which ROIs to skip
                 For example: RadCalc|normal_tissue
+
+        Notes
+        -----
+        Export structures first when filtering ROIs. Generate the RT Plan
+        and dose from the same plan object afterwards. A different filter
+        changes all three linked RT identifiers.
         """
 
-        # Export Structures for plan
+        if isinstance(plan, PinnaclePlan):
+            plan.prepare_export(skip_pattern)
         convert_struct(plan, export_path, skip_pattern)
 
     @staticmethod
@@ -225,9 +233,23 @@ class PinnacleExport:
             export_path : str, optional
                 The file system path where the DICOM object should be
                 exported to.
+
+        Notes
+        -----
+        A standalone export refers to the generated plan instance for
+        this trial. If it is missing, do not use the result as a complete
+        DICOM set. Export the same trial with the same UID prefix. Verify
+        the plan SOP Instance UID, study, frame, and patient association.
+        Never substitute an unrelated plan.
+
+        PLAN requires every beam contribution. A missing beam file logs
+        an error and stops export. An empty or zero-filled file raises
+        MissingBeamDoseError. Neither writes a new dose. Recover the
+        complete source and retry in a clean directory.
         """
 
-        # Export dose for plan
+        if isinstance(plan, PinnaclePlan):
+            plan.prepare_export()
         convert_dose(plan, export_path)
 
     @staticmethod
@@ -241,9 +263,23 @@ class PinnacleExport:
             export_path : str, optional
                 The file system path where the DICOM object should be
                 exported to.
+
+        Raises
+        ------
+        ValueError
+            If the machine calibration, dose grids, or static photon beam
+            geometry cannot be established. Only symmetric jaws with an
+            open field or the verified 80-pair, 5 mm MLC are supported.
+
+        Notes
+        -----
+        Experimental. Do not use for treatment. The exported metersets
+        use the same prescription-point normalisation as the RT Dose,
+        rounded to the machine's monitor unit precision.
         """
 
-        # Export rtplan for plan
+        if isinstance(plan, PinnaclePlan):
+            plan.prepare_export()
         convert_plan(plan, export_path)
 
     def export_image(self, image=None, series_uid="", export_path="."):
@@ -258,6 +294,23 @@ class PinnacleExport:
             export_path : str, optional
                 The file system path where the DICOM objects should be
                 exported to.
+
+        Raises
+        ------
+            ValueError
+                If original DICOM images are unavailable, conflict with the
+                series references, or lack CT rescale information. Pinnacle
+                raw pixels alone cannot establish Hounsfield units.
+
+        Notes
+        -----
+        Only the available original DICOM images are exported. A partial
+        series produces a warning. Recover missing images before relying
+        on any RT Structure Set references. The exporter copies the original
+        DICOM files unchanged and uses a digest of the instance UID in each
+        filename. If the patient details differ from those in Pinnacle,
+        it warns. Reconcile the difference before using or combining the
+        images and RT objects.
         """
 
         if not image and not series_uid:

@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2018 Paul King
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,7 +17,25 @@ from collections import namedtuple
 
 from pymedphys._imports import numpy as np
 
-# from scipy.interpolate import interp1d
+
+def _records(stream):
+    """Keep the final record of each kind without collapsing empty columns."""
+    records = {}
+    for line in stream:
+        if "\t" in line:
+            key, *fields = line.rstrip("\r\n").split("\t")
+        else:
+            # Retain space-delimited inputs accepted by the released reader.
+            if ":" in line:
+                label, _, values = line.partition(":")
+                key, fields = label + ":", values.split()
+            else:
+                key, _, values = line.partition(" ")
+                fields = values.split()
+                if key == "Calibration":
+                    fields = [""] * 4 + fields
+        records[key] = fields or [""]
+    return records
 
 
 def read_prs(file_name):
@@ -24,19 +43,21 @@ def read_prs(file_name):
     Read a single-frame Sun Nuclear PROFILER 2 ``.prs`` file and return its
     dose profiles.
 
-    The reader assumes the PROFILER 2 layout: 57 X detectors followed by 83 Y
+    The reader supports the PROFILER 2 layout: 57 X detectors followed by 83 Y
     detectors, 0.4 cm apart, with X29 and Y42 on the central axis. It takes
-    the 140 samples of the file's last ``Data:`` row by column position and
-    does not read the detector counts from the file. Sun Nuclear also uses the
-    ``.prs`` extension for IC PROFILER files, which have 63 X and 65 Y
-    detectors 0.5 cm apart plus diagonals; they are not supported. A file with
-    more than one frame is not supported either.
+    the 140 samples of the file's last ``Data:`` row by column position.
+    Supplied detector labels, spacing, and layout must match this geometry.
+    Without a TYPE row, Detectors must declare the complete layout,
+    including the number of trailing auxiliary channels.
+    Sun Nuclear also uses the ``.prs`` extension for IC PROFILER files with
+    63 X and 65 Y detectors 0.5 cm apart plus diagonals. Both IC PROFILER
+    and files with more than one frame are unsupported.
 
     The dose of each detector is its count in the ``Data:`` row, multiplied
     by the file's ``Dose Per Count:`` value and by that detector's factor in
-    the file's last ``Calibration`` row (the ``Calibration File:`` header line
-    is not that row). The doses are therefore in the unit of the file's
-    ``Dose Per Count:`` value, and the reader does not convert or check them.
+    the file's last ``Calibration`` row. The doses therefore have the unit of
+    ``Dose Per Count:``. Verify the dose scale and line orientation before
+    comparison. Multiply positions by ten to use millimetres for gamma.
 
     Parameters
     ----------
@@ -57,40 +78,72 @@ def read_prs(file_name):
 
     Raises
     ------
-    AssertionError
-        If the ``Calibration`` row and the ``Data:`` row do not each give 140
-        values, if ``Dose Per Count:`` is not positive, or if the doses of
-        the shared central detector differ between the X and Y profiles.
-    NameError
-        If the file has no ``Calibration`` row, ``Data:`` row or
-        ``Dose Per Count:`` row.
+    ValueError
+        If a required calibration, dose per count, or sample is missing or
+        invalid, the reported layout is unsupported, or the shared central
+        detector doses disagree.
     """
-
     Profiler = namedtuple("Profiler", ["cax", "x", "y"])
 
-    with open(file_name) as profiler_file:
-        for row in profiler_file.readlines():
-            contents = row
-            if contents[:11] == "Calibration" and "File" not in contents:
-                calibs = np.array(contents.split())[1:].astype(float)
-            elif contents[:5] == "Data:":
-                counts = np.array(contents.split()[5:145]).astype(float)
-            elif contents[:15] == "Dose Per Count:":
-                dose_per_count = float(contents.split()[-1])
-        assert (len(calibs)) == (len(counts)) == 140
-        assert dose_per_count > 0.0
-    dose = counts * dose_per_count * calibs
+    with open(file_name) as stream:
+        rows = _records(stream)
 
-    y_vals = [-16.4 + 0.4 * i for i in range(83)]
-    x_vals = [-11.2 + 0.4 * i for i in range(57)]
+    labels = [f"X{i}" for i in range(1, 58)] + [f"Y{i}" for i in range(1, 84)]
+    # A missing Y reading can otherwise pull a trailing Z channel into Y83.
+    # Check the full record width against independent column information.
+    layout = rows.get("Detectors:")
+    columns = rows.get("TYPE")
+    if layout is not None and layout not in (
+        ["83", "57"],
+        ["83", "57", "0", "0"],
+        ["83", "57", "0", "4"],
+    ):
+        raise ValueError("Expected the single-frame PROFILER 2 detector layout.")
+    if layout is not None and len(layout) == 4:
+        width = 4 + len(labels) + int(layout[3])
+    elif columns is not None:
+        width = len(columns)
+    else:
+        raise ValueError("Incomplete PROFILER 2 detector layout.")
+    spacing = float(rows.get("Detector Spacing:", ["0.4"])[0])
+    multi_frame = rows.get("Multi Frame:", ["false"])[0].lower()
+    if (
+        (columns is not None and (columns[4:144] != labels or len(columns) != width))
+        or spacing != 0.4
+        or multi_frame != "false"
+    ):
+        raise ValueError("Expected the single-frame PROFILER 2 detector layout.")
+    try:
+        calibration = rows["Calibration"][4:]
+        samples = rows["Data:"][4:144]
+        dose_per_count = float(rows["Dose Per Count:"][0])
+    except KeyError as error:
+        raise ValueError(
+            "PROFILER 2 measurement or calibration record missing."
+        ) from error
+    if len(calibration) != 140 or len(samples) != 140 or len(rows["Data:"]) != width:
+        raise ValueError("Expected 140 calibration factors and 140 detector counts.")
+    # A compensating trailing tab can preserve width while shifting a Z
+    # channel into the Y profile. All declared counts must be present.
+    if not np.isfinite(np.asarray(rows["Data:"][144:], dtype=float)).all():
+        raise ValueError("Expected finite auxiliary detector counts.")
+    if not np.isfinite(dose_per_count) or dose_per_count <= 0:
+        raise ValueError("Dose Per Count must be positive and finite.")
+    dose = (
+        np.asarray(samples, dtype=float)
+        * dose_per_count
+        * np.asarray(calibration, dtype=float)
+    )
+    if not np.isfinite(dose).all():
+        raise ValueError("Detector doses must be finite.")
+    if not np.allclose(dose[28], dose[57 + 41]):
+        raise ValueError("The shared centre detector doses differ.")
 
-    x_prof = list(zip(x_vals, dose[:57]))
-    y_prof = list(zip(y_vals, dose[57:]))
-
-    assert np.allclose(y_prof[41][1], x_prof[28][1])
-    cax_dose = y_prof[41][1]
-
-    return Profiler(cax_dose, x_prof, y_prof)
+    # A 4 mm pitch gives integer offsets from the centre. Divide by ten
+    # once so the returned cm positions include an exact zero on each axis.
+    x = [(4 * (i - 28) / 10, value) for i, value in enumerate(dose[:57])]
+    y = [(4 * (i - 41) / 10, value) for i, value in enumerate(dose[57:])]
+    return Profiler(y[41][1], x, y)
 
 
 # All tests passed incorrect x and y values and got the write_prs
