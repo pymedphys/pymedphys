@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2019 Simon Biggs, Matt Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +15,7 @@
 # limitations under the License.
 
 
+import contextlib
 import os
 import pathlib
 import tempfile
@@ -47,27 +50,43 @@ class DicomBase:
         return cls(dataset)
 
     def to_file(self, fp):
-        """Write a dataset without exposing clinical bytes in new path outputs.
+        """Write the dataset to a path or open binary stream.
 
-        A file-like object is written directly, as before. A path is replaced
-        with a privately created, complete DICOM file; this avoids world-readable
-        outputs, partial writes and following an existing destination symlink.
+        On POSIX the destination directory must allow creating and
+        renaming files. Stage a complete file with mode 0600 subject to
+        the creation mask, then replace the destination. This replaces
+        its permissions and any final symlink, leaving the link target
+        alone. The last successful replacement wins.
+
+        On Windows, write directly to retain existing file access rules.
+        Protect the destination directory and check for incomplete output
+        if a direct write fails. For open streams the caller controls
+        permissions, error recovery, and closing the stream.
         """
-        if not isinstance(fp, (str, bytes, os.PathLike)):
+        if os.name != "posix" or not isinstance(fp, (str, bytes, os.PathLike)):
             self.dataset.save_as(fp)
             return
 
-        destination = pathlib.Path(os.fsdecode(fp))
-        descriptor, temporary = tempfile.mkstemp(
-            prefix=".pmp-dicom-", suffix=".tmp", dir=destination.parent
-        )
+        # Splitting before normalisation preserves a final slash or dot.
+        parent, name = os.path.split(os.fsdecode(fp))
+        if name in {"", ".", ".."}:
+            raise OSError("A file destination is required for DICOM export.")
         try:
-            with os.fdopen(descriptor, "wb") as stream:
-                self.dataset.save_as(stream)
-            os.replace(temporary, destination)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+            directory = pathlib.Path(parent).resolve(strict=True)
+            destination = directory / name
+            descriptor, temporary = tempfile.mkstemp(
+                prefix=".pmp-dicom-", suffix=".tmp", dir=directory
+            )
+            try:
+                with os.fdopen(descriptor, "wb") as stream:
+                    self.dataset.save_as(stream)
+                os.replace(temporary, destination)
+            except BaseException:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(temporary)
+                raise
+        except OSError as error:
+            raise OSError(error.errno, "Could not write DICOM export.") from None
 
     @classmethod
     def from_dict(cls, dictionary):
