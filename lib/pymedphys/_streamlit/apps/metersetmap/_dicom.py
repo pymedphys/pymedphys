@@ -25,6 +25,8 @@ from pymedphys._utilities import patient as utl_patient
 
 
 def load_dicom_file_if_plan(filepath):
+    # Export files may be replaced under the same name as plans are revised.
+    # Never reuse a potentially stale, patient-bearing DICOM plan across sessions.
     dcm = pydicom.dcmread(str(filepath), force=True, stop_before_pixels=True)
     if dcm.get("SOPClassUID") == DICOM_PLAN_UID:
         return dcm

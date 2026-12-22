@@ -12,6 +12,10 @@ This project adheres to
 
 ## Unreleased
 
+### DICOM RT plans are reread when requested
+
+MetersetMap now reloads exported DICOM RT Plans from disk instead of caching datasets by their filename. Replacing an export with a revised plan under the same filename is therefore reflected on subsequent requests, and patient-bearing plans are not retained in the process-wide cache. [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793)
+
 ### MOSAIQ patient queries no longer reuse shared caches
 
 MetersetMap now queries patient names and field records on each request instead of using Streamlit's process-wide cache keyed to the connection's Python object identity. This prevents reuse of stale or another session's patient query results. [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792)
