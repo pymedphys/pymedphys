@@ -37,3 +37,16 @@ rejected, check the original archive and its destination. Use ordinary
 nested paths, without links, navigation components, or names that Windows
 would rewrite. The archive is checked before extraction, but a failure
 during extraction can leave partial files.
+
+Use one indexer at a time. A centre called ``Site/North`` now uses the
+single directory ``Site%2FNorth``. Before upgrading, check whether that
+directory already belongs to a centre with a literal percent sign.
+Indexing stops before moving a new file if its destination is already
+indexed, occupied, or reached through a redirected subdirectory.
+Compare the intake file, the original archive, and the index before
+retrying. Keep both records until you have resolved the conflict.
+
+Earlier logs stay where they are. The MetersetMap search expects one
+directory level for the centre and can miss earlier records in nested
+folders. Check the selection against the original records and upload
+the appropriate TRF directly if necessary.

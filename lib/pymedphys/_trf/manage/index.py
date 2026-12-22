@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2018 Cancer Care Associates
 
@@ -175,6 +176,34 @@ def get_logfile_mosaiq_info(
     return attr.asdict(delivery_details)
 
 
+def _prepare_destination(indexed_directory, relative_path, index):
+    """Check a new centre path before updating the index in a stable archive."""
+    # A centre containing a literal escape in an older archive can occupy
+    # the name now produced by encoding a different centre.
+    if any(entry["filepath"] == relative_path for entry in index.values()):
+        raise FileExistsError("The logfile destination is already indexed")
+
+    root = pathlib.Path(indexed_directory).resolve()
+    destination = root / relative_path
+    directory = confined_index_path(root, pathlib.Path(relative_path).parent)
+    if pathlib.Path(directory) != destination.parent:
+        raise ValueError("The logfile destination directory is redirected")
+
+    try:
+        destination.lstat()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        raise OSError("Cannot check the logfile destination") from None
+    else:
+        raise FileExistsError("The logfile destination is occupied")
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise OSError("Cannot create the logfile directory") from None
+    return destination
+
+
 # TODO Split this function up into smaller functions for easier reuse.
 def file_ready_to_be_indexed(
     connections,
@@ -233,20 +262,11 @@ def file_ready_to_be_indexed(
             centre, delivery_details, header, path_string_time
         )
 
-        abs_logfile_directory_name = os.path.abspath(
-            os.path.join(indexed_directory, logfile_directory_name)
-        )
-
-        pathlib.Path(abs_logfile_directory_name).mkdir(parents=True, exist_ok=True)
-
         new_filepath = os.path.join(logfile_directory_name, logfile_basename)
+        abs_new_filepath = _prepare_destination(indexed_directory, new_filepath, index)
 
         index[filehash] = create_index_entry(
             new_filepath, delivery_details, header, mosaiq_string_time
-        )
-
-        abs_new_filepath = os.path.abspath(
-            os.path.join(indexed_directory, new_filepath)
         )
 
         write_index(index_filepath, index)
@@ -325,7 +345,8 @@ def index_logfiles(centre_map, machine_map, logfile_data_directory):
     except FileNotFoundError:
         index = {}
 
-    indexset = set(index.keys())
+    # Duplicates in later chunks must also see the records just archived.
+    indexset = index.keys()
 
     print("\nConnecting to Mosaiq SQL servers...")
 

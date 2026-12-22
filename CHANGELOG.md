@@ -1105,7 +1105,10 @@ configured `indexed` folder before checking duplicates. Correct outside
 paths or links and retry. New records encode separators and percent signs
 in centre names. For example, `Site/North` uses `Site%2FNorth` as one
 folder. Check scripts that depend on the old layout. Existing files stay
-where they are.
+where they are. Before indexing, check for older centres with literal
+percent escapes. Indexing stops if a destination is already occupied
+or a folder redirects the new file. Check both copies and the index
+before retrying. Use one indexer at a time.
 [PR #2735](https://github.com/pymedphys/pymedphys/pull/2735),
 [PR #2743](https://github.com/pymedphys/pymedphys/pull/2743),
 [PR #2739](https://github.com/pymedphys/pymedphys/pull/2739)
