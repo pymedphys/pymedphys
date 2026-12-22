@@ -23,6 +23,8 @@ Sinogram Toolbox
 # The following needs to be removed before leaving the experimental module
 # pylint: skip-file
 
+from __future__ import annotations
+
 import csv
 import os
 from array import array
@@ -82,7 +84,7 @@ def read_csv_file(file_name):
 _BIN_LEAVES = 64
 
 
-def read_bin_file(file_name):
+def read_bin_file(file_name: str | bytes | os.PathLike | BinaryIO) -> np.ndarray:
     """read sinogram from binary file
 
     Return sinogram np.array produced by reading an Accuray sinogram
@@ -129,7 +131,7 @@ def read_bin_file(file_name):
     raise failure
 
 
-def _decode_bin(stream: BinaryIO):
+def _decode_bin(stream: BinaryIO) -> np.ndarray:
     """Decode complete projections, carrying any partial row to the next read."""
     row_bytes = 4 * _BIN_LEAVES
     # A growing buffer of native doubles can back the result directly, even
