@@ -1,29 +1,51 @@
-# Copyright (C) 2026 PyMedPhys contributors
-#
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
+
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
-#
+
 #     http://www.apache.org/licenses/LICENSE-2.0
-#
+
 # Unless required by applicable law or agreed to in writing, software
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+
 """Reject iView frame XML/JPG paths derived from unsafe clinical identifiers."""
 
+import datetime
+import inspect
 from pathlib import Path
 
 from pymedphys._imports import pytest
 
+# The private iView reader uses Streamlit for caching, pandas for frame
+# tables, and xmltodict to parse the frame metadata.
 pytest.importorskip("streamlit")
+pytest.importorskip("xmltodict")
 pd = pytest.importorskip("pandas")
 
 from pymedphys._experimental.streamlit.utilities.iview import _frames  # noqa: E402
 
 
+# These unit tests exercise the private path builders independently of
+# the Streamlit runtime. The loader test below also runs inside a session.
+# pylint: disable=protected-access
+@pytest.fixture
+def uncached(monkeypatch):
+    for name in (
+        "_load_xml",
+        "_data_from_doc",
+        "_calc_xml_filepaths",
+        "_calc_xml_based_jpg_filepaths",
+    ):
+        monkeypatch.setattr(_frames, name, inspect.unwrap(getattr(_frames, name)))
+
+
+@pytest.mark.usefixtures("uncached")
 @pytest.mark.parametrize(
     "column, identifier",
     [
@@ -32,6 +54,14 @@ from pymedphys._experimental.streamlit.utilities.iview import _frames  # noqa: E
         ("DICOM_UID", "1.2/../../../escape"),
         ("DICOM_UID", "1.2\x00private"),
         ("sequence", "001/../../outside"),
+        ("sequence", "a:b"),
+        ("sequence", ".."),
+        ("patient_id", None),
+        ("DICOM_UID", pd.NA),
+        ("patient_id", "trailing."),
+        ("patient_id", "trailing "),
+        ("patient_id", "x?"),
+        ("DICOM_UID", "1.2\n"),
     ],
 )
 def test_frame_paths_reject_untrusted_metadata(column, identifier):
@@ -45,6 +75,7 @@ def test_frame_paths_reject_untrusted_metadata(column, identifier):
             _frames._calc_xml_filepaths(table)
 
 
+@pytest.mark.usefixtures("uncached")
 def test_normal_frame_path_layout_is_preserved():
     table = pd.DataFrame(
         [{"patient_id": "P123", "DICOM_UID": "1.2.3", "sequence": "23"}]
@@ -69,4 +100,131 @@ def test_iview_frame_loader_rejects_symlink_outside_database(tmp_path):
         pytest.skip("Symlinks unavailable")
     with pytest.raises(ValueError, match="database directory"):
         _frames._safe_iview_xml_path(root, "frame.xml")
-    assert _frames._safe_iview_xml_path(root, "safe.xml") == root / "safe.xml"
+    (root / "safe.xml").touch()
+    assert (
+        _frames._safe_iview_xml_path(root, "safe.xml") == (root / "safe.xml").resolve()
+    )
+
+
+def _selection():
+    return pd.DataFrame(
+        [
+            {
+                "patient_id": "P123",
+                "DICOM_UID": "1.2.3",
+                "machine_id": "A",
+                "treatment": "T",
+                "port": "B",
+                "PIMG_DBID": 123,
+                "LAST_NAME": "Synthetic",
+                "FIRST_NAME": "Test",
+                "datetime": pd.Timestamp("2026-01-01 12:00:00"),
+            }
+        ]
+    )
+
+
+def _frame_path(root):
+    path = root / "patient_P123/MV_IMAGES/img_1.2.3/_Frame.xml"
+    path.parent.mkdir(parents=True)
+    return path
+
+
+_XML = (
+    "<ProjectionSet><Image><DicomUID>1.2.3</DicomUID></Image><Frames>"
+    "<Frame><Seq>23</Seq><DeltaMs>10</DeltaMs></Frame>"
+    "<Frame><Seq/><DeltaMs>20</DeltaMs></Frame>"
+    "</Frames></ProjectionSet>"
+)
+
+
+def _assert_selection(table):
+    assert table["time"].tolist() == [
+        datetime.time(12, 0, 0, 20000),
+        datetime.time(12, 0, 0, 10000),
+    ]
+    assert pd.isna(table["filepath"].iloc[0])
+    assert (
+        table["filepath"].iloc[1] == "patient_P123/MV_IMAGES/img_1.2.3/00023.1.2.3.jpg"
+    )
+
+
+@pytest.mark.usefixtures("uncached")
+def test_in_root_xml_link_may_point_to_another_extension(tmp_path):
+    target = tmp_path / "frames.dat"
+    target.write_text(_XML, encoding="utf-8")
+    try:
+        _frame_path(tmp_path).symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlinks unavailable")
+    _assert_selection(_frames.xml_frame_based_database(tmp_path, _selection()))
+
+
+def test_mixed_sequences_in_a_streamlit_session(tmp_path):
+    testing = pytest.importorskip("streamlit.testing.v1")
+    _frame_path(tmp_path).write_text(_XML, encoding="utf-8")
+    app = testing.AppTest.from_string(
+        """
+import streamlit as st
+from pymedphys._experimental.streamlit.utilities.iview import _frames
+st.session_state["table"] = _frames.xml_frame_based_database(
+    st.session_state["root"], st.session_state["selection"]
+)
+""",
+        default_timeout=45,
+    )
+    app.session_state["root"] = tmp_path
+    app.session_state["selection"] = _selection()
+    app.run()
+    assert not app.exception
+    _assert_selection(app.session_state["table"])
+
+
+@pytest.mark.usefixtures("uncached")
+def test_all_missing_sequences_stay_missing():
+    table = _selection()
+    table["sequence"] = None
+    assert pd.isna(_frames._calc_xml_based_jpg_filepaths(table).iloc[0])
+
+
+@pytest.mark.usefixtures("uncached")
+@pytest.mark.parametrize("fail_root", [True, False])
+def test_incomplete_resolution_stops_before_read(tmp_path, monkeypatch, fail_root):
+    xml = _frame_path(tmp_path)
+    xml.write_text(_XML, encoding="utf-8")
+    original = Path.resolve
+    blocked = tmp_path if fail_root else xml.resolve()
+
+    def resolve(path, strict=False):
+        if path == blocked:
+            assert strict
+            raise PermissionError("SYNTHETIC-PRIVATE")
+        return original(path, strict=strict)
+
+    def unexpected_read(_path):
+        pytest.fail("Unresolved paths must never reach the XML reader")
+
+    monkeypatch.setattr(_frames, "_load_xml", unexpected_read)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "resolve", resolve)
+        with pytest.raises(ValueError, match="database directory") as error:
+            _frames.xml_frame_based_database(tmp_path, _selection())
+    assert "SYNTHETIC-PRIVATE" not in str(error.value)
+    assert error.value.__context__ is None
+
+
+@pytest.mark.usefixtures("uncached")
+def test_invalid_xml_has_a_generic_error(tmp_path):
+    xml = _frame_path(tmp_path)
+    xml.write_text("<SYNTHETIC-PRIVATE>", encoding="utf-8")
+    with pytest.raises(ValueError, match="^Cannot read iView frame XML$") as error:
+        _frames.xml_frame_based_database(tmp_path, _selection())
+    assert error.value.__suppress_context__
+
+
+@pytest.mark.parametrize("directory", [True, False])
+def test_frame_must_be_an_existing_regular_file(tmp_path, directory):
+    if directory:
+        (tmp_path / "_Frame.xml").mkdir()
+    with pytest.raises(ValueError, match="database directory"):
+        _frames._safe_iview_xml_path(tmp_path, "_Frame.xml")

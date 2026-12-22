@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -25,6 +27,7 @@ this module. ``dbf_frame_based_database`` and
 """
 
 import pathlib
+from xml.parsers.expat import ExpatError
 
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
@@ -174,6 +177,22 @@ def xml_frame_based_database(
         PIMG_DBID : int
             The DBID column from the PATIMG database.
 
+    Raises
+    ------
+    ValueError
+        A missing patient ID or DICOM UID, an unsafe path component
+        (including a supplied sequence), or a frame XML file that
+        cannot be resolved, confined to the database, read, or parsed
+        stops the entire selection. An empty sequence leaves only
+        that frame's JPG path missing.
+
+    Notes
+    -----
+    The database and its links must remain stable between path
+    resolution and opening the XML file. The JPG paths are relative
+    names. Check their targets against the database directory when
+    opening images.
+
     """
     xml_filepaths = _calc_xml_filepaths(filtered_table)
 
@@ -235,10 +254,11 @@ def _final_frame_column_adjustment(table):
 
 @st.cache_data(scope="session")
 def _load_xml(filepath):
-    with open(filepath) as fd:
-        doc = xmltodict.parse(fd.read())
-
-    return doc
+    try:
+        with open(filepath) as fd:
+            return xmltodict.parse(fd.read())
+    except (OSError, ValueError, LookupError, ExpatError):
+        raise ValueError("Cannot read iView frame XML") from None
 
 
 @st.cache_data(scope="session")
@@ -274,9 +294,10 @@ def _data_from_doc(doc):
 def _safe_iview_component(value: str) -> str:
     """Keep untrusted DBF/XML identifiers within one filesystem component."""
     if (
-        not value
-        or value in (".", "..")
-        or any(char in value for char in "/\\:\x00")
+        pd.isna(value)
+        or not value
+        or value.endswith((" ", "."))
+        or any(char in value for char in '/\\:<>"|?*')
         or any(ord(char) < 32 for char in value)
     ):
         raise ValueError("Invalid iView image path component")
@@ -287,34 +308,37 @@ def _safe_iview_xml_path(
     database_directory: pathlib.Path, filename: str
 ) -> pathlib.Path:
     """Reject XML paths and symlinks escaping the configured iView data root."""
-    root = pathlib.Path(database_directory).resolve()
-    candidate = (root / filename).resolve()
-    if not candidate.is_relative_to(root) or candidate.suffix.lower() != ".xml":
-        raise ValueError("iView frame XML path escapes the database directory")
-    return candidate
+    try:
+        root = pathlib.Path(database_directory).resolve(strict=True)
+        candidate = (root / filename).resolve(strict=True)
+        if candidate.is_relative_to(root) and candidate.is_file():
+            return candidate
+    except (OSError, ValueError, RuntimeError):
+        # Resolution can fail on inaccessible shares or cyclic links.
+        pass
+    raise ValueError("Cannot locate iView frame XML within the database directory")
+
+
+def _frame_directory(table):
+    patient = table["patient_id"].astype("string").map(_safe_iview_component)
+    uid = table["DICOM_UID"].astype("string").map(_safe_iview_component)
+    return "patient_" + patient + "/MV_IMAGES/img_" + uid, uid
 
 
 @st.cache_data(scope="session")
 def _calc_xml_filepaths(table):
-    return (
-        "patient_"
-        + table["patient_id"].astype("str").map(_safe_iview_component)
-        + "/MV_IMAGES/img_"
-        + table["DICOM_UID"].astype("str").map(_safe_iview_component)
-        + "/_Frame.xml"
-    )
+    directory, _ = _frame_directory(table)
+    return directory + "/_Frame.xml"
 
 
 @st.cache_data(scope="session")
 def _calc_xml_based_jpg_filepaths(table):
-    return (
-        "patient_"
-        + table["patient_id"].astype("str").map(_safe_iview_component)
-        + "/MV_IMAGES/img_"
-        + table["DICOM_UID"].astype("str").map(_safe_iview_component)
-        + "/"
-        + table["sequence"].astype("str").map(_safe_iview_component).str.zfill(5)
-        + "."
-        + table["DICOM_UID"].astype("str").map(_safe_iview_component)
-        + ".jpg"
+    directory, uid = _frame_directory(table)
+    sequence = (
+        table["sequence"]
+        .astype("string")
+        .map(_safe_iview_component, na_action="ignore")
+        .astype("string")
+        .str.zfill(5)
     )
+    return directory + "/" + sequence + "." + uid + ".jpg"
