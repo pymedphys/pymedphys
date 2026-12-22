@@ -43,6 +43,10 @@ def validate_data(data_to_be_saved):
 
 def _read_archive(path):
     try:
+        # A link can point to an identical recording outside the archive.
+        # Keep an independent local copy through the collision path.
+        if path.is_symlink() or not path.is_file():
+            return None
         with lzma.open(path) as f:
             return f.read()
     except (OSError, EOFError, lzma.LZMAError):
