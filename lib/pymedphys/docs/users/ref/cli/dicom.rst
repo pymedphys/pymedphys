@@ -25,6 +25,14 @@ transfer syntax. A different dataset for the same instance goes into
 the series' ``orphan`` folder. Check this folder and investigate storage
 failures before resending. An interrupted write may leave a partial file.
 
+The ``dicom send`` command checks communication with C-ECHO on a
+separate connection before reading the files. If verification fails,
+check the host, port, and AE title and confirm that the peer accepts
+C-ECHO. Only status ``0x0000`` allows the command to proceed. Check
+the log and the receiver even if the process exits normally. A successful
+echo does not authenticate the destination or guarantee storage. Python
+calls to ``DicomSender.send`` still negotiate storage directly.
+
 The sender attempts to release an established connection on failure.
 Earlier objects may already have been stored. Check what arrived before
 retrying a batch.

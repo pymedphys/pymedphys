@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2020 University of New South Wales & Ingham Institute
 # Copyright (C) 2020 Stuart Swerdloff and Simon Biggs
@@ -14,6 +15,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import contextlib
 import logging
 import pathlib
 
@@ -22,16 +24,35 @@ from pymedphys._imports import pydicom, pynetdicom
 from pymedphys._dicom.connect.base import DicomConnectBase
 
 
+@contextlib.contextmanager
+def _release_after_operation(association):
+    """Preserve a failed operation even if its release also fails."""
+    try:
+        yield
+    except BaseException:
+        try:
+            association.release()
+        except Exception:  # pylint: disable=broad-exception-caught
+            # The transfer error is primary. A peer's error may contain source data.
+            logging.error("Could not release DICOM association after an error")
+        raise
+    association.release()
+
+
 class DicomSender(DicomConnectBase):
     """Class which provides SCU functionality to send DICOM objects"""
 
     def verify(self):
-        """Verify that we can connect to the DICOM endpoint using C_ECHO
+        """Check application communication on a separate association.
+
+        Only a C-ECHO response with status 0x0000 is successful (DICOM
+        PS3.7, 9.1.5.1.4). This does not authenticate a peer or test
+        storage. Exceptions raised by the transport propagate to the caller.
 
         Returns
         -------
         bool
-            True if the C_ECHO was successful, False otherwise.
+            False if negotiation fails or the response lacks the success code.
         """
 
         ae = pynetdicom.AE(ae_title=self.ae_title)
@@ -43,15 +64,17 @@ class DicomSender(DicomConnectBase):
         if not assoc.is_established:
             return False
 
-        try:
+        with _release_after_operation(assoc):
             status = assoc.send_c_echo()
             # A response with a failure Status is not successful verification.
             return status is not None and getattr(status, "Status", None) == 0x0000
-        finally:
-            assoc.release()
 
     def send(self, dcm_files):
-        """Send each DICOM object to the configured DICOM location
+        """Send each DICOM object to the configured DICOM location.
+
+        Negotiate storage directly, without calling ``verify``. If a read
+        or transfer fails, release is attempted before the error propagates.
+        Earlier objects may already have arrived.
 
         Parameters
         ----------
@@ -80,7 +103,7 @@ class DicomSender(DicomConnectBase):
 
         statuses = []
         if assoc.is_established:
-            try:
+            with _release_after_operation(assoc):
                 for number, dataset in enumerate(dcm_files, 1):
                     if not isinstance(dataset, (pydicom.Dataset, pathlib.Path, str)):
                         raise TypeError(
@@ -93,10 +116,6 @@ class DicomSender(DicomConnectBase):
                     logging.debug("Sending DICOM object %d", number)
 
                     statuses.append(assoc.send_c_store(dataset))
-            finally:
-                # Parse failures and C-STORE exceptions must not leave the
-                # remote association open and consume a connection slot.
-                assoc.release()
 
         return statuses
 
@@ -109,7 +128,7 @@ def send_cli(args):
 
     # Check we can contact the listener
     if not dicom_sender.verify():
-        logging.error("Unable to connect to DICOM host")
+        logging.error("DICOM verification failed. No files were sent.")
         return
 
     # Prepare the DICOM file (check that all files are valid DICOM)

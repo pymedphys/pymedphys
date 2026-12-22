@@ -131,3 +131,28 @@ def test_refused_association_is_not_released(association):
     assert not sender.verify()
     assert not sender.send([Dataset()])
     assert association.releases == 0
+
+
+@pytest.mark.parametrize("operation", ["verify", "send"])
+@pytest.mark.parametrize("failed", [False, True])
+def test_release_failure_preserves_operation_error(
+    association, operation, failed, caplog
+):
+    release = Mock(side_effect=OSError("synthetic cleanup detail"))
+    association.release = release
+    original = RuntimeError("synthetic transfer failure")
+    if failed:
+        association.failure = original
+    sender = send.DicomSender()
+    with pytest.raises(RuntimeError if failed else OSError) as caught:
+        if operation == "verify":
+            sender.verify()
+        else:
+            sender.send([Dataset()])
+    release.assert_called_once_with()
+    if failed:
+        assert caught.value is original
+        assert "Could not release DICOM association" in caplog.text
+        assert "synthetic cleanup detail" not in caplog.text
+    else:
+        assert caught.value is release.side_effect
