@@ -12,6 +12,16 @@ This project adheres to
 
 ## Unreleased
 
+### DICOM send CLI requires a successful C-ECHO preflight
+
+`pymedphys dicom send` now requires a successful C-ECHO response
+(`Status == 0x0000`) before attempting C-STORE transmission. Failure responses,
+missing responses, and responses without a success status prevent sending.
+The verification association is released even when C-ECHO raises an exception.
+Direct calls to `DicomSender.send()` and storage-association negotiation are
+unchanged; C-ECHO does not authenticate the destination.
+[PR #2761](https://github.com/pymedphys/pymedphys/pull/2761)
+
 ### Before upgrading from 0.41.0
 
 **Some 0.41.0 calculations returned incorrect results without a warning.
