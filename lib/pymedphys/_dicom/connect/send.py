@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Jeff
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2020 University of New South Wales & Ingham Institute
 # Copyright (C) 2020 Stuart Swerdloff and Simon Biggs
 
@@ -84,7 +84,7 @@ class DicomSender(DicomConnectBase):
         statuses = []
         if assoc.is_established:
             try:
-                for dataset in dcm_files:
+                for number, dataset in enumerate(dcm_files, 1):
                     if not isinstance(dataset, (pydicom.Dataset, pathlib.Path, str)):
                         raise TypeError(
                             "dcm_files must be  str, pathlib.Path or pydicom.Dataset"
@@ -93,10 +93,7 @@ class DicomSender(DicomConnectBase):
                     if not isinstance(dataset, pydicom.Dataset):
                         dataset = pydicom.dcmread(dataset)
 
-                    logging.debug(
-                        "Sending DICOM object with SOPInstanceUID: %s",
-                        dataset.SOPInstanceUID,
-                    )
+                    logging.debug("Sending DICOM object %d", number)
 
                     statuses.append(assoc.send_c_store(dataset))
             finally:

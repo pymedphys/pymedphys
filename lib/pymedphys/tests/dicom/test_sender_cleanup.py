@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Jeff
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,7 +15,9 @@
 
 """Release sender associations even when local validation or DIMSE calls fail."""
 
+import logging
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from pymedphys._imports import pytest
 
@@ -25,8 +28,8 @@ class Dataset:
     SOPInstanceUID = "1.2.3"
 
 
-@pytest.fixture
-def association(monkeypatch):
+@pytest.fixture(name="association")
+def fixture_association(monkeypatch):
     class Association:
         is_established = True
 
@@ -108,3 +111,23 @@ def test_success_releases_association_once(association, operation):
     else:
         assert sender.send([Dataset()])[0].Status == 0
     assert association.releases == 1
+
+
+def test_partial_send_releases_once_without_retry_or_uid(association, caplog):
+    caplog.set_level(logging.DEBUG)
+    store = Mock(side_effect=[SimpleNamespace(Status=0), OSError("interrupted")])
+    association.send_c_store = store
+    with pytest.raises(OSError, match="interrupted"):
+        send.DicomSender().send([Dataset(), Dataset(), Dataset()])
+    assert store.call_count == 2
+    assert association.releases == 1
+    assert "Sending DICOM object 2" in caplog.text
+    assert Dataset.SOPInstanceUID not in caplog.text
+
+
+def test_refused_association_is_not_released(association):
+    association.is_established = False
+    sender = send.DicomSender()
+    assert not sender.verify()
+    assert not sender.send([Dataset()])
+    assert association.releases == 0
