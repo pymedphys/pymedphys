@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018 King Paul
 
@@ -23,8 +24,10 @@ Sinogram Toolbox
 # pylint: skip-file
 
 import csv
+import os
 from string import ascii_letters as LETTERS
 from string import digits as DIGITS
+from typing import BinaryIO
 
 from pymedphys._imports import numpy as np
 
@@ -83,43 +86,56 @@ def read_bin_file(file_name):
 
     Parameters
     ----------
-    file_name : str
-        long file name of BIN file
+    file_name : str, path-like, or binary file
+        Path to the BIN file, or an open binary file. An open file is read
+        from its current position and left open.
 
     Returns
     -------
-    sinogram : np.array
-        one row per projection and one column per leaf
+    sinogram : numpy.ndarray
+        Writable float64 array with one row per projection and one column
+        per leaf.
 
     Raises
     ------
+    OSError
+        If the file cannot be opened or read.
     ValueError
-        if the file does not hold a whole number of projections
+        If the data does not hold a whole number of projections.
 
     Notes
     -----
     BIN files are sinograms stored in binary format used in
-    Tomotherapy calibration plans. Each projection in turn holds
+    TomoTherapy calibration plans. Each projection in turn holds
     the leaf-open time of each of the 64 leaves, as a little-endian
     4-byte float ranging from zero to one.
 
     """
 
     num_leaves = 64
-    with open(file_name, "rb") as bin_file:
-        contents = bin_file.read()
+    contents = _read_bin_contents(file_name)
     if len(contents) % (4 * num_leaves):
         raise ValueError(
             "A sinogram BIN file must hold a whole number of projections of "
-            f"{num_leaves} four-byte leaf-open times ({4 * num_leaves} bytes "
-            f"each); this file has {len(contents)} bytes."
+            f"{num_leaves} four-byte leaf-open times ({4 * num_leaves} bytes each)."
         )
 
     leaf_open_times = np.frombuffer(contents, dtype="<f4").astype(float)
-    num_projections = int(len(leaf_open_times) / num_leaves)
-    sinogram = np.reshape(leaf_open_times, (num_projections, num_leaves))
+    return leaf_open_times.reshape(-1, num_leaves)
 
-    return sinogram
+
+def _read_bin_contents(file_name: str | bytes | os.PathLike | BinaryIO) -> bytes:
+    """Retain file ownership and withhold source paths from read errors."""
+    try:
+        if not isinstance(file_name, (str, bytes, os.PathLike)):
+            return file_name.read()
+        with open(os.fspath(file_name), "rb") as bin_file:
+            return bin_file.read()
+    except OSError as error:
+        # Retain the OS error category without the path or a chained error.
+        failure = OSError(error.errno, "Could not read a TomoTherapy BIN file")
+
+    raise failure
 
 
 def crop(sinogram):

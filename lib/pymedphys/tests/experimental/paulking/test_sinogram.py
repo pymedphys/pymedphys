@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018 Paul King
 
@@ -92,6 +93,42 @@ def test_read_bin_file_rejects_partial_projections(tmp_path, contents):
 
     with pytest.raises(ValueError, match="whole number of projections"):
         read_bin_file(str(path))
+
+
+def test_bin_leaf_positions_across_projection_boundaries(tmp_path):
+    # A row is 64 * 4 bytes. IEEE 754 exponents 127, 126, and 125 with
+    # zero fraction bits encode 1, 1/2, and 1/4 in binary32.
+    data = bytearray(768)
+    data[252:256] = bytes.fromhex("00 00 80 3f")
+    data[256:260] = bytes.fromhex("00 00 00 3f")
+    data[764:768] = bytes.fromhex("00 00 80 3e")
+    path = tmp_path / "synthetic.bin"
+    path.write_bytes(b"skip" + data)
+
+    with path.open("rb") as stream:
+        stream.seek(4)
+        result = read_bin_file(stream)
+        assert stream.tell() == 772
+
+    expected = np.zeros((3, 64))
+    expected[0, 63], expected[1, 0], expected[2, 63] = 1, 0.5, 0.25
+    assert np.array_equal(result, expected)
+    assert result.dtype == np.float64
+    assert result.flags.writeable
+
+
+def test_missing_bin_file_withholds_input_path(tmp_path):
+    with pytest.raises(FileNotFoundError) as caught:
+        read_bin_file(tmp_path / "synthetic-private.bin")
+    assert "synthetic-private" not in str(caught.value)
+    assert caught.value.filename is None
+    assert caught.value.__context__ is None
+
+
+def test_empty_bin_file_has_no_projections(tmp_path):
+    path = tmp_path / "empty.bin"
+    path.touch()
+    assert read_bin_file(path).shape == (0, 64)
 
 
 # convert this to a nested list
