@@ -43,7 +43,7 @@ def read_iview_xml(path):
     return xmltodict.parse(content)
 
 
-@st.cache_data()
+@st.cache_data(scope="session")
 def get_files_for_extension(directory: pathlib.Path, extension: str):
     """Cached file list.
 
