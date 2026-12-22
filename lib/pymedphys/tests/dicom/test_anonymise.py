@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2019, 2025-2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -651,27 +652,61 @@ def test_anonymise_dataset_without_file_meta():
     assert is_anonymised_dataset(anon_ds)
     assert anon_ds.PatientName == "ANONYMOUS^PATIENT"
 
-def test_anonymise_directory_treats_bracketed_patient_root_as_literal(tmp_path, monkeypatch):
+
+def test_anonymise_directory_treats_bracketed_patient_root_as_literal(
+    tmp_path, monkeypatch
+):
     """A bracketed directory name must not select other patients' files."""
     patient_dir = tmp_path / "PAT[1]"
     other_patient = tmp_path / "PAT1"
     patient_dir.mkdir()
     other_patient.mkdir()
-    intended = patient_dir / "plan.dcm"
-    unrelated = other_patient / "other.dcm"
-    intended.write_bytes(b"placeholder")
-    unrelated.write_bytes(b"placeholder")
+    folder = patient_dir / "nested"
+    folder.mkdir()
+    (patient_dir / ".backup").mkdir()
+    intended = [folder / "a.dcm", patient_dir / "plan.dcm"]
+    for path in [
+        *intended,
+        patient_dir / ".hidden.dcm",
+        patient_dir / ".backup" / "retained.dcm",
+        other_patient / "other.dcm",
+    ]:
+        path.write_bytes(b"placeholder")
 
+    output = tmp_path / "output"
     visited = []
+    deleted = []
 
-    def mock_anonymise_file(dicom_filepath, **_):
+    def mock_anonymise_file(
+        dicom_filepath, *, output_filepath, delete_original_file, **_
+    ):
+        assert delete_original_file
         visited.append(dicom_filepath)
-        return dicom_filepath
+        return output_filepath
 
     monkeypatch.setattr(anonymise_api, "anonymise_file", mock_anonymise_file)
+    monkeypatch.setattr(anonymise_api, "remove_file", deleted.append)
+    result = anonymise_directory(patient_dir, output, delete_original_files=True)
 
-    result = anonymise_directory(patient_dir)
+    assert visited == deleted == [str(path) for path in intended]
+    assert result == [str(output / path.relative_to(patient_dir)) for path in intended]
 
-    assert result == [str(intended)]
-    assert visited == [str(intended)]
 
+def test_anonymise_directory_keeps_glob_directory_link_selection(tmp_path, monkeypatch):
+    root = tmp_path / "root[1]"
+    root.mkdir()
+    source = tmp_path / "linked"
+    source.mkdir()
+    (source / "example.dcm").touch()
+    try:
+        (root / "child").symlink_to(source, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Directory symlinks are unavailable")
+
+    monkeypatch.setattr(anonymise_api, "anonymise_file", lambda path, **_: path)
+    assert anonymise_directory(root) == [str(root / "child" / "example.dcm")]
+
+
+def test_anonymise_directory_requires_an_explicit_root():
+    with pytest.raises(ValueError, match="input directory"):
+        anonymise_directory("")
