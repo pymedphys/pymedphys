@@ -60,6 +60,17 @@ or CLI automation.
 For iCom-oriented command line workflows, see the
 [iCom CLI reference](../ref/cli/icom.rst).
 
+### Experimental iView/iCOM alignment
+
+The experimental iView/iCOM alignment utility reconstructs a frame table
+from selected `_Frame.xml` metadata when `FRAME.DBF` is unavailable. PyMedPhys
+limits each raw XML input to **16 MiB per document** before parsing; a file
+exactly 16 MiB is accepted for parsing. A larger document raises `ValueError`
+without exposing the filename or XML contents and aborts **the entire selected
+frame-table load**, including other selected image series. This conservative
+limit is a PyMedPhys resource policy, not an established Elekta export limit.
+The `FRAME.DBF` loader and the separate iView Database Explorer are unaffected.
+
 ## If you want to query or integrate with Mosaiq
 
 PyMedPhys exposes Mosaiq functionality in the library.

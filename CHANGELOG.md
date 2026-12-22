@@ -558,6 +558,15 @@ stored as zeros count towards the mean.
 
 ### (Potentially) breaking changes
 
+- When `FRAME.DBF` is unavailable, the experimental iView/iCOM alignment
+  utility now rejects any selected `_Frame.xml` document larger than 16 MiB.
+  This PyMedPhys per-document input limit bounds the raw read before parsing;
+  documents exactly 16 MiB proceed to parsing. An oversized document raises
+  `ValueError` without disclosing the filename or XML contents and stops
+  loading the entire selected frame table, including other selected series.
+  The cap applies to each raw XML input, not to the parsed data or aggregate
+  memory used by a selection.
+  [PR #2783](https://github.com/pymedphys/pymedphys/pull/2783)
 - **DICOM deletion.** `pymedphys dicom anonymise`,
   `pymedphys experimental dicom anonymise`, and
   `pymedphys experimental dicom pseudonymise` reject trailing `-d`

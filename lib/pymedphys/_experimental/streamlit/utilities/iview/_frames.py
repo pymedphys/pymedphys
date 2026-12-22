@@ -186,6 +186,12 @@ def xml_frame_based_database(
         stops the entire selection. An empty sequence leaves only
         that frame's JPG path missing.
 
+        If any selected ``_Frame.xml`` is larger than the PyMedPhys
+        16 MiB per-document input limit. Files exactly at the limit
+        proceed to XML parsing. An oversized document aborts loading
+        the entire selected frame table. The error text omits the
+        filename and document contents.
+
     Notes
     -----
     The database and its links must remain stable between path
@@ -252,12 +258,35 @@ def _final_frame_column_adjustment(table):
     ]
 
 
+MAX_IVIEW_FRAME_XML_BYTES = 16 * 1024 * 1024
+
+
 @st.cache_data(scope="session")
 def _load_xml(filepath):
+    """Parse one iView frame XML document with a bounded raw read.
+
+    The 16 MiB per-document limit is a PyMedPhys memory-safety policy,
+    not an established size ceiling for native iView exports. An input
+    exactly at the limit is passed to the XML parser.
+
+    Raises
+    ------
+    ValueError
+        If the document exceeds 16 MiB. The error message excludes
+        the filename and XML content.
+    """
     try:
-        with open(filepath) as fd:
-            return xmltodict.parse(fd.read())
-    except (OSError, ValueError, LookupError, ExpatError):
+        with open(filepath, "rb") as fd:
+            # One extra byte distinguishes oversize input from an exact fit.
+            raw = fd.read(MAX_IVIEW_FRAME_XML_BYTES + 1)
+    except OSError:
+        raise ValueError("Cannot read iView frame XML") from None
+    if len(raw) > MAX_IVIEW_FRAME_XML_BYTES:
+        # Do not echo the patient-bearing filename or XML content.
+        raise ValueError("iView frame XML exceeds its permitted size")
+    try:
+        return xmltodict.parse(raw)
+    except (ValueError, LookupError, ExpatError):
         raise ValueError("Cannot read iView frame XML") from None
 
 
