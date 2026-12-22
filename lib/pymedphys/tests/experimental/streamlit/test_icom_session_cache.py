@@ -15,10 +15,11 @@
 
 """Experimental iCOM results stay within the requesting Streamlit session."""
 
-import sys
-
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import pytest
+from pymedphys.tests.streamlit.conftest import (  # pylint: disable=unused-import
+    restore_main_after_app_test,
+)
 
 pytest.importorskip("streamlit")
 pytest.importorskip("pandas")
@@ -32,14 +33,10 @@ from pymedphys._imports import streamlit as st  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def isolated_icom_cache():
-    # AppTest installs its script as __main__. A later multiprocessing
-    # worker would run the script again without the synthetic session.
-    original_main = sys.modules["__main__"]
     st.cache_data.clear()
     try:
         yield
     finally:
-        sys.modules["__main__"] = original_main
         st.cache_data.clear()
 
 
