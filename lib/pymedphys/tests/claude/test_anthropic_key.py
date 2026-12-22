@@ -1,22 +1,11 @@
 import os
-import warnings
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
 
 # Anthropic's SDK is in the optional ``ai`` extra, not in ``tests``.
 anthropic = pytest.importorskip("anthropic")
-
-
-# Custom pytest plugin to improve error output
-def pytest_configure(config):
-    """Add a custom hook to improve error messages without requiring -v"""
-    config.addinivalue_line(
-        "markers", "anthropic_key: mark tests that require an Anthropic API key"
-    )
-
-
-# Add to your conftest.py if you have multiple test files
 
 
 @pytest.mark.anthropic_key
@@ -27,53 +16,47 @@ def test_anthropic_api_key():
     verifies the credentials without a generation request, so it does not
     depend on any particular model staying available (issue #1902).
     """
-    # Get API key from environment variable
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
-
-    # Skip the test if no API key is provided
-    if not api_key:
-        warnings.warn(
-            "ANTHROPIC_API_KEY environment variable not set. "
-            "This test will likely fail. Set this variable to run API tests.",
-            UserWarning,
-        )
+    if not os.environ.get("ANTHROPIC_API_KEY"):
         pytest.skip("ANTHROPIC_API_KEY environment variable not set")
 
-    # Initialize the client
-    client = anthropic.Anthropic(api_key=api_key)
-
     try:
-        models = client.models.list(limit=1)
-        assert models.data, "The API lists no models for this key"
-        print(f"\nAPI lists model: '{models.data[0].id}'")
-    except Exception as e:  # pylint: disable = broad-except
-        pytest.fail(str(e))
+        with anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"]) as client:
+            has_model = bool(client.models.list(limit=1).data)
+    except Exception:  # pylint: disable=broad-exception-caught
+        # Report outside the handler so the SDK exception is not chained.
+        has_model = None
+
+    if has_model is None:
+        pytest.fail("Could not list Anthropic models", pytrace=False)
+    if not has_model:
+        pytest.fail("The API lists no models for this key")
 
 
 def _use_stub_client(monkeypatch, data):
-    """Replace the API client with a stub whose model list holds ``data``.
-
-    A placeholder key keeps ``test_anthropic_api_key`` from skipping. The
-    stub has no ``messages`` attribute, so a generation request would fail.
-    """
+    """Substitute a client that can only list models."""
 
     class StubModels:
-        def list(self, **_kwargs):
+        def list(self, *, limit):
+            assert limit == 1
+            if data is None:
+                raise RuntimeError("private-response-detail")
             return SimpleNamespace(data=data)
 
-    class StubClient:
-        def __init__(self, api_key):  # pylint: disable = unused-argument
-            self.models = StubModels()
+    def stub_client(*, api_key):
+        assert api_key == "stub-key"
+        return nullcontext(SimpleNamespace(models=StubModels()))
 
-    monkeypatch.setattr(anthropic, "Anthropic", StubClient)
+    monkeypatch.setattr(anthropic, "Anthropic", stub_client)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "stub-key")
 
 
-def test_anthropic_api_key_passes_with_listed_model(monkeypatch):
+def test_anthropic_api_key_passes_with_listed_model(monkeypatch, capsys):
     """A key that can list a model passes without any generation request."""
     _use_stub_client(monkeypatch, [SimpleNamespace(id="stub-model")])
 
     test_anthropic_api_key()
+
+    assert capsys.readouterr() == ("", "")
 
 
 def test_anthropic_api_key_fails_without_listed_model(monkeypatch):
@@ -81,4 +64,23 @@ def test_anthropic_api_key_fails_without_listed_model(monkeypatch):
     _use_stub_client(monkeypatch, [])
 
     with pytest.raises(pytest.fail.Exception, match="lists no models"):
+        test_anthropic_api_key()
+
+
+def test_anthropic_api_key_withholds_sdk_error(monkeypatch, capsys):
+    _use_stub_client(monkeypatch, None)
+
+    with pytest.raises(
+        pytest.fail.Exception, match="^Could not list Anthropic models$"
+    ) as error:
+        test_anthropic_api_key()
+
+    assert error.value.__context__ is None
+    assert capsys.readouterr() == ("", "")
+
+
+def test_anthropic_api_key_skips_without_key(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    with pytest.raises(pytest.skip.Exception, match="not set"):
         test_anthropic_api_key()
