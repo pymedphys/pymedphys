@@ -18,6 +18,7 @@
 import os
 import pathlib
 from types import SimpleNamespace
+import stat
 
 from pymedphys._imports import pytest
 
@@ -30,6 +31,7 @@ from pymedphys._experimental.streamlit.apps.anonymise_monaco import (  # noqa: E
     _ignore_patient_data_files,
     _path_within,
     _reject_source_links,
+    _reserve_private_export,
 )
 
 
@@ -201,3 +203,31 @@ def test_link_rejection_precedes_copy(monaco_export, monkeypatch):
     with pytest.raises(ValueError, match="symbolic link"):
         app.main()
     assert not output.exists()
+
+
+@pytest.mark.skipif(
+    os.name == "nt", reason="POSIX permissions are not portable to Windows"
+)
+def test_export_archive_is_reserved_with_private_permissions(tmp_path):
+    export = tmp_path / "anonymised.zip"
+    _reserve_private_export(export)
+
+    assert export.is_file()
+    assert stat.S_IMODE(export.stat().st_mode) & 0o077 == 0
+
+    with pytest.raises(FileExistsError):
+        _reserve_private_export(export)
+
+
+def test_export_archive_reservation_refuses_symlink(tmp_path):
+    destination = tmp_path / "destination.zip"
+    destination.write_bytes(b"existing private contents")
+    link = tmp_path / "anonymised.zip"
+    try:
+        link.symlink_to(destination)
+    except OSError:
+        pytest.skip("Creating symbolic links is not permitted here")
+
+    with pytest.raises(FileExistsError):
+        _reserve_private_export(link)
+    assert destination.read_bytes() == b"existing private contents"
