@@ -205,6 +205,13 @@ scale of individual changes.**
   follows directory links. Check the tree before enabling deletion.
   [PR #2648](https://github.com/pymedphys/pymedphys/pull/2648),
   [PR #2770](https://github.com/pymedphys/pymedphys/pull/2770)
+- **DICOM listener.** Compare repeated RT Dose transfers to the same
+  destination with the original files. In 0.41.0 with pydicom 2.4.4,
+  a change of byte order could silently replace the first dose. For an
+  unsigned 16-bit pixel at 0.01 Gy per count, the bytes `01 00` mean
+  0.01 Gy in little endian and 2.56 Gy in big endian. Recover any
+  missing dose from the original. For new conflicts, check `orphan`.
+  [PR #2744](https://github.com/pymedphys/pymedphys/pull/2744)
 - **Patient files.** Restrict access to old Streamlit hosts. Check each
   installed Streamlit package for `static/downloads/RD.Summed.dcm`,
   cached URLs, backups, and copies. Review previous errors and logs for
@@ -984,7 +991,12 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
 - `pymedphys.gamma` no longer prints a `--- Logging error ---` traceback on every call when INFO logging is enabled. Its dose-threshold message formatted the threshold arrays as single numbers, which NumPy 2 rejects. A memory budget of `None` (`memory_budget_bytes`, named `ram_available` in v0.41.0) now means the default budget; `ram_available=None` raised `TypeError` when a reference point lay outside the evaluation grid. [PR #2125](https://github.com/pymedphys/pymedphys/pull/2125)
 - The experimental iView/iCOM alignment utility again makes iCOM gantry and collimator angles continuous where they cross ±180° when used with pandas 3. It adjusted the angles in place in arrays that pandas 3 makes read-only, so it raised `ValueError: assignment destination is read-only`; it now works on a copy and leaves its input unchanged. [PR #2107](https://github.com/pymedphys/pymedphys/pull/2107)
 - `pymedphys.electronfactors.plot_model` and the experimental Electrons app work with pandas 3. They called `Series.ravel`, which pandas 3 removed, so with pandas 3 they failed when given DataFrame columns, as the app does. [PR #2107](https://github.com/pymedphys/pymedphys/pull/2107)
-- `pymedphys dicom listen` now stores objects received with the Explicit VR Big Endian transfer syntax, which it accepts by default. Previously writing the file raised an error, so the sender received a failure status. The listener also no longer logs three pydicom deprecation warnings for every object it receives. [PR #2106](https://github.com/pymedphys/pymedphys/pull/2106)
+- With pydicom 3, `pymedphys dicom listen` now stores objects received
+  with the Explicit VR Big Endian transfer syntax, which it accepts by
+  default. Previously, writing the file with pydicom 3 raised an error,
+  so the sender received a failure status. The listener also no longer
+  logs three pydicom deprecation warnings for every object it receives.
+  [PR #2106](https://github.com/pymedphys/pymedphys/pull/2106)
 - `pymedphys dicom listen` encodes directory separators, control
   characters, and other unsafe characters in the identifiers it uses
   for storage. Previously, some values could cause writes outside
@@ -997,8 +1009,9 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   same known native byte order keep the existing file and its encoding.
   For example, an explicit VR little-endian retransmission preserves
   the original implicit VR little-endian file.
-  In 0.41.0, identical pixel bytes in opposite byte orders could lead
-  to one file replacing another even when they represented different doses.
+  In 0.41.0 with pydicom 2.4.4, identical pixel bytes in opposite byte
+  orders could lead to one file replacing another even when they represented
+  different doses.
   Recheck affected receipts against the originals. The listener now
   retains the second object as a conflict. Check for reused instance UIDs
   across destinations separately. It refuses a duplicate if the file's media
