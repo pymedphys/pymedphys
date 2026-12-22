@@ -187,7 +187,8 @@ class DicomListener(DicomConnectBase):
         if filepath.exists():
             if not filepath.is_file():
                 raise ValueError("Expected a regular DICOM file.")
-            # Matching datasets keep the original file, including its encoding.
+            # Dataset JSON excludes file meta. Matching elements keep the
+            # original file, even if the resend uses a different transfer syntax.
             existing_ds = pydicom.dcmread(filepath)
             if existing_ds.to_json() == dataset.to_json():
                 return
