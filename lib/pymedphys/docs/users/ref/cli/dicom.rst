@@ -27,10 +27,15 @@ filesystem must support hard links and the new file is private to its owner.
 On Windows, check directory permissions. If the process stops abruptly,
 check for leftover ``.pymedphys-`` temporary files after stopping all writers.
 
-A repeated object with the same dataset keeps the existing file and its
-transfer syntax. If the existing file's media storage SOP class or instance
+The listener checks for duplicates at the destination it builds from the
+patient, study, series, SOP class prefix, and SOP instance. It does not
+search other folders or prefixes for a reused SOP Instance UID. Check the
+source if an instance arrives under different identifiers.
+
+A repeated object at this path with the same dataset keeps the existing file
+and its transfer syntax. If the file's media storage SOP class or instance
 UID is missing or inconsistent, the listener refuses the duplicate. Check
-the stored file before retrying. A different dataset for the same instance
+the stored file before retrying. A different dataset for the same path
 goes into the series' ``orphan`` folder. Check this folder and investigate
 storage failures before resending.
 
