@@ -143,6 +143,11 @@ scale of individual changes.**
   peak from 32.10 to 22.16 Gy. Recover all grids and repeat the export
   in a clean directory. New dose files include the required Part 10
   file meta information group length and version.
+- **Pinnacle Store blocks.** Check the trials, beams, and prescription
+  against the original plan. In 0.41.0, a brace in a comment or a
+  quoted value could let fields from a Store block enter the enclosing
+  record. Repeat affected exports from the unedited original.
+  [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - **Pinnacle structures.** Check earlier exports for missing or garbled
   accents and `?` in ROI names. Verify the image header and try saved
   filters on a test export. A changed name can omit a wanted structure
@@ -673,6 +678,14 @@ stored as zeros count towards the mean.
   dose rates in gray raise an error. The viewer skips structures
   without a verified common CT frame.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **Pinnacle Store blocks.** `pymedphys pinnacle export` and
+  `PinnacleExport` now skip unused `Store = {` blocks in the layout
+  reported in [issue #1555](https://github.com/pymedphys/pymedphys/issues/1555).
+  In 0.41.0 these could prevent export. Keep the original file intact.
+  A multiline block must begin after the first line and close before
+  the last. A missing or ambiguous end, including a trailing comment
+  that continues past the closing line, raises `ValueError`.
+  [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - **Pinnacle text.** Image headers and `plan.roi` now use ISO 8859-1
   (Latin-1) on every platform. A Latin-1 `é` survives export. UTF-8
   `é` reads as `Ã©`. In ROI names bytes `0x80` to `0x9F` become `?`
@@ -938,9 +951,6 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
 - `pymedphys.Delivery.from_dicom` now reads RT Plans in which later control points leave out a beam limiting device whose positions do not change, as the DICOM standard specifies (PS3.3 C.8.8.14). For example, a beam with fixed Y jaws and moving MLC leaves lists the jaws only at its first control point. Such plans raised `ValueError: Expected exactly one item per control point for a given collimator`, and the MetersetMap app stopped with this error. Each device now keeps the positions from the last control point that listed it. A control point whose list of devices is empty, or that leaves out a device and lists one the beam does not define, still raises `ValueError`. Participating beams require precisely the supported ASYMY and MLCX devices. An extra jaw can clip the recorded aperture and is refused even when every position is present. [PR #2614](https://github.com/pymedphys/pymedphys/pull/2614)
 
 - **[Privacy]** `convert_patient_name` now states the expected name format without copying malformed patient-name values into exceptions. [PR #2641](https://github.com/pymedphys/pymedphys/pull/2641)
-
-- `pymedphys pinnacle export` and `pymedphys.pinnacle.PinnacleExport` now read Pinnacle text files, such as `plan.Trial`, that contain Store blocks, which begin with a `Store = {` line followed by entries such as `At .Pm = StringKeyDict {`. Previously these files failed with a YAML `ParserError`, for example "while parsing a flow mapping" at the `Store : {` line, so the blocks had to be deleted by hand before export. Store blocks are now skipped, and the rest of the file is read as it would be without them. A Store block is recognised only at the start of a line, outside quoted values and `/* ... */` comments, so a `Store = {` line inside a multiline text field stays part of that text, and braces in quoted values and comments do not change where a block ends. A `ValueError` is raised, rather than reading the file wrongly, when the end of a Store block cannot be found (including a block that closes at a smaller indentation than its first line, or on the last line of the file, which the reader leaves out as it does for every file), or when a block opens on the first line of a file of several trials. A `Store = {` line whose braces were miscounted before (a `}` in a comment or in quotes on it, or a line that ends a comment) used to read without an error, with its block merged into the parent, and is now skipped as a block or refused. Only the layout of the example in the issue is tested; other layouts are not covered, as the Pinnacle export reference says. [Issue #1555](https://github.com/pymedphys/pymedphys/issues/1555) [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
-
 - `pymedphys.interpolate.interp` now interpolates a query with fewer points than dimensions, such as the dose at a single point of a 3D grid. Its input check read the i-th point where it meant the i-th coordinate, so it raised `IndexError` for one point in 2D or 3D, two points in 3D, `axes_interp` with fewer grid points than dimensions, and an empty query. Interpolating with `skip_checks=True`, or three or more points, was not affected. An empty query now returns an empty array, and the `ValueError` for a `points_interp` that is not two-dimensional names the expected shape, (n, d). **With bounds checks enabled, an out-of-bounds coordinate now raises `ValueError` in a batch containing NaN.** Earlier releases could return the fill value for the out-of-bounds point. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 
 - The mock Mosaiq database preserves CSV text containing NUL characters across supported pandas versions. SQL Server reconstructs each NUL between parameterised text fragments, so pymssql can insert the complete value without truncating its query. This restores the database integration tests and the experimental chat app's CSV database-fill action with pandas 3.1. [PR #2511](https://github.com/pymedphys/pymedphys/pull/2511)
@@ -1215,6 +1225,10 @@ We also thank the contributors who made these changes in separate pull requests.
   those SciPy inferred in 0.41.0 from the data and the test point.
   The initial fit already used these bounds.
   [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255)
+- [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+  made it possible to export Pinnacle trials containing unused Store
+  blocks and tested that the surrounding prescriptions and beams survive.
+  [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - [Jeffrey D. Cooney](https://github.com/jdotc1) disabled disk caching in
   the RT viewer and made the dose summation app stop at the first
   patient ID mismatch. The Monaco archive filter now
