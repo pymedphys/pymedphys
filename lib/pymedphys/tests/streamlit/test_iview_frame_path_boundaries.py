@@ -161,14 +161,16 @@ def test_in_root_xml_link_may_point_to_another_extension(tmp_path):
 
 
 def test_mixed_sequences_in_a_streamlit_session(tmp_path):
+    # The alignment utility first looks for FRAME.DBF with dbfread.
+    pytest.importorskip("dbfread")
     testing = pytest.importorskip("streamlit.testing.v1")
     _frame_path(tmp_path).write_text(_XML, encoding="utf-8")
     app = testing.AppTest.from_string(
         """
 import streamlit as st
-from pymedphys._experimental.streamlit.utilities.iview import _frames
-st.session_state["table"] = _frames.xml_frame_based_database(
-    st.session_state["root"], st.session_state["selection"]
+from pymedphys._experimental.streamlit.utilities.iview import ui
+st.session_state["table"] = ui.load_image_frame_database(
+    st.session_state["root"], st.session_state["selection"], True, False
 )
 """,
         default_timeout=45,

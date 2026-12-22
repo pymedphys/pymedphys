@@ -2,9 +2,15 @@ from pymedphys._imports import dbfread
 
 
 def get_dbf_table(path):
-    # Clinical DBF records must not be cached across Streamlit sessions.
+    """Open a fresh DBF reader. Later iteration reads the records lazily."""
     try:
         return dbfread.DBF(path)
-    except dbfread.DBFNotFound:
-        # Paths may include patient identifiers: keep them out of the exception.
+    except (dbfread.DBFNotFound, FileNotFoundError):
+        # Preserve the XML fallback when FRAME.DBF is absent.
         raise FileNotFoundError("DBF table could not be opened") from None
+    except PermissionError:
+        raise PermissionError("Cannot access DBF table") from None
+    except OSError:
+        raise OSError("Cannot open DBF table") from None
+    except (ValueError, LookupError):
+        raise ValueError("Invalid DBF table header") from None
