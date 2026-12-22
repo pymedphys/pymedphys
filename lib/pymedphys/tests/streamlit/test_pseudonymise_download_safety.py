@@ -17,6 +17,7 @@
 
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import UUID
 
 from pymedphys._imports import pytest
 
@@ -50,6 +51,9 @@ def test_separate_preparations_keep_distinct_downloads(monkeypatch):
     storage = media.MemoryMediaFileStorage("/media")
     ui = Mock()
     monkeypatch.setattr(pseudonymise, "st", ui)
+    preparations = [UUID(int=1), UUID(int=2)]
+    uuid4 = Mock(side_effect=preparations)
+    monkeypatch.setattr(pseudonymise, "uuid", SimpleNamespace(uuid4=uuid4))
     payloads = [bytes([n]) * (1024 * 1024 + 1) for n in range(4)]
     parts = iter(payloads)
 
@@ -65,13 +69,15 @@ def test_separate_preparations_keep_distinct_downloads(monkeypatch):
         )
     calls = ui.sidebar.download_button.call_args_list
     assert len(calls) == 4
-    filenames = [call.kwargs["file_name"] for call in calls]
-    assert len(set(filenames)) == 4
-    assert filenames[0].rsplit(".", 2)[0] == filenames[1].rsplit(".", 2)[0]
+    assert uuid4.call_count == 2
+    assert [call.kwargs["file_name"] for call in calls] == [
+        f"Pseudonymised_{preparation.hex}.{part}.zip"
+        for preparation in preparations
+        for part in (1, 2)
+    ]
     identifiers = []
     for call, number in zip(calls, [1, 2, 1, 2], strict=True):
         assert call.args == (f"Download pseudonymised ZIP part {number}",)
-        assert call.kwargs["file_name"].endswith(f".{number}.zip")
         assert call.kwargs["on_click"] == "ignore"
         identifiers.append(
             storage.load_and_get_id(
