@@ -1,5 +1,6 @@
 import functools
 import getpass
+import io
 import json
 import pathlib
 
@@ -27,14 +28,28 @@ def get_all_zenodo_file_data(record_name):
     return files
 
 
+def _discard_redirect_body(response, **_kwargs):
+    # Requests otherwise buffers redirect bodies even with stream=True.
+    # Keep the redirect headers, but close the connection before it reads.
+    if response.is_redirect:
+        response.close()
+        response.raw = io.BytesIO()
+
+
 @functools.lru_cache()
 def get_all_zenodo_file_data_by_id(record_id):
     # Stream and cap untrusted API metadata before decoding JSON. A 30-second
     # network timeout does not limit response size or JSON parsing memory.
     chunks = []
     total = 0
-    with requests.get(f"{BASE_URL}{record_id}", timeout=30, stream=True) as response:
-        response.raise_for_status()
+    with requests.get(
+        f"{BASE_URL}{record_id}",
+        timeout=30,
+        stream=True,
+        hooks={"response": _discard_redirect_body},
+    ) as response:
+        if response.status_code != 200:
+            raise ValueError("HTTP error retrieving Zenodo metadata.")
         for chunk in response.iter_content(chunk_size=65536):
             total += len(chunk)
             if total > MAX_RECORD_METADATA_BYTES:
