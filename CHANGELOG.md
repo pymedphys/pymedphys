@@ -12,6 +12,14 @@ This project adheres to
 
 ## Unreleased
 
+### Bounded iCOM sequence-checking memory
+
+The iCOM recorder keeps only the latest message from each connection for
+sequence and duplicate checks. Long-running listeners no longer retain an
+additional copy of every earlier message in that history. Complete active
+deliveries are still collected separately for archiving.
+[PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
+
 ### Before upgrading from 0.41.0
 
 **Some 0.41.0 calculations returned incorrect results without a warning.
