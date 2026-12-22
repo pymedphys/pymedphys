@@ -12,6 +12,11 @@ This project adheres to
 
 ## Unreleased
 
+### Withhold downloads for failed pseudonymisation batches
+
+The pseudonymisation app now has regression tests ensuring a failed batch is never offered as a download, even when a converter has already written a partial archive into memory.
+[PR #2720](https://github.com/pymedphys/pymedphys/pull/2720)
+
 ### Cover Monaco export sibling-directory and link boundaries
 
 Monaco export path validation now has regression coverage for adjacent directories whose names begin with the export directory name, and for chained symbolic links that lead outside it.
