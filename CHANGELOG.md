@@ -1317,8 +1317,9 @@ can start the Claude job.
   It rejects XML listing pages over 8 MiB and retries incomplete replies.
   Check the listing and use a fresh destination before retrying.
   The MIDI-B answer-key tool limits TCIA index pages to 1 MiB, refuses
-  symbolic links in received packages, and opens SQLite filenames
-  literally. Supply ordinary files in a trusted directory.
+  symbolic links and junctions at the root and inside received packages,
+  and opens SQLite filenames literally. Supply ordinary files in a
+  trusted directory.
   [PR #2680](https://github.com/pymedphys/pymedphys/pull/2680),
   [PR #2681](https://github.com/pymedphys/pymedphys/pull/2681),
   [PR #2697](https://github.com/pymedphys/pymedphys/pull/2697),

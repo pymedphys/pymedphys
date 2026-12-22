@@ -601,10 +601,12 @@ def _members(path: Path) -> list[str]:
 
 def listing(destination: Path) -> list[str]:
     """Each received file's package, name, size, and SHA-256, and its members."""
+    if destination.is_symlink() or destination.is_junction():
+        raise ValueError("Refusing a symbolic link or junction as the package root.")
     lines = []
     for path in sorted(destination.rglob("*")):
-        if path.is_symlink():
-            raise ValueError("Refusing a symbolic link in the answer-key package.")
+        if path.is_symlink() or path.is_junction():
+            raise ValueError("Refusing a symbolic link or junction in the package.")
         if not path.is_file() or path.name == "ascli.log":
             continue
         relative = path.relative_to(destination)
