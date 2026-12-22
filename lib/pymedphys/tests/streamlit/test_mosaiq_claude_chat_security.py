@@ -74,6 +74,30 @@ def test_anthropic_client_receives_explicit_key_and_uses_session_cache():
     )
 
 
+def test_connection_limit_is_positive_and_per_session(monkeypatch):
+    for module in ("streamlit", "anthropic", "trio", "httpx2"):
+        pytest.importorskip(module)
+
+    testing = importlib.import_module("streamlit.testing.v1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-server")
+    script = """
+from pymedphys._experimental.streamlit.apps.mosaiq_claude_chat import app
+app.main()
+"""
+
+    def limit(runner):
+        utl.assert_no_exception(runner)
+        return utl.widget(runner.number_input, "Anthropic connections per session")
+
+    first = limit(testing.AppTest.from_string(script, default_timeout=45).run())
+    assert first.min == 1
+    assert first.value == 2
+    assert limit(first.set_value(3).run()).value == 3
+    assert (
+        limit(testing.AppTest.from_string(script, default_timeout=45).run()).value == 2
+    )
+
+
 def test_chat_routes_keys_without_sharing_clients(monkeypatch):
     for module in ("streamlit", "anthropic", "trio", "httpx2"):
         pytest.importorskip(module)

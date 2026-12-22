@@ -899,7 +899,8 @@ stored as zeros count towards the mean.
   [PR #2781](https://github.com/pymedphys/pymedphys/pull/2781)
 - **[Security]** MOSAIQ Claude Chat keeps user-entered keys and
   clients in the current session. A configured server key still
-  applies to everyone. Restart shared servers and rotate keys that
+  applies to everyone. Allow for separate connection pools when several
+  sessions use that key. Restart shared servers and rotate keys that
   may have been shared before upgrading.
   [PR #2769](https://github.com/pymedphys/pymedphys/pull/2769)
 - **[Security]** DICOM Pseudonymisation offers a numbered download

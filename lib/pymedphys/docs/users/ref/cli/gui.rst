@@ -87,6 +87,11 @@ current session. Restart shared servers after upgrading and rotate any
 key that might have been shared. Session isolation does not restrict
 access to the server or its files.
 
+The connection setting limits each session's Anthropic client. Two sessions
+with the default of two connections each can open four connections using
+the same server key. Allow for all sessions when choosing a limit and
+check the account's request and token quotas separately.
+
 The Mosaiq input in MetersetMap opens a separate SQL connection for
 each request and keeps it through field selection and delivery reads.
 Looking up a patient name for a TRF still uses the session's connection.

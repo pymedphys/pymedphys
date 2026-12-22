@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2024 Simon Biggs
 
@@ -32,11 +33,7 @@ from pymedphys._mosaiq.mock.utilities import SA_PASSWORD, SA_USER
 
 USER = "user"
 
-# The default Anthropic plan limits API keys to only being able to call the API twice at the same time.
-# Even this Mosaiq chat application tries to call the API up to 6 times concurrently (at least). This limiter
-# constant is utilised to make it so that client side the API is only ever called 2 times at once. This limiter
-# is not needed if your Anthropic plan does not have a max number of concurrent limit in place, and
-# if your plan is not limited this application will run and work much faster without this limiter in place.
+# Each session's client has its own HTTP connection pool, even with a shared key.
 ANTHROPIC_API_LIMIT = 2
 
 
@@ -50,7 +47,15 @@ def main():
             create_db_with_tables_from_csv()
 
         anthropic_api_limit = int(
-            st.number_input("Anthropic API concurrency limit", value=2)
+            st.number_input(
+                "Anthropic connections per session",
+                min_value=1,
+                value=ANTHROPIC_API_LIMIT,
+                help=(
+                    "Limits this client's HTTP connections. Other sessions using "
+                    "the same key have separate pools and share the account quota."
+                ),
+            )
         )
 
         if st.button("Remove last message"):
