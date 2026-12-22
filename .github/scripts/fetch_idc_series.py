@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import http.client
 import pathlib
 import re
 import sys
@@ -55,11 +56,17 @@ def _get(url: str, timeout: float = 120.0, *, max_bytes: int | None = None) -> b
         try:
             # Only the fixed https bucket URL is ever opened.
             with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310
-                data = response.read(max_bytes + 1 if max_bytes is not None else -1)
-                if max_bytes is not None and len(data) > max_bytes:
+                if max_bytes is None:
+                    return response.read()
+                data = response.read(max_bytes + 1)
+                if len(data) > max_bytes:
                     raise ValueError("IDC object listing exceeds the size limit")
+                # A bounded read can stop before the declared length, even
+                # when the body so far contains a complete XML document.
+                if isinstance(response, http.client.HTTPResponse) and response.length:
+                    raise OSError("Incomplete IDC object listing")
                 return data
-        except OSError:
+        except (OSError, http.client.IncompleteRead):
             if attempt == _ATTEMPTS - 1:
                 raise
             time.sleep(2 ** (attempt + 1))
