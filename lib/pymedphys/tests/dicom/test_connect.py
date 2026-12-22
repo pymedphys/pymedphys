@@ -716,7 +716,30 @@ def test_dicom_listener_refuses_an_orphan_junction(tmp_path, test_dataset, monke
 
 @pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
-@pytest.mark.parametrize("condition", ["collision", "unreadable", "disk full"])
+def test_storage_write_failure_allows_retry(tmp_path, test_dataset, monkeypatch):
+    listener = DicomListener(storage_directory=tmp_path)
+    event = _store_event(test_dataset)
+    target = _build_hierarchical_path_to_plan(tmp_path, test_dataset)
+
+    def interrupt_save(_self, output, **_kwargs):
+        output.write(b"partial")
+        raise OSError("synthetic interruption")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pydicom.FileDataset, "save_as", interrupt_save)
+        assert listener.on_c_store(event).Status == 0xA700
+    assert not list(target.parent.iterdir())
+
+    assert listener.on_c_store(event).Status == 0
+    check_dicom_agrees(pydicom.dcmread(target), test_dataset)
+    assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize(
+    "condition", ["collision", "unreadable", "disk full", "cannot install"]
+)
 def test_listener_refuses_storage_failure(
     tmp_path, test_dataset, condition, monkeypatch, caplog
 ):
@@ -730,27 +753,34 @@ def test_listener_refuses_storage_failure(
     series = hierarchical_dicom_storage_directory(tmp_path, test_dataset)
     series.mkdir(parents=True)
     target = series / f"RP.{test_dataset.SOPInstanceUID}.dcm"
-    original_open = pathlib.Path.open
+    install = listen._install_stored_object
 
     def fail_write(*_args, **_kwargs):
         raise OSError("synthetic-storage-error")
 
-    def introduce_collision(path, *args, **kwargs):
-        if path == target and args == ("xb",):
-            target.write_bytes(b"other writer")
-        return original_open(path, *args, **kwargs)
+    def introduce_collision(staged, destination):
+        assert destination == target
+        assert not target.exists()
+        check_dicom_agrees(pydicom.dcmread(staged), test_dataset)
+        target.write_bytes(b"other writer")
+        install(staged, destination)
 
     if condition == "collision":
-        monkeypatch.setattr(pathlib.Path, "open", introduce_collision)
+        monkeypatch.setattr(listen, "_install_stored_object", introduce_collision)
     elif condition == "unreadable":
         target.write_bytes(b"other writer")
+    elif condition == "cannot install":
+        monkeypatch.setattr(listen, "_install_stored_object", fail_write)
     else:
         monkeypatch.setattr(pydicom.FileDataset, "save_as", fail_write)
 
     response = listener.on_c_store(event)
     assert response.Status == 0xA700
-    if condition != "disk full":
+    if condition in ("collision", "unreadable"):
         assert target.read_bytes() == b"other writer"
+        assert list(series.iterdir()) == [target]
+    else:
+        assert not list(series.iterdir())
     diagnostics = caplog.text + response.ErrorComment
     assert "synthetic-storage-error" not in diagnostics
     assert str(tmp_path) not in diagnostics

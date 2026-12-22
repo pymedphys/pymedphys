@@ -18,15 +18,21 @@ The listener waits in the foreground while a background server handles
 requests. Control access to the storage directory. File and folder names
 can identify people. The listener refuses a linked destination file, a
 series directory resolving outside storage, or a symbolic link or junction
-at the conflict directory, even if the target is inside storage. It creates
-each new file exclusively. Keep the directory tree stable during transfers.
+at the conflict directory, even if the target is inside storage. Keep the
+directory tree stable during transfers.
+
+The listener writes a temporary file in the destination directory and closes
+it before installing it without replacing another file. On POSIX the storage
+filesystem must support hard links and the new file is private to its owner.
+On Windows, check directory permissions. If the process stops abruptly,
+check for leftover ``.pymedphys-`` temporary files after stopping all writers.
 
 A repeated object with the same dataset keeps the existing file and its
 transfer syntax. If the existing file's media storage SOP class or instance
 UID is missing or inconsistent, the listener refuses the duplicate. Check
 the stored file before retrying. A different dataset for the same instance
-goes into the series' ``orphan`` folder. Check this folder and investigate storage
-failures before resending. An interrupted write may leave a partial file.
+goes into the series' ``orphan`` folder. Check this folder and investigate
+storage failures before resending.
 
 The sender attempts to release an established connection on failure.
 Earlier objects may already have been stored. Check what arrived before

@@ -981,12 +981,14 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   for storage. Previously, some values could cause writes outside
   storage. Check the layout with `pymedphys dicom listen --help`.
   The listener now refuses series directories resolving outside storage,
-  linked conflict folders and final symlinks, and creates new files
-  exclusively. Matching datasets keep the existing file and its
+  linked conflict folders, and final symlinks. It writes a temporary file
+  before installing each object without replacement. On POSIX, check hard
+  link support and access to new owner-only files. On Windows, check the
+  folder permissions. Matching datasets keep the existing file and its
   encoding. The listener refuses a duplicate if the stored file's media
   storage SOP class or instance UID is missing or inconsistent.
   Inspect the `orphan` directory for conflicting instances,
-  and check for partial files before resending after an interruption.
+  and check for temporary files after an interruption.
   Keep the storage tree private and stable during transfers.
   [PR #2152](https://github.com/pymedphys/pymedphys/pull/2152),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742),

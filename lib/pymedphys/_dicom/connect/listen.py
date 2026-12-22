@@ -16,6 +16,7 @@
 # limitations under the License.
 
 import logging
+import os
 import pathlib
 import signal
 import sys
@@ -233,9 +234,24 @@ class DicomListener(DicomConnectBase):
         )
         file_ds.update(dataset)
 
-        # Exclusive creation also refuses a link installed after the check.
-        with filepath.open("xb") as output:
+        # Close a complete private file before making it visible at its
+        # destination. The context removes the staging name even on failure.
+        with tempfile.NamedTemporaryFile(
+            dir=filepath.parent, prefix=".pymedphys-", delete_on_close=False
+        ) as output:
             file_ds.save_as(output, enforce_file_format=True)
+            output.close()
+            _install_stored_object(pathlib.Path(output.name), filepath)
+
+
+def _install_stored_object(staged: pathlib.Path, destination: pathlib.Path) -> None:
+    """Install a complete object without replacing a competing file or link."""
+    if os.name == "nt":
+        # On Windows rename fails when the destination exists.
+        staged.rename(destination)
+    else:
+        # POSIX rename can replace an existing destination.
+        destination.hardlink_to(staged)
 
 
 def listen_cli(args):
