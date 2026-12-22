@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2019, 2026 Matthew Jennings
 # Copyright (C) 2020 Stuart Swerdloff, Simon Biggs
 # Copyright (C) 2018 Matthew Jennings, Simon Biggs
@@ -13,14 +14,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import fnmatch
 import functools
 import json
 import logging
 import os
 from copy import copy  # , deepcopy
-from pathlib import Path
 from os.path import abspath, basename, dirname
 from os.path import join as pjoin
+from pathlib import Path
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
@@ -329,8 +331,8 @@ def is_anonymised_directory(dirpath, ignore_private_tags=False):
     This function applies ``is_anonymised_file`` to files matching
     ``*.dcm`` in the directory and its subdirectories. The supplied
     directory is treated literally, including any glob metacharacters.
-    File suffix matching is case-insensitive on Windows; other files
-    are not checked. It is very likely to return
+    The audit includes dot-prefixed files and directories. Suffix
+    matching is case-insensitive on Windows. It is very likely to return
     ``False`` for files processed by a different tool.
 
     ``True`` does not mean that the data cannot identify anyone. The
@@ -359,38 +361,35 @@ def is_anonymised_directory(dirpath, ignore_private_tags=False):
     -------
     is_anonymised : ``bool``
         ``True`` if ``is_anonymised_file`` is ``True`` for every file
-        checked, ``False`` otherwise.
+        checked, including when an accessible tree has no matches.
+        A missing or unreadable directory, a linked child directory,
+        or a linked or unreadable DICOM file gives ``False``. This may
+        indicate that the tree could not be verified.
     """
-    # rglob intentionally does not descend into linked directories. Treat
-    # such trees as unverified rather than silently returning a passing audit.
-    # Linked DICOM files are likewise not considered a trustworthy input set.
+
     def raise_walk_error(error):
         raise error
 
+    # Select files in the walk that reports errors. A second search can
+    # silently omit a directory that becomes inaccessible between walks.
     try:
         for current_dir, directory_names, file_names in os.walk(
             dirpath, followlinks=False, onerror=raise_walk_error
         ):
             current = Path(current_dir)
-            if any((current / name).is_symlink() for name in directory_names):
-                return False
-            if any(
-                (current / name).is_symlink()
-                for name in file_names
-                if name.lower().endswith(".dcm")
-            ):
-                return False
+            for name in directory_names:
+                child = current / name
+                if child.is_symlink() or child.is_junction():
+                    return False
+            for name in fnmatch.filter(file_names, "*.dcm"):
+                path = current / name
+                if path.is_symlink() or not path.is_file():
+                    return False
+                if not is_anonymised_file(
+                    path, ignore_private_tags=ignore_private_tags
+                ):
+                    return False
     except OSError:
         return False
 
-    is_anonymised = True
-    dicom_filepaths = Path(dirpath).rglob("*.dcm")
-
-    for dicom_filepath in dicom_filepaths:
-        if not is_anonymised_file(
-            dicom_filepath, ignore_private_tags=ignore_private_tags
-        ):
-            is_anonymised = False
-            break
-
-    return is_anonymised
+    return True
