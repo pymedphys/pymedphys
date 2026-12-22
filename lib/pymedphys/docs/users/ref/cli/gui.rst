@@ -60,6 +60,56 @@ used in earlier comparisons that relied on patterns. A wildcard could
 select files from several patients. Verify each selection against the
 source records and repeat uncertain comparisons.
 
+Selecting a Monaco plan
+-----------------------
+
+When reading Monaco plan folders directly, enter the complete ID after
+the ``~`` in the patient folder name. This is a separate search from the
+DICOM export search above. The picker matches the suffix literally using
+the platform's usual case rules. For example, ``SYN[1]`` selects a folder
+ending in ``~SYN[1]``. Choose the exact relative plan name shown, and
+check any earlier selections made with brackets or wildcards.
+
+Use a stable copy of the export in an access-controlled directory. Keep
+one ordinary patient folder per ID, with an ordinary ``plan`` folder
+and a separate regular demographic file. For a folder named
+``label~marker~suffix`` the reader still uses ``demographic.marker``.
+Links and junctions can redirect reads to another record. The picker
+rejects linked patient and plan folders and checks the selected file's
+resolved location. The reader refuses linked demographic files,
+including known hard links. Check the site, access permissions, and
+export layout if a record is missing. Obtain a fresh copy if in doubt.
+
+Sessions and downloads
+----------------------
+
+A new browser session reads its own experimental iCOM and iView data.
+Use a new session for an updated export. Concurrent sessions can each
+hold a copy of a large table in server memory. Keep the iView export
+unchanged during selection. The Explorer checks XML and JPG locations
+when listing them and XML again at preview. It skips files it cannot
+verify. XML previews accept up to 32 MiB, using XML encoding declarations
+and byte-order marks, with UTF-8 as the default. Use an approved local
+viewer for larger files.
+
+Experimental MOSAIQ Claude Chat uses the operator's shared
+``ANTHROPIC_API_KEY`` when configured. Otherwise enter a key for the
+current session. Restart shared servers after upgrading and rotate any
+key that might have been shared. Session isolation does not restrict
+access to the server or its files.
+
+MetersetMap opens a separate SQL connection for each Mosaiq lookup.
+Check server capacity for simultaneous users. If a plan was overwritten
+under the same name after **Search Monaco file export location** read
+it, check which revision earlier comparisons used and repeat any
+uncertain comparisons.
+
+In DICOM Pseudonymisation, save each numbered ZIP from the sidebar
+before refreshing. Each preparation has a new random identifier. A
+batch closes after the file that takes the input past 50,000,000 bytes,
+so a ZIP can be larger. Check all parts against the intended input and
+read the app's limitations before sharing files.
+
 Command line options
 --------------------
 
