@@ -12,6 +12,13 @@ This project adheres to
 
 ## Unreleased
 
+### Mosaiq credential deletion attempts both stored entries
+
+Removing Mosaiq credentials now attempts to delete the password even when
+deleting its separate username entry fails. Keyring errors still propagate
+so the caller can report incomplete removal.
+[PR #2715](https://github.com/pymedphys/pymedphys/pull/2715)
+
 ### Bounded iCOM connection attempts
 
 The iCOM listener applies its ten-second socket timeout before connecting,
