@@ -15,7 +15,9 @@
 # limitations under the License.
 
 
+import io
 import struct
+from unittest.mock import Mock
 
 import pytest
 
@@ -129,6 +131,63 @@ def test_empty_bin_file_has_no_projections(tmp_path):
     path = tmp_path / "empty.bin"
     path.touch()
     assert read_bin_file(path).shape == (0, 64)
+
+
+class _ShortReads(io.BytesIO):
+    """A non-seekable binary stream whose reads split leaves and rows."""
+
+    def read(self, size=-1):
+        assert 0 < size <= 64 * 1024
+        return super().read(min(size, 7))
+
+    def seekable(self):
+        return False
+
+    def seek(self, *args):
+        raise io.UnsupportedOperation
+
+
+def test_short_reads_preserve_all_leaf_positions():
+    # Cross the 64 KiB read boundary and end on a short, complete row.
+    rows = [[((i + j) % 65) / 64 for j in range(64)] for i in range(257)]
+    with _ShortReads(b"".join(struct.pack("<64f", *row) for row in rows)) as stream:
+        result = read_bin_file(stream)
+        assert not stream.closed
+    assert np.array_equal(result, rows)
+    assert result.dtype == np.float64
+    assert result.flags.writeable
+
+
+def test_short_reads_reject_a_partial_final_row():
+    with _ShortReads(bytes(257)) as stream:
+        with pytest.raises(ValueError, match="whole number of projections"):
+            read_bin_file(stream)
+        assert not stream.closed
+
+
+def test_late_read_error_withholds_input_path():
+    class Interrupted(io.BytesIO):
+        def read(self, size=-1):
+            if self.tell():
+                raise OSError(5, "synthetic detail", "synthetic-private.bin")
+            return super().read(size)
+
+    with Interrupted(bytes(256)) as stream:
+        with pytest.raises(OSError) as caught:
+            read_bin_file(stream)
+        assert not stream.closed
+    assert caught.value.errno == 5
+    assert "synthetic" not in str(caught.value)
+    assert caught.value.filename is None
+    assert caught.value.__context__ is None
+
+
+def test_temporarily_unavailable_data_is_not_end_of_file():
+    stream = Mock(spec=io.RawIOBase)
+    stream.read.side_effect = [bytes(256), None]
+    with pytest.raises(OSError, match="Could not read"):
+        read_bin_file(stream)
+    stream.close.assert_not_called()
 
 
 # convert this to a nested list

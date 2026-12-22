@@ -25,6 +25,7 @@ Sinogram Toolbox
 
 import csv
 import os
+from array import array
 from string import ascii_letters as LETTERS
 from string import digits as DIGITS
 from typing import BinaryIO
@@ -78,6 +79,9 @@ def read_csv_file(file_name):
     return document_id, array
 
 
+_BIN_LEAVES = 64
+
+
 def read_bin_file(file_name):
     """read sinogram from binary file
 
@@ -110,32 +114,50 @@ def read_bin_file(file_name):
     the leaf-open time of each of the 64 leaves, as a little-endian
     4-byte float ranging from zero to one.
 
+    Input is read in blocks of at most 64 KiB. Allow memory for the
+    returned array (512 bytes per projection) and its growth while reading.
     """
-
-    num_leaves = 64
-    contents = _read_bin_contents(file_name)
-    if len(contents) % (4 * num_leaves):
-        raise ValueError(
-            "A sinogram BIN file must hold a whole number of projections of "
-            f"{num_leaves} four-byte leaf-open times ({4 * num_leaves} bytes each)."
-        )
-
-    leaf_open_times = np.frombuffer(contents, dtype="<f4").astype(float)
-    return leaf_open_times.reshape(-1, num_leaves)
-
-
-def _read_bin_contents(file_name: str | bytes | os.PathLike | BinaryIO) -> bytes:
-    """Retain file ownership and withhold source paths from read errors."""
     try:
         if not isinstance(file_name, (str, bytes, os.PathLike)):
-            return file_name.read()
+            return _decode_bin(file_name)
         with open(os.fspath(file_name), "rb") as bin_file:
-            return bin_file.read()
+            return _decode_bin(bin_file)
     except OSError as error:
         # Retain the OS error category without the path or a chained error.
         failure = OSError(error.errno, "Could not read a TomoTherapy BIN file")
 
     raise failure
+
+
+def _decode_bin(stream: BinaryIO):
+    """Decode complete projections, carrying any partial row to the next read."""
+    row_bytes = 4 * _BIN_LEAVES
+    # A growing buffer of native doubles can back the result directly, even
+    # when a non-seekable stream gives no indication of the projection count.
+    fractions = array("d")
+    pending = b""
+    while True:
+        block = stream.read(64 * 1024)
+        if block is None:
+            # A non-blocking stream without data has not reached EOF.
+            raise OSError("No BIN data available")
+        if not block:
+            break
+
+        data = pending + block
+        rows = len(data) // row_bytes
+        pending = data[rows * row_bytes :]
+        if rows:
+            values = np.frombuffer(data, dtype="<f4", count=rows * _BIN_LEAVES)
+            fractions.frombytes(values.astype(np.float64).tobytes())
+
+    if pending:
+        raise ValueError(
+            "A sinogram BIN file must hold a whole number of projections of "
+            f"{_BIN_LEAVES} four-byte leaf-open times ({row_bytes} bytes each)."
+        )
+
+    return np.frombuffer(fractions, dtype=np.float64).reshape(-1, _BIN_LEAVES)
 
 
 def crop(sinogram):
