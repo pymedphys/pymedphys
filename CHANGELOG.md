@@ -12,6 +12,11 @@ This project adheres to
 
 ## Unreleased
 
+### Keep staff password bytes out of MOSAIQ CSV exports
+
+The experimental MOSAIQ CSV exporter now has regression coverage ensuring every returned staff password is replaced before CSV conversion, including rows with blank staff names and missing passwords.
+[PR #2717](https://github.com/pymedphys/pymedphys/pull/2717)
+
 ### Protect pseudonymisation pepper persistence and reuse
 
 Legacy plaintext pseudonymisation now has regression tests for its secret pepper lifecycle. Generated secrets must survive clearing the in-memory cache, existing secrets must not be replaced, and a persistence failure must not leave an unsaved secret cached.
