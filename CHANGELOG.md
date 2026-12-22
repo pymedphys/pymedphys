@@ -1312,8 +1312,9 @@ can start the Claude job.
   [PR #2686](https://github.com/pymedphys/pymedphys/pull/2686),
   [PR #2716](https://github.com/pymedphys/pymedphys/pull/2716)
 - **[Contributor facing only]** The Imaging Data Commons downloader checks
-  the whole series listing before downloading. Duplicate names and names
-  that Windows cannot safely store stop the download on every platform.
+  the whole series listing before downloading. Duplicate names, names
+  longer than 255 UTF-8 bytes, and names that Windows cannot safely store
+  stop the download on every platform.
   It rejects XML listing pages over 8 MiB and retries incomplete replies.
   Check the listing and use a fresh destination before retrying.
   The MIDI-B answer-key tool limits TCIA index pages to 1 MiB, refuses

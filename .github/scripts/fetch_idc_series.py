@@ -98,6 +98,10 @@ def _safe_filename(name: str) -> bool:
     """Allow a single ordinary filename, including when run on Windows."""
     if not name or name.startswith(".") or name.endswith((" ", ".")):
         return False
+    # Keep a component within 255 bytes on UTF-8 filesystems. This also
+    # limits its length to at most 255 UTF-16 code units on Windows.
+    if len(name.encode("utf-8")) > 255:
+        return False
     if any(c in '<>:"/\\|?*' or ord(c) < 32 or ord(c) == 127 for c in name):
         return False
 

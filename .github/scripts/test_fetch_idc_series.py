@@ -26,6 +26,8 @@ UUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
         ([f"{UUID}/CT.dcm", f"{UUID}/ct.DCM"], "Colliding"),
         ([f"{UUID}/CT.dcm", "other-prefix/OTHER.dcm"], "Unexpected"),
         ([f"{UUID}/.hidden"], "Unexpected"),
+        ([f"{UUID}/first.dcm", f"{UUID}/{'a' * 256}"], "Unexpected"),
+        ([f"{UUID}/first.dcm", f"{UUID}/{'é' * 128}"], "Unexpected"),
         *[
             ([f"{UUID}/first.dcm", f"{UUID}/{name}"], "Unexpected")
             for name in (
@@ -70,6 +72,10 @@ def test_distinct_object_names_are_downloaded(tmp_path, monkeypatch):
     assert IDCMODULE.fetch(UUID, tmp_path) == 2
     assert (tmp_path / UUID / "first.dcm").is_file()
     assert (tmp_path / UUID / "COM10.dcm").is_file()
+
+
+def test_filename_accepts_255_utf8_bytes():
+    assert IDCMODULE._safe_filename("é" * 127 + "a")
 
 
 def test_listing_responses_are_limited_before_xml_parsing(monkeypatch):
