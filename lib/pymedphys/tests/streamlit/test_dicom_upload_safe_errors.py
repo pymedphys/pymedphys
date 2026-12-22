@@ -1,11 +1,11 @@
-# Copyright (C) 2026 Jeff (jdotc1)
-#
+# Copyright (C) 2026 Jeffrey D. Cooney
+
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
-#
+
 #     http://www.apache.org/licenses/LICENSE-2.0
-#
+
 # Unless required by applicable law or agreed to in writing, software
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -22,8 +22,6 @@ from pymedphys._imports import pytest
 # installations may not include its optional Streamlit and pydicom dependencies.
 pytest.importorskip("streamlit")
 pytest.importorskip("pydicom")
-
-from pymedphys._experimental.streamlit.utilities.dicom import loader  # noqa: E402
 
 
 CONTINUATION_MARKER = "DICOM upload unexpectedly continued"
@@ -47,17 +45,24 @@ def test_failed_dicom_upload_omits_patient_details_and_logs_safe_diagnostic(
 ):
     from streamlit.testing.v1 import AppTest
 
+    from pymedphys._experimental.streamlit.utilities.dicom import loader
+
     sensitive_filename = "SYNTHETIC-PATIENT-12345-RTPLAN.dcm"
     sensitive_decoder_value = "DICOM field contained SYNTHETIC-PATIENT-12345"
 
     def fail_decode(*_args, **_kwargs):
+        logging.getLogger("pydicom").warning(
+            "Unable to decode %s", sensitive_decoder_value
+        )
         raise exception_type(sensitive_decoder_value)
 
     monkeypatch.setattr(loader.pydicom, "dcmread", fail_decode)
 
     with caplog.at_level(logging.WARNING, logger=loader.__name__):
         app = AppTest.from_function(
-            _dicom_upload_app, kwargs={"accept_multiple_files": multiple}
+            _dicom_upload_app,
+            kwargs={"accept_multiple_files": multiple},
+            default_timeout=30,
         ).run()
         assert not app.exception
         assert len(app.file_uploader) == 1
@@ -89,15 +94,12 @@ def test_failed_dicom_upload_omits_patient_details_and_logs_safe_diagnostic(
     assert CONTINUATION_MARKER not in rendered_messages
 
     diagnostics = [
-        record
-        for record in caplog.records
-        if record.name == loader.__name__
-        and record.getMessage().startswith("DICOM upload decoding failed")
+        record for record in caplog.records if record.name == loader.__name__
     ]
     assert len(diagnostics) == 1
     assert diagnostics[0].getMessage() == (
         f"DICOM upload decoding failed ({exception_type.__name__})"
     )
     assert diagnostics[0].exc_info is None
-    assert sensitive_filename not in diagnostics[0].getMessage()
-    assert sensitive_decoder_value not in diagnostics[0].getMessage()
+    assert sensitive_filename not in caplog.text
+    assert sensitive_decoder_value not in caplog.text

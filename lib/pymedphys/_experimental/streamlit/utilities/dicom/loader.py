@@ -25,6 +25,7 @@ from pymedphys._imports import pydicom
 from pymedphys._imports import streamlit as st
 
 from pymedphys._dicom import utilities as _dcm_utilities
+from pymedphys._dicom.anonymise.diagnostics import redacted_pydicom_diagnostics
 
 File = BinaryIO
 Files = Sequence[File]
@@ -96,9 +97,10 @@ def dicom_file_loader(
     for a_file in files:
         try:
             a_file.seek(0)
-            dataset = pydicom.dcmread(
-                a_file, force=True, stop_before_pixels=stop_before_pixels
-            )
+            with redacted_pydicom_diagnostics():
+                dataset = pydicom.dcmread(
+                    a_file, force=True, stop_before_pixels=stop_before_pixels
+                )
         except Exception as error:  # pylint: disable = broad-exception-caught
             # Record only the exception class, never the uploaded filename,
             # exception text, or traceback, which may contain patient details.
