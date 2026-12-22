@@ -334,11 +334,15 @@ def _safe_iview_component(value: str) -> str:
 def _safe_iview_xml_path(
     database_directory: pathlib.Path, filename: str
 ) -> pathlib.Path:
-    """Reject XML paths and symlinks escaping the configured iView data root."""
+    """Require a single-link file inside the configured iView data root."""
     try:
         root = pathlib.Path(database_directory).resolve(strict=True)
         candidate = (root / filename).resolve(strict=True)
-        if candidate.is_relative_to(root) and candidate.is_file():
+        if (
+            candidate.is_relative_to(root)
+            and candidate.is_file()
+            and candidate.stat().st_nlink <= 1
+        ):
             return candidate
     except (OSError, ValueError, RuntimeError):
         # Resolution can fail on inaccessible shares or cyclic links.

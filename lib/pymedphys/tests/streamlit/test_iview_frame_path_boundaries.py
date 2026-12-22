@@ -150,6 +150,22 @@ def _assert_selection(table):
 
 
 @pytest.mark.usefixtures("uncached")
+@pytest.mark.parametrize("inside", [True, False])
+def test_reject_frame_xml_with_another_hard_link(tmp_path, inside):
+    root = tmp_path / "database"
+    frame = _frame_path(root)
+    source = (root if inside else tmp_path) / "other.xml"
+    source.write_text(_XML, encoding="utf-8")
+    try:
+        frame.hardlink_to(source)
+    except (OSError, NotImplementedError):
+        pytest.skip("Hard links unavailable")
+
+    with pytest.raises(ValueError, match="database directory"):
+        _frames.xml_frame_based_database(root, _selection())
+
+
+@pytest.mark.usefixtures("uncached")
 def test_in_root_xml_link_may_point_to_another_extension(tmp_path):
     target = tmp_path / "frames.dat"
     target.write_text(_XML, encoding="utf-8")

@@ -65,8 +65,10 @@ For iCom-oriented command line workflows, see the
 When `FRAME.DBF` is missing, the experimental iView/iCOM alignment utility
 reads one `_Frame.xml` file per selected series. A missing or unsafe patient
 ID or DICOM UID, an unsafe sequence, or a file that cannot be read within
-the database directory stops the entire selection. Check the local export,
-its links, and read permissions. Keep the directory stable during loading.
+the database directory stops the entire selection. Use a separate copy of
+each frame XML file. The loader refuses multiple hard links even when
+both names are inside the database. Check the local export, its links,
+and read permissions. Keep the directory stable during loading.
 An empty sequence leaves that frame's JPG path blank.
 
 PyMedPhys reads up to **16 MiB** of XML and one extra byte to detect

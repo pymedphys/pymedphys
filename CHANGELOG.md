@@ -731,7 +731,8 @@ stored as zeros count towards the mean.
 - **iView/iCOM alignment.** When `FRAME.DBF` is missing, one unsafe
   patient ID, DICOM UID, or frame sequence can stop the whole selection.
   Check that each `_Frame.xml` resolves to a readable file inside the
-  database. A file over 16 MiB stops the selection before parsing, with
+  database. Replace multiple hard links with separate copies.
+  A file over 16 MiB stops the selection before parsing, with
   a `ValueError` that omits the filename and contents. Exactly 16 MiB
   goes to the parser. Check the export size and XML encoding locally.
   This PyMedPhys limit applies to each raw document. An empty sequence
