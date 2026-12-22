@@ -698,6 +698,16 @@ stored as zeros count towards the mean.
   Match a literal question mark with `[?]` in `--roiskip` or
   `PinnacleExport.export_struct`’s `skip_pattern`.
   [PR #2796](https://github.com/pymedphys/pymedphys/pull/2796)
+- **Pinnacle image files.** In 0.41.0 an image identifier or link
+  could send a read or write outside the selected directory. Use a
+  stable copy of the export with ordinary, singly linked files. Unsafe
+  identifiers, linked inputs, and symbolic links or devices at output
+  names stop conversion. Export to an empty, private directory with
+  space for the whole series. Repeating an export replaces each regular
+  image file by name. Other links keep the old contents. Check for an
+  incomplete set if a move fails.
+  [PR #2805](https://github.com/pymedphys/pymedphys/pull/2805),
+  [#2806](https://github.com/pymedphys/pymedphys/pull/2806)
 - **Pinnacle.** CT export requires original DICOM images and uses opaque
   filenames. Confirm demographics and recover missing planes before
   using the output. CT reconstruction from raw pixels is unsupported.
@@ -1250,6 +1260,11 @@ We also thank the contributors who made these changes in separate pull requests.
   [PR #2683](https://github.com/pymedphys/pymedphys/pull/2683),
   [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
+
+Jeffrey D. Cooney added checks on the files Pinnacle reads and
+writes when exporting images.
+[PR #2805](https://github.com/pymedphys/pymedphys/pull/2805),
+[#2806](https://github.com/pymedphys/pymedphys/pull/2806)
 
 #### Project news
 
