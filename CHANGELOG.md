@@ -12,6 +12,11 @@ This project adheres to
 
 ## Unreleased
 
+### Cover Monaco export sibling-directory and link boundaries
+
+Monaco export path validation now has regression coverage for adjacent directories whose names begin with the export directory name, and for chained symbolic links that lead outside it.
+[PR #2719](https://github.com/pymedphys/pymedphys/pull/2719)
+
 ### Keep staff password bytes out of MOSAIQ CSV exports
 
 The experimental MOSAIQ CSV exporter now has regression coverage ensuring every returned staff password is replaced before CSV conversion, including rows with blank staff names and missing passwords.
