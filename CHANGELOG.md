@@ -1254,21 +1254,6 @@ We thank the contributors whose work came together in
 
 We also thank the contributors who made these changes in separate pull requests.
 
-[Jeffrey D. Cooney](https://github.com/jdotc1) separated clinical app
-caches and chat credentials by session, tightened Monaco and iView file
-selection, checked that revised records are read, and replaced hand-written
-download links in the DICOM Pseudonymisation app.
-[PR #2702](https://github.com/pymedphys/pymedphys/pull/2702),
-[PR #2769](https://github.com/pymedphys/pymedphys/pull/2769),
-[PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
-[PR #2772](https://github.com/pymedphys/pymedphys/pull/2772),
-[PR #2773](https://github.com/pymedphys/pymedphys/pull/2773),
-[PR #2781](https://github.com/pymedphys/pymedphys/pull/2781),
-[PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
-[PR #2793](https://github.com/pymedphys/pymedphys/pull/2793),
-[PR #2795](https://github.com/pymedphys/pymedphys/pull/2795),
-[PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
-
 - [Vishu](https://github.com/httpsVishu) made the spline bounds explicit
   for both adjusted fits in `calculate_deformability`. The bounds match
   those SciPy inferred in 0.41.0 from the data and the test point.
@@ -1282,6 +1267,20 @@ download links in the DICOM Pseudonymisation app.
   [PR #2745](https://github.com/pymedphys/pymedphys/pull/2745),
   [PR #2747](https://github.com/pymedphys/pymedphys/pull/2747),
   [PR #2748](https://github.com/pymedphys/pymedphys/pull/2748)
+- [Jeffrey D. Cooney](https://github.com/jdotc1) separated clinical app
+  caches and chat credentials by session, tightened Monaco and iView file
+  selection, checked that revised records are read, and replaced hand-written
+  download links in the DICOM Pseudonymisation app.
+  [PR #2702](https://github.com/pymedphys/pymedphys/pull/2702),
+  [PR #2769](https://github.com/pymedphys/pymedphys/pull/2769),
+  [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
+  [PR #2772](https://github.com/pymedphys/pymedphys/pull/2772),
+  [PR #2773](https://github.com/pymedphys/pymedphys/pull/2773),
+  [PR #2781](https://github.com/pymedphys/pymedphys/pull/2781),
+  [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
+  [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793),
+  [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795),
+  [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
 - Jeffrey also limited reuse of Mosaiq connections to the current
   Streamlit session and removed shared caching of query rows in the
   Mosaiq to CSV app. Sites still control access to the database.

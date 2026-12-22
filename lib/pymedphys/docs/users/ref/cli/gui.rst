@@ -45,27 +45,12 @@ without ``--address``, ``server.allowedHosts`` to Streamlit on the command
 line, so these settings override Streamlit's configuration files and
 environment variables.
 
-Finding MetersetMap records
----------------------------
-
-When searching Monaco DICOM exports, iCOM archives, or indexed TRF files,
-enter one full patient ID as stored before the underscore in the filename
-or folder. Check the stored prefix if export or indexing changed the ID.
-The search follows the platform's usual case rules. For example, on
-Windows, ``pat001`` normally finds ``PAT001_plan.dcm``.
-
-The search treats ``*``, ``?``, and brackets literally. It rejects directory
-separators, a null character, and the IDs ``.`` and ``..``. Check the records
-used in earlier comparisons that relied on patterns. A wildcard could
-select files from several patients. Verify each selection against the
-source records and repeat uncertain comparisons.
-
 Selecting a Monaco plan
 -----------------------
 
 When reading Monaco plan folders directly, enter the complete ID after
 the ``~`` in the patient folder name. This is a separate search from the
-DICOM export search above. The picker matches the suffix literally using
+DICOM export search below. The picker matches the suffix literally using
 the platform's usual case rules. For example, ``SYN[1]`` selects a folder
 ending in ``~SYN[1]``. Choose the exact relative plan name shown, and
 check any earlier selections made with brackets or wildcards.
@@ -109,6 +94,21 @@ before refreshing. Each preparation has a new random identifier. A
 batch closes after the file that takes the input past 50,000,000 bytes,
 so a ZIP can be larger. Check all parts against the intended input and
 read the app's limitations before sharing files.
+
+Finding MetersetMap records
+---------------------------
+
+When searching Monaco DICOM exports, iCOM archives, or indexed TRF files,
+enter one full patient ID as stored before the underscore in the filename
+or folder. Check the stored prefix if export or indexing changed the ID.
+The search follows the platform's usual case rules. For example, on
+Windows, ``pat001`` normally finds ``PAT001_plan.dcm``.
+
+The search treats ``*``, ``?``, and brackets literally. It rejects directory
+separators, a null character, and the IDs ``.`` and ``..``. Check the records
+used in earlier comparisons that relied on patterns. A wildcard could
+select files from several patients. Verify each selection against the
+source records and repeat uncertain comparisons.
 
 Command line options
 --------------------
