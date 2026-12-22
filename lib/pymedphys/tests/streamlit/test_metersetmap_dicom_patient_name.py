@@ -137,3 +137,30 @@ def test_readable_surnames_in_saved_reports(tmp_path, monkeypatch):
     for first, second in zip(first_headers, second_headers):
         assert not np.array_equal(first, second)
     assert first_results == second_results
+
+
+@pytest.mark.filterwarnings("error:Glyph .* missing from font")
+@pytest.mark.parametrize(
+    "raw, label, expected",
+    [
+        ("=\U00020000^Test", "\U00020000, Test", "(name unavailable in report font)"),
+        ("==Part, Two^Test", "PART, TWO, Test", "PART, TWO, Test"),
+        ("Test$X$=Other^Example", "TEST$X$", "TEST$X$"),
+    ],
+)
+def test_report_shows_the_whole_name_or_a_notice(
+    tmp_path, monkeypatch, raw, label, expected
+):
+    # U+20000 is a CJK ideograph outside DejaVu Sans. The app can still
+    # show it using the browser's fonts. The report must be unambiguous.
+    for widget in ("write", "pyplot", "download_button"):
+        monkeypatch.setattr(_dicom.st, widget, Mock())
+    with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
+        plan = _import_plan(tmp_path, monkeypatch, raw, "File upload")
+        assert plan["patient_name"] == label
+        headers, results = _save_report(tmp_path / "plan", plan, expected)
+        control = dict(plan, patient_name=expected, patient_name_from_dicom=False)
+        reference, baseline = _save_report(tmp_path / "control", control, expected)
+        for actual, wanted in zip(headers, reference):
+            np.testing.assert_array_equal(actual, wanted)
+        assert results == baseline

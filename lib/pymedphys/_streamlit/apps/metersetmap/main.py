@@ -24,7 +24,7 @@ import uuid
 from contextlib import ExitStack
 from datetime import datetime
 
-from pymedphys._imports import imageio
+from pymedphys._imports import font_manager, imageio
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import plt
@@ -377,7 +377,9 @@ def plot_and_save_results(
     ax_header.axis("off")
     ax_footer.axis("off")
 
-    ax_header.text(0, 0, header_text, ha="left", wrap=True, fontsize=21)
+    ax_header.text(
+        0, 0, header_text, ha="left", wrap=True, fontsize=21, parse_math=False
+    )
     ax_footer.text(0, 1, footer_text, ha="left", va="top", wrap=True, fontsize=6)
 
     try:
@@ -518,6 +520,28 @@ def stop_unless_deliveries_loaded(reference_results, evaluation_results):
         st.stop()
 
 
+def _report_header(reference, evaluation) -> str:
+    """Build the header under the plot lock, using the report's primary font."""
+    name_line = ""
+    if "patient_name" in reference:
+        name = reference["patient_name"]
+        if reference.get("patient_name_from_dicom"):
+            # The browser and Matplotlib need not have the same fonts. Never
+            # show an incomplete name or warn with its missing characters.
+            properties = font_manager.FontProperties(size=21)
+            font = font_manager.get_font(font_manager.findfont(properties))
+            if any(not font.get_char_index(ord(char)) for char in name):
+                name = "(name unavailable in report font)"
+        name_line = f"Patient Name: {name}\n"
+
+    return (
+        f"Patient ID: {reference['patient_id']}\n"
+        f"{name_line}"
+        f"Reference: {reference['identifier']}\n"
+        f"Evaluation: {evaluation['identifier']}\n"
+    )
+
+
 def run_calculation(
     reference_results,
     evaluation_results,
@@ -539,8 +563,6 @@ def run_calculation(
     )
     st.write(gamma_summary(gamma_result).replace("\n", "  \n"))
 
-    patient_id = reference_results["patient_id"]
-
     st.write("Creating figure...")
     # Two runs can have identical identifiers and entirely different doses.
     # Keep each complete set immutable, even across concurrent sessions.
@@ -548,18 +570,6 @@ def run_calculation(
     pdf_filepath = escan_directory / f"{record}.pdf"
     png_record_directory = png_output_directory / record
     png_filepath = png_record_directory / "report.png"
-
-    try:
-        patient_name_text = f"Patient Name: {reference_results['patient_name']}\n"
-    except KeyError:
-        patient_name_text = ""
-
-    header_text = (
-        f"Patient ID: {patient_id}\n"
-        f"{patient_name_text}"
-        f"Reference: {reference_results['identifier']}\n"
-        f"Evaluation: {evaluation_results['identifier']}\n"
-    )
 
     png_output_directory.mkdir(exist_ok=True, parents=True)
     escan_directory.mkdir(exist_ok=True, parents=True)
@@ -579,7 +589,7 @@ def run_calculation(
             evaluation_metersetmap,
             gamma_result,
             images,
-            header_text=header_text,
+            header_text=_report_header(reference_results, evaluation_results),
             footer_text=f"Comparison record: {record}",
         )
         try:

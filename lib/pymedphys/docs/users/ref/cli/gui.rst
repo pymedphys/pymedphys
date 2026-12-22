@@ -80,9 +80,12 @@ appears as ``YAMADA, Tarou``.
   ``=山田=^^ミドル`` gives ``山田`` because the last form has only a middle name.
 - If no form has a family or given name, the label is ``(no patient name)``.
 
-Check the patient ID against the source plan, especially if a font cannot
-display the name. Recheck earlier reports whose labels mixed forms. The
-label does not affect the MetersetMap or gamma calculation.
+The browser and the report can use different fonts. If the report's
+primary font lacks a character in the DICOM name, the PNG and PDF show
+``(name unavailable in report font)`` in its place. The patient ID stays
+visible. Check it against the source plan. Recheck earlier reports whose
+labels mixed forms or showed missing characters. The label does not
+affect the MetersetMap or gamma calculation.
 
 Command line options
 --------------------

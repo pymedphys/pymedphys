@@ -719,6 +719,8 @@ stored as zeros count towards the mean.
   Commas within the surname stay part of it.
   If the first representation has neither a family nor a given name,
   the app uses another representation or shows `(no patient name)`.
+  If the report's primary font lacks a character, the PNG and PDF
+  show `(name unavailable in report font)` in place of the DICOM name.
   Check the patient ID when a name is incomplete or hard to read.
   Native Monaco demographic text keeps literal equals signs.
   [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
