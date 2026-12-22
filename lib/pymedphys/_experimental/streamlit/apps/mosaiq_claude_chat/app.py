@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2024 Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -99,9 +100,7 @@ def main():
 def _async_anthropic(anthropic_api_limit: int, anthropic_api_key: str):
     limits = httpx2.Limits(max_connections=anthropic_api_limit)
     client = httpx2.AsyncClient(limits=limits)
-    return AsyncAnthropic(
-        api_key=anthropic_api_key, http_client=client, max_retries=10
-    )
+    return AsyncAnthropic(api_key=anthropic_api_key, http_client=client, max_retries=10)
 
 
 @st.cache_resource
@@ -137,8 +136,8 @@ def _key_handling():
         )
     if not anthropic_api_key:
         st.write(
-            "To continue, please make sure the `ANTHROPIC_API_KEY`"
-            " environment variable is set"
+            "Enter a key for this session or ask the operator to configure "
+            "a shared key with `ANTHROPIC_API_KEY`."
         )
         st.stop()
 
