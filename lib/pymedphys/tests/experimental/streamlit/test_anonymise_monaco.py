@@ -19,6 +19,7 @@ import os
 import pathlib
 from types import SimpleNamespace
 import stat
+import zipfile
 
 from pymedphys._imports import pytest
 
@@ -210,13 +211,15 @@ def test_link_rejection_precedes_copy(monaco_export, monkeypatch):
 )
 def test_export_archive_is_reserved_with_private_permissions(tmp_path):
     export = tmp_path / "anonymised.zip"
-    _reserve_private_export(export)
+    with _reserve_private_export(export) as stream:
+        stream.write(b"synthetic")
 
     assert export.is_file()
     assert stat.S_IMODE(export.stat().st_mode) & 0o077 == 0
 
-    with pytest.raises(FileExistsError):
-        _reserve_private_export(export)
+    with pytest.raises(FileExistsError), _reserve_private_export(export):
+        pytest.fail("reopened an existing export")
+    assert export.read_bytes() == b"synthetic"
 
 
 def test_export_archive_reservation_refuses_symlink(tmp_path):
@@ -228,6 +231,74 @@ def test_export_archive_reservation_refuses_symlink(tmp_path):
     except OSError:
         pytest.skip("Creating symbolic links is not permitted here")
 
-    with pytest.raises(FileExistsError):
-        _reserve_private_export(link)
+    with pytest.raises(FileExistsError), _reserve_private_export(link):
+        pytest.fail("followed an existing link")
     assert destination.read_bytes() == b"existing private contents"
+
+
+def test_private_first_export_preserves_files_and_replaces_demographics(monaco_export):
+    patient, output = monaco_export
+    (patient / "plan" / "ordinary.txt").write_bytes(b"ordinary data")
+    (patient / "plan" / "excluded.dCm").write_bytes(b"excluded")
+    (patient / "excluded.DiCoM").write_bytes(b"excluded")
+    (patient / "DEMOGRAPHIC.012345").write_bytes(b"source demographics")
+    (patient / "empty").mkdir()
+    assert not output.exists()
+    old_mask = os.umask(0)
+    try:
+        app.main()
+    finally:
+        os.umask(old_mask)
+    result = output / "012345.zip"
+    if os.name == "posix":
+        assert stat.S_IMODE(output.stat().st_mode) == 0o700
+        assert stat.S_IMODE(result.stat().st_mode) == 0o600
+    with zipfile.ZipFile(result) as archive:
+        root = patient.name + "/"
+        assert sorted(archive.namelist()) == sorted(
+            [
+                root,
+                root + "plan/",
+                root + "empty/",
+                root + "plan/ordinary.txt",
+                root + "demographic.012345",
+            ]
+        )
+        assert archive.testzip() is None
+        assert archive.read(root + "plan/ordinary.txt") == b"ordinary data"
+        replacement = archive.read(root + "demographic.012345")
+        assert b"012345" in replacement.splitlines()[3]
+        assert b"source demographics" not in replacement
+
+
+def test_zip_failure_removes_only_the_new_archive(monaco_export, monkeypatch):
+    _, output = monaco_export
+    output.mkdir(parents=True)
+    existing = output / "other.zip"
+    existing.write_bytes(b"earlier")
+
+    def fail_write(*_args, **_kwargs):
+        raise OSError("synthetic-source")
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", fail_write)
+    with pytest.raises(OSError, match="Could not write") as error:
+        app.main()
+    assert "synthetic-source" not in str(error.value)
+    assert list(output.iterdir()) == [existing]
+    assert existing.read_bytes() == b"earlier"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Requires renaming an open file")
+def test_reservation_does_not_reopen_or_remove_a_replacement(tmp_path):
+    path = tmp_path / "archive.zip"
+    renamed = tmp_path / "renamed.zip"
+    with (
+        pytest.raises(RuntimeError, match="interrupted"),
+        _reserve_private_export(path) as stream,
+    ):
+        path.rename(renamed)
+        path.write_bytes(b"replacement")
+        stream.write(b"synthetic")
+        raise RuntimeError("interrupted")
+    assert path.read_bytes() == b"replacement"
+    assert renamed.read_bytes() == b"synthetic"
