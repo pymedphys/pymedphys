@@ -68,7 +68,9 @@ def test_empty_patient_id_does_not_open_a_connection(monkeypatch):
     connect = Mock(side_effect=AssertionError("No patient selected"))
     monkeypatch.setattr(_mosaiq.st_mosaiq, "get_uncached_mosaiq_connection", connect)
 
-    assert _mosaiq.mosaiq_input_method({}) == {}
+    result = _mosaiq.mosaiq_input_method({})
+    assert isinstance(result, dict)
+    assert not result
     connect.assert_not_called()
 
 
