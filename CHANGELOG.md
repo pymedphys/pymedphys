@@ -156,6 +156,13 @@ scale of individual changes.**
   even produce negative MU. Treat affected calculations as invalid.
   Recover native DICOM for dynamic beams and unsupported machines.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **TomoTherapy BIN sinograms.** Repeat analyses of files that
+  `read_bin_file` accepted in 0.41.0, including modulation factors
+  and histograms. For complete files with an even projection count
+  it combined adjacent leaves and returned half the rows, for example
+  400 instead of 800. Retry complete odd-count files, which raised
+  `ValueError`. RayStation CSV files are unaffected.
+  [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 - **Measured fields.** Re-read native PROFILER 2 and MapCHECK exports
   before gamma comparison. In `read_prs`, X positions were 5.2 cm too low
   and Y positions 5.2 cm too high. The last 26 Y detectors were missing.
@@ -288,24 +295,6 @@ before repeating depth doses or profiles. The exporter refuses to rebuild
 beams with a Beam Delivery Duration Limit or planned verification images.
 Have the planning team reassess the protective limit and any acquisition
 instructions. A 20 MU exposure can outlast a revised 5 MU beam.
-
-### TomoTherapy BIN sinograms
-
-The experimental `read_bin_file` in `pymedphys._experimental.paulking.sinogram`
-read Accuray TomoTherapy BIN sinograms as 8-byte floats, but they hold
-little-endian 4-byte floats. For a complete file with an even number of
-projections it returned half the projections without an error, each value made
-from the bytes of two neighbouring leaves: the project's test sinogram, 800
-projections of leaf-open times from 0 to 1, came back as 400 projections of
-values below 0.008. **Repeat any analysis of a BIN sinogram that was read
-without an error with `read_bin_file`**, including results from `crop`,
-`unshuffle`, `make_histogram` and `find_modulation_factor`. A complete file with
-an odd number of projections was not misread: it raised `ValueError`, and it now
-opens, so retry any such file. `read_bin_file` now returns the leaf-open times
-stored in the file, one row per projection and one column per leaf, and raises
-`ValueError` for a file that does not hold a whole number of 64-leaf
-projections. Sinograms read from RayStation CSV files with `read_csv_file` are
-unaffected. [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 
 ### TRF isocentric table angles
 
@@ -569,8 +558,13 @@ stored as zeros count towards the mean.
 
 ### (Potentially) breaking changes
 
-- The experimental `read_bin_file` in `pymedphys._experimental.paulking.sinogram` returns twice as many projections for the same complete file with an even projection count, with different values; opens a complete file with an odd projection count that raised `ValueError`; and raises `ValueError` for a file that does not hold a whole number of projections; see "TomoTherapy BIN sinograms" above. [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
-
+- **TomoTherapy BIN sinograms.** The experimental `read_bin_file` in
+  `pymedphys._experimental.paulking.sinogram` now reads 64 little-endian
+  four-byte leaf-open fractions per projection. Complete files with
+  even counts now return twice as many rows with corrected values.
+  Complete files with odd counts now load. A partial 256-byte projection
+  raises `ValueError`. Recover the complete file before retrying.
+  [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 - **DICOM deletion.** `pymedphys dicom anonymise`,
   `pymedphys experimental dicom anonymise`, and
   `pymedphys experimental dicom pseudonymise` reject trailing `-d`
@@ -1245,6 +1239,10 @@ We also thank the contributors who made these changes in separate pull requests.
   Mosaiq to CSV app. Sites still control access to the database.
   [PR #2750](https://github.com/pymedphys/pymedphys/pull/2750),
   [PR #2752](https://github.com/pymedphys/pymedphys/pull/2752)
+- [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+  corrected the width and byte order used to read TomoTherapy BIN data
+  and tested the positions of individual leaves.
+  [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 - Jeffrey made new `~/.pymedphys` directories private on POSIX systems.
   Review existing permissions separately. Diagnostic ZIP copies now skip
   occupied filenames, and the DICOM listener rejects series directories
