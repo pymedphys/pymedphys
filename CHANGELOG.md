@@ -714,13 +714,12 @@ stored as zeros count towards the mean.
   [#2818](https://github.com/pymedphys/pymedphys/pull/2818),
   [#2857](https://github.com/pymedphys/pymedphys/pull/2857)
 
-- **Patient names.** The MetersetMap and experimental Electrons apps
-  format only the part before the first `=` in a multipart name.
-  The MetersetMap DICOM importer keeps an alphabetic surname alone
-  (`Yamada=山田^太郎` gives `YAMADA`). It skips forms without a family
-  or given name (`=山田=^^ミドル` gives `山田`). If none qualifies, it
-  shows `(no patient name)`. The private `convert_patient_name` raises
-  `ValueError` if the first group lacks a recognised separator.
+- **DICOM patient names.** MetersetMap keeps the alphabetic surname
+  even when it stands alone (`Sample=Example^Test` gives `SAMPLE`).
+  If the first representation has neither a family nor a given name,
+  the app uses another representation or shows `(no patient name)`.
+  Check the patient ID when a name is incomplete or hard to read.
+  Native Monaco demographic text keeps literal equals signs.
   [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define exactly one ASYMY and one MLCX device and no other limiting device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
@@ -1172,6 +1171,11 @@ Shapely 1.7 or later, and toml.
 ### News around this release
 
 #### Contributor acknowledgements
+
+We thank [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+for separating the written forms of DICOM names in MetersetMap and
+testing the labels in saved reports.
+[PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 
 We thank the contributors whose work came together in
 [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880).
