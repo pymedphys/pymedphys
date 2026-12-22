@@ -99,8 +99,9 @@ def monaco_tel_files_picker(
             if (
                 not selected.is_relative_to(plan_directory.resolve(strict=True))
                 or not selected.is_file()
+                or selected.stat().st_nlink > 1
             ):
-                raise ValueError("Monaco plan lies outside the selected folder")
+                raise ValueError("Unsafe Monaco plan file")
         except (KeyError, OSError, RuntimeError, ValueError):
             st.error("Select a regular file inside the Monaco plan folder.")
             st.stop()

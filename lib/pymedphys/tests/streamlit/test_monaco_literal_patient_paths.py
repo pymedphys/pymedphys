@@ -99,6 +99,26 @@ def test_picker_refuses_link_to_another_plan_tree(tmp_path, monkeypatch):
     )
 
 
+@pytest.mark.parametrize("inside", [False, True])
+def test_picker_refuses_a_plan_with_another_hard_link(tmp_path, monkeypatch, inside):
+    plan = tmp_path / "clinic~SYN[1]" / "plan"
+    plan.mkdir(parents=True)
+    source = (plan if inside else tmp_path) / "other"
+    source.touch()
+    selected = plan / "selectedtel.1"
+    try:
+        selected.hardlink_to(source)
+    except (OSError, NotImplementedError):
+        pytest.skip("Cannot make hard links on this filesystem")
+    ui = _picker(monkeypatch, tmp_path)
+    ui.radio.return_value = selected.name
+    with pytest.raises(PickerStopped):
+        monaco.monaco_tel_files_picker({})
+    ui.error.assert_called_once_with(
+        "Select a regular file inside the Monaco plan folder."
+    )
+
+
 @pytest.mark.parametrize("linked_parent", [True, False])
 def test_picker_rejects_redirected_folders(tmp_path, linked_parent):
     folder = tmp_path / "site~SYN"

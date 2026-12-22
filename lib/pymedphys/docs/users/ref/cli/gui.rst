@@ -61,8 +61,10 @@ and a separate regular demographic file. For a folder named
 ``label~marker~suffix`` the reader still uses ``demographic.marker``.
 Links and junctions can redirect reads to another record. The picker
 rejects linked patient and plan folders and checks the selected file's
-resolved location. The reader refuses linked demographic files,
-including known hard links. Check the site, access permissions, and
+resolved location. The reader refuses linked demographic files.
+Use separate copies for plans and demographic files. Multiple hard links
+are refused even when both files are inside the export.
+Check the site, access permissions, and
 export layout if a record is missing. Obtain a fresh copy if in doubt.
 
 Sessions and downloads
@@ -73,7 +75,8 @@ Use a new session for an updated export. Concurrent sessions can each
 hold a copy of a large table in server memory. Keep the iView export
 unchanged during selection. The Explorer checks XML and JPG locations
 when listing them and XML again at preview. It skips files it cannot
-verify. XML previews accept up to 32 MiB, using XML encoding declarations
+verify and files with multiple hard links, including links within the
+export. XML previews accept up to 32 MiB, using XML encoding declarations
 and byte-order marks, with UTF-8 as the default. Use an approved local
 viewer for larger files.
 

@@ -712,8 +712,9 @@ stored as zeros count towards the mean.
   anonymisation apps now match literal folder suffixes using platform
   case rules. Select the full ID and the exact plan name. Use a stable
   export with ordinary patient and plan folders. Linked folders, plans
-  resolving outside the plan tree, and linked demographic files can
-  stop selection. Obtain a fresh copy if the layout is uncertain.
+  resolving outside the plan tree, plans with multiple hard links,
+  and linked demographic files can stop selection. Obtain a fresh
+  copy if the layout is uncertain.
   [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
   [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
 - **MetersetMap inputs.** Search Monaco file export location now
@@ -726,8 +727,9 @@ stored as zeros count towards the mean.
   [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
   [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793)
 - **iView Database Explorer.** The experimental Explorer skips XML
-  and JPG files it cannot verify inside the export. Keep that tree
-  stable while viewing. The XML preview rechecks the selection, reads
+  and JPG files it cannot verify inside the export, including files with
+  multiple hard links. Use separate copies and keep that tree stable
+  while viewing. The XML preview rechecks the selection, reads
   up to 32 MiB plus one byte to detect larger files, and uses XML
   encoding rules. Use an approved local viewer for larger exports.
   Check the encoding declaration if text no longer displays.

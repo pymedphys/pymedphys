@@ -43,6 +43,13 @@ def read_iview_xml(path):
     return xmltodict.parse(content)
 
 
+def _is_export_file(target: pathlib.Path, root: pathlib.Path) -> bool:
+    """A second hard link could place the same file outside the export."""
+    return (
+        target.is_relative_to(root) and target.is_file() and target.stat().st_nlink <= 1
+    )
+
+
 @st.cache_data(scope="session")
 def get_files_for_extension(directory: pathlib.Path, extension: str):
     """Cached file list.
@@ -64,7 +71,7 @@ def get_files_for_extension(directory: pathlib.Path, extension: str):
     for item in directory.glob(f"**/*{extension}"):
         try:
             target = item.resolve(strict=True)
-            if target.is_relative_to(root) and target.is_file():
+            if _is_export_file(target, root):
                 files.append(str(item.relative_to(directory)))
         except (OSError, RuntimeError):
             # One unavailable export must not hide other choices.
@@ -84,11 +91,7 @@ def safe_iview_xml_path(database_directory, relative_filename):
         raise ValueError("Choose a relative XML file inside the database folder")
     root = pathlib.Path(database_directory).resolve(strict=True)
     target = (root / candidate).resolve(strict=True)
-    if (
-        candidate.suffix.lower() != ".xml"
-        or not target.is_relative_to(root)
-        or not target.is_file()
-    ):
+    if candidate.suffix.lower() != ".xml" or not _is_export_file(target, root):
         raise ValueError("XML file is not a regular file inside the database folder")
     return target
 

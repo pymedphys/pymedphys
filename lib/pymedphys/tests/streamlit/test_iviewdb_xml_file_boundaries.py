@@ -59,6 +59,40 @@ def test_xml_selection_accepts_regular_file_inside_root(tmp_path):
     assert iviewdb.safe_iview_xml_path(root, "export.xml") == expected
 
 
+@pytest.mark.parametrize("extension", [".xml", ".jpg"])
+@pytest.mark.parametrize("inside", [False, True])
+def test_explorer_skips_files_with_multiple_hard_links(tmp_path, extension, inside):
+    root = tmp_path / "database"
+    root.mkdir()
+    source = (root if inside else tmp_path) / "other"
+    source.touch()
+    regular = root / f"ordinary{extension}"
+    regular.touch()
+    linked = root / f"linked{extension}"
+    try:
+        linked.hardlink_to(source)
+    except (OSError, NotImplementedError):
+        pytest.skip("Cannot make hard links on this filesystem")
+    listing = inspect.unwrap(iviewdb.get_files_for_extension)
+    assert listing(root, extension) == [regular.name]
+
+
+def test_xml_selection_rechecks_link_count_after_listing(tmp_path):
+    root = tmp_path / "database"
+    root.mkdir()
+    selected = root / "export.xml"
+    selected.touch()
+    assert inspect.unwrap(iviewdb.get_files_for_extension)(root, ".xml") == [
+        selected.name
+    ]
+    try:
+        (tmp_path / "other").hardlink_to(selected)
+    except (OSError, NotImplementedError):
+        pytest.skip("Cannot make hard links on this filesystem")
+    with pytest.raises(ValueError, match="inside the database folder"):
+        iviewdb.safe_iview_xml_path(root, selected.name)
+
+
 def test_xml_choice_must_be_relative_even_inside_export(tmp_path):
     selected = tmp_path / "test.xml"
     selected.touch()
