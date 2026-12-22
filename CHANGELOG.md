@@ -560,8 +560,11 @@ stored as zeros count towards the mean.
 
 - **TomoTherapy BIN sinograms.** The experimental `read_bin_file` in
   `pymedphys._experimental.paulking.sinogram` now reads 64 little-endian
-  four-byte leaf-open fractions per projection. Complete files with
-  even counts now return twice as many rows with corrected values.
+  four-byte leaf-open fractions per projection. The returned `float64`
+  array has shape `(number_of_projections, 64)`. Rows follow projection
+  order and columns follow leaf order in the file. Allow at least 512
+  bytes per projection for the result. Complete files with even counts
+  now return twice as many rows with corrected values.
   Complete files with odd counts now load. A partial 256-byte projection
   raises `ValueError`. Recover the complete file before retrying.
   [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
