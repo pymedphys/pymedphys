@@ -14,7 +14,7 @@
 # limitations under the License.
 
 
-"""Require a session-scoped cache for the Monaco patient-name reader."""
+"""Ensure a Monaco name cannot be reused after its source changes."""
 
 import ast
 from pathlib import Path
@@ -25,29 +25,22 @@ from pymedphys._imports import pytest
 SOURCE = Path(__file__).resolve().parents[2] / "_streamlit/utilities/monaco.py"
 
 
-def test_monaco_patient_name_cache_is_session_scoped():
+def test_monaco_patient_name_reader_has_no_streamlit_cache():
     syntax = ast.parse(SOURCE.read_text(encoding="utf-8"))
     function = next(
         node
         for node in syntax.body
         if isinstance(node, ast.FunctionDef) and node.name == "read_monaco_patient_name"
     )
-    assert any(
+    assert not any(
         isinstance(decorator, ast.Call)
         and isinstance(decorator.func, ast.Attribute)
-        and decorator.func.attr == "cache_data"
-        and any(
-            argument.arg == "scope"
-            and isinstance(argument.value, ast.Constant)
-            and argument.value.value == "session"
-            for argument in decorator.keywords
-        )
+        and decorator.func.attr in {"cache_data", "cache_resource"}
         for decorator in function.decorator_list
     )
 
 
-def test_two_sessions_use_separate_values_for_the_same_monaco_directory(tmp_path):
-    # The Monaco picker uses Streamlit's per-session cache and rerun behaviour.
+def test_both_sessions_recheck_the_monaco_record_on_every_rerun(tmp_path):
     testing = pytest.importorskip("streamlit.testing.v1")
     folder = tmp_path / "site~SYNTHETIC"
     folder.mkdir()
@@ -58,7 +51,12 @@ from streamlit.runtime.scriptrunner import get_script_run_ctx
 from pymedphys._streamlit.utilities import monaco
 
 get_script_run_ctx().session_id = st.session_state["synthetic_session"]
-st.text(monaco.read_monaco_patient_name(st.session_state["folder"]))
+try:
+    name = monaco.read_monaco_patient_name(st.session_state["folder"])
+except ValueError:
+    st.error("Record unavailable")
+else:
+    st.text(name)
 """
 
     def start(session):
@@ -77,4 +75,11 @@ st.text(monaco.read_monaco_patient_name(st.session_state["folder"]))
     assert second.text.values == ["SYNTHETIC, Two"]
     first.run()
     assert not first.exception
-    assert first.text.values == ["SYNTHETIC, One"]
+    assert first.text.values == ["SYNTHETIC, Two"]
+
+    record.unlink()
+    for app in (first, second):
+        app.run()
+        assert not app.exception
+        assert app.error.values == ["Record unavailable"]
+        assert not app.text

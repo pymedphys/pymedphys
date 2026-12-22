@@ -80,6 +80,59 @@ def test_picker_checks_and_returns_the_literal_plan(tmp_path, monkeypatch):
     assert monaco.monaco_tel_files_picker({})["tel_paths"] == [target.resolve()]
 
 
+def test_monaco_name_is_rechecked_after_demographic_changes(tmp_path):
+    folder = tmp_path / "clinic~record"
+    folder.mkdir()
+    record = folder / "demographic.record"
+    record.write_text("a\nb\nFIRST^SYNTHETIC", encoding="utf-8")
+    assert monaco.read_monaco_patient_name(str(folder)) == "FIRST, Synthetic"
+    record.write_text("a\nb\nSECOND^SYNTHETIC", encoding="utf-8")
+    assert monaco.read_monaco_patient_name(str(folder)) == "SECOND, Synthetic"
+    record.unlink()
+    with pytest.raises(ValueError, match="missing or unsafe"):
+        monaco.read_monaco_patient_name(str(folder))
+
+
+def test_picker_refreshes_name_in_the_same_and_another_session(tmp_path):
+    testing = pytest.importorskip("streamlit.testing.v1")
+    folder = tmp_path / "site~SYNTHETIC"
+    plan = folder / "plan" / "field[2]tel.1"
+    plan.parent.mkdir(parents=True)
+    record = folder / "demographic.SYNTHETIC"
+    script = """
+import streamlit as st
+from streamlit.runtime.scriptrunner import get_script_run_ctx
+from pymedphys._streamlit.utilities import monaco
+
+get_script_run_ctx().session_id = st.session_state["test_session"]
+site = {"name": "test", "monaco": {"focaldata": st.session_state["root"], "clinic": "."}}
+selection = monaco.monaco_tel_files_picker({"site": [site]}, patient_id="SYNTHETIC")
+st.text(selection["tel_paths"][0].read_text(encoding="ascii"))
+"""
+
+    def start(session):
+        app = testing.AppTest.from_string(script, default_timeout=45)
+        app.session_state["test_session"] = session
+        app.session_state["root"] = str(tmp_path)
+        return app
+
+    def check(app, name, revision):
+        app.run()
+        assert not app.exception
+        assert app.text.values == [revision]
+        assert f"Patient Name: `SYNTHETIC, {name}`" in app.markdown.values
+
+    record.write_text("a\nb\nSYNTHETIC^One", encoding="ascii")
+    plan.write_text("first", encoding="ascii")
+    first = start("picker-a")
+    check(first, "One", "first")
+
+    record.write_text("a\nb\nSYNTHETIC^Two", encoding="ascii")
+    plan.write_text("second", encoding="ascii")
+    check(start("picker-b"), "Two", "second")
+    check(first, "Two", "second")
+
+
 def test_picker_refuses_link_to_another_plan_tree(tmp_path, monkeypatch):
     plan = tmp_path / "clinic~SYN[1]" / "plan"
     plan.mkdir(parents=True)
@@ -92,6 +145,26 @@ def test_picker_refuses_link_to_another_plan_tree(tmp_path, monkeypatch):
         pytest.skip("Cannot make links on this filesystem")
     ui = _picker(monkeypatch, tmp_path)
     ui.radio.return_value = link.name
+    with pytest.raises(PickerStopped):
+        monaco.monaco_tel_files_picker({})
+    ui.error.assert_called_once_with(
+        "Select a regular file inside the Monaco plan folder."
+    )
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_picker_refuses_a_plan_with_another_hard_link(tmp_path, monkeypatch, inside):
+    plan = tmp_path / "clinic~SYN[1]" / "plan"
+    plan.mkdir(parents=True)
+    source = (plan if inside else tmp_path) / "other"
+    source.touch()
+    selected = plan / "selectedtel.1"
+    try:
+        selected.hardlink_to(source)
+    except (OSError, NotImplementedError):
+        pytest.skip("Cannot make hard links on this filesystem")
+    ui = _picker(monkeypatch, tmp_path)
+    ui.radio.return_value = selected.name
     with pytest.raises(PickerStopped):
         monaco.monaco_tel_files_picker({})
     ui.error.assert_called_once_with(

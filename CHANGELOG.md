@@ -710,10 +710,13 @@ stored as zeros count towards the mean.
   [PR #2787](https://github.com/pymedphys/pymedphys/pull/2787)
 - **Monaco plan folders.** The MetersetMap, Electrons, and Monaco
   anonymisation apps now match literal folder suffixes using platform
-  case rules. Select the full ID and the exact plan name. Use a stable
+  case rules. The plan picker rereads the demographic file each time
+  it displays a name. Recheck previous selections if a record changed.
+  Select the full ID and the exact plan name. Use a stable
   export with ordinary patient and plan folders. Linked folders, plans
-  resolving outside the plan tree, and linked demographic files can
-  stop selection. Obtain a fresh copy if the layout is uncertain.
+  resolving outside the plan tree, plans with multiple hard links,
+  and linked demographic files can stop selection. Obtain a fresh
+  copy if the layout is uncertain.
   [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
   [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
 - **MetersetMap inputs.** Search Monaco file export location now
@@ -745,8 +748,9 @@ stored as zeros count towards the mean.
   later record-reading errors privately.
   [PR #2791](https://github.com/pymedphys/pymedphys/pull/2791)
 - **iView Database Explorer.** The experimental Explorer skips XML
-  and JPG files it cannot verify inside the export. Keep that tree
-  stable while viewing. The XML preview rechecks the selection, reads
+  and JPG files it cannot verify inside the export, including files with
+  multiple hard links. Use separate copies and keep that tree stable
+  while viewing. The XML preview rechecks the selection, reads
   up to 32 MiB plus one byte to detect larger files, and uses XML
   encoding rules. Use an approved local viewer for larger exports.
   Check the encoding declaration if text no longer displays.
@@ -912,14 +916,15 @@ stored as zeros count towards the mean.
   several people use the apps at once.
   [PR #2702](https://github.com/pymedphys/pymedphys/pull/2702),
   [PR #2781](https://github.com/pymedphys/pymedphys/pull/2781)
-- **[Privacy]** The Monaco plan picker now keeps names in the
-  current browser session. Two sessions can see different names
-  after the same export is replaced. Start a new session and check
-  the identity against the source before using the selected plan.
+- **[Privacy]** The Monaco plan picker could reuse an earlier name
+  after an export changed. Each session now checks the record on
+  every selection. Verify the identity against the source before
+  using a plan after replacing an export.
   [PR #2774](https://github.com/pymedphys/pymedphys/pull/2774)
 - **[Security]** MOSAIQ Claude Chat keeps user-entered keys and
   clients in the current session. A configured server key still
-  applies to everyone. Restart shared servers and rotate keys that
+  applies to everyone. Allow for separate connection pools when several
+  sessions use that key. Restart shared servers and rotate keys that
   may have been shared before upgrading.
   [PR #2769](https://github.com/pymedphys/pymedphys/pull/2769)
 - **[Security]** DICOM Pseudonymisation offers a numbered download
@@ -1307,8 +1312,8 @@ We also thank the contributors who made these changes in separate pull requests.
   [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795),
   [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
 - Jeffrey D. Cooney also checked iView frame paths, limited the size
-  of frame XML reads, removed caching of DBF readers, and kept Monaco
-  name lookups within each session.
+  of frame XML reads, removed caching of DBF readers, and added checks
+  against sharing Monaco names between sessions.
   [PR #2774](https://github.com/pymedphys/pymedphys/pull/2774),
   [PR #2782](https://github.com/pymedphys/pymedphys/pull/2782),
   [PR #2783](https://github.com/pymedphys/pymedphys/pull/2783),

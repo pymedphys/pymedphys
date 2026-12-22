@@ -59,15 +59,18 @@ Use a stable copy of the export in an access-controlled directory. Keep
 one ordinary patient folder per ID, with an ordinary ``plan`` folder
 and a separate regular demographic file. For a folder named
 ``label~marker~suffix`` the reader still uses ``demographic.marker``.
-Links and junctions can redirect reads to another record. The picker
+Each time it displays a name, the picker reads and checks the demographic
+file again. Links and junctions can redirect reads to another record. The picker
 rejects linked patient and plan folders and checks the selected file's
-resolved location. The reader refuses linked demographic files,
-including known hard links. Check the site, access permissions, and
-export layout if a record is missing. Obtain a fresh copy if in doubt.
+resolved location. The reader refuses linked demographic files.
+Use separate copies for plans and demographic files. Multiple hard links
+are refused even when both names are inside the export.
+Check the site, access permissions, and export layout if a record is
+missing. Obtain a fresh copy if in doubt.
 
-The picker can reuse a name within the same session for that folder. If a
-record has changed, start a fresh session and confirm the identity
-against the source before selecting a plan.
+After replacing an export, confirm the identity against the source
+before selecting a plan. Other sessions also read the latest record
+when they next run the picker.
 
 Sessions and downloads
 ----------------------
@@ -77,7 +80,8 @@ Use a new session for an updated export. Concurrent sessions can each
 hold a copy of a large table in server memory. Keep the iView export
 unchanged during selection. The Explorer checks XML and JPG locations
 when listing them and XML again at preview. It skips files it cannot
-verify. XML previews accept up to 32 MiB, using XML encoding declarations
+verify and files with multiple hard links, including links within the
+export. XML previews accept up to 32 MiB, using XML encoding declarations
 and byte-order marks, with UTF-8 as the default. Use an approved local
 viewer for larger files.
 
@@ -91,6 +95,11 @@ Experimental MOSAIQ Claude Chat uses the operator's shared
 current session. Restart shared servers after upgrading and rotate any
 key that might have been shared. Session isolation does not restrict
 access to the server or its files.
+
+The connection setting limits each session's Anthropic client. Two sessions
+with the default of two connections each can open four connections using
+the same server key. Allow for all sessions when choosing a limit and
+check the account's request and token quotas separately.
 
 The Mosaiq input in MetersetMap opens a separate SQL connection for
 each request and keeps it through field selection and delivery reads.
