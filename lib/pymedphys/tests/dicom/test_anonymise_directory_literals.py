@@ -18,7 +18,7 @@
 import os
 from pathlib import Path
 
-from pymedphys._imports import pytest
+from pymedphys._imports import pydicom, pytest
 
 from pymedphys._dicom.anonymise import core
 
@@ -138,6 +138,28 @@ def test_audit_refuses_an_unreadable_dicom_file(tmp_path, monkeypatch):
 
     monkeypatch.setattr(core, "is_anonymised_file", refuse)
     assert not core.is_anonymised_directory(tmp_path)
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_audit_refuses_a_file_without_a_dicom_header(tmp_path, caplog):
+    (tmp_path / "synthetic-private.dcm").write_bytes(b"incomplete")
+    assert core.is_anonymised_directory(tmp_path) is False
+    assert "synthetic-private" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "error", [EOFError, ValueError, pydicom.errors.BytesLengthException]
+)
+def test_audit_refuses_decoding_errors(tmp_path, monkeypatch, caplog, error):
+    (tmp_path / "instance.dcm").touch()
+
+    def fail(*_args, **_kwargs):
+        raise error("synthetic-private")
+
+    monkeypatch.setattr(core, "is_anonymised_file", fail)
+    assert core.is_anonymised_directory(tmp_path) is False
+    assert "synthetic-private" not in caplog.text
 
 
 def test_audit_rejects_a_junction_before_descent(tmp_path, monkeypatch):

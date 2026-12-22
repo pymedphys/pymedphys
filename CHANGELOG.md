@@ -567,7 +567,9 @@ stored as zeros count towards the mean.
   containing brackets or wildcards. `is_anonymised_directory` now checks
   the literal directory, including dot-prefixed entries. Linked child
   directories, linked DICOM files, and inaccessible trees can give
-  `False`. An accessible tree with no matches still gives `True`.
+  `False`. A missing DICOM file header now gives `False` instead of
+  raising `InvalidDicomError`. An accessible tree with no matches still
+  gives `True`.
   Check the actual files before sharing.
   [PR #2776](https://github.com/pymedphys/pymedphys/pull/2776)
 - **DICOM file permissions.** On POSIX, `DicomBase.to_file` and wrappers
