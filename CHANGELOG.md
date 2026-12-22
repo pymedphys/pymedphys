@@ -12,6 +12,15 @@ This project adheres to
 
 ## Unreleased
 
+### Download error messages omit URLs
+
+Errors raised by the download helper for unsupported URL schemes or incomplete
+responses omit the requested URL, which can contain access tokens or private
+file names. Unsupported-scheme errors still name the scheme, and incomplete
+downloads still report the received and expected byte counts. The destination
+and retries behave as before.
+[PR #2701](https://github.com/pymedphys/pymedphys/pull/2701)
+
 ### Before upgrading from 0.41.0
 
 **Some 0.41.0 calculations returned incorrect results without a warning.
