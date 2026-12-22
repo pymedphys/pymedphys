@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,6 +15,8 @@
 
 """Experimental iCOM results stay within the requesting Streamlit session."""
 
+import sys
+
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import pytest
 
@@ -29,9 +32,15 @@ from pymedphys._imports import streamlit as st  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def isolated_icom_cache():
+    # AppTest installs its script as __main__. A later multiprocessing
+    # worker would run the script again without the synthetic session.
+    original_main = sys.modules["__main__"]
     st.cache_data.clear()
-    yield
-    st.cache_data.clear()
+    try:
+        yield
+    finally:
+        sys.modules["__main__"] = original_main
+        st.cache_data.clear()
 
 
 @pytest.mark.parametrize(
