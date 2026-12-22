@@ -59,13 +59,14 @@ Use a stable copy of the export in an access-controlled directory. Keep
 one ordinary patient folder per ID, with an ordinary ``plan`` folder
 and a separate regular demographic file. For a folder named
 ``label~marker~suffix`` the reader still uses ``demographic.marker``.
-Links and junctions can redirect reads to another record. The picker
+Each time it displays a name, the picker reads and checks the demographic
+file again. Links and junctions can redirect reads to another record. The picker
 rejects linked patient and plan folders and checks the selected file's
 resolved location. The reader refuses linked demographic files.
 Use separate copies for plans and demographic files. Multiple hard links
-are refused even when both files are inside the export.
-Check the site, access permissions, and
-export layout if a record is missing. Obtain a fresh copy if in doubt.
+are refused even when both names are inside the export.
+Check the site, access permissions, and export layout if a record is
+missing. Obtain a fresh copy if in doubt.
 
 Sessions and downloads
 ----------------------

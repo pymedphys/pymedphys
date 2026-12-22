@@ -181,6 +181,6 @@ def _ordinary_directory(path):
     return not path.is_symlink() and not path.is_junction() and path.is_dir()
 
 
-@st.cache_data
 def read_monaco_patient_name(monaco_patient_directory):
+    """Check the demographic file again each time the picker displays a name."""
     return mnc_patient.read_patient_name(monaco_patient_directory)

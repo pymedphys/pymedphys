@@ -710,7 +710,9 @@ stored as zeros count towards the mean.
   [PR #2787](https://github.com/pymedphys/pymedphys/pull/2787)
 - **Monaco plan folders.** The MetersetMap, Electrons, and Monaco
   anonymisation apps now match literal folder suffixes using platform
-  case rules. Select the full ID and the exact plan name. Use a stable
+  case rules. The plan picker rereads the demographic file each time
+  it displays a name. Recheck previous selections if a record changed.
+  Select the full ID and the exact plan name. Use a stable
   export with ordinary patient and plan folders. Linked folders, plans
   resolving outside the plan tree, plans with multiple hard links,
   and linked demographic files can stop selection. Obtain a fresh

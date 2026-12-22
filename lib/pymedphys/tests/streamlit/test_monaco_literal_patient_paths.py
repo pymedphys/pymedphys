@@ -80,6 +80,19 @@ def test_picker_checks_and_returns_the_literal_plan(tmp_path, monkeypatch):
     assert monaco.monaco_tel_files_picker({})["tel_paths"] == [target.resolve()]
 
 
+def test_monaco_name_is_rechecked_after_demographic_changes(tmp_path):
+    folder = tmp_path / "clinic~record"
+    folder.mkdir()
+    record = folder / "demographic.record"
+    record.write_text("a\nb\nFIRST^SYNTHETIC", encoding="utf-8")
+    assert monaco.read_monaco_patient_name(str(folder)) == "FIRST, Synthetic"
+    record.write_text("a\nb\nSECOND^SYNTHETIC", encoding="utf-8")
+    assert monaco.read_monaco_patient_name(str(folder)) == "SECOND, Synthetic"
+    record.unlink()
+    with pytest.raises(ValueError, match="missing or unsafe"):
+        monaco.read_monaco_patient_name(str(folder))
+
+
 def test_picker_refuses_link_to_another_plan_tree(tmp_path, monkeypatch):
     plan = tmp_path / "clinic~SYN[1]" / "plan"
     plan.mkdir(parents=True)
