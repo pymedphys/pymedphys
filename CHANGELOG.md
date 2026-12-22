@@ -12,6 +12,11 @@ This project adheres to
 
 ## Unreleased
 
+### Workflow summary evidence
+
+Workflow summaries reject empty dependency results instead of reporting that all required checks passed.
+[PR #2710](https://github.com/pymedphys/pymedphys/pull/2710)
+
 ### Pre-commit push-token scope
 
 Pre-commit auto-fix hooks run before the repository push token enters their environment.
