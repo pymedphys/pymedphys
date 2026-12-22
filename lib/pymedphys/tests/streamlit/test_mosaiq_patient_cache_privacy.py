@@ -77,6 +77,7 @@ def test_overlapping_requests_read_and_close_their_own_connections(monkeypatch):
     # connection has one field. Follow it through the final delivery query.
     overlap = threading.Barrier(2, timeout=20)
     active = set()
+    loaded = []
     server = _configure_site(monkeypatch)
 
     @contextmanager
@@ -96,13 +97,14 @@ def test_overlapping_requests_read_and_close_their_own_connections(monkeypatch):
 
     def fields(connection, _patient_id):
         assert connection in active
-        return pd.DataFrame({"field_id": [connection], "monitor_units": [25]})
+        return pd.DataFrame({"field_id": [connection + 100], "monitor_units": [25]})
 
     def load(pair):
         connection, field_id = pair
         assert connection in active
-        assert connection == field_id
-        return field_id
+        assert field_id == connection + 100
+        loaded.append(pair)
+        return f"delivery-{field_id}"
 
     monkeypatch.setattr(_mosaiq.st_mosaiq, "get_uncached_mosaiq_connection", connect)
     monkeypatch.setattr(_mosaiq.msq_helpers, "get_patient_name", name)
@@ -115,5 +117,10 @@ def test_overlapping_requests_read_and_close_their_own_connections(monkeypatch):
 
     assert not active
     assert results[0]["patient_name"] != results[1]["patient_name"]
+    expected = []
     for result in results:
-        assert result["deliveries"] == [int(result["patient_name"])]
+        connection = int(result["patient_name"])
+        field_id = connection + 100
+        expected.append((connection, field_id))
+        assert result["deliveries"] == [f"delivery-{field_id}"]
+    assert sorted(loaded) == sorted(expected)
