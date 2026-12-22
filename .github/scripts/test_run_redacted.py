@@ -9,8 +9,9 @@ import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from unittest import mock
 
-from run_redacted import CRASHED, code_location, run
+from run_redacted import CRASHED, _main, code_location, run
 
 SECRET = "SYNTHETIC-PATIENT-NAME"
 
@@ -23,6 +24,15 @@ def _quiet(main, arguments=()):
 
 
 class RunRedactedTests(unittest.TestCase):
+    def test_refusal_at_import_uses_the_same_fixed_diagnostic(self):
+        output = StringIO()
+        with (
+            mock.patch("importlib.import_module", side_effect=SystemExit(SECRET)),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(_main(["synthetic"]), 1)
+        self.assertEqual(output.getvalue(), "Command refused; message withheld.\n")
+
     def test_returns_the_status_of_main(self):
         self.assertEqual(_quiet(lambda arguments: 0), (0, ""))
         self.assertEqual(_quiet(lambda arguments: None), (0, ""))

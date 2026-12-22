@@ -20,7 +20,8 @@ the module's standard output, and that of any process it starts, to a
 private file too, while this script's own report of a refusal or a crash
 still goes to the original standard output.
 
-Exit status is the module's own, 1 for a refusal with a message, or 2 if its ``main`` raised.
+Exit status is the module's own, 1 for a refusal with a message, or 2
+for a crash during import or execution.
 """
 
 from __future__ import annotations
@@ -147,7 +148,10 @@ def _main(argv: Sequence[str]) -> int:
         raise SystemExit(
             "usage: run_redacted.py [--private-stdout <file>] <module> [arguments...]"
         )
-    return run(importlib.import_module(argv[0]).main, argv[1:], report)
+    # A module can refuse during import, before its main function is available.
+    return run(
+        lambda args: importlib.import_module(argv[0]).main(args), argv[1:], report
+    )
 
 
 if __name__ == "__main__":

@@ -1328,8 +1328,8 @@ can start the Claude job.
 - **[Contributor facing only]** Run benchmark tools in a private directory
   and keep standard error private. On POSIX, `--private-stdout` applies
   owner-only permissions to new and reused logs. A final symbolic link
-  is refused where `O_NOFOLLOW` is supported. Text refusals now print
-  `Command refused; message withheld.` and return status 1. Investigate
+  is refused where `O_NOFOLLOW` is supported. A text refusal during import
+  or execution prints `Command refused; message withheld.` and returns 1. Investigate
   locally and keep the captured output out of public reports.
   [PR #2727](https://github.com/pymedphys/pymedphys/pull/2727),
   [PR #2728](https://github.com/pymedphys/pymedphys/pull/2728)
