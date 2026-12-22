@@ -12,21 +12,6 @@ This project adheres to
 
 ## Unreleased
 
-### DICOM sender connection cleanup
-
-The DICOM sender releases an established association even when an input file
-cannot be read, an input has the wrong type, or an echo or storage request
-raises an exception. Repeated failed operations no longer leave these
-connections open until their network timeout.
-[PR #2712](https://github.com/pymedphys/pymedphys/pull/2712)
-
-### Idle DICOM listeners yield CPU time
-
-The DICOM listener command sleeps while its background server handles requests,
-instead of continuously spinning in the main thread. The existing SIGINT and
-SIGTERM handlers still stop the server and exit.
-[PR #2708](https://github.com/pymedphys/pymedphys/pull/2708)
-
 ### Before upgrading from 0.41.0
 
 **Some 0.41.0 calculations returned incorrect results without a warning.
@@ -214,7 +199,12 @@ scale of individual changes.**
   anonymising or pseudonymising files, check that the originals still
   exist. Earlier versions treated that flag as permission to delete them.
   Recover missing originals from a verified backup.
-  [PR #2648](https://github.com/pymedphys/pymedphys/pull/2648)
+  Directory names containing brackets or wildcards could select other
+  files. Check earlier output, sources, and backups. The writer now takes
+  the directory literally, still skips dot-prefixed entries, and still
+  follows directory links. Check the tree before enabling deletion.
+  [PR #2648](https://github.com/pymedphys/pymedphys/pull/2648),
+  [PR #2770](https://github.com/pymedphys/pymedphys/pull/2770)
 - **Patient files.** Restrict access to old Streamlit hosts. Check each
   installed Streamlit package for `static/downloads/RD.Summed.dcm`,
   cached URLs, backups, and copies. Review previous errors and logs for
@@ -573,6 +563,20 @@ stored as zeros count towards the mean.
   `pymedphys`. To delete originals deliberately, replace trailing `-d`
   with `--delete_original_files`. By default the commands keep originals.
   [PR #2648](https://github.com/pymedphys/pymedphys/pull/2648)
+- **Legacy DICOM directory checks.** Repeat earlier checks of paths
+  containing brackets or wildcards. `is_anonymised_directory` now checks
+  the literal directory, including dot-prefixed entries. Linked child
+  directories, linked DICOM files, and inaccessible trees can give
+  `False`. An accessible tree with no matches still gives `True`.
+  Check the actual files before sharing.
+  [PR #2776](https://github.com/pymedphys/pymedphys/pull/2776)
+- **DICOM file permissions.** On POSIX, `DicomBase.to_file` and wrappers
+  such as `DicomDose` now stage files privately before replacement.
+  Check create and rename permissions on the directory and access for
+  other accounts after writing. Replacement changes permissions and
+  replaces a final symlink. Windows paths and open streams keep direct
+  writes. Check incomplete output after a failure there.
+  [PR #2780](https://github.com/pymedphys/pymedphys/pull/2780)
 - **RT Plan control points.** Delivery and experimental complexity now
   require complete participating sequences of at least two points with
   matching counts and consecutive indices from zero. Both readers
@@ -970,7 +974,33 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
 - The experimental iView/iCOM alignment utility again makes iCOM gantry and collimator angles continuous where they cross ±180° when used with pandas 3. It adjusted the angles in place in arrays that pandas 3 makes read-only, so it raised `ValueError: assignment destination is read-only`; it now works on a copy and leaves its input unchanged. [PR #2107](https://github.com/pymedphys/pymedphys/pull/2107)
 - `pymedphys.electronfactors.plot_model` and the experimental Electrons app work with pandas 3. They called `Series.ravel`, which pandas 3 removed, so with pandas 3 they failed when given DataFrame columns, as the app does. [PR #2107](https://github.com/pymedphys/pymedphys/pull/2107)
 - `pymedphys dicom listen` now stores objects received with the Explicit VR Big Endian transfer syntax, which it accepts by default. Previously writing the file raised an error, so the sender received a failure status. The listener also no longer logs three pydicom deprecation warnings for every object it receives. [PR #2106](https://github.com/pymedphys/pymedphys/pull/2106)
-- `pymedphys dicom listen` now keeps every object it receives inside its storage folder. It names each object's folders and file after its Patient ID and its Study, Series, and SOP Instance UIDs, and previously used these values unchanged, so a value such as `../other` or `/other` stored the file outside the storage folder. In these names, the characters `% / \ : * ? " < > |` and control characters are now written as `%` and their two-digit hexadecimal code, and the names `.` and `..` as `%2E` and `%2E%2E`. `pymedphys dicom listen --help` now describes the folder layout. [PR #2152](https://github.com/pymedphys/pymedphys/pull/2152)
+- `pymedphys dicom listen` encodes directory separators, control
+  characters, and other unsafe characters in the identifiers it uses
+  for storage. Previously, some values could cause writes outside
+  storage. Check the layout with `pymedphys dicom listen --help`.
+  The listener now refuses series and conflict directories resolving
+  outside storage, refuses final symlinks, and creates new files
+  exclusively. Matching datasets keep the existing file and its
+  encoding. Inspect the `orphan` directory for conflicting instances,
+  and check for partial files before resending after an interruption.
+  Keep the storage tree private and stable during transfers.
+  [PR #2152](https://github.com/pymedphys/pymedphys/pull/2152),
+  [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742),
+  [PR #2744](https://github.com/pymedphys/pymedphys/pull/2744),
+  [PR #2764](https://github.com/pymedphys/pymedphys/pull/2764)
+- The DICOM listener now sleeps between foreground checks while its
+  background server handles requests. Previously the idle loop could
+  occupy a CPU core. Start the listener as before.
+  [PR #2708](https://github.com/pymedphys/pymedphys/pull/2708)
+- The DICOM sender now attempts to release each established connection
+  even after failed checks, reads, or sends. Earlier objects may have
+  arrived. Check the receiver before retrying a batch.
+  [PR #2712](https://github.com/pymedphys/pymedphys/pull/2712)
+- DICOM Explorer now stops with a generic upload error. Its server
+  warning gives only the exception class. Check earlier screenshots
+  and logs for filenames and decoder messages before sharing them.
+  The file picker and successfully read headers still show details.
+  [PR #2785](https://github.com/pymedphys/pymedphys/pull/2785)
 - `pymedphys icom listen` no longer stops recording when it cannot save a delivery to its patient archive. Previously the error ended the connection to the linac, and the listener waited 15 minutes before reconnecting, so nothing from that linac was recorded in that time. On Windows this happened after every delivery for a patient whose ID or name contains a double quote, which Windows does not allow in folder names. The listener now writes a double quote in the archive folder's name as `%22`, and logs any delivery it cannot archive and keeps recording. [PR #2154](https://github.com/pymedphys/pymedphys/pull/2154)
 - **[Security]** `pymedphys pinnacle export` given a TAR archive now checks the whole archive before extracting anything, and refuses it if any member is a link or special file, or would be extracted outside its temporary extraction directory, such as a `../` path. Pinnacle archives contain only files and directories. Previously, on Python 3.13 and earlier, such a member was written wherever it pointed. A leading `/` on a member name is stripped, so the member is extracted inside the directory. The members are then extracted with tarfile's `data` filter, which relies on a Python with CPython's June 2025 tarfile security fixes (3.12.11, 3.13.4, or later, or a distribution build that includes them); refusing links does not depend on those fixes. A regression test imports an original Pinnacle 16.0 TAR from Zenodo and checks its DICOM export against the reference plan and dose. [PR #2098](https://github.com/pymedphys/pymedphys/pull/2098), [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
 - PyMedPhys now works with NumPy 2. v0.41.0 allowed NumPy 2 to be installed, but several functions could fail under it: Pinnacle DICOM export called `ndarray.tostring()`, which NumPy 2 removed; building a structure mask on a dose grid called `int()` on a one-element array, which NumPy 2 rejects; `pymedphys.electronfactors.parameterise_insert` passed a one-element array as SciPy's basin-hopping temperature and step size, which fails under NumPy 2.4 and later; and delivery, MetersetMap, dose, and mock-profile helpers called `np.array(..., copy=False)`, which NumPy 2 rejects whenever a copy is needed, for example for list input. `Delivery.to_dicom` now writes gantry and beam limiting device rotation directions as plain strings rather than NumPy strings, which NumPy 2 prints as `np.str_('NONE')` when a dataset is displayed. Converting delivery gantry and collimator angles to DICOM also no longer replaces negative angles in a NumPy array passed in. [PR #2097](https://github.com/pymedphys/pymedphys/pull/2097)
@@ -1221,6 +1251,18 @@ We thank the contributors whose work came together in
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 
 We also thank the contributors who made these changes in separate pull requests.
+
+[Jeffrey D. Cooney](https://github.com/jdotc1) reduced idle listener CPU
+use, improved DICOM connection cleanup and storage, protected directory
+selection and checks, and made exports and upload errors safer.
+[PR #2708](https://github.com/pymedphys/pymedphys/pull/2708),
+[PR #2712](https://github.com/pymedphys/pymedphys/pull/2712),
+[PR #2744](https://github.com/pymedphys/pymedphys/pull/2744),
+[PR #2764](https://github.com/pymedphys/pymedphys/pull/2764),
+[PR #2770](https://github.com/pymedphys/pymedphys/pull/2770),
+[PR #2776](https://github.com/pymedphys/pymedphys/pull/2776),
+[PR #2780](https://github.com/pymedphys/pymedphys/pull/2780),
+[PR #2785](https://github.com/pymedphys/pymedphys/pull/2785)
 
 - [Vishu](https://github.com/httpsVishu) made the spline bounds explicit
   for both adjusted fits in `calculate_deformability`. The bounds match
