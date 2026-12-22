@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2018 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,6 +21,7 @@ import logging
 import os
 import pathlib
 import tempfile
+from contextlib import ExitStack, contextmanager
 from glob import glob
 
 from .trf2pandas import trf2pandas
@@ -29,31 +32,39 @@ def _redact_progress_paths():
     return os.environ.get("PYMEDPHYS_REDACT_TRF_PATHS") == "1"
 
 
-def _write_private_csv(frame, destination):
-    """Write clinical CSV through a private temporary file, then replace atomically.
+@contextmanager
+def _stage_csv(frame, destination):
+    """Write through the original descriptor. Publish only on a clean exit."""
+    with ExitStack() as stack:
+        directory = pathlib.Path(destination).parent
+        if os.name == "nt":
+            # On current Windows Python a newly created mode-0700 directory
+            # restricts access during staging. Sites must also secure the root.
+            directory = stack.enter_context(tempfile.TemporaryDirectory(dir=directory))
+        descriptor, temporary = tempfile.mkstemp(
+            prefix=".pmp-csv-", suffix=".tmp", dir=directory
+        )
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as stream:
+                identity = os.fstat(stream.fileno())
+                frame.to_csv(stream)
+            yield
 
-    A normal DataFrame.to_csv(path) creates a new file using the process umask
-    (often 0644). The temporary file is 0600 even if the destination previously
-    existed with broader permissions. Replacing a symlink does not follow it.
-    """
-    destination = pathlib.Path(destination)
-    descriptor, temporary = tempfile.mkstemp(
-        prefix=".pmp-csv-", suffix=".tmp", dir=destination.parent
-    )
-    try:
-        # Keep the exclusive file descriptor open while writing. Reopening a
-        # temporary pathname allows an attacker to substitute a symlink.
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as stream:
-            identity = os.fstat(stream.fileno())
-            frame.to_csv(stream)
+            current = os.stat(temporary, follow_symlinks=False)
+            if not os.path.samestat(current, identity):
+                raise OSError("Temporary clinical CSV changed during export")
+            os.replace(temporary, destination)
+            temporary = None
+        finally:
+            if temporary is not None:
+                pathlib.Path(temporary).unlink(missing_ok=True)
 
-        current = os.stat(temporary, follow_symlinks=False)
-        if (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
-            raise OSError("Temporary clinical CSV changed during export")
-        os.replace(temporary, destination)
-    finally:
-        if os.path.lexists(temporary):
-            os.unlink(temporary)
+
+def _write_private_csv(frame, destination, *additional):
+    """Stage both frames before publishing either. Each rename is independent."""
+    with ExitStack() as stack:
+        for data, path in ((frame, destination), *additional):
+            stack.enter_context(_stage_csv(data, path))
 
 
 def trf2csv_by_directory(input_directory, output_directory):
@@ -78,8 +89,7 @@ def trf2csv_by_directory(input_directory, output_directory):
             print("Converting {}".format(filepath))
 
         header, table = trf2pandas(filepath)
-        _write_private_csv(header, header_csv_filepath)
-        _write_private_csv(table, table_csv_filepath)
+        _write_private_csv(header, header_csv_filepath, (table, table_csv_filepath))
 
 
 def trf2csv(trf_filepath, output_directory=None):
@@ -103,11 +113,8 @@ def trf2csv(trf_filepath, output_directory=None):
     else:
         logging.info("Converting %(trf_filepath)s", {"trf_filepath": trf_filepath})
 
-    dataframes = dict()
-    dataframes["header"], dataframes["table"] = trf2pandas(trf_filepath)
-
-    for key, df in dataframes.items():
-        _write_private_csv(df, filepaths[key])
+    header, table = trf2pandas(trf_filepath)
+    _write_private_csv(header, filepaths["header"], (table, filepaths["table"]))
 
     return filepaths["header"], filepaths["table"]
 

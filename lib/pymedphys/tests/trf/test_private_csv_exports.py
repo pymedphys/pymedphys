@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,11 +20,14 @@ import stat
 from importlib import import_module
 
 from pymedphys._imports import pytest
+from pymedphys._trf.decode.trf2csv import _write_private_csv
 
 trf2csv = import_module("pymedphys._trf.decode.trf2csv")
 
 
 class Frame:
+    """One synthetic row written through the supplied stream."""
+
     def to_csv(self, destination):
         destination.write("synthetic,record\n")
 
@@ -32,11 +36,11 @@ class Frame:
 def test_trf_csv_creation_and_overwrite_remain_owner_only(tmp_path):
     destination = tmp_path / "clinical_table.csv"
 
-    trf2csv._write_private_csv(Frame(), destination)
+    _write_private_csv(Frame(), destination)
     assert stat.S_IMODE(destination.stat().st_mode) == 0o600
 
     destination.chmod(0o644)
-    trf2csv._write_private_csv(Frame(), destination)
+    _write_private_csv(Frame(), destination)
     assert stat.S_IMODE(destination.stat().st_mode) == 0o600
 
 
@@ -47,7 +51,7 @@ def test_csv_export_replaces_destination_link_not_its_target(tmp_path):
     destination = tmp_path / "clinical.csv"
     destination.symlink_to(outside)
 
-    trf2csv._write_private_csv(Frame(), destination)
+    _write_private_csv(Frame(), destination)
 
     assert outside.read_text(encoding="utf-8") == "original"
     assert not destination.is_symlink()
@@ -64,7 +68,7 @@ def test_failed_write_keeps_previous_csv_and_removes_temporary_file(tmp_path):
             raise RuntimeError("synthetic failure")
 
     with pytest.raises(RuntimeError, match="synthetic failure"):
-        trf2csv._write_private_csv(BrokenFrame(), destination)
+        _write_private_csv(BrokenFrame(), destination)
 
     assert destination.read_text(encoding="utf-8") == "old,record\n"
     assert list(tmp_path.iterdir()) == [destination]
@@ -84,8 +88,36 @@ def test_temporary_path_replacement_is_detected_before_publication(tmp_path):
             temporary.symlink_to(outside)
 
     with pytest.raises(OSError, match="changed during export"):
-        trf2csv._write_private_csv(ReplacingFrame(), destination)
+        _write_private_csv(ReplacingFrame(), destination)
 
     assert outside.read_text(encoding="utf-8") == "untouched"
     assert not destination.exists()
     assert list(tmp_path.iterdir()) == [outside]
+
+
+@pytest.mark.parametrize("directory", [True, False])
+def test_failed_second_frame_keeps_both_existing_files(
+    tmp_path, monkeypatch, directory
+):
+    source = tmp_path / "input.trf"
+    source.touch()
+    base = "input.trf." if directory else "input_"
+    header = tmp_path / f"{base}header.csv"
+    table = tmp_path / f"{base}table.csv"
+    header.write_bytes(b"old header")
+    table.write_bytes(b"old table")
+
+    class BrokenTable:
+        def to_csv(self, stream):
+            stream.write("partial")
+            raise OSError("synthetic write failure")
+
+    monkeypatch.setattr(trf2csv, "trf2pandas", lambda _: (Frame(), BrokenTable()))
+    with pytest.raises(OSError, match="synthetic write failure"):
+        if directory:
+            trf2csv.trf2csv_by_directory(tmp_path, tmp_path)
+        else:
+            trf2csv.trf2csv(source)
+    assert header.read_bytes() == b"old header"
+    assert table.read_bytes() == b"old table"
+    assert set(tmp_path.iterdir()) == {source, header, table}

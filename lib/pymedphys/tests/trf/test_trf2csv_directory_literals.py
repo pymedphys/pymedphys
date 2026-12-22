@@ -15,7 +15,8 @@
 """TRF exports must not expand metacharacters in their input directory."""
 
 from importlib import import_module
-from pathlib import Path
+
+from pymedphys._imports import pandas as pd
 
 trf2csv = import_module("pymedphys._trf.decode.trf2csv")
 
@@ -26,24 +27,19 @@ def test_trf_directory_with_brackets_does_not_read_a_sibling(tmp_path, monkeypat
     requested.mkdir()
     sibling.mkdir()
     target = requested / "one.trf"
-    target.write_bytes(b"synthetic TRF test data")
-    (sibling / "two.trf").write_bytes(b"unrelated synthetic data")
-    (requested / ".withheld.trf").write_bytes(b"hidden synthetic data")
+    target.touch()
+    (sibling / "two.trf").touch()
+    (requested / ".withheld.trf").touch()
+    (requested / "nested").mkdir()
+    (requested / "nested" / "three.trf").touch()
     export = tmp_path / "exports"
     export.mkdir()
 
     read = []
 
-    class Frame:
-        def to_csv(self, path):
-            if hasattr(path, "write"):
-                path.write("synthetic data")
-            else:
-                Path(path).write_text("synthetic data", encoding="utf-8")
-
     def fake_parser(path):
         read.append(path)
-        return Frame(), Frame()
+        return pd.DataFrame({"mu": [100]}), pd.DataFrame({"angle": [90]})
 
     monkeypatch.setattr(trf2csv, "trf2pandas", fake_parser)
 
