@@ -9,7 +9,13 @@ for manual review and files saved after a name collision. Check the
 account used by other tools that read these recordings. On Windows,
 configure access through the directory permissions.
 
-An identical, readable archive is left in place. If its name is a
+Use one recording account per archive root or give each account a
+separate root. A directory created by one listener can prevent another
+account from saving a delivery. Test each listener with synthetic data
+before recording. If the listener cannot write to a directory, it logs
+the failure and continues without retrying that delivery.
+
+An identical, readable listener archive is left in place. If its name is a
 symbolic link, the listener treats it as unavailable for comparison
 and saves the incoming record in ``archive_path_collision``. Review
 the permissions on existing directories and recordings separately.

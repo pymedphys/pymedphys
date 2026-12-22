@@ -825,8 +825,10 @@ stored as zeros count towards the mean.
 - **iCOM archive access.** On POSIX systems `pymedphys icom listen` now
   creates compressed patient archives with mode `0600` and requests
   `0700` for new archive folders. In 0.41.0 other local users could
-  have access through the process defaults. Check the account used by
-  each reader before upgrading. Review permissions on existing archives,
+  have access through the process defaults. Before upgrading, use one
+  recording account per archive root or give each account a separate
+  root. A second account may be unable to save deliveries in a private
+  folder. Check access for each reader. Review permissions on existing archives,
   directories, and the live capture separately. If an archive name is a
   symbolic link, check `archive_path_collision` for the new recording.
   [PR #2768](https://github.com/pymedphys/pymedphys/pull/2768)
