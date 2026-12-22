@@ -12,6 +12,11 @@ This project adheres to
 
 ## Unreleased
 
+### Guard MOSAIQ CSV query allowlists and parameter binding
+
+The experimental MOSAIQ CSV exporter now has regression tests protecting its database query boundary. A value such as a quoted SQL fragment stays a bound value, and unapproved table or column names are rejected before any database access.
+[PR #2704](https://github.com/pymedphys/pymedphys/pull/2704)
+
 ### Mosaiq credential deletion attempts both stored entries
 
 Removing Mosaiq credentials now attempts to delete the password even when
