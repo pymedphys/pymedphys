@@ -176,7 +176,7 @@ def test_large_objects_are_written_in_bounded_chunks(tmp_path, monkeypatch):
     chunk_sizes = []
 
     class Response(io.BytesIO):
-        def read(self, size=-1):
+        def read(self, size: int | None = -1, /) -> bytes:
             chunk_sizes.append(size)
             return super().read(size)
 
@@ -196,7 +196,7 @@ def test_failed_stream_is_discarded_before_retry(tmp_path, monkeypatch):
     attempts = []
 
     class BrokenResponse(io.BytesIO):
-        def read(self, size=-1):
+        def read(self, size: int | None = -1, /) -> bytes:
             if self.tell() >= 3:
                 raise OSError("broken response")
             return super().read(3)
@@ -215,3 +215,62 @@ def test_failed_stream_is_discarded_before_retry(tmp_path, monkeypatch):
     IDCMODULE._download_to_file(IDCMODULE.BUCKET + "file", path)
     assert len(attempts) == 2
     assert path.read_bytes() == b"valid"
+
+
+@pytest.mark.parametrize("recover", [True, False])
+@pytest.mark.parametrize("chunked", [True, False])
+def test_incomplete_http_object_is_discarded(tmp_path, monkeypatch, recover, chunked):
+    if chunked:
+        # A full block has reached disk when the next chunk ends early.
+        header = b"Transfer-Encoding: chunked"
+        body = b"100000\r\n" + b"x" * (1 << 20) + b"\r\n5\r\nab"
+    else:
+        header, body = b"Content-Length: 5", b"ab"
+
+    path = tmp_path / "object.dcm"
+    delays = []
+    replies = []
+
+    def open_object(_url, timeout):
+        assert timeout > 0
+        assert not path.exists()
+        if recover and replies:
+            response = _response(b"Content-Length: 5", b"valid")
+        else:
+            response = _response(header, body)
+        replies.append(response)
+        return response
+
+    monkeypatch.setattr(IDCMODULE.urllib.request, "urlopen", open_object)
+    monkeypatch.setattr(IDCMODULE.time, "sleep", delays.append)
+    if recover:
+        IDCMODULE._download_to_file(IDCMODULE.BUCKET, path)
+        assert path.read_bytes() == b"valid"
+        assert delays == [2]
+        assert len(replies) == 2
+    else:
+        with pytest.raises(OSError, match="^IDC object download failed$") as error:
+            IDCMODULE._download_to_file(IDCMODULE.BUCKET, path)
+        assert error.value.__suppress_context__ and error.value.__cause__ is None
+        assert delays == [2, 4, 8, 16]
+        assert len(replies) == 5
+        assert not path.exists()
+    assert all(reply.closed for reply in replies)
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_failed_download_preserves_existing_target(tmp_path, monkeypatch, connected):
+    path = tmp_path / "existing.dcm"
+    path.write_bytes(b"original")
+    delays = []
+    monkeypatch.setattr(IDCMODULE.time, "sleep", delays.append)
+    response = (
+        mock.Mock(return_value=io.BytesIO(b"valid"))
+        if connected
+        else mock.Mock(side_effect=OSError("SYNTHETIC"))
+    )
+    monkeypatch.setattr(IDCMODULE.urllib.request, "urlopen", response)
+    with pytest.raises(OSError, match="^IDC object download failed$"):
+        IDCMODULE._download_to_file(IDCMODULE.BUCKET, path)
+    assert path.read_bytes() == b"original"
+    assert delays == ([] if connected else [2, 4, 8, 16])

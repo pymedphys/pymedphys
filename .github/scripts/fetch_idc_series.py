@@ -18,9 +18,10 @@
 Each series is a folder of the ``idc-open-data`` bucket named by its
 ``crdc_series_uuid``, served anonymously over HTTPS by Amazon S3. This lists
 each folder with S3's ListObjectsV2, page by page, and downloads each file
-into ``<out>/<uuid>/``, retrying a failed request. It checks nothing of the
-files' content: the check that reads them compares each series' digest
-with the one that it pins.
+into ``<out>/<uuid>/`` with 1 MiB reads. Truncated listings need a fresh
+continuation token. Incomplete object transfers retry from the start.
+Use a fresh output folder after a failed run. The validation workflow
+checks the file count and digest of each complete series separately.
 
 Run as ``python .github/scripts/fetch_idc_series.py --out DIR UUID ...``.
 Only the standard library is used, so that it runs before the project's
@@ -77,17 +78,25 @@ def _get(url: str, timeout: float = 120.0, *, max_bytes: int | None = None) -> b
 def _download_to_file(url: str, destination: pathlib.Path, timeout: float = 120.0):
     """Stream an object using bounded memory, retrying from the beginning."""
     for attempt in range(_ATTEMPTS):
+        created = False
         try:
-            # Keep only one chunk in memory, regardless of DICOM object size.
             with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310
-                with destination.open("wb") as target:
+                with destination.open("xb") as target:
+                    created = True
                     shutil.copyfileobj(response, target, length=1 << 20)
+                # Sized reads can reach EOF with a positive Content-Length
+                # balance, even though the last read returned no bytes.
+                if isinstance(response, http.client.HTTPResponse) and response.length:
+                    raise OSError("Incomplete IDC object")
             return
-        except OSError:
-            # Never leave failed partial downloads to be mistaken for objects.
-            destination.unlink(missing_ok=True)
-            if attempt == _ATTEMPTS - 1:
-                raise
+        except (OSError, http.client.HTTPException) as error:
+            if created:
+                try:
+                    destination.unlink(missing_ok=True)
+                except OSError:
+                    raise OSError("Cannot remove incomplete IDC object") from None
+            if isinstance(error, FileExistsError) or attempt == _ATTEMPTS - 1:
+                raise OSError("IDC object download failed") from None
             time.sleep(2 ** (attempt + 1))
 
 
