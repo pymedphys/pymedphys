@@ -12,6 +12,11 @@ This project adheres to
 
 ## Unreleased
 
+### MIDI-B answer-key inspection boundaries
+
+MIDI-B answer-key inspection refuses symbolic links and correctly escapes SQLite filenames so it reads the intended received database.
+[PR #2711](https://github.com/pymedphys/pymedphys/pull/2711)
+
 ### Workflow summary evidence
 
 Workflow summaries reject empty dependency results instead of reporting that all required checks passed.
