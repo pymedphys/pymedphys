@@ -712,6 +712,18 @@ stored as zeros count towards the mean.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880),
   [#2817](https://github.com/pymedphys/pymedphys/pull/2817),
   [#2819](https://github.com/pymedphys/pymedphys/pull/2819)
+- **Experimental Monaco archives.** In 0.41.0 the app could follow
+  symbolic links in the selected folder, write outside the export
+  directories, or leave a ZIP readable by other local accounts. Use
+  a stable source without symbolic links or junctions. The app checks
+  the tree before copying and refuses an ID that puts a file outside
+  its directory. It creates a new ZIP exclusively and requests
+  owner-only access on POSIX. Check permissions on the destination.
+  The archive name and contents can still identify someone. Review
+  them before sharing.
+  [PR #2146](https://github.com/pymedphys/pymedphys/pull/2146),
+  [#2749](https://github.com/pymedphys/pymedphys/pull/2749),
+  [#2753](https://github.com/pymedphys/pymedphys/pull/2753)
 - **Patient ID searches.** MetersetMap matches one full ID literally in
   Monaco DICOM exports, iCOM archives, and indexed TRF files. `*`, `?`,
   and brackets no longer expand patterns. Directory separators, NUL,
@@ -903,7 +915,21 @@ stored as zeros count towards the mean.
   `is_anonymised_*` confirms anonymisation, and they state which files and
   attributes are processed. This is not a deprecation.
   [PR #2078](https://github.com/pymedphys/pymedphys/pull/2078), [PR #2086](https://github.com/pymedphys/pymedphys/pull/2086)
-- An experimental DICOM RT viewer displays a CT series with its RT Structure Set and, optionally, its RT Dose, with controls for slice, window level, and window width, and a toggle for each structure. It reads the files from paths on the local file system and stops on unreadable or unsupported CT slices. It requires conventional MONOCHROME2 CT in HU and excludes stored padding from display limits and hover values. Recheck earlier displays against the original units and padding range. It is not part of `pymedphys gui`: run `streamlit run` on `pymedphys/_experimental/dicomrtvisualisation/visualise.py` in the installed package. [PR #1885](https://github.com/pymedphys/pymedphys/pull/1885), [PR #1907](https://github.com/pymedphys/pymedphys/pull/1907)
+- The new experimental DICOM RT viewer displays CT with an RT
+  Structure Set and optionally RT Dose. Select a slice, adjust the
+  window level and width, or toggle individual structures. Run
+  `streamlit run` on `pymedphys/_experimental/dicomrtvisualisation/visualise.py`
+  in the installed package. The viewer requires conventional
+  MONOCHROME2 CT in HU and excludes stored padding from limits and
+  hover values. Recheck earlier displays against the original units
+  and padding range. Unreadable or unsupported CT slices stop the
+  display. If dose loading fails, the CT remains visible without an
+  overlay. Check file access and the attributes named in the message.
+  Loading errors omit filenames and decoder text. The entered paths
+  remain visible. Keep them out of shared screenshots.
+  [PR #1885](https://github.com/pymedphys/pymedphys/pull/1885),
+  [#1907](https://github.com/pymedphys/pymedphys/pull/1907),
+  [#2754](https://github.com/pymedphys/pymedphys/pull/2754)
 
 ### Head & neck DVH constraint library
 
@@ -964,7 +990,6 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
 
 - `pymedphys trf detect` works again. Since the TRF decoder began reading each file's row layout from its header, in v0.40.0, the command has failed with `TypeError` before decoding anything. It now prints the header, any item parts that have no column name, and which of the known row layouts fit the file's table, and exits with an error when none do. An item part with no name does not hide the layouts that fit, so the command can show when a file from a newer linac software version needs only a new column name. [PR #2155](https://github.com/pymedphys/pymedphys/pull/2155)
 
-- **[Security]** The experimental Monaco anonymisation app now refuses a patient ID that would place the zip file it creates, and offers to delete, or the anonymised demographic file outside their folders, for example an ID containing `../`. Previously it used the patient ID in these paths without checking it. [PR #2146](https://github.com/pymedphys/pymedphys/pull/2146)
 - When PyMedPhys needs an optional dependency that is not installed, its error now names the extra that provides it and a command that works. It used to suggest the smallest extra whose list contained the name the code imported the package under, which was usually wrong: `pymedphys.gamma` suggested `[icom]`, which installs only NumPy, so the next missing package failed straight after, and `pymedphys gui` suggested `[cli]`. It now suggests `user`, which has the dependencies of every feature except the AI app, or `ai` or `tests` for a package only one of those has; for a development tool, it says to run `uv sync` in a source checkout. The command is quoted, so shells such as zsh do not expand the brackets, and it pins the installed release; a development version is told to install the extra from its source checkout instead of from PyPI. The error's `name` is now the missing package. `pymedphys gui` gives the same message when Streamlit is missing, instead of failing in the Streamlit subprocess. The [installation guide](https://docs.pymedphys.com/en/latest/users/get-started/installation-options.html) now explains these messages, and a new contributor page, *Lazy imports and optional dependencies*, describes how optional imports work and the rules for adding them. [PR #2143](https://github.com/pymedphys/pymedphys/pull/2143), [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
 - `inspect`, doctest, and `hasattr` checks of dunder attributes such as `__wrapped__` no longer raise `ModuleNotFoundError` on PyMedPhys modules when an optional dependency is missing; the attribute is reported as absent. Using the missing package still raises `ModuleNotFoundError` with the install instructions. The Mosaiq mock database modules now import `pandas` and `pymssql` only when used, so they can be imported without the `user` extra. [PR #2143](https://github.com/pymedphys/pymedphys/pull/2143)
 - Reading a Monaco file, or an iCOM file watched by the iCOM observer, now raises the error from opening the file when it cannot be opened, for example `FileNotFoundError`. The helper that opens these files without locking them replaced that error with `UnboundLocalError`. On Windows with pywin32 installed, a missing file was already reported by pywin32 before this point. [PR #2135](https://github.com/pymedphys/pymedphys/pull/2135)
@@ -1250,6 +1275,13 @@ We also thank the contributors who made these changes in separate pull requests.
   [PR #2683](https://github.com/pymedphys/pymedphys/pull/2683),
   [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
+
+Jeffrey D. Cooney protected the Monaco input tree and ZIP creation
+and helped keep filenames and decoder messages out of DICOM RT viewer
+loading errors.
+[PR #2749](https://github.com/pymedphys/pymedphys/pull/2749),
+[#2753](https://github.com/pymedphys/pymedphys/pull/2753),
+[#2754](https://github.com/pymedphys/pymedphys/pull/2754)
 
 #### Project news
 
