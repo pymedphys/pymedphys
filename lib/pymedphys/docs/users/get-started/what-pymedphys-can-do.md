@@ -60,6 +60,26 @@ or CLI automation.
 For iCom-oriented command line workflows, see the
 [iCom CLI reference](../ref/cli/icom.rst).
 
+### Experimental iView/iCOM alignment
+
+When `FRAME.DBF` is missing, the experimental iView/iCOM alignment utility
+reads one `_Frame.xml` file per selected series. A missing or unsafe patient
+ID or DICOM UID, an unsafe sequence, or a file that cannot be read within
+the database directory stops the entire selection. Use a separate copy of
+each frame XML file. The loader refuses multiple hard links even when
+both names are inside the database. Check the local export, its links,
+and read permissions. Keep the directory stable during loading.
+An empty sequence leaves that frame's JPG path blank.
+
+PyMedPhys reads up to **16 MiB** of XML and one extra byte to detect
+oversized files. A document exactly at the limit goes to the parser.
+A larger document stops the selection with a `ValueError` that omits
+the filename and contents. Check file sizes locally before retrying.
+This per-file limit bounds the initial read. Parsed data and other series
+use additional memory. Sizes in native Elekta exports may vary.
+The `FRAME.DBF` loader and the separate iView Database Explorer have
+their own readers.
+
 ## If you want to query or integrate with Mosaiq
 
 PyMedPhys exposes Mosaiq functionality in the library.

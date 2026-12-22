@@ -27,10 +27,6 @@ ROOT = Path(__file__).resolve().parents[2]
     "path, function",
     [
         (
-            "_experimental/streamlit/utilities/dbf.py",
-            "get_dbf_table",
-        ),
-        (
             "_experimental/streamlit/utilities/iview/_dbf.py",
             "_dbf_to_pandas_with_cache",
         ),

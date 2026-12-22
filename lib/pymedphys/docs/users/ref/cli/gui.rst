@@ -68,6 +68,10 @@ are refused even when both names are inside the export.
 Check the site, access permissions, and export layout if a record is
 missing. Obtain a fresh copy if in doubt.
 
+After replacing an export, confirm the identity against the source
+before selecting a plan. Other sessions also read the latest record
+when they next run the picker.
+
 Sessions and downloads
 ----------------------
 
@@ -80,6 +84,11 @@ verify and files with multiple hard links, including links within the
 export. XML previews accept up to 32 MiB, using XML encoding declarations
 and byte-order marks, with UTF-8 as the default. Use an approved local
 viewer for larger files.
+
+The Explorer opens a new DBF reader for each request. Check the
+configured location and the expected table name if a lookup fails.
+The error omits the path. Errors while reading records may still
+include details of the source. Keep diagnostics private.
 
 Experimental MOSAIQ Claude Chat uses the operator's shared
 ``ANTHROPIC_API_KEY`` when configured. Otherwise enter a key for the

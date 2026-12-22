@@ -728,6 +728,26 @@ stored as zeros count towards the mean.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880),
   [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
   [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793)
+- **iView/iCOM alignment.** When `FRAME.DBF` is missing, one unsafe
+  patient ID, DICOM UID, or frame sequence can stop the whole selection.
+  Check that each `_Frame.xml` resolves to a readable file inside the
+  database. Replace multiple hard links with separate copies.
+  A file over 16 MiB stops the selection before parsing, with
+  a `ValueError` that omits the filename and contents. Exactly 16 MiB
+  goes to the parser. Check the export size and XML encoding locally.
+  This PyMedPhys limit applies to each raw document. An empty sequence
+  still leaves the frame's JPG path missing. Verify the earlier series
+  and image selection before reusing an alignment if identifiers
+  contained path separators or links led outside the export.
+  [PR #2782](https://github.com/pymedphys/pymedphys/pull/2782),
+  [PR #2783](https://github.com/pymedphys/pymedphys/pull/2783)
+- **iView table lookups.** The experimental DBF reader now opens
+  headers afresh on each call. A missing table raises `FileNotFoundError`
+  without the source path. Check the configured directory and table
+  name. The Explorer's file lists and the alignment utility's parsed
+  tables still have separate caches within each session. Handle
+  later record-reading errors privately.
+  [PR #2791](https://github.com/pymedphys/pymedphys/pull/2791)
 - **iView Database Explorer.** The experimental Explorer skips XML
   and JPG files it cannot verify inside the export, including files with
   multiple hard links. Use separate copies and keep that tree stable
@@ -897,6 +917,11 @@ stored as zeros count towards the mean.
   several people use the apps at once.
   [PR #2702](https://github.com/pymedphys/pymedphys/pull/2702),
   [PR #2781](https://github.com/pymedphys/pymedphys/pull/2781)
+- **[Privacy]** The Monaco plan picker could reuse an earlier name
+  after an export changed. Each session now checks the record on
+  every selection. Verify the identity against the source before
+  using a plan after replacing an export.
+  [PR #2774](https://github.com/pymedphys/pymedphys/pull/2774)
 - **[Security]** MOSAIQ Claude Chat keeps user-entered keys and
   clients in the current session. A configured server key still
   applies to everyone. Allow for separate connection pools when several
@@ -1287,6 +1312,13 @@ We also thank the contributors who made these changes in separate pull requests.
   [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793),
   [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795),
   [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
+- Jeffrey D. Cooney also checked iView frame paths, limited the size
+  of frame XML reads, removed caching of DBF readers, and added checks
+  against sharing Monaco names between sessions.
+  [PR #2774](https://github.com/pymedphys/pymedphys/pull/2774),
+  [PR #2782](https://github.com/pymedphys/pymedphys/pull/2782),
+  [PR #2783](https://github.com/pymedphys/pymedphys/pull/2783),
+  [PR #2791](https://github.com/pymedphys/pymedphys/pull/2791)
 - Jeffrey also limited reuse of Mosaiq connections to the current
   Streamlit session and removed shared caching of query rows in the
   Mosaiq to CSV app. Sites still control access to the database.
