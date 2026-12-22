@@ -984,9 +984,13 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   linked conflict folders, and final symlinks. It writes a temporary file
   before installing each object without replacement. On POSIX, check hard
   link support and access to new owner-only files. On Windows, check the
-  folder permissions. At a given destination, matching datasets keep the
-  existing file and its encoding. Check for reused instance UIDs across
-  destinations separately. The listener refuses a duplicate if the file's media
+  folder permissions. At a given destination, matching datasets with the
+  same known native byte order keep the existing file and its encoding.
+  In 0.41.0, identical pixel bytes in opposite byte orders could lead
+  to one file replacing another even when they represented different doses.
+  Recheck affected receipts against the originals. The listener now
+  retains the second object as a conflict. Check for reused instance UIDs
+  across destinations separately. It refuses a duplicate if the file's media
   storage SOP class or instance UID is missing or inconsistent.
   Inspect the `orphan` directory before retrying a conflict. Each retry
   can add another copy. Check for temporary files after an interruption.
