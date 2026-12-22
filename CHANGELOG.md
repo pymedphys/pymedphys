@@ -12,6 +12,14 @@ This project adheres to
 
 ## Unreleased
 
+### DICOM sender connection cleanup
+
+The DICOM sender releases an established association even when an input file
+cannot be read, an input has the wrong type, or an echo or storage request
+raises an exception. Repeated failed operations no longer leave these
+connections open until their network timeout.
+[PR #2712](https://github.com/pymedphys/pymedphys/pull/2712)
+
 ### Idle DICOM listeners yield CPU time
 
 The DICOM listener command sleeps while its background server handles requests,
