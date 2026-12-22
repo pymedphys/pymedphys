@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -76,39 +77,41 @@ def keys(uuid: str) -> list[str]:
             return found
 
 
+def _safe_filename(name: str) -> bool:
+    """Allow a single ordinary filename, including when run on Windows."""
+    if not name or name.startswith(".") or name.endswith((" ", ".")):
+        return False
+    if any(c in '<>:"/\\|?*' or ord(c) < 32 or ord(c) == 127 for c in name):
+        return False
+
+    # Windows checks the part before the first dot, ignoring trailing spaces.
+    stem = name.partition(".")[0].rstrip(" ").upper()
+    return not re.fullmatch(
+        r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]", stem
+    )
+
+
 def fetch(uuid: str, out: pathlib.Path) -> int:
     """Download one series into ``out / uuid``, and return its file count."""
     if not _UUID.fullmatch(uuid):
-        raise SystemExit(f"Not a series UUID: {uuid!r}.")
+        raise SystemExit("Not a series UUID.")
     folder = out / uuid
     folder.mkdir(parents=True, exist_ok=False)
     names = keys(uuid)
     if not names:
-        raise SystemExit(f"The bucket holds nothing for series {uuid}.")
+        raise SystemExit("The bucket holds nothing for this series.")
 
     # S3 keys are hierarchical; flattening them to basename can silently
     # overwrite another DICOM object. Check the *whole listing* before any
     # download starts, including case-insensitive collisions on Windows.
-    # Keep untrusted object names from mapping to Windows devices or streams.
-    windows_device = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", re.I)
     seen: set[str] = set()
     for key in names:
         name = key.rsplit("/", 1)[-1]
-        if (
-            not key.startswith(f"{uuid}/")
-            or not name
-            or name.startswith(".")
-            or "/" in name
-            or "\\" in name
-            or ":" in name
-            or name.endswith((" ", "."))
-            or windows_device.fullmatch(name)
-            or any(ord(char) < 32 or ord(char) == 127 for char in name)
-        ):
-            raise SystemExit(f"Unexpected object name in series {uuid}.")
+        if not key.startswith(f"{uuid}/") or not _safe_filename(name):
+            raise SystemExit("Unexpected object name in series.")
         folded = name.casefold()
         if folded in seen:
-            raise SystemExit(f"Colliding object names in series {uuid}.")
+            raise SystemExit("Colliding object names in series.")
         seen.add(folded)
 
     def download(key: str) -> None:

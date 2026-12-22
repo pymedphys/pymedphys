@@ -23,14 +23,26 @@ UUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
         ([f"{UUID}/CT.dcm", f"{UUID}/ct.DCM"], "Colliding"),
         ([f"{UUID}/CT.dcm", "other-prefix/OTHER.dcm"], "Unexpected"),
         ([f"{UUID}/.hidden"], "Unexpected"),
-        ([f"{UUID}/CON.dcm"], "Unexpected"),
-        ([f"{UUID}/prn"], "Unexpected"),
-        ([f"{UUID}/LPT1.DCM"], "Unexpected"),
-        ([f"{UUID}/alternate:stream.dcm"], "Unexpected"),
-        ([f"{UUID}/image.dcm "], "Unexpected"),
-        ([f"{UUID}/image.dcm."], "Unexpected"),
-        ([f"{UUID}/image\\nname.dcm"], "Unexpected"),
-        ([f"{UUID}/image\\x7fname.dcm"], "Unexpected"),
+        *[
+            ([f"{UUID}/first.dcm", f"{UUID}/{name}"], "Unexpected")
+            for name in (
+                "CON.dcm",
+                "prn",
+                "LPT1.DCM",
+                "com¹.dcm",
+                "Lpt²",
+                "COM³ .extra.dcm",
+                "conin$",
+                "CONOUT$.dcm",
+                "aux .more.dcm",
+                "alternate:stream.dcm",
+                "image.dcm ",
+                "image.dcm.",
+                "image\nname.dcm",
+                "image\x7fname.dcm",
+                *(f"image{mark}name.dcm" for mark in '<>"\\|?*'),
+            )
+        ],
     ],
 )
 def test_rejects_unsafe_listing_before_any_download(
@@ -48,10 +60,10 @@ def test_rejects_unsafe_listing_before_any_download(
 
 
 def test_distinct_object_names_are_downloaded(tmp_path, monkeypatch):
-    objects = [f"{UUID}/first.dcm", f"{UUID}/second.dcm"]
+    objects = [f"{UUID}/first.dcm", f"{UUID}/COM10.dcm"]
     monkeypatch.setattr(IDCMODULE, "keys", lambda _uuid: objects)
     monkeypatch.setattr(IDCMODULE, "_get", lambda url: url.encode("ascii"))
 
     assert IDCMODULE.fetch(UUID, tmp_path) == 2
     assert (tmp_path / UUID / "first.dcm").is_file()
-    assert (tmp_path / UUID / "second.dcm").is_file()
+    assert (tmp_path / UUID / "COM10.dcm").is_file()
