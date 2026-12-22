@@ -12,6 +12,10 @@ This project adheres to
 
 ## Unreleased
 
+### Bounded TRF logfile import
+
+MetersetMap now refuses TRF input files over 512 MiB and re-reads patient logfile data for each request instead of sharing a process-wide cache. Sites with larger logfiles must review that limit. [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789)
+
 ### Before upgrading from 0.41.0
 
 **Some 0.41.0 calculations returned incorrect results without a warning.
