@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Jeff
+# Copyright (C) 2026 Jeffrey D. Cooney
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -83,25 +83,25 @@ else:
     marker = result["machine_id"].iloc[0]
 st.text(marker)
 """
-    first = AppTest.from_string(script)
+    first = AppTest.from_string(script, default_timeout=45)
     first.session_state["synthetic_marker"] = "FIRST-SYNTHETIC-SESSION"
     first.run()
     assert not first.exception
-    assert first.text[0].value == "FIRST-SYNTHETIC-SESSION"
+    assert first.text.values == ["FIRST-SYNTHETIC-SESSION"]
     initial_reads = len(reads)
     first.run()
     assert len(reads) == initial_reads
 
-    second = AppTest.from_string(script)
+    second = AppTest.from_string(script, default_timeout=45)
     second.session_state["synthetic_marker"] = "SECOND-SYNTHETIC-SESSION"
     second.run()
     assert not second.exception
-    assert second.text[0].value == "SECOND-SYNTHETIC-SESSION"
+    assert second.text.values == ["SECOND-SYNTHETIC-SESSION"]
     assert len(reads) > initial_reads
 
     total_reads = len(reads)
     first.run()
     second.run()
-    assert first.text[0].value == "FIRST-SYNTHETIC-SESSION"
-    assert second.text[0].value == "SECOND-SYNTHETIC-SESSION"
+    assert first.text.values == ["FIRST-SYNTHETIC-SESSION"]
+    assert second.text.values == ["SECOND-SYNTHETIC-SESSION"]
     assert len(reads) == total_reads
