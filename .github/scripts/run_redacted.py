@@ -12,15 +12,15 @@ and, on an exception other than ``SystemExit``, prints only the exception's
 type and, for each frame of its traceback, the code's location: a path
 inside an installed package or this checkout, a line number, and a function
 name, never a message or a value. The caller sends standard error, where
-libraries log, to a private file. String-valued SystemExit messages are withheld,
-since a dependency may quote a sensitive identifier in a refusal.
+libraries log, to a private file. A non-integer SystemExit message is
+withheld because a dependency can include sensitive details in a refusal.
 
 A library can also log to standard output, so ``--private-stdout`` sends
 the module's standard output, and that of any process it starts, to a
 private file too, while this script's own report of a refusal or a crash
 still goes to the original standard output.
 
-Exit status: the module's own; 2 when its ``main`` raised.
+Exit status is the module's own, 1 for a refusal with a message, or 2 if its ``main`` raised.
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ def run(
     except SystemExit as error:
         # A dependency can raise SystemExit with patient text or a file path.
         # Treat it as untrusted just like every other exception message.
-        if isinstance(error.code, str):
+        if error.code is not None and not isinstance(error.code, int):
             print(
                 "Command refused; message withheld.",
                 file=report or sys.stdout,
@@ -118,7 +118,6 @@ def private_stdout(path: str) -> TextIO:
     there too.
     """
     sys.stdout.flush()
-    original = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8")
     # Benchmark output can contain clinical identifiers. Create its private
     # file with owner-only permissions, even if the process umask is permissive.
     # Refuse an existing symlink where the platform supports O_NOFOLLOW.
@@ -126,14 +125,23 @@ def private_stdout(path: str) -> TextIO:
     with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as private:
         if os.name != "nt":
             os.fchmod(private.fileno(), 0o600)
-        os.dup2(private.fileno(), sys.stdout.fileno())
+        original = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8")
+        try:
+            os.dup2(private.fileno(), sys.stdout.fileno())
+        except OSError:
+            original.close()
+            raise
     return original
 
 
 def _main(argv: Sequence[str]) -> int:
     report = None
     if argv[:1] == ["--private-stdout"] and len(argv) >= 2:
-        report = private_stdout(argv[1])
+        try:
+            report = private_stdout(argv[1])
+        except OSError:
+            print("Could not open private benchmark output.", file=sys.stderr)
+            return CRASHED
         argv = argv[2:]
     if not argv:
         raise SystemExit(
