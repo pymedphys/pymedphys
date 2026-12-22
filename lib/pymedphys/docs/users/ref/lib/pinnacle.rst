@@ -33,23 +33,24 @@ A Store block is recognised only at the start of a line, outside a quoted value
 and outside a ``/* ... */`` comment, so that a line reading ``Store = {`` inside
 a multiline text field, such as a patient comment, stays part of that text.
 Braces inside quoted values and comments are not counted when looking for where
-a block ends, and a comment after a closing brace is allowed.
+a block ends. A comment after the final brace must end on the same line.
+Otherwise text in the comment could replace a prescription field.
 
-The reader refuses a file, with a ``ValueError``, rather than guess, when:
+The reader raises ``ValueError`` if a block has no clear end, closes at a
+smaller indentation than its opening line, or ends with an unfinished
+comment or quoted string. Two file boundaries also matter.
 
-- the end of a Store block cannot be found, for example because the file ends
-  inside it, or because it closes at a smaller indentation than the line that
-  opened it;
-- a Store block opens on the first line of a file that holds several trials, as
-  the file is split at each copy of its first line;
-- a Store block closes on the last line of the file. The reader leaves out the
-  last line of every file, so give such a file a line after the block or
-  remove the block.
+- In a file with more than one line, the first line must not open a
+  multiline Store block. The reader uses repetitions of the first line
+  to split trials.
+- A multiline Store block must close before the last physical line of
+  the file. The reader omits that line.
 
-These rules come from the layout of the Store blocks that the tests use, which
-follow the example in `issue 1555 <https://github.com/pymedphys/pymedphys/issues/1555>`__. A layout beyond that, for example a Store
-block whose lines are not indented as in that example, is not covered, and an
-export of such a file should be checked.
+The synthetic tests follow the example in
+`issue 1555 <https://github.com/pymedphys/pymedphys/issues/1555>`__.
+Other layouts, including ``Store ={`` without a space before the brace,
+are outside this rule. Check the trials, beams, and prescription against
+the original plan before using an export.
 
 ***
 API

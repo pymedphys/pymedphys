@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -163,6 +164,30 @@ def test_store_blocks_leave_the_rest_unchanged(tmp_path, store_block):
     assert [beam["Name"] for beam in first["BeamList"]] == ["1", "2"]
     assert [beam["PrescriptionName"] for beam in first["BeamList"]] == ["rx", "rx"]
     assert [beam["Name"] for beam in second["BeamList"]] == ["3"]
+
+
+@pytest.mark.parametrize("block", ["Store = { };", "Store = {\n};"])
+@pytest.mark.parametrize(
+    "continued",
+    [
+        " /* note\nNumberOfFractions = 5;\n*/\n",
+        ' "note\nNumberOfFractions = 5;\n";\n',
+    ],
+)
+def test_text_after_store_must_end_on_the_same_line(tmp_path, block, continued):
+    # The real count is 25. Removing the first line of a comment can turn
+    # the next line into a duplicate YAML key, replacing the count with 5.
+    template = """\
+Trial ={
+  Prescription ={
+    NumberOfFractions = 25;
+    STORE
+  };
+};
+"""
+    path = _write(tmp_path / "plan.Trial", template, block + continued)
+    with pytest.raises(ValueError, match="where a Store block ends"):
+        pinn_to_dict(path)
 
 
 @pytest.mark.parametrize(

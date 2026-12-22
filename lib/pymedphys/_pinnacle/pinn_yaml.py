@@ -155,12 +155,15 @@ def convert_to_yaml(data):
         # that line does not change. A block that closes at a smaller indent
         # than its first line, that never closes, or whose count of "{" less
         # "}" falls below zero would take the lines around it with it, so such
-        # a block is refused. A Store line that also closes its braces opens no
-        # block: it is dropped below, with every other line that holds a "}".
+        # a block is refused. Dropping the start of a continued comment or
+        # string would expose its remaining lines as fields in the parent.
         if store_depth > 0:
             store_depth += balance
             indent = len(re.match(r"^\s*", line).group())
-            if store_depth < 0 or (store_depth == 0 and indent < store_indent):
+            if store_depth < 0 or (
+                store_depth == 0
+                and (indent < store_indent or in_string or in_block_comment)
+            ):
                 raise ValueError(STORE_BLOCK_WITHOUT_END)
             continue
 
@@ -168,11 +171,14 @@ def convert_to_yaml(data):
             not (line_starts_in_string or line_starts_in_comment or in_comment)
             and not re.search(r"^\/\*", line)
             and STORE_BLOCK_START.search(line)
-            and balance > 0
         ):
-            store_depth = balance
-            store_indent = len(re.match(r"^\s*", line).group())
-            continue
+            if balance > 0:
+                store_depth = balance
+                store_indent = len(re.match(r"^\s*", line).group())
+                continue
+            if in_string or in_block_comment:
+                raise ValueError(STORE_BLOCK_WITHOUT_END)
+            # Leave self-contained one-line blocks to the existing rewrite.
 
         # Remove comment lines
         if re.search(r"^\/\*", line) or in_comment:
