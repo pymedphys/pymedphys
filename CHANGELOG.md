@@ -12,6 +12,10 @@ This project adheres to
 
 ## Unreleased
 
+### Pseudonymised ZIP downloads avoid unsafe HTML
+
+The DICOM Pseudonymisation app now uses Streamlit's native ZIP download control instead of interpolating a filename and base64 archive into unsafe HTML markup. Suggested download filenames are restricted to the basename. The archive contents are unchanged. [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795)
+
 ### DICOM RT plans are reread when requested
 
 MetersetMap now reloads exported DICOM RT Plans from disk instead of caching datasets by their filename. Replacing an export with a revised plan under the same filename is therefore reflected on subsequent requests, and patient-bearing plans are not retained in the process-wide cache. [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793)
