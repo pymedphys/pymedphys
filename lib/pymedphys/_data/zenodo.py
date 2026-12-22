@@ -17,7 +17,11 @@ def get_zenodo_file_urls(record_name):
     files = get_all_zenodo_file_data(record_name)
     urls = {}
     for record in files:
-        if not isinstance(record, dict) or not isinstance(record.get("key"), str):
+        if (
+            not isinstance(record, dict)
+            or not isinstance(record.get("key"), str)
+            or record["key"] in urls
+        ):
             raise ValueError("Unsafe Zenodo file path")
         urls[record["key"]] = record["links"]["self"]
 

@@ -19,16 +19,19 @@ import contextlib
 import functools
 import hashlib
 import importlib.util
+import itertools
 import json
 import logging
 import os
 import pathlib
 import re
 import tempfile
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Iterable, Iterator
 from http import HTTPStatus
 
 from pymedphys._imports import tqdm
@@ -444,7 +447,7 @@ def _unsafe_component(part: str) -> bool:
     return (
         not part
         or part.endswith((" ", "."))
-        or re.search(r'[<>:"\\|?*\x00-\x1f]', part) is not None
+        or re.search(r'[<>:"\\|?*\x00-\x1f\ud800-\udfff]', part) is not None
         or _WINDOWS_DEVICE.fullmatch(part.partition(".")[0].rstrip(" ").upper())
         is not None
     )
@@ -462,6 +465,31 @@ def _safe_zenodo_cache_component(value, description):
         raise ValueError("Unsafe Zenodo file path")
 
     return path
+
+
+def _zenodo_destinations(path: pathlib.Path) -> Iterator[pathlib.Path]:
+    """Reserve each file, its lock, and the whole managed extraction tree."""
+    yield path
+    yield _sidecar_path(path, DOWNLOAD_LOCK_SUFFIX)
+    if path.suffix == ".zip":
+        directory = path.with_suffix("")
+        yield directory
+        yield _sidecar_path(directory, EXTRACTION_LOCK_SUFFIX)
+        yield _sidecar_path(directory, EXTRACTED_ARCHIVE_MARKER)
+
+
+def _check_zenodo_destinations(paths: Iterable[pathlib.Path]) -> None:
+    # Compare components so that x conflicts with x/y but does not block xy.
+    # Sorting puts a duplicate or the first descendant immediately after
+    # its reserved destination. Use the same conservative rule on every OS.
+    destinations = sorted(
+        tuple(unicodedata.normalize("NFC", part.casefold()) for part in target.parts)
+        for path in paths
+        for target in _zenodo_destinations(path)
+    )
+    for current, following in itertools.pairwise(destinations):
+        if following[: len(current)] == current:
+            raise ValueError("Unsafe Zenodo file path")
 
 
 def zenodo_data_paths(
@@ -493,6 +521,8 @@ def zenodo_data_paths(
         If the record or any file name is unsafe, including a reserved
         Windows name or a component ending in a space or period. This
         includes the extraction directory derived from a ZIP name.
+        Also raised for conflicting files, lock names, or extraction
+        destinations after case folding and Unicode normalisation.
 
     Notes
     -----
@@ -502,11 +532,13 @@ def zenodo_data_paths(
     """
     relative_record_path = _safe_zenodo_cache_component(record_name, "record")
     file_urls = zenodo.get_zenodo_file_urls(record_name)
-    safe_files = []
-    for name, url in file_urls.items():
-        path = _safe_zenodo_cache_component(name, "file")
-        if filenames is None or name in filenames:
-            safe_files.append((path, url))
+    paths = {name: _safe_zenodo_cache_component(name, "file") for name in file_urls}
+    _check_zenodo_destinations(paths.values())
+    safe_files = [
+        (path, file_urls[name])
+        for name, path in paths.items()
+        if filenames is None or name in filenames
+    ]
 
     logging.debug("Selected %d Zenodo file(s)", len(safe_files))
 

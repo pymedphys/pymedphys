@@ -760,8 +760,11 @@ stored as zeros count towards the mean.
   `pymedphys.zenodo_data_paths` checks the record name, every file key,
   and ZIP extraction names before writing, even for a subset. Check the
   full listing for non-text keys, backslashes, empty components, trailing
-  spaces or periods, and Windows-reserved names. A Zenodo catalogue larger
-  than 8 MiB is refused. Ask the record owner to correct the names or
+  spaces or periods, and Windows-reserved names. Give each file a distinct
+  destination after case folding and Unicode normalisation. Keep other
+  files out of ZIP extraction directories and avoid collisions with cache
+  locks or extraction markers. A Zenodo catalogue larger than 8 MiB is
+  refused. Ask the record owner to correct the names or
   provide a smaller listing. Use a trusted cache directory without links.
   [PR #2756](https://github.com/pymedphys/pymedphys/pull/2756),
   [PR #2801](https://github.com/pymedphys/pymedphys/pull/2801),

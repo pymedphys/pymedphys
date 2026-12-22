@@ -35,6 +35,7 @@ from pymedphys._data import download
         "C:/escape.bin",
         "file" + chr(0) + ".bin",
         "file\t.bin",
+        "bad\ud800.bin",
         "nested/.. /file.bin",
         "nested/alias.",
         "nested/tail ",
@@ -112,3 +113,50 @@ def test_non_text_metadata_is_rejected_before_mapping(monkeypatch, key):
     download.zenodo.get_zenodo_file_urls.cache_clear()
     with pytest.raises(ValueError, match="Unsafe Zenodo file path"):
         download.zenodo_data_paths("invalid-key", check_hash=False)
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ("Private.bin", "private.BIN"),
+        ("nested/É", "NESTED/E\u0301"),
+        ("x", "x/y"),
+        ("nested/a/b", "NESTED/A"),
+        ("file", ".FILE.pymedphys-download-lock"),
+        ("a.zip", "a"),
+        ("series/data.zip", "series/data/entry"),
+        ("a.zip", ".a.pymedphys-extraction-lock"),
+        ("series/.a.pymedphys-extracted-archive-sha1", "series/a.zip"),
+    ],
+)
+def test_unselected_destinations_must_be_distinct(monkeypatch, first, second):
+    names = ["safe.bin", first, second]
+    monkeypatch.setattr(
+        download.zenodo, "get_zenodo_file_urls", lambda _: dict.fromkeys(names)
+    )
+    monkeypatch.setattr(download, "get_data_dir", lambda: pytest.fail("cache access"))
+    with pytest.raises(ValueError, match="^Unsafe Zenodo file path$"):
+        download.zenodo_data_paths("record", filenames=["safe.bin"])
+
+
+def test_duplicate_file_keys_are_rejected_before_mapping(monkeypatch):
+    files = [
+        {"key": "repeated", "links": {"self": f"https://example.invalid/{i}"}}
+        for i in range(2)
+    ]
+    monkeypatch.setattr(download.zenodo, "get_all_zenodo_file_data", lambda _: files)
+    monkeypatch.setattr(download, "get_data_dir", lambda: pytest.fail("cache access"))
+    download.zenodo.get_zenodo_file_urls.cache_clear()
+    with pytest.raises(ValueError, match="^Unsafe Zenodo file path$"):
+        download.zenodo_data_paths("duplicate-keys")
+
+
+def test_similar_names_keep_the_original_selection_and_order(tmp_path, monkeypatch):
+    names = ["x", "xy/a", "xy/b", "y"]
+    monkeypatch.setattr(
+        download.zenodo, "get_zenodo_file_urls", lambda _: dict.fromkeys(names)
+    )
+    monkeypatch.setattr(download, "get_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(download, "data_path", lambda path, **_: path.as_posix())
+    selected = download.zenodo_data_paths("record", filenames=["xy/b", "x", "XY/A"])
+    assert selected == ["record/x", "record/xy/b"]
