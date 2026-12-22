@@ -136,8 +136,8 @@ def test_empty_bin_file_has_no_projections(tmp_path):
 class _ShortReads(io.BytesIO):
     """A non-seekable binary stream whose reads split leaves and rows."""
 
-    def read(self, size=-1):
-        assert 0 < size <= 64 * 1024
+    def read(self, size: int | None = -1) -> bytes:
+        assert size is not None and 0 < size <= 64 * 1024
         return super().read(min(size, 7))
 
     def seekable(self):
@@ -167,7 +167,7 @@ def test_short_reads_reject_a_partial_final_row():
 
 def test_late_read_error_withholds_input_path():
     class Interrupted(io.BytesIO):
-        def read(self, size=-1):
+        def read(self, size: int | None = -1) -> bytes:
             if self.tell():
                 raise OSError(5, "synthetic detail", "synthetic-private.bin")
             return super().read(size)
