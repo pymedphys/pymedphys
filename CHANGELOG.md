@@ -12,6 +12,14 @@ This project adheres to
 
 ## Unreleased
 
+### Monaco patient-name cache limited to one Streamlit session
+
+The Monaco plan picker now caches patient names within each Streamlit session
+rather than sharing cached names between sessions requesting the same path.
+Reruns in the same session still reuse the cached result. Filesystem access,
+other caches, and clinical calculations are unchanged.
+[PR #2774](https://github.com/pymedphys/pymedphys/pull/2774)
+
 ### Clinical DBF tables are no longer globally cached
 
 The experimental iView DBF loader no longer caches clinical table objects between Streamlit sessions. Missing-file errors now omit filesystem paths that could contain patient identifiers. [PR #2791](https://github.com/pymedphys/pymedphys/pull/2791)

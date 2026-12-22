@@ -180,6 +180,6 @@ def _ordinary_directory(path):
     return not path.is_symlink() and not path.is_junction() and path.is_dir()
 
 
-@st.cache_data
+@st.cache_data(scope="session")
 def read_monaco_patient_name(monaco_patient_directory):
     return mnc_patient.read_patient_name(monaco_patient_directory)
