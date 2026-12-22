@@ -28,6 +28,7 @@ import types
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
+from decimal import Decimal
 from unittest.mock import Mock, call
 
 from pymedphys._imports import psutil, pydicom, pynetdicom, pytest
@@ -618,6 +619,128 @@ def test_dicom_listener_refuses_symlinked_destination(tmp_path, test_dataset, da
         assert external.read_bytes() == b"synthetic file"
 
 
+def _receive_together(listener, events, monkeypatch):
+    """Make both associations reach the first install before either can win."""
+    writers = threading.Barrier(2, timeout=30)
+    attempts = []
+
+    def simultaneous_install(staged, destination):
+        if destination.suffix == ".dcm":
+            attempts.append(destination)
+            writers.wait()
+        _install_stored_object(staged, destination)
+
+    monkeypatch.setattr(listen, "_install_stored_object", simultaneous_install)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(listener.on_c_store, events))
+    assert [result.Status for result in results] == [0, 0]
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+
+
+def _dose_event(syntax):
+    dose = pydicom.Dataset()
+    dose.PatientID = "SYNTHETIC"
+    dose.StudyInstanceUID = "1.2.3.1"
+    dose.SeriesInstanceUID = "1.2.3.2"
+    dose.SOPInstanceUID = "1.2.3.3"
+    dose.SOPClassUID = pydicom.uid.RTDoseStorage
+    dose.Modality = "RTDOSE"
+    dose.DoseUnits = "GY"
+    dose.DoseGridScaling = "0.01"
+    dose.Rows = dose.Columns = dose.SamplesPerPixel = 1
+    dose.PhotometricInterpretation = "MONOCHROME2"
+    dose.BitsAllocated = dose.BitsStored = 16
+    dose.HighBit = 15
+    dose.PixelRepresentation = 0
+    # Same raw word, different integer under the two negotiated byte orders.
+    dose.add_new(0x7FE00010, "OW", b"\x01\x00")
+    return types.SimpleNamespace(
+        dataset=dose, context=types.SimpleNamespace(transfer_syntax=syntax)
+    )
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize("order", ["little-first", "big-first", "concurrent"])
+def test_receiver_preserves_different_doses_with_identical_pixel_bytes(
+    tmp_path, monkeypatch, order
+):
+    listener = DicomListener(storage_directory=tmp_path)
+    little = pydicom.uid.ExplicitVRLittleEndian
+    big = pydicom.uid.ExplicitVRBigEndian
+    events = [_dose_event(little), _dose_event(big)]
+    assert events[0].dataset.to_json() == events[1].dataset.to_json()
+    if order == "concurrent":
+        _receive_together(listener, events, monkeypatch)
+    else:
+        if order == "big-first":
+            events.reverse()
+        assert listener.on_c_store(events[0]).Status == 0
+        (target,) = tmp_path.rglob("*.dcm")
+        original = target.read_bytes()
+        assert pydicom.dcmread(target).to_json() == events[1].dataset.to_json()
+        assert listener.on_c_store(events[0]).Status == 0
+        assert list(target.parent.iterdir()) == [target]
+        assert listener.on_c_store(events[1]).Status == 0
+        assert target.read_bytes() == original
+
+    (target,) = tmp_path.rglob("*.dcm")
+    (conflict,) = (target.parent / "orphan").iterdir()
+    doses = {}
+    for path in (target, conflict):
+        stored = pydicom.dcmread(path)
+        syntax = stored.file_meta.TransferSyntaxUID
+        assert stored.file_meta.MediaStorageSOPClassUID == pydicom.uid.RTDoseStorage
+        assert stored.file_meta.MediaStorageSOPInstanceUID == stored.SOPInstanceUID
+        assert stored.DoseUnits == "GY"
+        value = int.from_bytes(stored.PixelData, {little: "little", big: "big"}[syntax])
+        doses[syntax] = value * Decimal(str(stored.DoseGridScaling))
+    assert doses == {little: Decimal("0.01"), big: Decimal("2.56")}
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_receiver_keeps_original_across_little_endian_dose_retransmissions(tmp_path):
+    listener = DicomListener(storage_directory=tmp_path)
+    event = _dose_event(pydicom.uid.ImplicitVRLittleEndian)
+    assert listener.on_c_store(event).Status == 0
+    (target,) = tmp_path.rglob("*.dcm")
+    original = target.read_bytes()
+    for syntax in (
+        pydicom.uid.ExplicitVRLittleEndian,
+        pydicom.uid.DeflatedExplicitVRLittleEndian,
+    ):
+        assert listener.on_c_store(_dose_event(syntax)).Status == 0
+        assert target.read_bytes() == original
+        assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize("syntax", [None, "2.25.42", pydicom.uid.JPEGBaseline8Bit])
+def test_receiver_retains_incoming_dose_when_stored_encoding_is_uncertain(
+    tmp_path, monkeypatch, syntax
+):
+    listener = DicomListener(storage_directory=tmp_path)
+    event = _dose_event(pydicom.uid.ExplicitVRLittleEndian)
+    assert listener.on_c_store(event).Status == 0
+    (target,) = tmp_path.rglob("*.dcm")
+    original = target.read_bytes()
+    stored = pydicom.dcmread(target)
+    if syntax is None:
+        del stored.file_meta.TransferSyntaxUID
+    else:
+        stored.file_meta.TransferSyntaxUID = syntax
+    with monkeypatch.context() as patch:
+        patch.setattr(pydicom, "dcmread", lambda _: stored)
+        assert listener.on_c_store(event).Status == 0
+    assert target.read_bytes() == original
+    (conflict,) = (target.parent / "orphan").iterdir()
+    copy = pydicom.dcmread(conflict)
+    assert copy.file_meta.TransferSyntaxUID == event.context.transfer_syntax
+    assert copy.PixelData == event.dataset.PixelData
+
+
 def _store_event(dataset):
     return types.SimpleNamespace(
         dataset=dataset,
@@ -750,18 +873,8 @@ def test_simultaneous_transfers_keep_both_distinct_datasets(
     if different:
         other.Manufacturer = "Changed"
     target = _build_hierarchical_path_to_plan(tmp_path, test_dataset)
-    writers = threading.Barrier(2, timeout=30)
-
-    def simultaneous_install(staged, destination):
-        if destination == target:
-            writers.wait()
-        _install_stored_object(staged, destination)
-
-    monkeypatch.setattr(listen, "_install_stored_object", simultaneous_install)
     events = [_store_event(test_dataset), _store_event(other)]
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(listener.on_c_store, events))
-    assert [result.Status for result in results] == [0, 0]
+    _receive_together(listener, events, monkeypatch)
     assert target.is_file()
     if different:
         (conflict,) = (target.parent / "orphan").iterdir()

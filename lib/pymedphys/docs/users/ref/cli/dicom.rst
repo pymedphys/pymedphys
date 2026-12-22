@@ -32,13 +32,19 @@ patient, study, series, SOP class prefix, and SOP instance. It does not
 search other folders or prefixes for a reused SOP Instance UID. Check the
 source if an instance arrives under different identifiers.
 
-A repeated object at this path with the same dataset keeps the existing file
-and its transfer syntax. If the file's media storage SOP class or instance
-UID is missing or inconsistent, the listener refuses the duplicate. Check
-the stored file before retrying. A different dataset for the same path
-goes into the series' ``orphan`` folder. Each conflicting transfer creates
-a new file there, including a retry of a previous conflict. Check this
-folder and available space before resending.
+When pydicom's dataset JSON matches, the listener checks the stored media
+storage SOP class and instance UIDs. It refuses the transfer if either is
+missing or inconsistent. Check the stored file before retrying.
+
+The listener keeps one copy when the datasets match and both transfer
+syntaxes use the same known native byte order. For example, a retransmission
+with explicit VR can keep the original implicit VR little-endian file.
+Changing byte order can change a dose even when the pixel bytes match.
+The listener therefore saves a separate file in the series' ``orphan``
+folder when the byte order changes, the encoding cannot be compared, or
+the datasets differ. It does not convert pixels to decide whether two
+images are equivalent. Each conflicting transfer creates a new file,
+including a retry. Check this folder and available space before resending.
 
 The ``dicom send`` command checks communication with C-ECHO on a
 separate connection before reading the files. If verification fails,
