@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020 University of New South Wales & Ingham Institute
 # Copyright (C) 2020 Stuart Swerdloff and Simon Biggs
@@ -582,13 +583,16 @@ def test_dicom_sender_cli(test_dataset):
 
 
 @pytest.mark.pydicom
-def test_dicom_listener_refuses_symlinked_destination(tmp_path, test_dataset):
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize("dangling", [False, True])
+def test_dicom_listener_refuses_symlinked_destination(tmp_path, test_dataset, dangling):
     storage = tmp_path / "storage"
     storage.mkdir()
     series = hierarchical_dicom_storage_directory(storage, test_dataset)
     series.mkdir(parents=True)
     external = tmp_path / "external.dcm"
-    external.write_bytes(b"synthetic file")
+    if not dangling:
+        external.write_bytes(b"synthetic file")
     destination = series / f"RP.{test_dataset.SOPInstanceUID}.dcm"
     try:
         destination.symlink_to(external)
@@ -604,10 +608,14 @@ def test_dicom_listener_refuses_symlinked_destination(tmp_path, test_dataset):
 
     result = listener.on_c_store(event)
     assert result.Status == 0xA700
-    assert external.read_bytes() == b"synthetic file"
+    if dangling:
+        assert not external.exists()
+    else:
+        assert external.read_bytes() == b"synthetic file"
 
 
 @pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
 def test_dicom_listener_duplicate_never_rewrites_existing_file(
     tmp_path, test_dataset, monkeypatch
 ):
@@ -625,3 +633,73 @@ def test_dicom_listener_duplicate_never_rewrites_existing_file(
 
     monkeypatch.setattr(pydicom.FileDataset, "save_as", reject_rewrite)
     assert listener.on_c_store(event).Status == 0x0000
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_dicom_listener_conflict_stays_in_storage(tmp_path, test_dataset):
+    storage = tmp_path / "storage"
+    listener = DicomListener(storage_directory=storage)
+    event = types.SimpleNamespace(
+        dataset=test_dataset,
+        context=types.SimpleNamespace(
+            transfer_syntax=pydicom.uid.ImplicitVRLittleEndian
+        ),
+    )
+    assert listener.on_c_store(event).Status == 0
+    (stored,) = storage.rglob("*.dcm")
+    original = stored.read_bytes()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (stored.parent / "orphan").symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Directory symlinks are unavailable")
+    test_dataset.Manufacturer = "Changed"
+    assert listener.on_c_store(event).Status == 0xA700
+    assert stored.read_bytes() == original
+    assert not list(outside.iterdir())
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize("condition", ["collision", "unreadable", "disk full"])
+def test_listener_refuses_storage_failure(
+    tmp_path, test_dataset, condition, monkeypatch, caplog
+):
+    listener = DicomListener(storage_directory=tmp_path)
+    event = types.SimpleNamespace(
+        dataset=test_dataset,
+        context=types.SimpleNamespace(
+            transfer_syntax=pydicom.uid.ImplicitVRLittleEndian
+        ),
+    )
+    series = hierarchical_dicom_storage_directory(tmp_path, test_dataset)
+    series.mkdir(parents=True)
+    target = series / f"RP.{test_dataset.SOPInstanceUID}.dcm"
+    original_open = pathlib.Path.open
+
+    def fail_write(*_args, **_kwargs):
+        raise OSError("synthetic-storage-error")
+
+    def introduce_collision(path, mode="r", *args, **kwargs):
+        if path == target and mode == "xb":
+            target.write_bytes(b"other writer")
+        return original_open(path, mode, *args, **kwargs)
+
+    if condition == "collision":
+        monkeypatch.setattr(pathlib.Path, "open", introduce_collision)
+    elif condition == "unreadable":
+        target.write_bytes(b"other writer")
+    else:
+        monkeypatch.setattr(pydicom.FileDataset, "save_as", fail_write)
+
+    response = listener.on_c_store(event)
+    assert response.Status == 0xA700
+    if condition != "disk full":
+        assert target.read_bytes() == b"other writer"
+    diagnostics = caplog.text + response.ErrorComment
+    assert "synthetic-storage-error" not in diagnostics
+    assert str(tmp_path) not in diagnostics
+    assert test_dataset.PatientID not in diagnostics
+    assert test_dataset.SOPInstanceUID not in diagnostics

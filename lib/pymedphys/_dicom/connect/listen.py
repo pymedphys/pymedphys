@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020 University of New South Wales & Ingham Institute
 # Copyright (C) 2020 Stuart Swerdloff and Simon Biggs
@@ -24,6 +25,7 @@ import uuid
 
 from pymedphys._imports import pydicom, pynetdicom
 
+from pymedphys._dicom.anonymise.diagnostics import redacted_pydicom_diagnostics
 from pymedphys._dicom.connect.base import DicomConnectBase
 from pymedphys._dicom.constants.core import DICOM_SOP_CLASS_NAMES_MODE_PREFIXES
 from pymedphys._utilities.filesystem import encode_file_name
@@ -86,8 +88,6 @@ class DicomListener(DicomConnectBase):
         # The application entity
         self.ae = None
 
-        logging.debug("Will store files received in: %s", self.storage_directory)
-
     def start(self):
         """Start the listener.
 
@@ -144,6 +144,21 @@ class DicomListener(DicomConnectBase):
             self.on_released_callback(self.association_directory)
 
     def on_c_store(self, event):
+        status = pydicom.Dataset()
+        try:
+            with redacted_pydicom_diagnostics():
+                self._store(event)
+        except (OSError, ValueError, RuntimeError, pydicom.errors.InvalidDicomError):
+            # Do not pass a filesystem exception with its path to pynetdicom.
+            logging.error("Could not store DICOM object. Check the storage directory.")
+            status.ErrorComment = "SCP internal error - Unable to store file"
+            status.Status = 0xA700
+        else:
+            logging.info("DICOM object received")
+            status.Status = 0x0000
+        return status
+
+    def _store(self, event):
         dataset = event.dataset
 
         try:
@@ -154,13 +169,6 @@ class DicomListener(DicomConnectBase):
         series_dir = hierarchical_dicom_storage_directory(
             self.storage_directory, dataset
         )
-        # Encoded DICOM identifiers cannot escape with "..", but an
-        # existing symlink within a shared receiver directory could.
-        if not series_dir.resolve().is_relative_to(self.storage_directory.resolve()):
-            failed = pydicom.Dataset()
-            failed.Status = 0xA700
-            failed.ErrorComment = "SCP internal error - Unsafe storage directory"
-            return failed
         series_dir.mkdir(parents=True, exist_ok=True)
         self.association_directory = series_dir
 
@@ -171,26 +179,24 @@ class DicomListener(DicomConnectBase):
         )
         filepath = series_dir.joinpath(filename)
 
-        status_ds = pydicom.Dataset()
-        status_ds.Status = 0x0000
-
         if filepath.is_symlink():
-            # Even a dangling link can redirect an incoming DICOM write.
-            status_ds.ErrorComment = "SCP internal error - Unsafe storage path"
-            status_ds.Status = 0xA700
-            return status_ds
+            raise ValueError("Unsafe DICOM storage path.")
 
         if filepath.exists():
-            # Do not rewrite an existing file, including an identical one.
+            if not filepath.is_file():
+                raise ValueError("Expected a regular DICOM file.")
+            # Matching datasets keep the original file, including its encoding.
             existing_ds = pydicom.dcmread(filepath)
             if existing_ds.to_json() == dataset.to_json():
-                return status_ds
+                return
 
-            filename = str(uuid.uuid4())
-            filepath = series_dir.joinpath("orphan", filename)
-            filepath.parent.mkdir(exist_ok=True)
+            orphan = series_dir / "orphan"
+            if not orphan.resolve().is_relative_to(self.storage_directory.resolve()):
+                raise ValueError("Unsafe DICOM conflict directory.")
+            orphan.mkdir(exist_ok=True)
+            filepath = orphan / str(uuid.uuid4())
             logging.warning(
-                "DICOM file exists, storing in orphan directory: %s", filename
+                "Storing a conflicting DICOM object in the orphan directory"
             )
 
         context = event.context
@@ -214,27 +220,9 @@ class DicomListener(DicomConnectBase):
         )
         file_ds.update(dataset)
 
-        try:
-            # `enforce_file_format` ensures that a compliant File Meta
-            # Information Header is written
-            # Exclusive creation also rejects a link installed after the
-            # earlier check; opening a path for an ordinary write would follow it.
-            with filepath.open("xb") as output:
-                file_ds.save_as(output, enforce_file_format=True)
-            status_ds.Status = 0x0000  # Success
-
-            logging.info("DICOM object received: %s", filepath)
-        except OSError:
-            logging.error("Could not write file to specified directory:")
-            logging.error("    %s", filepath)
-            logging.error(
-                "Directory may not exist or you may not have write permission"
-            )
-
-            status_ds.ErrorComment = "SCP internal error - Unable to write file"
-            status_ds.Status = 0xA700  # Failed - Out of Resources - IOError
-
-        return status_ds
+        # Exclusive creation also refuses a link installed after the check.
+        with filepath.open("xb") as output:
+            file_ds.save_as(output, enforce_file_format=True)
 
 
 def listen_cli(args):
