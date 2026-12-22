@@ -614,25 +614,34 @@ def test_dicom_listener_refuses_symlinked_destination(tmp_path, test_dataset, da
         assert external.read_bytes() == b"synthetic file"
 
 
+def _store_event(dataset):
+    return types.SimpleNamespace(
+        dataset=dataset,
+        context=types.SimpleNamespace(
+            transfer_syntax=pydicom.uid.ImplicitVRLittleEndian
+        ),
+    )
+
+
 @pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
 def test_dicom_listener_duplicate_never_rewrites_existing_file(
     tmp_path, test_dataset, monkeypatch
 ):
     listener = DicomListener(storage_directory=tmp_path)
-    event = types.SimpleNamespace(
-        dataset=test_dataset,
-        context=types.SimpleNamespace(
-            transfer_syntax=pydicom.uid.ImplicitVRLittleEndian
-        ),
-    )
+    event = _store_event(test_dataset)
     assert listener.on_c_store(event).Status == 0x0000
+    destination = _build_hierarchical_path_to_plan(tmp_path, test_dataset)
+    original = destination.read_bytes()
+    check_dicom_agrees(pydicom.dcmread(destination), test_dataset)
 
     def reject_rewrite(*_args, **_kwargs):
         pytest.fail("An identical DICOM should not be rewritten")
 
     monkeypatch.setattr(pydicom.FileDataset, "save_as", reject_rewrite)
     assert listener.on_c_store(event).Status == 0x0000
+    assert destination.read_bytes() == original
+    assert list(destination.parent.iterdir()) == [destination]
 
 
 @pytest.mark.pydicom
