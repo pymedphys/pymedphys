@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2018 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -27,6 +28,7 @@ from pymedphys._imports import attr
 import pymedphys._mosaiq.api as _pp_mosaiq
 from pymedphys._mosaiq.delivery import NoMosaiqEntries, get_mosaiq_delivery_details
 from pymedphys._trf.decode.header import Header, decode_header_from_file
+from pymedphys._utilities.config import confined_index_path
 from pymedphys._utilities.filehash import hash_file
 from pymedphys._utilities.filesystem import (
     encode_file_name,
@@ -98,6 +100,7 @@ def write_index(index_filepath, index):
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, target)
+        temporary = None
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -119,19 +122,6 @@ def create_index_entry(
 # CODE SMELL: The logic within `file_already_in_index` is actually
 # already handled by `rename_and_handle_fileexists`. This is
 # unnecessarily duplicated.
-
-
-def confined_index_path(indexed_directory, relative_path):
-    """Resolve a previously indexed logfile within its designated data tree.
-
-    Index JSON can be imported from older deployments. Reject entries that
-    would cause a hash check to read a file outside the indexed directory.
-    """
-    root = pathlib.Path(indexed_directory).resolve()
-    resolved = (root / relative_path).resolve()
-    if not resolved.is_relative_to(root):
-        raise ValueError("Existing logfile path resolves outside the indexed directory")
-    return str(resolved)
 
 
 def file_already_in_index(indexed_filepath, to_be_indexed_filepath, filehash):

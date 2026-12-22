@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2018 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -84,16 +85,26 @@ def get_sql_servers_list(config):
     return sql_servers_list
 
 
-def get_filepath(index, config, filehash):
-    """Resolve an indexed logfile without allowing index values to escape its root.
+def confined_index_path(indexed_directory, relative_path):
+    """Resolve a previously indexed logfile within its designated data tree.
 
-    A logfile index may contain paths originating from imported or historical
-    data. Reject absolute, traversal, and symlink paths outside the index tree.
+    Index JSON can be imported from older deployments. Reject entries that
+    would cause a hash check to read a file outside the indexed directory.
     """
-    indexed_root = pathlib.Path(get_data_directory(config), "indexed").resolve()
-    relative_path = index[filehash]["filepath"]
-    filepath = (indexed_root / relative_path).resolve()
-    if not filepath.is_relative_to(indexed_root):
-        raise ValueError("Indexed logfile path resolves outside indexed data directory")
+    root = pathlib.Path(indexed_directory).resolve()
+    path = pathlib.Path(relative_path)
+    if path.drive and path.drive.casefold() != root.drive.casefold():
+        raise ValueError("Existing logfile path resolves outside the indexed directory")
+    try:
+        resolved = (root / path).resolve()
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError("Invalid indexed logfile path") from None
+    if not resolved.is_relative_to(root):
+        raise ValueError("Existing logfile path resolves outside the indexed directory")
+    return str(resolved)
 
-    return str(filepath)
+
+def get_filepath(index, config, filehash):
+    """Resolve an indexed logfile without allowing escapes from the index tree."""
+    indexed_root = pathlib.Path(get_data_directory(config), "indexed")
+    return confined_index_path(indexed_root, index[filehash]["filepath"])
