@@ -12,6 +12,11 @@ This project adheres to
 
 ## Unreleased
 
+### Private benchmark error redaction
+
+The private benchmark wrapper redacts module-import failures and safely reports long or cyclic exception chains.
+[PR #2703](https://github.com/pymedphys/pymedphys/pull/2703)
+
 ### Before upgrading from 0.41.0
 
 **Some 0.41.0 calculations returned incorrect results without a warning.
