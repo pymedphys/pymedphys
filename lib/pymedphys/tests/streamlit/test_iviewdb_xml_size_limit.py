@@ -1,4 +1,5 @@
-# Copyright (C) 2026 PyMedPhys contributors
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -13,6 +14,8 @@
 # limitations under the License.
 
 """Large untrusted iView XML exports must be rejected before parsing."""
+
+from unittest.mock import Mock, mock_open
 
 from pymedphys._imports import pytest
 
@@ -29,9 +32,38 @@ def test_iview_xml_reader_parses_small_xml(tmp_path, monkeypatch):
     assert iviewdb.read_iview_xml(xml) == {"study": {"id": "test"}}
 
 
-def test_iview_xml_reader_rejects_oversized_xml_before_parser(tmp_path, monkeypatch):
-    monkeypatch.setattr(iviewdb, "MAX_XML_BYTES", 64)
-    xml = tmp_path / "oversized.xml"
-    xml.write_bytes(b"<study>" + b"x" * 1000000 + b"</study>")
+def test_iview_xml_reader_checks_the_limit_before_parsing(monkeypatch):
+    monkeypatch.setattr(iviewdb, "MAX_XML_BYTES", 4)
+    source = mock_open(read_data=b"<x/> ")
+    parser = Mock()
+    monkeypatch.setattr(iviewdb, "open", source, raising=False)
+    monkeypatch.setattr(iviewdb.xmltodict, "parse", parser)
     with pytest.raises(ValueError, match="permitted size"):
-        iviewdb.read_iview_xml(xml)
+        iviewdb.read_iview_xml("oversize.xml")
+    source.return_value.read.assert_called_once_with(5)
+    parser.assert_not_called()
+
+
+@pytest.mark.parametrize("encoding", ["UTF-8", "UTF-16", "ISO-8859-1"])
+def test_preview_decodes_nested_xml_at_exact_limit(tmp_path, monkeypatch, encoding):
+    content = f'<?xml version="1.0" encoding="{encoding}"?><study><label>café</label></study>'.encode(
+        encoding
+    )
+    xml = tmp_path / "metadata.xml"
+    xml.write_bytes(content)
+    monkeypatch.setattr(iviewdb, "MAX_XML_BYTES", len(content))
+    ui = Mock()
+    monkeypatch.setattr(iviewdb, "st", ui)
+    iviewdb._display_xml(tmp_path, xml.name)
+    ui.write.assert_called_once_with({"study": {"label": "café"}})
+    ui.error.assert_not_called()
+
+
+def test_preview_rejects_undeclared_non_utf8(tmp_path, monkeypatch):
+    xml = tmp_path / "metadata.xml"
+    xml.write_bytes("<label>café</label>".encode("cp1252"))
+    ui = Mock()
+    monkeypatch.setattr(iviewdb, "st", ui)
+    iviewdb._display_xml(tmp_path, xml.name)
+    ui.error.assert_called_once()
+    ui.write.assert_not_called()

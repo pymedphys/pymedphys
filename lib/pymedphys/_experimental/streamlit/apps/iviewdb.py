@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,6 +16,7 @@
 
 
 import pathlib
+from xml.parsers.expat import ExpatError
 
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
@@ -52,21 +55,35 @@ def get_files_for_extension(directory: pathlib.Path, extension: str):
         The extension to recursively search for
 
     """
-    root = pathlib.Path(directory).resolve()
-    return [
-        str(item.relative_to(directory))
-        for item in directory.glob(f"**/*{extension}")
-        if item.is_file() and item.resolve().is_relative_to(root)
-    ]
+    try:
+        root = directory.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return []
+
+    files = []
+    for item in directory.glob(f"**/*{extension}"):
+        try:
+            target = item.resolve(strict=True)
+            if target.is_relative_to(root) and target.is_file():
+                files.append(str(item.relative_to(directory)))
+        except (OSError, RuntimeError):
+            # One unavailable export must not hide other choices.
+            continue
+    return files
 
 
 def safe_iview_xml_path(database_directory, relative_filename):
-    """Resolve a selected XML without following links outside its data root."""
+    """Check a relative XML choice at selection time in a stable, trusted tree.
+
+    The subsequent open is separate. Keep the export unchanged during use.
+    """
     if not isinstance(relative_filename, str):
         raise ValueError("No XML file selected")
-    root = pathlib.Path(database_directory).resolve()
-    candidate = root / relative_filename
-    target = candidate.resolve()
+    candidate = pathlib.Path(relative_filename)
+    if candidate.anchor or ".." in candidate.parts:
+        raise ValueError("Choose a relative XML file inside the database folder")
+    root = pathlib.Path(database_directory).resolve(strict=True)
+    target = (root / candidate).resolve(strict=True)
     if (
         candidate.suffix.lower() != ".xml"
         or not target.is_relative_to(root)
@@ -74,6 +91,7 @@ def safe_iview_xml_path(database_directory, relative_filename):
     ):
         raise ValueError("XML file is not a regular file inside the database folder")
     return target
+
 
 def main():
     config = _config.get_config()
@@ -132,17 +150,24 @@ def main():
 
     st.write("## Display XML")
 
+    st.caption(
+        "Use a trusted export that stays unchanged during viewing. The preview "
+        "checks that the file resolves inside the database directory when selected. "
+        "It accepts up to 32 MiB and uses the XML encoding declaration or byte-order "
+        "mark, with UTF-8 as the default. Use an approved local viewer for larger files."
+    )
     chosen_file = st.selectbox("Select XML file", options=xml_files)
+    if chosen_file is not None:
+        _display_xml(database_directory, chosen_file)
 
+
+def _display_xml(database_directory, chosen_file):
     try:
         xml_path = safe_iview_xml_path(database_directory, chosen_file)
-    except (TypeError, ValueError, OSError):
-        st.stop()
-
-    try:
         doc = read_iview_xml(xml_path)
-    except ValueError:
-        st.error("Unable to load XML export within the permitted size")
-        st.stop()
-
+    except (ValueError, OSError, RuntimeError, LookupError, ExpatError):
+        st.error(
+            "Unable to display this XML file. Check access, location, size, and encoding."
+        )
+        return
     st.write(doc)
