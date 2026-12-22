@@ -100,7 +100,7 @@ def test_selection_failure_is_path_free(tmp_path, monkeypatch, failure):
         monkeypatch.setattr(
             iviewdb, "read_iview_xml", Mock(side_effect=failure(str(chosen)))
         )
-    iviewdb._display_xml(tmp_path, chosen.name)
+    iviewdb.display_iview_xml(tmp_path, chosen.name)
     ui.write.assert_not_called()
     ui.error.assert_called_once_with(
         "Unable to display this XML file. Check access, location, size, and encoding."

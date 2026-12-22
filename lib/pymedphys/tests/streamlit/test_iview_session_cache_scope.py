@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -69,3 +70,33 @@ def test_iview_patient_cache_is_session_scoped(path, function):
         )
         for dec in item.decorator_list
     )
+
+
+def test_iview_listing_is_reused_only_in_its_own_session(tmp_path):
+    testing = pytest.importorskip("streamlit.testing.v1")
+    script = """
+import streamlit as st
+from streamlit.runtime.scriptrunner import get_script_run_ctx
+from pymedphys._experimental.streamlit.apps import iviewdb
+get_script_run_ctx().session_id = st.session_state["synthetic_session"]
+for name in iviewdb.get_files_for_extension(st.session_state["root"], ".xml"):
+    st.text(name)
+"""
+
+    def start(marker):
+        runner = testing.AppTest.from_string(script, default_timeout=45)
+        runner.session_state["root"] = tmp_path
+        runner.session_state["synthetic_session"] = marker
+        runner.run()
+        assert not runner.exception
+        return runner
+
+    original = tmp_path / "first.xml"
+    original.touch()
+    first = start("iview-a")
+    assert first.text.values == ["first.xml"]
+    original.rename(tmp_path / "second.xml")
+    second = start("iview-b")
+    assert second.text.values == ["second.xml"]
+    first.run()
+    assert first.text.values == ["first.xml"]

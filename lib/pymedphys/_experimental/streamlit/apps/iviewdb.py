@@ -158,10 +158,11 @@ def main():
     )
     chosen_file = st.selectbox("Select XML file", options=xml_files)
     if chosen_file is not None:
-        _display_xml(database_directory, chosen_file)
+        display_iview_xml(database_directory, chosen_file)
 
 
-def _display_xml(database_directory, chosen_file):
+def display_iview_xml(database_directory, chosen_file):
+    """Recheck a cached choice and report preview errors without source details."""
     try:
         xml_path = safe_iview_xml_path(database_directory, chosen_file)
         doc = read_iview_xml(xml_path)

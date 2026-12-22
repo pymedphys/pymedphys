@@ -54,7 +54,7 @@ def test_preview_decodes_nested_xml_at_exact_limit(tmp_path, monkeypatch, encodi
     monkeypatch.setattr(iviewdb, "MAX_XML_BYTES", len(content))
     ui = Mock()
     monkeypatch.setattr(iviewdb, "st", ui)
-    iviewdb._display_xml(tmp_path, xml.name)
+    iviewdb.display_iview_xml(tmp_path, xml.name)
     ui.write.assert_called_once_with({"study": {"label": "café"}})
     ui.error.assert_not_called()
 
@@ -64,6 +64,6 @@ def test_preview_rejects_undeclared_non_utf8(tmp_path, monkeypatch):
     xml.write_bytes("<label>café</label>".encode("cp1252"))
     ui = Mock()
     monkeypatch.setattr(iviewdb, "st", ui)
-    iviewdb._display_xml(tmp_path, xml.name)
+    iviewdb.display_iview_xml(tmp_path, xml.name)
     ui.error.assert_called_once()
     ui.write.assert_not_called()
