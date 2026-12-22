@@ -92,7 +92,9 @@ current session. Restart shared servers after upgrading and rotate any
 key that might have been shared. Session isolation does not restrict
 access to the server or its files.
 
-MetersetMap opens a separate SQL connection for each Mosaiq lookup.
+The Mosaiq input in MetersetMap opens a separate SQL connection for
+each request and keeps it through field selection and delivery reads.
+Looking up a patient name for a TRF still uses the session's connection.
 Check server capacity for simultaneous users. If a plan was overwritten
 under the same name after **Search Monaco file export location** read
 it, check which revision earlier comparisons used and repeat any
