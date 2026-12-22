@@ -718,8 +718,9 @@ stored as zeros count towards the mean.
   [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
 - **MetersetMap inputs.** Search Monaco file export location now
   rereads the RT Plan when you select a previously used path. Check
-  which revision earlier comparisons used. Mosaiq lookups read names
-  and fields anew on a separate connection for each request. Allow
+  which revision earlier comparisons used. The Mosaiq input reads names,
+  fields, and deliveries on a separate connection for each request.
+  TRF lookups still use the current session's connection. Allow
   for additional connections and recheck selections if records changed.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880),
   [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
