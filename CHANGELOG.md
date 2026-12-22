@@ -12,6 +12,11 @@ This project adheres to
 
 ## Unreleased
 
+### Pre-commit push-token scope
+
+Pre-commit auto-fix hooks run before the repository push token enters their environment.
+[PR #2706](https://github.com/pymedphys/pymedphys/pull/2706)
+
 ### Before upgrading from 0.41.0
 
 **Some 0.41.0 calculations returned incorrect results without a warning.
