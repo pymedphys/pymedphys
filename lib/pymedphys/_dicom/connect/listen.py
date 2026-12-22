@@ -16,6 +16,7 @@
 # limitations under the License.
 
 import logging
+import os
 import pathlib
 import signal
 import sys
@@ -179,28 +180,10 @@ class DicomListener(DicomConnectBase):
                 mode_prefix, encode_file_name(dataset.SOPInstanceUID)
             )
         )
-        filepath = series_dir.joinpath(filename)
-
-        if filepath.is_symlink():
-            raise ValueError("Unsafe DICOM storage path.")
-
-        if filepath.exists():
-            if not filepath.is_file():
-                raise ValueError("Expected a regular DICOM file.")
-            # Dataset JSON excludes file meta. Matching elements keep the
-            # original file, even if the resend uses a different transfer syntax.
-            existing_ds = pydicom.dcmread(filepath)
-            if existing_ds.to_json() == dataset.to_json():
-                return
-
-            orphan = series_dir / "orphan"
-            if not orphan.resolve().is_relative_to(self.storage_directory.resolve()):
-                raise ValueError("Unsafe DICOM conflict directory.")
-            orphan.mkdir(exist_ok=True)
-            filepath = orphan / str(uuid.uuid4())
-            logging.warning(
-                "Storing a conflicting DICOM object in the orphan directory"
-            )
+        target = series_dir.joinpath(filename)
+        filepath = self._destination(target, dataset)
+        if filepath is None:
+            return
 
         context = event.context
         meta = pydicom.Dataset()
@@ -223,9 +206,73 @@ class DicomListener(DicomConnectBase):
         )
         file_ds.update(dataset)
 
-        # Exclusive creation also refuses a link installed after the check.
-        with filepath.open("xb") as output:
+        # Close a complete private file before making it visible at its
+        # destination. The context removes the staging name even on failure.
+        with tempfile.NamedTemporaryFile(
+            dir=filepath.parent, prefix=".pymedphys-", delete_on_close=False
+        ) as output:
             file_ds.save_as(output, enforce_file_format=True)
+            output.close()
+            staged = pathlib.Path(output.name)
+            try:
+                _install_stored_object(staged, filepath)
+            except FileExistsError:
+                if filepath != target:
+                    raise
+                # Another association installed a complete file first.
+                # Compare it just as we would on a later retransmission.
+                retry = self._destination(target, dataset)
+                if retry is not None:
+                    _install_stored_object(staged, retry)
+
+    def _destination(
+        self, filepath: pathlib.Path, dataset: "pydicom.dataset.Dataset"
+    ) -> pathlib.Path | None:
+        """Choose the storage path, or return None for a valid duplicate."""
+        if filepath.is_symlink():
+            raise ValueError("Unsafe DICOM storage path.")
+
+        if filepath.exists():
+            if not filepath.is_file():
+                raise ValueError("Expected a regular DICOM file.")
+            # Matching datasets keep the original file, including its encoding.
+            existing_ds = pydicom.dcmread(filepath)
+            if existing_ds.to_json() == dataset.to_json():
+                # Dataset JSON omits the file meta. Keep the original
+                # transfer syntax, but require the stored SOP UIDs to agree.
+                stored_meta = existing_ds.file_meta
+                if (
+                    stored_meta.get("MediaStorageSOPClassUID") != dataset.SOPClassUID
+                    or stored_meta.get("MediaStorageSOPInstanceUID")
+                    != dataset.SOPInstanceUID
+                ):
+                    raise ValueError("Inconsistent stored DICOM file metadata.")
+                return None
+
+            orphan = filepath.parent / "orphan"
+            if (
+                orphan.is_symlink()
+                or orphan.is_junction()
+                or not orphan.resolve().is_relative_to(self.storage_directory.resolve())
+            ):
+                raise ValueError("Unsafe DICOM conflict directory.")
+            orphan.mkdir(exist_ok=True)
+            filepath = orphan / str(uuid.uuid4())
+            logging.warning(
+                "Storing a conflicting DICOM object in the orphan directory"
+            )
+
+        return filepath
+
+
+def _install_stored_object(staged: pathlib.Path, destination: pathlib.Path) -> None:
+    """Install a complete object without replacing a competing file or link."""
+    if os.name == "nt":
+        # On Windows rename fails when the destination exists.
+        staged.rename(destination)
+    else:
+        # POSIX rename can replace an existing destination.
+        destination.hardlink_to(staged)
 
 
 def listen_cli(args):

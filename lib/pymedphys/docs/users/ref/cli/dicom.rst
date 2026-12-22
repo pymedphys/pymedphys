@@ -16,14 +16,29 @@ provide authentication and must not be exposed to the public internet.
 
 The listener waits in the foreground while a background server handles
 requests. Control access to the storage directory. File and folder names
-can identify people. The listener refuses a linked destination file or a
-series or conflict directory that resolves outside storage. It creates
-each new file exclusively. Keep the directory tree stable during transfers.
+can identify people. The listener refuses a linked destination file, a
+series directory resolving outside storage, or a symbolic link or junction
+at the conflict directory, even if the target is inside storage. Keep the
+directory tree stable during transfers.
 
-A repeated object with the same dataset keeps the existing file and its
-transfer syntax. A different dataset for the same instance goes into
-the series' ``orphan`` folder. Check this folder and investigate storage
-failures before resending. An interrupted write may leave a partial file.
+The listener writes a temporary file in the destination directory and closes
+it before installing it without replacing another file. On POSIX the storage
+filesystem must support hard links and the new file is private to its owner.
+On Windows, check directory permissions. If the process stops abruptly,
+check for leftover ``.pymedphys-`` temporary files after stopping all writers.
+
+The listener checks for duplicates at the destination it builds from the
+patient, study, series, SOP class prefix, and SOP instance. It does not
+search other folders or prefixes for a reused SOP Instance UID. Check the
+source if an instance arrives under different identifiers.
+
+A repeated object at this path with the same dataset keeps the existing file
+and its transfer syntax. If the file's media storage SOP class or instance
+UID is missing or inconsistent, the listener refuses the duplicate. Check
+the stored file before retrying. A different dataset for the same path
+goes into the series' ``orphan`` folder. Each conflicting transfer creates
+a new file there, including a retry of a previous conflict. Check this
+folder and available space before resending.
 
 The ``dicom send`` command checks communication with C-ECHO on a
 separate connection before reading the files. If verification fails,

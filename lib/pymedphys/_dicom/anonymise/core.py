@@ -28,6 +28,7 @@ from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
 from pymedphys._dicom.anonymise import strategy
+from pymedphys._dicom.anonymise.diagnostics import redacted_pydicom_diagnostics
 from pymedphys._dicom.constants import (
     DICOM_SOP_CLASS_NAMES_MODE_PREFIXES,
     NotInBaselineError,
@@ -363,8 +364,9 @@ def is_anonymised_directory(dirpath, ignore_private_tags=False):
         ``True`` if ``is_anonymised_file`` is ``True`` for every file
         checked, including when an accessible tree has no matches.
         A missing or unreadable directory, a linked child directory,
-        or a linked or unreadable DICOM file gives ``False``. This may
-        indicate that the tree could not be verified.
+        or a linked or unreadable DICOM file gives ``False``. This includes
+        a missing DICOM file header. This check does not validate file
+        completeness or DICOM conformance.
     """
 
     def raise_walk_error(error):
@@ -385,11 +387,23 @@ def is_anonymised_directory(dirpath, ignore_private_tags=False):
                 path = current / name
                 if path.is_symlink() or not path.is_file():
                     return False
-                if not is_anonymised_file(
-                    path, ignore_private_tags=ignore_private_tags
-                ):
+                if not _audit_file(path, ignore_private_tags):
                     return False
     except OSError:
         return False
 
     return True
+
+
+def _audit_file(path: Path, ignore_private_tags: bool) -> bool:
+    """A directory cannot pass its audit if decoding a selected file fails."""
+    with redacted_pydicom_diagnostics():
+        try:
+            return is_anonymised_file(path, ignore_private_tags=ignore_private_tags)
+        except (
+            EOFError,
+            ValueError,
+            pydicom.errors.InvalidDicomError,
+            pydicom.errors.BytesLengthException,
+        ):
+            return False

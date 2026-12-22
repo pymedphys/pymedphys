@@ -576,7 +576,9 @@ stored as zeros count towards the mean.
   containing brackets or wildcards. `is_anonymised_directory` now checks
   the literal directory, including dot-prefixed entries. Linked child
   directories, linked DICOM files, and inaccessible trees can give
-  `False`. An accessible tree with no matches still gives `True`.
+  `False`. A missing DICOM file header now gives `False` instead of
+  raising `InvalidDicomError`. An accessible tree with no matches still
+  gives `True`.
   Check the actual files before sharing.
   [PR #2776](https://github.com/pymedphys/pymedphys/pull/2776)
 - **DICOM file permissions.** On POSIX, `DicomBase.to_file` and wrappers
@@ -987,13 +989,17 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   characters, and other unsafe characters in the identifiers it uses
   for storage. Previously, some values could cause writes outside
   storage. Check the layout with `pymedphys dicom listen --help`.
-  The listener now refuses series and conflict directories resolving
-  outside storage, refuses final symlinks, and creates new files
-  exclusively. Matching datasets keep the existing file and its
-  encoding even if a resend uses a different transfer syntax. The
-  comparison excludes file meta information. Check that separately
-  if you suspect a damaged file. Inspect `orphan` for conflicts,
-  and check for partial files before resending after an interruption.
+  The listener now refuses series directories resolving outside storage,
+  linked conflict folders, and final symlinks. It writes a temporary file
+  before installing each object without replacement. On POSIX, check hard
+  link support and access to new owner-only files. On Windows, check the
+  folder permissions. At a given destination, matching datasets keep the
+  existing file and its encoding even when a resend uses a different
+  transfer syntax. Check for reused instance UIDs across destinations
+  separately. The listener refuses a duplicate if the file's media
+  storage SOP class or instance UID is missing or inconsistent.
+  Inspect the `orphan` directory before retrying a conflict. Each retry
+  can add another copy. Check for temporary files after an interruption.
   Keep the storage tree private and stable during transfers.
   [PR #2152](https://github.com/pymedphys/pymedphys/pull/2152),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742),

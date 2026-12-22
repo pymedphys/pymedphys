@@ -23,8 +23,11 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import types
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from copy import deepcopy
 from unittest.mock import Mock, call
 
 from pymedphys._imports import psutil, pydicom, pynetdicom, pytest
@@ -33,6 +36,7 @@ import pymedphys._utilities.test as pmp_test_utils
 from pymedphys._dicom.connect import listen
 from pymedphys._dicom.connect.listen import (
     DicomListener,
+    _install_stored_object,
     hierarchical_dicom_storage_directory,
 )
 from pymedphys._dicom.connect.send import DicomSender
@@ -614,30 +618,68 @@ def test_dicom_listener_refuses_symlinked_destination(tmp_path, test_dataset, da
         assert external.read_bytes() == b"synthetic file"
 
 
+def _store_event(dataset):
+    return types.SimpleNamespace(
+        dataset=dataset,
+        context=types.SimpleNamespace(
+            transfer_syntax=pydicom.uid.ImplicitVRLittleEndian
+        ),
+    )
+
+
 @pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
 def test_dicom_listener_duplicate_never_rewrites_existing_file(
     tmp_path, test_dataset, monkeypatch
 ):
     listener = DicomListener(storage_directory=tmp_path)
-    event = types.SimpleNamespace(
-        dataset=test_dataset,
-        context=types.SimpleNamespace(
-            transfer_syntax=pydicom.uid.ImplicitVRLittleEndian
-        ),
-    )
+    event = _store_event(test_dataset)
     assert listener.on_c_store(event).Status == 0x0000
+    destination = _build_hierarchical_path_to_plan(tmp_path, test_dataset)
+    original = destination.read_bytes()
+    check_dicom_agrees(pydicom.dcmread(destination), test_dataset)
 
     def reject_rewrite(*_args, **_kwargs):
         pytest.fail("An identical DICOM should not be rewritten")
 
     monkeypatch.setattr(pydicom.FileDataset, "save_as", reject_rewrite)
     assert listener.on_c_store(event).Status == 0x0000
+    assert destination.read_bytes() == original
+    assert list(destination.parent.iterdir()) == [destination]
 
 
 @pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
-def test_dicom_listener_conflict_stays_in_storage(tmp_path, test_dataset):
+@pytest.mark.parametrize(
+    "field", ["MediaStorageSOPClassUID", "MediaStorageSOPInstanceUID"]
+)
+@pytest.mark.parametrize("missing", [True, False])
+def test_matching_dicom_requires_consistent_file_meta(
+    tmp_path, test_dataset, monkeypatch, field, missing
+):
+    listener = DicomListener(storage_directory=tmp_path)
+    event = _store_event(test_dataset)
+    assert listener.on_c_store(event).Status == 0
+    target = _build_hierarchical_path_to_plan(tmp_path, test_dataset)
+    original = target.read_bytes()
+    stored = pydicom.dcmread(target)
+    # Simulate damage to file meta alone. A conforming writer would repair
+    # the missing or inconsistent UID from the matching dataset on save.
+    if missing:
+        delattr(stored.file_meta, field)
+    else:
+        setattr(stored.file_meta, field, pydicom.uid.generate_uid())
+    monkeypatch.setattr(pydicom, "dcmread", lambda _: stored)
+
+    assert listener.on_c_store(event).Status == 0xA700
+    assert target.read_bytes() == original
+    assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize("inside", [False, True])
+def test_dicom_listener_conflict_stays_in_series(tmp_path, test_dataset, inside):
     storage = tmp_path / "storage"
     listener = DicomListener(storage_directory=storage)
     event = types.SimpleNamespace(
@@ -649,21 +691,95 @@ def test_dicom_listener_conflict_stays_in_storage(tmp_path, test_dataset):
     assert listener.on_c_store(event).Status == 0
     (stored,) = storage.rglob("*.dcm")
     original = stored.read_bytes()
-    outside = tmp_path / "outside"
-    outside.mkdir()
+    other = (storage if inside else tmp_path) / "other"
+    other.mkdir()
     try:
-        (stored.parent / "orphan").symlink_to(outside, target_is_directory=True)
+        (stored.parent / "orphan").symlink_to(other, target_is_directory=True)
     except (OSError, NotImplementedError):
         pytest.skip("Directory symlinks are unavailable")
     test_dataset.Manufacturer = "Changed"
     assert listener.on_c_store(event).Status == 0xA700
     assert stored.read_bytes() == original
-    assert not list(outside.iterdir())
+    assert not list(other.iterdir())
 
 
 @pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
-@pytest.mark.parametrize("condition", ["collision", "unreadable", "disk full"])
+def test_dicom_listener_refuses_an_orphan_junction(tmp_path, test_dataset, monkeypatch):
+    listener = DicomListener(storage_directory=tmp_path)
+    event = _store_event(test_dataset)
+    assert listener.on_c_store(event).Status == 0
+    target = _build_hierarchical_path_to_plan(tmp_path, test_dataset)
+    orphan = target.parent / "orphan"
+    orphan.mkdir()
+    monkeypatch.setattr(pathlib.Path, "is_junction", lambda path: path == orphan)
+    test_dataset.Manufacturer = "Changed"
+    assert listener.on_c_store(event).Status == 0xA700
+    assert not list(orphan.iterdir())
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_storage_write_failure_allows_retry(tmp_path, test_dataset, monkeypatch):
+    listener = DicomListener(storage_directory=tmp_path)
+    event = _store_event(test_dataset)
+    target = _build_hierarchical_path_to_plan(tmp_path, test_dataset)
+
+    def interrupt_save(_self, output, **_kwargs):
+        output.write(b"partial")
+        raise OSError("synthetic interruption")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pydicom.FileDataset, "save_as", interrupt_save)
+        assert listener.on_c_store(event).Status == 0xA700
+    assert not list(target.parent.iterdir())
+
+    assert listener.on_c_store(event).Status == 0
+    check_dicom_agrees(pydicom.dcmread(target), test_dataset)
+    assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize("different", [False, True])
+def test_simultaneous_transfers_keep_both_distinct_datasets(
+    tmp_path, test_dataset, monkeypatch, different
+):
+    listener = DicomListener(storage_directory=tmp_path)
+    other = deepcopy(test_dataset)
+    if different:
+        other.Manufacturer = "Changed"
+    target = _build_hierarchical_path_to_plan(tmp_path, test_dataset)
+    writers = threading.Barrier(2, timeout=30)
+
+    def simultaneous_install(staged, destination):
+        if destination == target:
+            writers.wait()
+        _install_stored_object(staged, destination)
+
+    monkeypatch.setattr(listen, "_install_stored_object", simultaneous_install)
+    events = [_store_event(test_dataset), _store_event(other)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(listener.on_c_store, events))
+    assert [result.Status for result in results] == [0, 0]
+    assert target.is_file()
+    if different:
+        (conflict,) = (target.parent / "orphan").iterdir()
+        assert {pydicom.dcmread(path).Manufacturer for path in (target, conflict)} == {
+            test_dataset.Manufacturer,
+            other.Manufacturer,
+        }
+        assert set(target.parent.iterdir()) == {target, conflict.parent}
+    else:
+        check_dicom_agrees(pydicom.dcmread(target), test_dataset)
+        assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize(
+    "condition", ["collision", "unreadable", "disk full", "cannot install"]
+)
 def test_listener_refuses_storage_failure(
     tmp_path, test_dataset, condition, monkeypatch, caplog
 ):
@@ -677,27 +793,33 @@ def test_listener_refuses_storage_failure(
     series = hierarchical_dicom_storage_directory(tmp_path, test_dataset)
     series.mkdir(parents=True)
     target = series / f"RP.{test_dataset.SOPInstanceUID}.dcm"
-    original_open = pathlib.Path.open
 
     def fail_write(*_args, **_kwargs):
         raise OSError("synthetic-storage-error")
 
-    def introduce_collision(path, *args, **kwargs):
-        if path == target and args == ("xb",):
-            target.write_bytes(b"other writer")
-        return original_open(path, *args, **kwargs)
+    def introduce_collision(staged, destination):
+        assert destination == target
+        assert not target.exists()
+        check_dicom_agrees(pydicom.dcmread(staged), test_dataset)
+        target.write_bytes(b"other writer")
+        _install_stored_object(staged, destination)
 
     if condition == "collision":
-        monkeypatch.setattr(pathlib.Path, "open", introduce_collision)
+        monkeypatch.setattr(listen, "_install_stored_object", introduce_collision)
     elif condition == "unreadable":
         target.write_bytes(b"other writer")
+    elif condition == "cannot install":
+        monkeypatch.setattr(listen, "_install_stored_object", fail_write)
     else:
         monkeypatch.setattr(pydicom.FileDataset, "save_as", fail_write)
 
     response = listener.on_c_store(event)
     assert response.Status == 0xA700
-    if condition != "disk full":
+    if condition in ("collision", "unreadable"):
         assert target.read_bytes() == b"other writer"
+        assert list(series.iterdir()) == [target]
+    else:
+        assert not list(series.iterdir())
     diagnostics = caplog.text + response.ErrorComment
     assert "synthetic-storage-error" not in diagnostics
     assert str(tmp_path) not in diagnostics
