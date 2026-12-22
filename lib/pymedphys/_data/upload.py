@@ -166,13 +166,10 @@ def upload_filepaths(filepaths, deposition_id, use_sandbox=False):
         except KeyError:
             raise ValueError(
                 "The Zenodo upload response did not include a checksum."
-            )
+            ) from None
 
         if md5.hexdigest() != record_checksum:
-            raise ValueError(
-                "The uploaded Zenodo's checksum does not match the local checksum.\n"
-                "  The response checksum does not match the uploaded file."
-            )
+            raise ValueError("The Zenodo checksum does not match the uploaded file.")
 
 
 def set_metadata(metadata, deposition_id, use_sandbox=False):
@@ -206,12 +203,16 @@ def upload_files_to_zenodo(
         try:
             response = r.json()
         except json.JSONDecodeError:
-            raise ValueError("Zenodo did not return JSON for the new deposition.") from None
+            raise ValueError(
+                "Zenodo did not return JSON for the new deposition."
+            ) from None
 
         try:
             deposition_id = response["id"]
         except KeyError:
-            raise ValueError("Zenodo deposition response did not include an id.") from None
+            raise ValueError(
+                "Zenodo deposition response did not include an id."
+            ) from None
 
     metadata = create_metadata(title, author)
     set_metadata(metadata, deposition_id, use_sandbox=use_sandbox)
