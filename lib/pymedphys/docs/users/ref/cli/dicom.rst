@@ -16,8 +16,9 @@ provide authentication and must not be exposed to the public internet.
 
 The listener waits in the foreground while a background server handles
 requests. Control access to the storage directory. File and folder names
-can identify people. The listener refuses a linked destination file or a
-series or conflict directory that resolves outside storage. It creates
+can identify people. The listener refuses a linked destination file, a
+series directory resolving outside storage, or a symbolic link or junction
+at the conflict directory, even if the target is inside storage. It creates
 each new file exclusively. Keep the directory tree stable during transfers.
 
 A repeated object with the same dataset keeps the existing file and its

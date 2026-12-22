@@ -191,7 +191,11 @@ class DicomListener(DicomConnectBase):
                 return
 
             orphan = series_dir / "orphan"
-            if not orphan.resolve().is_relative_to(self.storage_directory.resolve()):
+            if (
+                orphan.is_symlink()
+                or orphan.is_junction()
+                or not orphan.resolve().is_relative_to(self.storage_directory.resolve())
+            ):
                 raise ValueError("Unsafe DICOM conflict directory.")
             orphan.mkdir(exist_ok=True)
             filepath = orphan / str(uuid.uuid4())

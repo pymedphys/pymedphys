@@ -980,8 +980,8 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   characters, and other unsafe characters in the identifiers it uses
   for storage. Previously, some values could cause writes outside
   storage. Check the layout with `pymedphys dicom listen --help`.
-  The listener now refuses series and conflict directories resolving
-  outside storage, refuses final symlinks, and creates new files
+  The listener now refuses series directories resolving outside storage,
+  linked conflict folders and final symlinks, and creates new files
   exclusively. Matching datasets keep the existing file and its
   encoding. Inspect the `orphan` directory for conflicting instances,
   and check for partial files before resending after an interruption.

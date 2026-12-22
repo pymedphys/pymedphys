@@ -646,7 +646,8 @@ def test_dicom_listener_duplicate_never_rewrites_existing_file(
 
 @pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
-def test_dicom_listener_conflict_stays_in_storage(tmp_path, test_dataset):
+@pytest.mark.parametrize("inside", [False, True])
+def test_dicom_listener_conflict_stays_in_series(tmp_path, test_dataset, inside):
     storage = tmp_path / "storage"
     listener = DicomListener(storage_directory=storage)
     event = types.SimpleNamespace(
@@ -658,16 +659,31 @@ def test_dicom_listener_conflict_stays_in_storage(tmp_path, test_dataset):
     assert listener.on_c_store(event).Status == 0
     (stored,) = storage.rglob("*.dcm")
     original = stored.read_bytes()
-    outside = tmp_path / "outside"
-    outside.mkdir()
+    other = (storage if inside else tmp_path) / "other"
+    other.mkdir()
     try:
-        (stored.parent / "orphan").symlink_to(outside, target_is_directory=True)
+        (stored.parent / "orphan").symlink_to(other, target_is_directory=True)
     except (OSError, NotImplementedError):
         pytest.skip("Directory symlinks are unavailable")
     test_dataset.Manufacturer = "Changed"
     assert listener.on_c_store(event).Status == 0xA700
     assert stored.read_bytes() == original
-    assert not list(outside.iterdir())
+    assert not list(other.iterdir())
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_dicom_listener_refuses_an_orphan_junction(tmp_path, test_dataset, monkeypatch):
+    listener = DicomListener(storage_directory=tmp_path)
+    event = _store_event(test_dataset)
+    assert listener.on_c_store(event).Status == 0
+    target = _build_hierarchical_path_to_plan(tmp_path, test_dataset)
+    orphan = target.parent / "orphan"
+    orphan.mkdir()
+    monkeypatch.setattr(pathlib.Path, "is_junction", lambda path: path == orphan)
+    test_dataset.Manufacturer = "Changed"
+    assert listener.on_c_store(event).Status == 0xA700
+    assert not list(orphan.iterdir())
 
 
 @pytest.mark.pydicom
