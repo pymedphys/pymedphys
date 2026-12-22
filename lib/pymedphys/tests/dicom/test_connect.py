@@ -682,10 +682,10 @@ def test_listener_refuses_storage_failure(
     def fail_write(*_args, **_kwargs):
         raise OSError("synthetic-storage-error")
 
-    def introduce_collision(path, mode="r", *args, **kwargs):
-        if path == target and mode == "xb":
+    def introduce_collision(path, *args, **kwargs):
+        if path == target and args == ("xb",):
             target.write_bytes(b"other writer")
-        return original_open(path, mode, *args, **kwargs)
+        return original_open(path, *args, **kwargs)
 
     if condition == "collision":
         monkeypatch.setattr(pathlib.Path, "open", introduce_collision)

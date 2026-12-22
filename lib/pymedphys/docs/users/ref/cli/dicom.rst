@@ -14,6 +14,21 @@ trusted network, explicitly provide ``--host`` with the interface address,
 or ``--host 0.0.0.0`` to listen on all interfaces. The listener does not
 provide authentication and must not be exposed to the public internet.
 
+The listener waits in the foreground while a background server handles
+requests. Control access to the storage directory. File and folder names
+can identify people. The listener refuses a linked destination file or a
+series or conflict directory that resolves outside storage. It creates
+each new file exclusively. Keep the directory tree stable during transfers.
+
+A repeated object with the same dataset keeps the existing file and its
+transfer syntax. A different dataset for the same instance goes into
+the series' ``orphan`` folder. Check this folder and investigate storage
+failures before resending. An interrupted write may leave a partial file.
+
+The sender attempts to release an established connection on failure.
+Earlier objects may already have been stored. Check what arrived before
+retrying a batch.
+
 .. argparse::
    :ref: pymedphys.cli.define_parser
    :prog: pymedphys
