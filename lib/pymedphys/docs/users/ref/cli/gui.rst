@@ -65,6 +65,10 @@ resolved location. The reader refuses linked demographic files,
 including known hard links. Check the site, access permissions, and
 export layout if a record is missing. Obtain a fresh copy if in doubt.
 
+The picker can reuse a name within the same session for that folder. If a
+record has changed, start a fresh session and confirm the identity
+against the source before selecting a plan.
+
 Sessions and downloads
 ----------------------
 
@@ -76,6 +80,11 @@ when listing them and XML again at preview. It skips files it cannot
 verify. XML previews accept up to 32 MiB, using XML encoding declarations
 and byte-order marks, with UTF-8 as the default. Use an approved local
 viewer for larger files.
+
+The Explorer opens a new DBF reader for each request. Check the
+configured location and the expected table name if a lookup fails.
+The error omits the path. Errors while reading records may still
+include details of the source. Keep diagnostics private.
 
 Experimental MOSAIQ Claude Chat uses the operator's shared
 ``ANTHROPIC_API_KEY`` when configured. Otherwise enter a key for the
