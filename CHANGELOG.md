@@ -164,6 +164,14 @@ scale of individual changes.**
   table, 1,802 values were at the wrong position. Against the original
   table, global 3%/3 mm with a 10% cutoff passed 216 of 661 points
   instead of all 661. Convert detector coordinates from cm to mm.
+- **Experimental beam profiles.** Recalculate `Profile.get_flatness`,
+  `get_symmetry`, and the profile slices for off-axis fields. In a
+  symmetric test field spanning 0 to 10 cm, flatness changed from
+  51.26% to 1.80% and symmetry from 51.23% to zero. Repeat symmetry
+  for centred fields with unpaired samples or integer doses too.
+  For nine central unsigned byte values from 96 to 104 in steps of
+  one, the reported difference fell from 254% to 8% of the mean.
+  [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
 - **Grid queries.** Subtract a common integer origin before building a
   grid or querying it when positions exceed the exact range of float64.
   `sel`, `sample`, and `interp` reject integer or extended-precision queries
@@ -568,8 +576,9 @@ stored as zeros count towards the mean.
 
 ### (Potentially) breaking changes
 
-- The experimental `Profile` class can select different samples and
-  report different flatness and symmetry. Recheck off-axis profiles,
+- The experimental `Profile` class can report different flatness and
+  symmetry. The umbra, penumbra, shoulder, and tail slices can each
+  contain a different number of samples. Recheck off-axis profiles,
   and repeat centred symmetry calculations with unpaired samples or
   integer doses. See “Flatness and symmetry of experimental profiles”.
   [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
