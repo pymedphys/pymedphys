@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,6 +17,7 @@
 
 import os
 import pathlib
+from types import SimpleNamespace
 
 from pymedphys._imports import pytest
 
@@ -23,6 +25,7 @@ pytest.importorskip("streamlit")
 
 # The app imports the Streamlit utilities at import time, so this import must
 # come after the skip guard.
+from pymedphys._experimental.streamlit.apps import anonymise_monaco as app  # noqa: E402
 from pymedphys._experimental.streamlit.apps.anonymise_monaco import (  # noqa: E402
     _ignore_patient_data_files,
     _path_within,
@@ -127,32 +130,74 @@ def test_monaco_source_without_links_is_accepted(tmp_path):
     _reject_source_links(patient)
 
 
-@pytest.mark.parametrize("link_is_directory", [False, True])
-def test_monaco_source_refuses_linked_external_content(tmp_path, link_is_directory):
+@pytest.mark.parametrize("kind", ["file", "directory", "root"])
+def test_monaco_source_refuses_linked_external_content(tmp_path, kind):
     patient = tmp_path / "patient"
-    patient.mkdir()
     outside = tmp_path / "outside"
     outside.mkdir()
-    target = outside if link_is_directory else outside / "private.txt"
-    if not link_is_directory:
+    target = outside / "private.txt" if kind == "file" else outside
+    if kind == "file":
         target.write_text("synthetic-private", encoding="utf-8")
+    link = patient if kind == "root" else patient / "plan" / "linked"
+    link.parent.mkdir(parents=True, exist_ok=True)
     try:
-        (patient / "linked").symlink_to(target, target_is_directory=link_is_directory)
-    except OSError:
+        link.symlink_to(target, target_is_directory=kind != "file")
+    except (OSError, NotImplementedError):
         pytest.skip("Creating symbolic links is not permitted here")
 
-    with pytest.raises(ValueError, match="symbolic link"):
+    with pytest.raises(ValueError, match="symbolic link") as error:
         _reject_source_links(patient)
+    assert str(tmp_path) not in str(error.value)
 
 
-def test_monaco_source_refuses_symlinked_root(tmp_path):
-    patient = tmp_path / "patient"
-    patient.mkdir()
-    link = tmp_path / "linked-patient"
+def test_monaco_source_scan_must_finish(tmp_path, monkeypatch):
+    def refuse(_path):
+        raise PermissionError("synthetic-source")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", refuse)
+        with pytest.raises(ValueError, match="Could not check") as error:
+            _reject_source_links(tmp_path)
+    assert "synthetic-source" not in str(error.value)
+
+
+@pytest.fixture(name="monaco_export")
+def fixture_monaco_export(tmp_path, monkeypatch):
+    patient = tmp_path / "source" / "synthetic~012345"
+    (patient / "plan").mkdir(parents=True)
+    output = tmp_path / "new" / "exports"
+    monkeypatch.setattr(
+        app, "st", SimpleNamespace(write=lambda *_: None, button=lambda *_: True)
+    )
+    monkeypatch.setattr(app, "_config", SimpleNamespace(get_config=dict))
+    monkeypatch.setattr(
+        app.st_monaco,
+        "monaco_patient_directory_picker",
+        lambda *_a, **_kw: (
+            "site",
+            patient.parent,
+            "012345",
+            patient / "plan",
+            patient,
+        ),
+    )
+    monkeypatch.setattr(
+        app.st_misc, "get_site_and_directory", lambda *_a, **_kw: ("site", output)
+    )
+    return patient, output
+
+
+def test_link_rejection_precedes_copy(monaco_export, monkeypatch):
+    patient, output = monaco_export
+    target = patient.parent / "outside"
+    target.write_text("synthetic", encoding="utf-8")
     try:
-        link.symlink_to(patient, target_is_directory=True)
-    except OSError:
+        (patient / "plan" / "alias").symlink_to(target)
+    except (OSError, NotImplementedError):
         pytest.skip("Creating symbolic links is not permitted here")
-
+    monkeypatch.setattr(
+        app.shutil, "copytree", lambda *_a, **_kw: pytest.fail("copied")
+    )
     with pytest.raises(ValueError, match="symbolic link"):
-        _reject_source_links(link)
+        app.main()
+    assert not output.exists()

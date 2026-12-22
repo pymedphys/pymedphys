@@ -18,6 +18,7 @@
 import os
 import pathlib
 import shutil
+import stat
 import tempfile
 
 from pymedphys._imports import streamlit as st
@@ -54,9 +55,13 @@ def _path_within(directory: str | os.PathLike[str], name: str) -> pathlib.Path:
     inside = os.path.join(root, "")
     path = os.path.normpath(os.path.join(root, name))
     if not path.startswith(inside):
-        raise ValueError(f"The patient ID would place a file outside {root}")
+        raise ValueError(
+            "The patient ID would place a file outside the selected directory."
+        )
     if not os.path.realpath(path).startswith(inside):
-        raise ValueError(f"The patient ID would place a file outside {root}")
+        raise ValueError(
+            "The patient ID would place a file outside the selected directory."
+        )
 
     return pathlib.Path(path)
 
@@ -71,14 +76,30 @@ def _ignore_patient_data_files(_directory, names):
     ]
 
 
+def _check_source_entry(path: pathlib.Path) -> None:
+    entry = path.lstat()
+    if stat.S_ISLNK(entry.st_mode) or (
+        getattr(entry, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
+        raise ValueError("The patient source contains a symbolic link or junction.")
+
+
 def _reject_source_links(directory: pathlib.Path) -> None:
-    """Refuse source links before copying clinical files into an export."""
-    if directory.is_symlink():
-        raise ValueError("The patient source contains a symbolic link.")
-    for parent, directories, files in os.walk(directory, followlinks=False):
-        for name in (*directories, *files):
-            if (pathlib.Path(parent) / name).is_symlink():
-                raise ValueError("The patient source contains a symbolic link.")
+    """Check a stable Monaco source tree before copying any files."""
+
+    def fail(error: OSError) -> None:
+        # os.walk otherwise skips directories that it cannot read.
+        raise error
+
+    try:
+        _check_source_entry(directory)
+        for parent, directories, files in os.walk(
+            directory, followlinks=False, onerror=fail
+        ):
+            for name in (*directories, *files):
+                _check_source_entry(pathlib.Path(parent) / name)
+    except OSError:
+        raise ValueError("Could not check the Monaco source tree.") from None
 
 
 def main():
