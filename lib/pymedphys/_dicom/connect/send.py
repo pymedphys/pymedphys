@@ -97,6 +97,8 @@ class DicomSender(DicomConnectBase):
 
                     statuses.append(assoc.send_c_store(dataset))
             finally:
+                # Parse failures and C-STORE exceptions must not leave the
+                # remote association open and consume a connection slot.
                 assoc.release()
 
         return statuses
