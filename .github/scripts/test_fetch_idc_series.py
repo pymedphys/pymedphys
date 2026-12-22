@@ -1,4 +1,4 @@
-"""Reject object-name collisions before downloading an IDC DICOM series."""
+"""Check IDC series listings and downloads with offline responses."""
 
 import http.client
 import importlib.util
@@ -131,41 +131,37 @@ def test_chunked_listing_at_the_limit(monkeypatch):
     assert IDCMODULE._get(IDCMODULE.BUCKET, max_bytes=4) == b"<x/>"
 
 
-def _s3_page(*, keys, truncated, token=None):
-    namespace = "http://s3.amazonaws.com/doc/2006-03-01/"
-    listed = "".join(f"<Contents><Key>{key}</Key></Contents>" for key in keys)
-    continuation = (
-        f"<NextContinuationToken>{token}</NextContinuationToken>"
-        if token is not None
-        else ""
+def _page(name, truncated, token=None):
+    next_page = (
+        ""
+        if token is None
+        else f"<NextContinuationToken>{token}</NextContinuationToken>"
     )
     return (
-        f'<ListBucketResult xmlns="{namespace}">'
-        f"{listed}<IsTruncated>{str(truncated).lower()}</IsTruncated>"
-        f"{continuation}</ListBucketResult>"
+        '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+        f"<Contents><Key>{UUID}/{name}</Key></Contents>"
+        f"<IsTruncated>{str(truncated).lower()}</IsTruncated>{next_page}</ListBucketResult>"
     ).encode()
 
 
-def test_repeated_s3_continuation_token_is_rejected(monkeypatch):
-    page = _s3_page(keys=[f"{UUID}/one.dcm"], truncated=True, token="stuck")
-    monkeypatch.setattr(IDCMODULE, "_get", lambda *_args, **_kwargs: page)
-    with pytest.raises(ValueError, match="repeated a continuation token"):
-        IDCMODULE.keys(UUID)
-
-
-def test_truncated_s3_listing_without_token_is_rejected(monkeypatch):
-    page = _s3_page(keys=[f"{UUID}/one.dcm"], truncated=True)
-    monkeypatch.setattr(IDCMODULE, "_get", lambda *_args, **_kwargs: page)
-    with pytest.raises(ValueError, match="no continuation token"):
-        IDCMODULE.keys(UUID)
-
-
-def test_s3_pagination_still_returns_all_objects(monkeypatch):
-    pages = iter(
-        [
-            _s3_page(keys=[f"{UUID}/one.dcm"], truncated=True, token="next"),
-            _s3_page(keys=[f"{UUID}/two.dcm"], truncated=False),
-        ]
+@pytest.mark.parametrize("tokens", [(None,), ("",), ("a", "a"), ("a", "b", "a")])
+def test_truncated_listing_requires_progress(monkeypatch, tmp_path, tokens):
+    # A finite sequence also stops the test if cycle detection regresses.
+    pages = mock.Mock(
+        side_effect=[_page(str(i), True, token) for i, token in enumerate(tokens)]
     )
-    monkeypatch.setattr(IDCMODULE, "_get", lambda *_args, **_kwargs: next(pages))
-    assert IDCMODULE.keys(UUID) == [f"{UUID}/one.dcm", f"{UUID}/two.dcm"]
+    monkeypatch.setattr(IDCMODULE, "_get", pages)
+    monkeypatch.setattr(
+        IDCMODULE.urllib.request, "urlopen", mock.Mock(side_effect=AssertionError)
+    )
+    with pytest.raises(ValueError, match="continuation token"):
+        IDCMODULE.fetch(UUID, tmp_path)
+    assert pages.call_count == len(tokens)
+    assert not list((tmp_path / UUID).iterdir())
+
+
+def test_s3_continuation_token_is_opaque(monkeypatch):
+    pages = mock.Mock(side_effect=[_page("one", True, "a+/="), _page("two", False)])
+    monkeypatch.setattr(IDCMODULE, "_get", pages)
+    assert IDCMODULE.keys(UUID) == [f"{UUID}/one", f"{UUID}/two"]
+    assert "continuation-token=a%2B%2F%3D" in pages.call_args.args[0]
