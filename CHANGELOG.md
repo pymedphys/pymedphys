@@ -289,6 +289,24 @@ beams with a Beam Delivery Duration Limit or planned verification images.
 Have the planning team reassess the protective limit and any acquisition
 instructions. A 20 MU exposure can outlast a revised 5 MU beam.
 
+### TomoTherapy BIN sinograms
+
+The experimental `read_bin_file` in `pymedphys._experimental.paulking.sinogram`
+read Accuray TomoTherapy BIN sinograms as 8-byte floats, but they hold
+little-endian 4-byte floats. For a complete file with an even number of
+projections it returned half the projections without an error, each value made
+from the bytes of two neighbouring leaves: the project's test sinogram, 800
+projections of leaf-open times from 0 to 1, came back as 400 projections of
+values below 0.008. **Repeat any analysis of a BIN sinogram that was read
+without an error with `read_bin_file`**, including results from `crop`,
+`unshuffle`, `make_histogram` and `find_modulation_factor`. A complete file with
+an odd number of projections was not misread: it raised `ValueError`, and it now
+opens, so retry any such file. `read_bin_file` now returns the leaf-open times
+stored in the file, one row per projection and one column per leaf, and raises
+`ValueError` for a file that does not hold a whole number of 64-leaf
+projections. Sinograms read from RayStation CSV files with `read_csv_file` are
+unaffected. [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
+
 ### TRF isocentric table angles
 
 `pymedphys.trf.read` and `pymedphys trf to-csv` again return
@@ -550,6 +568,8 @@ stored as zeros count towards the mean.
 [PR #2823](https://github.com/pymedphys/pymedphys/pull/2823)
 
 ### (Potentially) breaking changes
+
+- The experimental `read_bin_file` in `pymedphys._experimental.paulking.sinogram` returns twice as many projections for the same complete file with an even projection count, with different values; opens a complete file with an odd projection count that raised `ValueError`; and raises `ValueError` for a file that does not hold a whole number of projections; see "TomoTherapy BIN sinograms" above. [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 
 - **DICOM deletion.** `pymedphys dicom anonymise`,
   `pymedphys experimental dicom anonymise`, and

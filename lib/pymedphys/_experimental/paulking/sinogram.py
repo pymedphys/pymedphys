@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018 King Paul
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -83,21 +84,38 @@ def read_bin_file(file_name):
     Parameters
     ----------
     file_name : str
-        long file name of csv file
+        long file name of BIN file
 
     Returns
     -------
     sinogram : np.array
+        one row per projection and one column per leaf
+
+    Raises
+    ------
+    ValueError
+        if the file does not hold a whole number of projections
 
     Notes
     -----
     BIN files are sinograms stored in binary format used in
-    Tomotherapy calibration plans.
+    Tomotherapy calibration plans. Each projection in turn holds
+    the leaf-open time of each of the 64 leaves, as a little-endian
+    4-byte float ranging from zero to one.
 
     """
 
-    leaf_open_times = np.fromfile(file_name, dtype=float, count=-1, sep="")
     num_leaves = 64
+    with open(file_name, "rb") as bin_file:
+        contents = bin_file.read()
+    if len(contents) % (4 * num_leaves):
+        raise ValueError(
+            "A sinogram BIN file must hold a whole number of projections of "
+            f"{num_leaves} four-byte leaf-open times ({4 * num_leaves} bytes "
+            f"each); this file has {len(contents)} bytes."
+        )
+
+    leaf_open_times = np.frombuffer(contents, dtype="<f4").astype(float)
     num_projections = int(len(leaf_open_times) / num_leaves)
     sinogram = np.reshape(leaf_open_times, (num_projections, num_leaves))
 
