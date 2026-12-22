@@ -47,6 +47,40 @@ Trial ={
 };
 """
 
+TWO_PRESCRIPTIONS = """\
+Trial ={
+  Name = "Trial_1";
+  STORE
+  PrescriptionList ={
+    Prescription ={
+      Name = "rx";
+      NumberOfFractions = 25;
+    };
+  };
+  BeamList ={
+    Beam ={
+      Name = "1";
+      PrescriptionName = "rx";
+    };
+  };
+};
+Trial ={
+  Name = "Trial_2";
+  PrescriptionList ={
+    Prescription ={
+      Name = "rx";
+      NumberOfFractions = 5;
+    };
+  };
+  BeamList ={
+    Beam ={
+      Name = "2";
+      PrescriptionName = "rx";
+    };
+  };
+};
+"""
+
 TWO_TRIALS_WITH_LISTS = """\
 Trial ={
   Name = "Trial_1";
@@ -243,6 +277,55 @@ def test_one_line_store_block_on_the_first_line_is_dropped_as_before(tmp_path):
     without_store = _write(tmp_path / "without", ONE_TRIAL, "")
 
     assert pinn_to_dict(with_store) == pinn_to_dict(without_store)
+
+
+def test_separate_trials_keep_their_own_prescriptions(tmp_path):
+    path = _write(tmp_path / "plan.Trial", TWO_PRESCRIPTIONS, ISSUE_STORE_BLOCK)
+    trials = pinn_to_dict(path)
+
+    # PinnaclePlan selects the first trial by default.
+    assert [trial["Name"] for trial in trials] == ["Trial_1", "Trial_2"]
+    assert [trial["BeamList"][0]["Name"] for trial in trials] == ["1", "2"]
+    assert [trial["PrescriptionList"][0]["NumberOfFractions"] for trial in trials] == [
+        25,
+        5,
+    ]
+
+
+@pytest.mark.parametrize("prefix", ["Store = { };\n", "\n"], ids=["store", "blank"])
+def test_prefix_cannot_silently_replace_the_first_trial(tmp_path, prefix):
+    path = _write(
+        tmp_path / "plan.Trial", prefix + TWO_PRESCRIPTIONS, ISSUE_STORE_BLOCK
+    )
+
+    with pytest.raises(ValueError, match="separate the trials"):
+        pinn_to_dict(path)
+
+
+def test_repeated_trial_in_one_section_of_a_split_file_is_refused(tmp_path):
+    # The second header has an extra space. Only the third repeats the first
+    # line exactly, so the first two trials would be loaded together.
+    template = TWO_PRESCRIPTIONS.replace("};\nTrial ={\n", "};\nTrial ={ \n")
+    path = _write(tmp_path / "plan.Trial", template + ONE_TRIAL, ISSUE_STORE_BLOCK)
+
+    with pytest.raises(ValueError, match="separate the trials"):
+        pinn_to_dict(path)
+
+
+def test_nested_trial_and_trial_text_are_not_file_boundaries(tmp_path):
+    template = """\
+Trial ={
+  Name = "Trial_1";
+  Comment = "Trial = example";
+  Details ={
+    Trial = "reference";
+  };
+};
+"""
+    path = _write(tmp_path / "plan.Trial", template, "")
+    trial = pinn_to_dict(path)["Trial"]
+    assert trial["Comment"] == "Trial : example"
+    assert trial["Details"] == {"Trial": "reference"}
 
 
 @pytest.mark.parametrize(

@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
@@ -60,11 +61,7 @@ def pinn_to_dict(filename):
         # Split data into smaller chunks, if first line appears more than one
         # Useful for plan.Trial files with more than one Trial
         first_line = data[0]
-        # The file is split at each copy of its first line. A first line that
-        # opens a Store block, which is skipped, would leave a file of several
-        # trials as one section, and YAML would keep only its last trial. A
-        # file of one line, and a first line that opens and closes a Store
-        # block, are read as before.
+        # Splitting at a repeated Store opening could cut through a trial.
         if (
             len(data) > 1
             and STORE_BLOCK_START.search(first_line)
@@ -83,15 +80,34 @@ def pinn_to_dict(filename):
                 if not isinstance(result, list):
                     result = []
 
-            split_data = data[indices[i] : next_index]
+            section = _load_section(data[indices[i] : next_index])
 
             if isinstance(result, list):
-                d = yaml.safe_load(convert_to_yaml(split_data))
-                result.append(d[list(d.keys())[0]])
+                result.append(section[list(section.keys())[0]])
             else:
-                result = yaml.safe_load(convert_to_yaml(split_data))
+                result = section
 
     return result
+
+
+def _load_section(lines):
+    """Reject trials that the first-line split left in the same section."""
+    # A blank or one-line Store prefix can leave two trials together. Inspect
+    # the root keys before SafeLoader builds a dict and the last trial silently
+    # replaces the first, which is the default for export.
+    loader = yaml.SafeLoader(convert_to_yaml(lines))
+    try:
+        node = loader.get_single_node()
+        if node is None:
+            return None
+        if isinstance(node, yaml.MappingNode):
+            if sum(key.value == "Trial" for key, _ in node.value) > 1:
+                raise ValueError(
+                    "Unable to separate the trials in a Pinnacle text file"
+                )
+        return loader.construct_document(node)
+    finally:
+        loader.dispose()
 
 
 def _scan_braces(

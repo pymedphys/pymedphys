@@ -46,6 +46,13 @@ comment or quoted string. Two file boundaries also matter.
 - A multiline Store block must close before the last physical line of
   the file. The reader omits that line.
 
+The first trial is the default for export. A leading blank line or a
+one-line Store block can leave two trials in the same section. If a
+section contains more than one top-level ``Trial`` field, the reader
+raises ``ValueError`` before selecting a trial. Check the trial order
+and fraction counts in the original plan and obtain a fresh export
+with separate trial records.
+
 The synthetic tests follow the example in
 `issue 1555 <https://github.com/pymedphys/pymedphys/issues/1555>`__.
 Other layouts, including ``Store ={`` without a space before the brace,
