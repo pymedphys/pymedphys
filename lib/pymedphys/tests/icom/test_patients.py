@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 
@@ -15,6 +16,8 @@
 
 import logging
 import lzma
+import os
+import stat
 import struct
 
 from pymedphys._imports import pytest
@@ -319,3 +322,21 @@ def test_a_record_already_archived_at_its_path_is_not_archived_again(tmp_path):
 
     assert len(archives) == 1
     assert sorted(tmp_path.rglob("*.xz")) == archives
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes only")
+def test_icom_patient_archive_files_and_directories_are_private(tmp_path):
+    item = _icom_item(0, patient_id="123456", patient_name="TEST")
+    patients.save_patient_data(START, [item], tmp_path)
+
+    (archive,) = tmp_path.rglob("*.xz")
+    assert stat.S_IMODE(archive.stat().st_mode) == 0o600
+    assert stat.S_IMODE(archive.parent.stat().st_mode) == 0o700
+
+    # An identical record is skipped. It is never reopened for writing,
+    # so existing ownership and access are left to the operator.
+    archive.chmod(0o644)
+    patients.save_patient_data(START, [item], tmp_path)
+    assert stat.S_IMODE(archive.stat().st_mode) == 0o644
+    with lzma.open(archive) as compressed:
+        assert compressed.read() == item
