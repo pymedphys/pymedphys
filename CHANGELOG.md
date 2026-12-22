@@ -12,6 +12,10 @@ This project adheres to
 
 ## Unreleased
 
+### Clinical delivery calculations are no longer shared between sessions
+
+MetersetMap no longer globally caches parsed TRF, iCOM, Monaco TEL or MOSAIQ treatment-delivery data. A new request reconstructs delivery data from its current source rather than returning a stale patient-bearing cache entry. [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
+
 ### Bounded TRF logfile import
 
 MetersetMap now refuses TRF input files over 512 MiB and re-reads patient logfile data for each request instead of sharing a process-wide cache. Sites with larger logfiles must review that limit. [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789)
