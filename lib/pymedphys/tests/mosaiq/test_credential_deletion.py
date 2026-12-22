@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Jeff
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -16,7 +17,7 @@
 
 from types import SimpleNamespace
 
-from pymedphys._imports import pytest
+from pymedphys._imports import keyring, pytest
 
 from pymedphys._mosaiq import credentials
 
@@ -57,3 +58,28 @@ def test_password_deletion_failure_is_not_silenced(monkeypatch):
     with pytest.raises(RuntimeError) as error:
         credentials.delete_credentials("server.example")
     assert error.value is failure
+
+
+@pytest.mark.parametrize("denied", [False, True])
+def test_missing_username_with_password_present(monkeypatch, denied):
+    stored = {credentials.PASSWORD_KEY}
+    missing = keyring.errors.PasswordDeleteError("synthetic missing username")
+    failure = keyring.errors.PasswordDeleteError("synthetic permission failure")
+
+    def delete(_storage, key):
+        if key not in stored:
+            raise missing
+        if denied:
+            raise failure
+        stored.remove(key)
+
+    monkeypatch.setattr(credentials, "keyring", SimpleNamespace(delete_password=delete))
+    with pytest.raises(keyring.errors.PasswordDeleteError) as error:
+        credentials.delete_credentials("server.example")
+    if denied:
+        assert stored == {credentials.PASSWORD_KEY}
+        assert error.value is failure
+        assert error.value.__context__ is missing
+    else:
+        assert not stored
+        assert error.value is missing

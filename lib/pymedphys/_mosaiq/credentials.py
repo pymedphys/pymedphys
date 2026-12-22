@@ -219,7 +219,11 @@ def save_password(
 
 
 def delete_credentials(hostname: str, port: int = 1433, database: str = "MOSAIQ"):
-    """Delete the credentials within keyring storage.
+    """Attempt to delete both the saved username and password.
+
+    If the keyring reports an error deleting one entry, the other deletion
+    is still attempted. A failure can leave either entry in the keyring.
+    When both fail, the password error retains the username error as context.
 
     Parameters
     ----------

@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import pathlib
 import re
@@ -34,7 +35,9 @@ def initialise_socket(ip):
         s.settimeout(10)
         s.connect((ip, ICOM_PORT))
     except BaseException:
-        s.close()
+        # Keep the setup error visible even if socket cleanup also fails.
+        with contextlib.suppress(OSError):
+            s.close()
         raise
     logging.info(s)
 

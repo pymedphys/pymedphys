@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Jeff
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,7 +20,9 @@ from pymedphys._imports import pytest
 from pymedphys._icom import listener
 
 
-@pytest.mark.parametrize("failure", [None, OSError("synthetic refusal")])
+@pytest.mark.parametrize(
+    "failure", [None, OSError("synthetic refusal"), KeyboardInterrupt()]
+)
 def test_socket_timeout_precedes_connect_and_failed_socket_is_closed(
     monkeypatch, failure
 ):
@@ -44,9 +47,29 @@ def test_socket_timeout_precedes_connect_and_failed_socket_is_closed(
     if failure is None:
         assert listener.initialise_socket("192.0.2.1") is sock
     else:
-        with pytest.raises(OSError) as error:
+        with pytest.raises(type(failure)) as error:
             listener.initialise_socket("192.0.2.1")
         assert error.value is failure
 
     assert sock.events[:2] == [("timeout", 10), ("connect", ("192.0.2.1", 1706))]
     assert (("close",) in sock.events) is (failure is not None)
+
+
+def test_timeout_setup_failure_survives_failed_close(monkeypatch):
+    events = []
+    failure = OSError("synthetic timeout configuration error")
+
+    class Socket:
+        def settimeout(self, value):
+            events.append(("timeout", value))
+            raise failure
+
+        def close(self):
+            events.append(("close",))
+            raise OSError("synthetic close error")
+
+    monkeypatch.setattr(listener.socket, "socket", lambda *args: Socket())
+    with pytest.raises(OSError) as error:
+        listener.initialise_socket("192.0.2.1")
+    assert error.value is failure
+    assert events == [("timeout", 10), ("close",)]
