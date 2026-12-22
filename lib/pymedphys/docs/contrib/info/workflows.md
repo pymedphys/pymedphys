@@ -153,7 +153,9 @@ whatever its result, and one run reports every result. The summary waits for
 pre-commit and fails when it fails. An auto-fix pushed with the bot's token
 starts a new run, which cancels the run for the superseded commit; either way,
 the summary fails until a fresh run passes on the new commit. The summaries
-reject any other unexpected skip. Integration jobs run alongside unit tests.
+reject unexpected skips and empty dependency results. If a summary has no
+results, check the dependencies declared for its job. Integration jobs run
+alongside unit tests.
 
 #### Draft pull requests
 
@@ -196,6 +198,8 @@ Runs pre-commit hooks for code formatting and basic checks.
     dependencies. An installation failure therefore fails that step instead
     of being reported as a hook failure
   - Checks out the event's exact head commit before applying auto-fixes
+  - Repeats the hooks in a step without the push token. The later push step
+    has the same eligibility conditions and shares the runner and checkout
 
 #### `lint.yml`
 Dedicated linting workflow for code quality.
@@ -537,7 +541,9 @@ Publishes to PyPI behind quality gates.
 - **After publishing**: `verify-published` installs the wheel and the sdist
   from PyPI, separately on Linux, Windows, and macOS, with
   `check_distributions.py --published`, and requires both to match the files
-  built in the run. `test-published` runs alongside it on each OS: it repeats
+  built in the run. The verifier refuses an incomplete PyPI index reply or
+  a JSON listing over 4 MiB. Check the index before retrying a failed
+  verification. `test-published` runs alongside it on each OS. It repeats
   that verification in its own fresh environments, adds the `user` and `tests`
   extras to the published wheel's environment, and runs the test suite
   (`--tests`), with dependencies resolved afresh from PyPI rather than from
@@ -752,7 +758,10 @@ Courtesy of the U.S. National Library of Medicine.
   `.github/scripts/fetch_idc_series.py`, and runs
   `python -m pymedphys._dicom.deidentify.face_validation_command visible-human`,
   which refuses the set unless each series' file count and digest are those
-  that the check pins. Its job can only read the repository
+  that the check pins. Each listing page may contain up to 8 MiB of XML.
+  The downloader checks all filenames before it downloads any files of
+  that series. Use a fresh output directory after a failed attempt.
+  Its job can only read the repository
 - **Results**: the job summary shows `face-validation-vhp.md`, and the
   `face-validation-vhp-results` artefact, kept for 90 days, holds it with
   `face-validation-vhp.json`, `commit.txt`, and renders of each head.
@@ -909,12 +918,29 @@ full, with crops.
   report with PNG previews under `phantoms/`, its index and
   `ATTRIBUTION.md`, the selection's counts, and `commit.txt`
 
+### Benchmark output
+
+Run the benchmark wrapper in a private directory and keep standard error
+private. With `--private-stdout`, `run_redacted.py` applies mode `0600` to
+new and reused files on POSIX. On Windows, restrict access to the directory.
+Where the system supports `O_NOFOLLOW`, the output file cannot be a
+symbolic link. A refusal containing text produces a fixed notice and status
+1. Diagnose it locally without posting the private files.
+
 ### AI Assistance
 
 #### `claude.yml`
 Claude Code integration for automated code assistance.
 
-- **Triggers**: Comments with `@claude` mention
+A mention of `@claude` can start the job on an issue being opened or
+assigned, a new issue or review comment, or a submitted review. The author
+of the issue, comment, or review must have the GitHub association `OWNER`,
+`MEMBER`, or `COLLABORATOR`. On assignment this is the original issue
+author, who can differ from the person assigning it. The pinned action
+separately checks that the human triggering the workflow has write or
+admin access before starting a session. A maintainer can make a request
+in a new comment on an outside contributor's issue.
+
 - **Capabilities**: Code review, issue analysis, and commits to a branch with a link to open the pull request; it cannot change `.github/workflows/`
 - **Tools**: The action's defaults: file operations in the workspace, and git commits and pushes through the action's wrapper. It does not run tests or other repository code; CI tests the commits it pushes
 
@@ -1015,7 +1041,8 @@ group, hourly, and on demand, and cancels every queued or in-progress
 `ci.yml` and `security.yml` run of a merge group whose branch no longer
 exists. Its one job holds `actions: write`, which no other workflow has. It
 keeps any run whose branch lookup fails, and cancels nothing if it cannot see
-`main`.
+`main`. Only the initial API request carries the cleanup credential. If a
+redirect needs authentication, check the configured endpoint.
 
 ## Main Branch Workflow
 
