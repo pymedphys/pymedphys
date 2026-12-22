@@ -87,6 +87,7 @@ class DicomListener(DicomConnectBase):
 
         # The application entity
         self.ae = None
+        logging.debug("DICOM listener storage directory configured")
 
     def start(self):
         """Start the listener.

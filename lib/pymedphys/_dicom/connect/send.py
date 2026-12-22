@@ -138,7 +138,7 @@ def send_cli(args):
         try:
             pydicom.dcmread(dcm_file_path)
         except pydicom.errors.InvalidDicomError:
-            logging.error("Invalid DICOM file provided: %s", dcm_file)
+            logging.error("Invalid DICOM file provided")
             return
 
         dcm_file_paths.append(dcm_file_path)
