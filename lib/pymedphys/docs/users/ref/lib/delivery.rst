@@ -46,20 +46,18 @@ degrees and stays 180 next to one at 170. It also stays 180 next to
 stays at 180 degrees. If equally near neighbours have different signs, as in
 90, 180, 0, the conversion raises ``ValueError``.
 
-:meth:`pymedphys.Delivery.from_monaco` applies this rule to the control
-points of one dynamic run, the records of a TEL file marked ``1,1`` that
-follow one another with increasing monitor units. Only points in that run
-supply neighbouring angles. Each static segment, a record marked ``2,2``, is
-converted on its own, so a static segment at 180 degrees is 180 whatever beams
-are beside it: static segments at 90, 180 and 0 degrees, at 0, 180 and 90
-degrees, and at 170, 180 and 0 degrees all read as given, and the four fields
-of a box at 0, 90, 180 and 270 degrees read 0, 90, 180 and -90. A shared
-conversion of such segments would raise ``ValueError``, as it still does for a
-moving half turn. Since +180 and -180 degrees are one orientation, the end of a
-dynamic run such as an arc from 190 to 180 degrees, which is -180, and a static
-segment at 180 degrees after it are the same orientation. A dynamic run in
-which an angle of 180 degrees has two equally near control points of different
-signs, such as 170, 180 and 190 degrees, still raises ``ValueError``.
+:meth:`pymedphys.Delivery.from_monaco` applies this rule within each dynamic
+run of consecutive TEL records marked ``1,1`` with increasing cumulative MU.
+A two-point run from 0 to 180 degrees reads 0 and +180. A run through
+170, 180, and 190 degrees raises ``ValueError`` because the two equally
+near neighbours of 180 have opposite signs after conversion.
+
+The reader converts each static segment (marked ``2,2``) independently.
+Static segments at 90, 180, and 0 degrees keep those angles, and a
+four-field box at 0, 90, 180, and 270 degrees reads 0, 90, 180, and -90.
+A dynamic run from 190 to 180 degrees ends at -180. A static segment at
+180 degrees immediately afterwards reads +180. Both represent the same
+orientation.
 
 MetersetMaps by gantry angle
 ----------------------------
@@ -122,14 +120,6 @@ assignment is ambiguous. Each measured field needs a distinct stationary
 template orientation. A stationary zero-MU treatment beam can receive MU.
 A moving zero-MU beam that could also cover the delivered positions makes
 the assignment ambiguous.
-
-A collimator held at 180 degrees, as +180 or -180, is written at 180 degrees
-with no rotation, including across the step from the end of a dynamic Monaco
-run at -180 to a static segment at 180. Input whose collimator steps between
-two different static settings in one template beam, such as separate static
-segments at 190 and 180 degrees, which read -170 and 180, is refused with
-``ValueError`` and is not given a direction, because the 350 degree step across
-a zero-MU gap does not say which way the collimator turned.
 
 The matching window extends half the smallest circular spacing between
 candidate beams less 0.1 degree, up to 3 degrees on either side. The
@@ -218,6 +208,18 @@ degrees. Export refuses steps over 180 degrees between distinct orientations
 in the signed or unsigned ranges, including during holds, and irradiating
 collimator half-turns. Supply continuous angles such as 179 and 181
 only when the source establishes the trajectory.
+
+For two static Monaco segments in one template beam, a collimator change
+from 170 to 180 degrees during a hold is written as ``CC``. A change from
+190 to 180 degrees reads as -170 to +180. The signed values differ by
+350 degrees, so export raises ``ValueError``. If a dynamic run ends at
+-180 degrees and a static segment follows at +180, the writer records
+180 degrees with no rotation across the hold.
+
+During a beam hold, the writer allows an exact collimator half-turn.
+For example, it writes -180 to 0 degrees as ``CC`` and +180 to 0 degrees
+as ``CW``. The endpoints alone cannot establish which way the collimator
+turned. Check the written direction against the source before using the plan.
 
 Equivalent endpoints in angle-only data are written as stationary.
 In an RT Plan, those endpoints with ``CW`` or ``CC`` specify a full
