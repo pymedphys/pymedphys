@@ -70,6 +70,8 @@ headers for the reference plan. For example, ``Yamada^Tarou=山田^太郎``
 appears as ``YAMADA, Tarou``.
 
 - A family name alone takes priority. ``Yamada=山田^太郎`` gives ``YAMADA``.
+  A comma can be part of a family name. Only ``^`` separates components,
+  so ``Part, Two=Alias^Test`` gives ``PART, TWO``.
   An explicitly empty given name keeps the comma, as in ``Sample^^Middle``.
 - MetersetMap skips forms with neither a family nor a given name.
   If it skips the alphabetic form, it prefers the first usable form

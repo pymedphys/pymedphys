@@ -716,6 +716,7 @@ stored as zeros count towards the mean.
 
 - **DICOM patient names.** MetersetMap keeps the alphabetic surname
   even when it stands alone (`Sample=Example^Test` gives `SAMPLE`).
+  Commas within the surname stay part of it.
   If the first representation has neither a family nor a given name,
   the app uses another representation or shows `(no patient name)`.
   Check the patient ID when a name is incomplete or hard to read.

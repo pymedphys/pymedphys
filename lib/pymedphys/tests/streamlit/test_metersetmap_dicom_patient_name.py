@@ -68,6 +68,7 @@ def _import_plan(tmp_path, monkeypatch, patient_name, method):
         ("=山田^太郎=やまだ^たろう", "山田, 太郎"),
         ("=山田=^^ミドル", "山田"),
         ("^^Middle=^^ミドル", "(no patient name)"),
+        ("Part, Two=Alias^Test", "PART, TWO"),
         ("Sample=山田^太郎", "SAMPLE"),
         ("Sample^^Middle=山田^太郎", "SAMPLE, "),
         ("", "(no patient name)"),

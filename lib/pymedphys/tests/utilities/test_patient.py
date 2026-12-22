@@ -117,6 +117,9 @@ def test_convert_patient_name_without_alphabetic_given_name(person_name):
         ("^^Middle=^^ミドル=^^^Dr", NO_PATIENT_NAME_LABEL),
         ("=^^Middle", NO_PATIENT_NAME_LABEL),
         # The alphabetic group has a family name only
+        ("Part, Two, Three=Alias^Test", "PART, TWO, THREE"),
+        ("Part, Two^Test=Alias^Check", "PART, TWO, Test"),
+        ("^^Middle=Part, Two", "PART, TWO"),
         ("Sample=山田^太郎", "SAMPLE"),
         ("Sample=山田^太郎=やまだ^たろう", "SAMPLE"),
         ("Yamada=山田^太郎", "YAMADA"),

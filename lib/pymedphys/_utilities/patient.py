@@ -50,8 +50,7 @@ NO_PATIENT_NAME_LABEL = "(no patient name)"
 
 def _has_family_or_given_name(group):
     # A middle name, prefix, or suffix alone would format as just ", ".
-    separator = "^" if "^" in group else ", "
-    return any(part.strip() for part in group.split(separator, 2)[:2])
+    return any(part.strip() for part in group.split("^", 2)[:2])
 
 
 def convert_dicom_patient_name_for_display(person_name):
@@ -76,10 +75,11 @@ def convert_dicom_patient_name_for_display(person_name):
     """
     alphabetic, *other_groups = str(person_name).split("=")
     if _has_family_or_given_name(alphabetic):
-        try:
+        # Only a caret separates DICOM components. A comma and space can
+        # be part of the family name, even when there is no given name.
+        if "^" in alphabetic:
             return convert_patient_name(alphabetic)
-        except ValueError:
-            return alphabetic.strip().upper()
+        return alphabetic.strip().upper()
 
     groups = [group for group in other_groups if _has_family_or_given_name(group)]
     for group in groups:
