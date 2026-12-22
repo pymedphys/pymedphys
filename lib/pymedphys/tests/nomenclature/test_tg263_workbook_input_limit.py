@@ -33,7 +33,7 @@ def test_untrusted_workbook_exceeding_cap_is_refused(
     requests = []
 
     class Workbook(io.BytesIO):
-        def read(self, size=-1):
+        def read(self, size: int | None = -1) -> bytes:
             requests.append(size)
             assert size == 129
             return super().read(size)

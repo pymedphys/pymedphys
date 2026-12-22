@@ -35,8 +35,8 @@ def test_tg263_sha256_does_not_use_unbounded_read_bytes(tmp_path, monkeypatch):
     requests = []
 
     class Workbook(io.BytesIO):
-        def read(self, size=-1):
-            assert 0 < size <= 1024 * 1024
+        def read(self, size: int | None = -1) -> bytes:
+            assert size is not None and 0 < size <= 1024 * 1024
             requests.append(size)
             return super().read(size)
 
