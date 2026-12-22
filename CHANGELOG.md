@@ -12,6 +12,13 @@ This project adheres to
 
 ## Unreleased
 
+### Idle DICOM listeners yield CPU time
+
+The DICOM listener command sleeps while its background server handles requests,
+instead of continuously spinning in the main thread. The existing SIGINT and
+SIGTERM handlers still stop the server and exit.
+[PR #2708](https://github.com/pymedphys/pymedphys/pull/2708)
+
 ### Before upgrading from 0.41.0
 
 **Some 0.41.0 calculations returned incorrect results without a warning.
