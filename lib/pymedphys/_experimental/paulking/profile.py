@@ -590,16 +590,21 @@ class Profile:
         return (lt + rt) / 2, (rt - lt) / 2
 
     def slice_umbra(self):
-        """umbra central 80%
+        """Return the samples in the central 80% of the measured field.
 
-        Source dose profile sliced to include only the central region between beam edges.
-        The region covers 80% of the distance between the edges and is centred midway
-        between them.
+        The bounds are inclusive and centred midway between the positions
+        of greatest positive and negative gradient. For edges at 0 and
+        10 cm, this selects positions from 1 to 9 cm.
 
         Returns
         -------
         Profile
+            Selected samples in their original order.
 
+        Raises
+        ------
+        IndexError
+            If no sample lies within the bounds.
         """
         centre, half_width = self._edge_centre_and_half_width()
         start, stop = centre - 0.8 * half_width, centre + 0.8 * half_width
@@ -687,30 +692,39 @@ class Profile:
         return (lt_tail, rt_tail)
 
     def get_flatness(self):
-        """dose range relative to mean
-
-        Calculated as the dose range normalized to mean dose.
+        """Return the dose range in the central 80% divided by its mean.
 
         Returns
         -------
         float
+            Range relative to the arithmetic mean of the selected samples.
 
+        Raises
+        ------
+        IndexError
+            If the central region contains no samples.
         """
         dose = self.slice_umbra().y
         return (max(dose) - min(dose)) / np.average(dose)
 
     def get_symmetry(self):
-        """max point diff relative to mean
+        """Return the largest relative difference across the field centre.
 
-        Calculated as the maximum difference between corresponding points
-        on opposite sides of the profile centre, relative to mean dose.
-        The centre is midway between the edges, and each point of the umbra
-        is compared with the interpolated dose at its mirror image.
+        Reflect each sample in the central 80% about the midpoint of the
+        measured edges. Use linear interpolation on the full profile for
+        a reflected position between samples.
 
         Returns
         -------
         float
+            Maximum absolute difference divided by the absolute mean of
+            the selected doses. Each sample has equal weight. Rounding at
+            the window limits can change both the maximum and the mean.
 
+        Raises
+        ------
+        IndexError
+            If the central region contains no samples.
         """
         centre, _ = self._edge_centre_and_half_width()
         umbra = self.slice_umbra()

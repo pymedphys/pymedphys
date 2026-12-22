@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Paul King, Simon Biggs
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -199,7 +200,7 @@ WEDGED = [
 
 # 0.1 cm steps, rounded so that each point is the float nearest its decimal
 # value and the central 80% of the fields below ends exactly on a point.
-GRID = np.round(np.arange(-15, 15.001, 0.1), 10)
+X_CM = np.round(np.arange(-15, 15.001, 0.1), 10)
 
 # 10 cm fields: centred, measured 5 mm off-axis, a half-beam field with one
 # edge on the axis, and a field wholly on one side of the axis.
@@ -379,10 +380,10 @@ def test_slice_umbra():
 
 @pytest.mark.parametrize("left, right", FIELD_EDGES, ids=FIELD_IDS)
 def test_slice_umbra_off_axis(left, right):
-    profile = Profile(x=GRID, y=flat_field(GRID, left, right))
+    profile = Profile(x=X_CM, y=flat_field(X_CM, left, right))
     assert np.allclose(profile.get_edges(), (left, right))
     np.testing.assert_allclose(
-        profile.slice_umbra().x, central_80_percent(GRID, left, right)
+        profile.slice_umbra().x, central_80_percent(X_CM, left, right)
     )
 
 
@@ -400,14 +401,14 @@ def test_slice_penumbra_off_axis():
     # each edge, at dose d, and each penumbra runs from 20% to 80% of d. A
     # logistic edge reaches the fraction f of d at edge + 0.25 * logit(f * d),
     # so 0.35 cm outside the edge for 20% and 0.32 cm inside it for 80%.
-    profile = Profile(x=GRID, y=flat_field(GRID, 0, 10))
+    profile = Profile(x=X_CM, y=flat_field(X_CM, 0, 10))
     d = flat_field(1.0, 0, 10)
     outside, inside = 0.25 * np.log([0.2 * d / (1 - 0.2 * d), 0.8 * d / (1 - 0.8 * d)])
 
     lt_penum, rt_penum = profile.slice_penumbra()
-    np.testing.assert_allclose(lt_penum.x, GRID[(GRID >= outside) & (GRID <= inside)])
+    np.testing.assert_allclose(lt_penum.x, X_CM[(X_CM >= outside) & (X_CM <= inside)])
     np.testing.assert_allclose(
-        rt_penum.x, GRID[(GRID >= 10 - inside) & (GRID <= 10 - outside)]
+        rt_penum.x, X_CM[(X_CM >= 10 - inside) & (X_CM <= 10 - outside)]
     )
 
 
@@ -450,8 +451,8 @@ def test_get_symmetry():
 
 @pytest.mark.parametrize("left, right", FIELD_EDGES, ids=FIELD_IDS)
 def test_flatness_and_symmetry_off_axis(left, right):
-    profile = Profile(x=GRID, y=flat_field(GRID, left, right))
-    dose = flat_field(central_80_percent(GRID, left, right), left, right)
+    profile = Profile(x=X_CM, y=flat_field(X_CM, left, right))
+    dose = flat_field(central_80_percent(X_CM, left, right), left, right)
     flatness = (dose.max() - dose.min()) / dose.mean()  # 1.8% for these fields
     assert np.isclose(profile.get_flatness(), flatness)
     assert np.isclose(profile.get_symmetry(), 0, atol=1e-9)
@@ -485,7 +486,7 @@ def test_symmetry_pairs_points_about_field_centre():
 def test_symmetry_is_unchanged_by_scaling_the_dose_in_place(tilt):
     # Scaling changes the dose but not the shape, so a symmetric field stays
     # symmetric and a tilted one keeps its symmetry, which is not zero.
-    profile = Profile(x=GRID, y=flat_field(GRID, -2, 2) * (1 + tilt * GRID))
+    profile = Profile(x=X_CM, y=flat_field(X_CM, -2, 2) * (1 + tilt * X_CM))
     before = profile.get_symmetry()
     profile *= 2
     assert np.isclose(profile.get_symmetry(), before, rtol=1e-9, atol=1e-9)
@@ -496,7 +497,7 @@ def test_symmetry_is_unchanged_by_scaling_the_dose_in_place(tilt):
 def test_symmetry_of_a_profile_kept_after_make_centered():
     # make_centered moves the original's positions as well as returning a
     # shifted profile, and the original must still compare mirrored points.
-    profile = Profile(x=GRID, y=flat_field(GRID, -4.5, 5.5))
+    profile = Profile(x=X_CM, y=flat_field(X_CM, -4.5, 5.5))
     centred = profile.make_centered()
     assert np.isclose(centred.get_symmetry(), 0, atol=1e-9)
     assert np.isclose(profile.get_symmetry(), 0, atol=1e-9)
@@ -519,6 +520,30 @@ def test_integer_positions_give_the_same_umbra_and_symmetry_as_floats(
         profile = Profile(x=x.astype(dtype), y=y)
         np.testing.assert_array_equal(profile.slice_umbra().x, expected_x)
         assert np.isclose(profile.get_symmetry(), 0, atol=1e-9)
+
+
+@pytest.mark.parametrize("shift_cm", [0, -5], ids=["half-beam", "centred"])
+@pytest.mark.parametrize("step", [1, -1], ids=["ascending", "descending"])
+def test_mirror_dose_between_samples(shift_cm, step):
+    # The gradients peak at 0 and 10 cm before translation. The eight
+    # samples from 1 to 9 cm sum to 795 and range from 93 to 102.
+    x_cm = np.array([-2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12]) + shift_cm
+    dose = np.array([0, 0, 50, 100, 93, 100, 100, 100, 100, 100, 102, 50, 0, 0])
+    profile = Profile(x=x_cm[::step], y=dose[::step])
+    np.testing.assert_array_equal(profile.get_edges(), [shift_cm, 10 + shift_cm])
+    assert profile.get_flatness() == pytest.approx(9 / (795 / 8))
+
+    # Across from 2 cm the dose at 8 cm is halfway between 100 and
+    # 102. The difference from 93 is 8. Reversing the samples gives 7.
+    assert profile.get_symmetry() == pytest.approx(8 / (795 / 8))
+
+
+def test_symmetry_of_unsigned_doses_uses_signed_differences():
+    # The central nine doses have mean 100. Subtracting 101 from 99
+    # as unsigned bytes wraps to 254, larger than the true range of 8.
+    dose = np.array([0, 0, 50, *range(96, 105), 50, 0, 0], dtype=np.uint8)
+    profile = Profile(x=np.arange(-7, 8), y=dose)
+    assert profile.get_symmetry() == pytest.approx(8 / 100)
 
 
 def test_make_symmetric():
