@@ -36,8 +36,9 @@ A repeated object at this path with the same dataset keeps the existing file
 and its transfer syntax. If the file's media storage SOP class or instance
 UID is missing or inconsistent, the listener refuses the duplicate. Check
 the stored file before retrying. A different dataset for the same path
-goes into the series' ``orphan`` folder. Check this folder and investigate
-storage failures before resending.
+goes into the series' ``orphan`` folder. Each conflicting transfer creates
+a new file there, including a retry of a previous conflict. Check this
+folder and available space before resending.
 
 The sender attempts to release an established connection on failure.
 Earlier objects may already have been stored. Check what arrived before

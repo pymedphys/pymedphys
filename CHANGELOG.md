@@ -988,8 +988,8 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   existing file and its encoding. Check for reused instance UIDs across
   destinations separately. The listener refuses a duplicate if the file's media
   storage SOP class or instance UID is missing or inconsistent.
-  Inspect the `orphan` directory for conflicting instances,
-  and check for temporary files after an interruption.
+  Inspect the `orphan` directory before retrying a conflict. Each retry
+  can add another copy. Check for temporary files after an interruption.
   Keep the storage tree private and stable during transfers.
   [PR #2152](https://github.com/pymedphys/pymedphys/pull/2152),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742),
