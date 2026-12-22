@@ -93,13 +93,13 @@ def extract_tar(archive_path, destination):
 
 
 def export_cli(args):
-    """Export Pinnacle data, removing temporary patient files on every exit."""
+    """Export Pinnacle data and clean up the temporary TAR extraction on exit."""
     with contextlib.ExitStack() as scratch:
         return _export_cli(args, scratch)
 
 
 def _export_cli(args, scratch):
-    """Run the Pinnacle export within a managed scratch-file lifecycle."""
+    """Keep extracted files available until the command finishes."""
 
     output_directory = args.output_directory
     verbose = args.verbose
@@ -134,9 +134,11 @@ def _export_cli(args, scratch):
     # If a TAR archive was supplied, extract it and determine the path
     # to the patient directory
     if os.path.isfile(input_path) and tarfile.is_tarfile(input_path):
-        tmp_dir = scratch.enter_context(tempfile.TemporaryDirectory(prefix="pymedphys-pinnacle-"))
+        tmp_dir = scratch.enter_context(
+            tempfile.TemporaryDirectory(prefix="pymedphys-pinnacle-")
+        )
 
-        logger.info("Extracting TAR archive to: %s", tmp_dir)
+        logger.info("Extracting the Pinnacle TAR archive.")
 
         extract_tar(input_path, tmp_dir)
 

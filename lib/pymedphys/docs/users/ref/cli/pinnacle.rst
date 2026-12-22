@@ -8,6 +8,15 @@ Pinnacle Export Tool
 
    For the Python library interface, see :doc:`../lib/pinnacle`.
 
+Using a TAR archive
+-------------------
+
+The command keeps a temporary copy of the extracted files during listing
+or export. It removes the copy on return, early exit, or exception.
+Protect the temporary directory and check for leftover copies from older
+runs or abrupt termination. Keep the original archive for any repeat
+export.
+
 Selecting image series
 ----------------------
 
