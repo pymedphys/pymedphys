@@ -23,8 +23,11 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import types
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from copy import deepcopy
 from unittest.mock import Mock, call
 
 from pymedphys._imports import psutil, pydicom, pynetdicom, pytest
@@ -733,6 +736,43 @@ def test_storage_write_failure_allows_retry(tmp_path, test_dataset, monkeypatch)
     assert listener.on_c_store(event).Status == 0
     check_dicom_agrees(pydicom.dcmread(target), test_dataset)
     assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize("different", [False, True])
+def test_simultaneous_transfers_keep_both_distinct_datasets(
+    tmp_path, test_dataset, monkeypatch, different
+):
+    listener = DicomListener(storage_directory=tmp_path)
+    other = deepcopy(test_dataset)
+    if different:
+        other.Manufacturer = "Changed"
+    target = _build_hierarchical_path_to_plan(tmp_path, test_dataset)
+    install = listen._install_stored_object
+    writers = threading.Barrier(2, timeout=30)
+
+    def simultaneous_install(staged, destination):
+        if destination == target:
+            writers.wait()
+        install(staged, destination)
+
+    monkeypatch.setattr(listen, "_install_stored_object", simultaneous_install)
+    events = [_store_event(test_dataset), _store_event(other)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(listener.on_c_store, events))
+    assert [result.Status for result in results] == [0, 0]
+    assert target.is_file()
+    if different:
+        (conflict,) = (target.parent / "orphan").iterdir()
+        assert {pydicom.dcmread(path).Manufacturer for path in (target, conflict)} == {
+            test_dataset.Manufacturer,
+            other.Manufacturer,
+        }
+        assert set(target.parent.iterdir()) == {target, conflict.parent}
+    else:
+        check_dicom_agrees(pydicom.dcmread(target), test_dataset)
+        assert list(target.parent.iterdir()) == [target]
 
 
 @pytest.mark.pydicom
