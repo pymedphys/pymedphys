@@ -1567,9 +1567,11 @@ length of its reply.
   only the selected groups. Combining them selects their union.
   With the `ai` extra, `--anthropic` checks that the API key can list a
   model without generating a reply. The live test skips when
-  `ANTHROPIC_API_KEY` is unset. On failure, check credentials, network
-  access, and model availability locally. The test withholds model
-  identifiers and error responses.
+  `ANTHROPIC_API_KEY` is unset. Older Anthropic SDKs may lack the model
+  list API. On failure, retry in the locked development environment
+  (Anthropic SDK 2.3.0), then check credentials, network access, and
+  model availability locally. The test withholds model identifiers and
+  error responses.
   [Issue #1902](https://github.com/pymedphys/pymedphys/issues/1902),
   [PR #1843](https://github.com/pymedphys/pymedphys/pull/1843),
   [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042),
