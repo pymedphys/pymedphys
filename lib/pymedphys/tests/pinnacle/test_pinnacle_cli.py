@@ -93,22 +93,16 @@ def test_pinnacle_cli_output(data, tmp_path):
             ]
         )
 
+        # This example is a 180-point counterclockwise Dynamic Arc, the one
+        # arc that RT Plan export supports.
         result = subprocess.run(command, capture_output=True, check=False)
-        assert result.returncode != 0
-        assert b"only static photon beams" in result.stderr
-        assert not list(Path(output_path).iterdir())
-
-        # This example is a 180-point dynamic arc. Verify that the other
-        # modalities can still be recovered by explicitly omitting RTPLAN.
-        index = command.index("RTPLAN")
-        del command[index - 1 : index + 1]
-        recovery = subprocess.run(command, capture_output=True, check=False)
-        assert recovery.returncode == 0
-        assert b"Missing referenced RT Plan" in recovery.stdout
+        assert result.returncode == 0, result.stderr
+        assert b"Missing referenced RT Plan" not in result.stdout
 
     assert Counter(path.name.split(".")[0] for path in Path(output_path).iterdir()) == {
         "CT": 116,
         "RD": 1,
+        "RP": 1,
         "RS": 1,
     }
 
