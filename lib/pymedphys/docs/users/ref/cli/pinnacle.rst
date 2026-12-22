@@ -15,6 +15,10 @@ Selecting image series
 The default modalities include the plan's primary CT. An original
 ``ImageSet_N.DICOM`` directory supplies the image geometry directly.
 
+Use a stable copy with ordinary files and directories. Links or unsafe
+image set identifiers stop image discovery or export. See the input
+requirements in :doc:`../lib/pinnacle`.
+
 CT export requires original DICOM. The exporter cannot establish the
 stored values and calibration from raw pixels, even for a square image
 with equal pixel spacing. It checks the selected series before writing

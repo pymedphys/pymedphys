@@ -182,17 +182,22 @@ class PinnacleExport:
         images : list
             List of PinnacleImage's available within the Pinnacle raw data in the path
             configured.
+
+        Raises
+        ------
+        ValueError
+            If an image identifier or its metadata path is unsafe.
         """
 
-        # Read patient info to populate patients images
         if not self._images:
-            self._images = []
+            images = []
             for image in self.patient_info["ImageSetList"]:
                 pi = PinnacleImage(self, self._path, image)
 
                 # Check that image info exists to ensure the image is really available
                 if pi.image_info:
-                    self._images.append(pi)
+                    images.append(pi)
+            self._images = images
 
         return self._images
 
@@ -304,7 +309,8 @@ class PinnacleExport:
             ValueError
                 If original DICOM images are unavailable, conflict with the
                 series references, or lack CT rescale information. Pinnacle
-                raw pixels alone cannot establish Hounsfield units.
+                raw pixels alone cannot establish Hounsfield units. Unsafe
+                image identifiers and input paths also stop export.
 
         Notes
         -----

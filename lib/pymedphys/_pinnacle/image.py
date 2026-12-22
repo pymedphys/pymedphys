@@ -49,7 +49,7 @@ from pymedphys._imports import pydicom
 
 
 from ._metadata import _check_image_uids
-from .pinnacle_image import image_set_path
+from .pinnacle_image import image_set_path, is_image_file
 
 
 def _image_references(image_info):
@@ -99,18 +99,15 @@ def _preflight_image(image) -> tuple[dict[Path, str], bool]:
     A guessed intercept can shift the whole volume by 24 HU. Never write
     different pixels under the original SOP Instance UID.
     """
-    directory = Path(image_set_path(image.path, image.image["ImageSetID"], ".DICOM"))
+    directory = image_set_path(image.path, image.image.get("ImageSetID"), ".DICOM")
     files = {}
     mismatch = False
     if directory.is_dir():
         refs = _image_references(image.image_info)
         seen = set()
         patient = image.pinnacle.patient_info
-        for path in directory.iterdir():
-            if path.is_symlink():
-                raise ValueError("Unsafe Pinnacle image set path")
-            if not path.is_file():
-                continue
+        originals = [path for path in directory.iterdir() if is_image_file(path)]
+        for path in originals:
             # Inspect the metadata and pixel data tag without loading a volume.
             ds = pydicom.dcmread(path, force=True, defer_size=1024)
             uid = ds.get("SOPInstanceUID")
