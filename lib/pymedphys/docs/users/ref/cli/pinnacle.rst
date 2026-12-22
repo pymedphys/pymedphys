@@ -27,10 +27,19 @@ Check that every referenced slice is present and belongs to the same
 patient. Resolve any warning about incomplete or inconsistent original
 data before using the result. See :doc:`../lib/pinnacle`.
 
+Check the log and the actual output even if the command succeeds.
+If the primary series lacks its ``.ImageInfo`` file, the reader skips
+that series. A CT-only export can then finish without writing any files.
+Recover the missing metadata before repeating the export.
+
 Use a new, empty output directory under your control. Keep it and its
-parents stable. A symbolic link or device at an intended image name
-stops export. An existing regular image file is replaced by name.
-Other files remain in place. A failure while moving the completed
+parents stable. The optional ``--mrn`` flag adds an identifier from the
+input to the directory name. Omit it to keep the chosen directory name
+and avoid including identifying information in the path.
+
+A symbolic link or device at an intended image name stops export.
+The command can replace existing files with matching CT or RT output
+names. Other files remain in place. A failure while moving the completed
 files can leave an incomplete set. Check every output before use.
 
 To export only RT objects while recovering the original CT, omit

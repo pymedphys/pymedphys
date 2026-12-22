@@ -30,9 +30,11 @@ the original DICOM slices. A symbolic link, junction, multiply linked
 file, or device raises ``ValueError``. Copy the actual files into place
 and retry. Keep the directory and its contents unchanged while reading.
 
-Missing metadata still produces a warning. Without the original DICOM
-series, CT export fails because raw pixels alone cannot establish the
-calibration. See :doc:`../cli/pinnacle` for RT-only export.
+A missing ``.ImageInfo`` file produces a warning and the reader skips
+that image set. Check the discovered series against the original export.
+For a selected CT series, a missing directory of DICOM originals raises
+``ValueError``. Raw pixels alone cannot establish the calibration.
+See :doc:`../cli/pinnacle` for RT-only export.
 
 Image outputs
 *************
