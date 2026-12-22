@@ -1,5 +1,6 @@
 from pymedphys._imports import pytest
 
+from pymedphys._monaco.patient import read_patient_name
 from pymedphys._utilities.patient import (
     NO_PATIENT_NAME_LABEL,
     convert_dicom_patient_name_for_display,
@@ -133,3 +134,14 @@ def test_convert_patient_name_without_alphabetic_given_name(person_name):
 )
 def test_dicom_patient_name_for_display_never_raises(person_name, expected_label):
     assert convert_dicom_patient_name_for_display(person_name) == expected_label
+
+
+@pytest.mark.parametrize("separator", [", ", "^"])
+def test_monaco_text_keeps_literal_equals_signs(tmp_path, separator):
+    folder = tmp_path / "patient~synthetic"
+    folder.mkdir()
+    (folder / "demographic.synthetic").write_text(
+        f"first\nsecond\nEXAMPLE{separator}Test=Variant\n", encoding="utf-8"
+    )
+
+    assert read_patient_name(folder) == "EXAMPLE, Test=variant"
