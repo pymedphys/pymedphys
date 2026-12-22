@@ -15,10 +15,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import datetime
 import io
 import logging
 import pathlib
+import uuid
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from pymedphys._imports import pydicom
@@ -50,25 +50,26 @@ LIMITATION_WARNING = (
 
 
 def link_to_zipbuffer_download(filename: str, zip_bytes: bytes):
-    """Generates a link allowing the bytes to be downloaded using the specified filename
-    Assumes that the data is in zip format
+    """Offer a ZIP download in the sidebar without triggering another run.
 
     Parameters
     ----------
     filename : str
-        default filename to use
+        App-generated filename with a preparation identifier and a part number.
     zip_bytes : bytes
-        the bytes from an IOBytes in which a ZipFile wrote its contents, or the bytes
-        read directly from a zip file on disk
+        Archive contents for this part.
     """
-    # Use Streamlit's native download handling rather than injecting a
-    # caller-provided filename into an unsafe HTML attribute.
     safe_filename = pathlib.PureWindowsPath(filename).name or "pseudonymised.zip"
+    part = pathlib.PureWindowsPath(safe_filename).stem.rpartition(".")[-1]
+    label = "Download pseudonymised ZIP"
+    if part.isdecimal():
+        label += f" part {part}"
     st.sidebar.download_button(
-        "Download pseudonymised ZIP",
+        label,
         data=zip_bytes,
         file_name=safe_filename,
         mime="application/zip",
+        on_click="ignore",
     )
 
 
@@ -172,17 +173,10 @@ def _zip_pseudo_fifty_mbytes(
 
 
 def pseudonymise_buffer_list(file_buffer_list: list):
-    """Pseudonymises the contents of the file_buffer_list (list of DICOM files)
-    and places the pseudonymised files in to a set of zips, each less than 50 MBytes.
-    Those zips are then made available for download through a set of links in the
-    streamlit.sidebar
+    """Offer a separate download for each successfully prepared batch.
 
-    The 50MByte limit is imposed by the href download link limit.
-
-    The compression used is DEFLATE, but the uncompressed contents are kept at just under 50 MBytes
-    If a single original uncompressed file is > 50MByte, and does not compress to under 50 MByte
-    that file will fail to be made available for download, and may cause the entire pseudonymisation
-    attempt to fail.
+    A batch closes after the file that takes its input past 50,000,000
+    bytes. A single file can exceed this threshold, and ZIP sizes vary.
 
     Parameters
     ----------
@@ -191,9 +185,9 @@ def pseudonymise_buffer_list(file_buffer_list: list):
     """
 
     if file_buffer_list is not None and len(file_buffer_list) > 0:
-        my_date_time = datetime.datetime.now()
-        str_now_datetime = my_date_time.strftime("%Y%m%d_%H%M%S")
-        zipfile_basename = f"Pseudonymised_{str_now_datetime}"
+        # Streamlit can sample large files when storing downloads. Distinguish
+        # preparations even when the sampled bytes and part number coincide.
+        zipfile_basename = f"Pseudonymised_{uuid.uuid4().hex}"
 
         bad_data = False
         index_to_fifty_mbyte_increment = _gen_index_list_to_fifty_mbyte_increment(
