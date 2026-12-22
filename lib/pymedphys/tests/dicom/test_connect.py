@@ -36,6 +36,7 @@ import pymedphys._utilities.test as pmp_test_utils
 from pymedphys._dicom.connect import listen
 from pymedphys._dicom.connect.listen import (
     DicomListener,
+    _install_stored_object,
     hierarchical_dicom_storage_directory,
 )
 from pymedphys._dicom.connect.send import DicomSender
@@ -749,13 +750,12 @@ def test_simultaneous_transfers_keep_both_distinct_datasets(
     if different:
         other.Manufacturer = "Changed"
     target = _build_hierarchical_path_to_plan(tmp_path, test_dataset)
-    install = listen._install_stored_object
     writers = threading.Barrier(2, timeout=30)
 
     def simultaneous_install(staged, destination):
         if destination == target:
             writers.wait()
-        install(staged, destination)
+        _install_stored_object(staged, destination)
 
     monkeypatch.setattr(listen, "_install_stored_object", simultaneous_install)
     events = [_store_event(test_dataset), _store_event(other)]
@@ -793,7 +793,6 @@ def test_listener_refuses_storage_failure(
     series = hierarchical_dicom_storage_directory(tmp_path, test_dataset)
     series.mkdir(parents=True)
     target = series / f"RP.{test_dataset.SOPInstanceUID}.dcm"
-    install = listen._install_stored_object
 
     def fail_write(*_args, **_kwargs):
         raise OSError("synthetic-storage-error")
@@ -803,7 +802,7 @@ def test_listener_refuses_storage_failure(
         assert not target.exists()
         check_dicom_agrees(pydicom.dcmread(staged), test_dataset)
         target.write_bytes(b"other writer")
-        install(staged, destination)
+        _install_stored_object(staged, destination)
 
     if condition == "collision":
         monkeypatch.setattr(listen, "_install_stored_object", introduce_collision)
