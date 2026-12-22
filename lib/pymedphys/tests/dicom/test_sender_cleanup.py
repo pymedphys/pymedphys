@@ -51,6 +51,7 @@ def fixture_association(monkeypatch):
             self.releases += 1
 
     assoc = Association()
+    monkeypatch.setattr(send, "_storage_connection_handler", lambda: (None, None))
     ae = SimpleNamespace(associate=lambda *args, **kwargs: assoc)
     monkeypatch.setattr(
         send,

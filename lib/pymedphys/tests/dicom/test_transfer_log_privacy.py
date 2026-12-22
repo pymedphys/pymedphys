@@ -1,44 +1,54 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
-#
+
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
-#
+
 #     http://www.apache.org/licenses/LICENSE-2.0
-#
+
 # Unless required by applicable law or agreed to in writing, software
 # distributed under the License is distributed on an "AS IS" BASIS,
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+
 """DICOM diagnostics must not disclose patient-bearing filenames or UIDs."""
 
-import importlib
 import logging
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 from pymedphys._imports import pydicom, pynetdicom, pytest
+from pymedphys._dicom.connect import send
+from pymedphys._dicom.connect.base import _storage_connection_handler
 from pymedphys._dicom.connect.listen import DicomListener
 from pymedphys._dicom.connect.send import DicomSender
 
 
-@pytest.mark.pydicom
-def test_received_dicom_paths_are_not_logged(tmp_path, caplog):
+def _synthetic_dataset():
     ds = pydicom.Dataset()
     ds.PatientID = "SYNTHETIC_PRIVATE_PATIENT"
     ds.StudyInstanceUID = pydicom.uid.generate_uid()
     ds.SeriesInstanceUID = pydicom.uid.generate_uid()
     ds.SOPClassUID = pydicom.uid.RTPlanStorage
     ds.SOPInstanceUID = pydicom.uid.generate_uid()
+    ds.file_meta = pydicom.dataset.FileMetaDataset()
+    ds.file_meta.TransferSyntaxUID = pydicom.uid.ImplicitVRLittleEndian
+    return ds
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_received_dicom_paths_are_not_logged(tmp_path, caplog):
+    caplog.set_level(logging.DEBUG)
+    ds = _synthetic_dataset()
     event = SimpleNamespace(
         dataset=ds,
         context=SimpleNamespace(transfer_syntax=pydicom.uid.ImplicitVRLittleEndian),
     )
-    listener = DicomListener(
-        storage_directory=tmp_path / "SYNTHETIC_PRIVATE_STORAGE"
-    )
+    listener = DicomListener(storage_directory=tmp_path / "SYNTHETIC_PRIVATE_STORAGE")
 
     with caplog.at_level(logging.DEBUG):
         status = listener.on_c_store(event)
@@ -66,7 +76,6 @@ def test_sent_dicom_uid_is_not_logged(monkeypatch, caplog):
 
 @pytest.mark.pydicom
 def test_invalid_input_filename_is_not_logged(monkeypatch, caplog):
-    send_module = importlib.import_module("pymedphys._dicom.connect.send")
 
     class FakeSender:
         def __init__(self, **_kwargs):
@@ -75,20 +84,104 @@ def test_invalid_input_filename_is_not_logged(monkeypatch, caplog):
         def verify(self):
             return True
 
-    def invalid_dicom(_):
+    def invalid_dicom(path):
+        if path.name == "valid.dcm":
+            return pydicom.Dataset()
         raise pydicom.errors.InvalidDicomError("synthetic invalid DICOM")
 
-    monkeypatch.setattr(send_module, "DicomSender", FakeSender)
+    monkeypatch.setattr(send, "DicomSender", FakeSender)
     monkeypatch.setattr(pydicom, "dcmread", invalid_dicom)
     args = SimpleNamespace(
         host="127.0.0.1",
         port=11112,
         aetitle="TEST",
-        dcmfiles=["SYNTHETIC_PRIVATE_PATIENT.dcm"],
+        dcmfiles=["valid.dcm", "SYNTHETIC_PRIVATE_PATIENT.dcm"],
     )
 
     with caplog.at_level(logging.ERROR):
-        send_module.send_cli(args)
+        send.send_cli(args)
 
-    assert "Invalid DICOM file provided" in caplog.text
+    assert "Invalid DICOM file provided at position 2" in caplog.text
     assert "SYNTHETIC_PRIVATE" not in caplog.text
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize("blocked", [False, True])
+def test_loopback_omits_identifiers_but_reports_storage_status(
+    tmp_path, caplog, capsys, blocked
+):
+    dataset = _synthetic_dataset()
+    source = tmp_path / "SYNTHETIC_PRIVATE_SOURCE.dcm"
+    dataset.save_as(source, enforce_file_format=True)
+    storage = tmp_path / "SYNTHETIC_PRIVATE_STORAGE"
+    if blocked:
+        storage.touch()  # Directory creation must fail even when running as root.
+    caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="pynetdicom")
+    listener = DicomListener(storage_directory=storage, port=0)
+    listener.start()
+    try:
+        sender = DicomSender(port=listener.port)
+        (response,) = sender.send([source])
+    finally:
+        listener.stop()
+
+    expected = 0xA700 if blocked else 0x0000
+    assert response.Status == expected
+    captured = capsys.readouterr()
+    output = caplog.text + captured.err + captured.out
+    for marker in (
+        "SYNTHETIC_PRIVATE",
+        dataset.StudyInstanceUID,
+        dataset.SeriesInstanceUID,
+        dataset.SOPInstanceUID,
+    ):
+        assert marker not in output
+    assert f"DICOM object 1 C-STORE status 0x{expected:04X}" in caplog.text
+    if blocked:
+        assert "Could not store DICOM object" in caplog.text
+    else:
+        assert "DICOM object received" in caplog.text
+        (received,) = storage.rglob("*.dcm")
+        assert pydicom.dcmread(received).SOPInstanceUID == dataset.SOPInstanceUID
+
+
+@pytest.mark.pydicom
+def test_only_this_associations_default_dimse_handlers_are_removed():
+    ae = pynetdicom.AE()
+    local = pynetdicom.association.Association(ae, mode="requestor")
+    unrelated = pynetdicom.association.Association(ae, mode="requestor")
+    notifications = [pynetdicom.evt.EVT_DIMSE_RECV, pynetdicom.evt.EVT_DIMSE_SENT]
+    original = [list(unrelated.get_handlers(evt)) for evt in notifications]
+    observer = Mock()
+    for evt in notifications:
+        local.bind(evt, observer)
+
+    opened, callback = _storage_connection_handler()
+    assert opened == pynetdicom.evt.EVT_CONN_OPEN
+    callback(SimpleNamespace(assoc=local))
+
+    for evt, defaults in zip(notifications, original):
+        assert local.get_handlers(evt) == [(observer, None)]
+        assert unrelated.get_handlers(evt) == defaults
+
+
+@pytest.mark.pydicom
+def test_send_cli_reports_a_missing_input_by_type(
+    tmp_path, monkeypatch, capsys, caplog
+):
+    monkeypatch.setattr(DicomSender, "verify", lambda _: True)
+    missing = tmp_path / "SYNTHETIC_PRIVATE_MISSING.dcm"
+    args = SimpleNamespace(
+        host="127.0.0.1", port=11112, aetitle="TEST", dcmfiles=[str(missing)]
+    )
+    caplog.set_level(logging.DEBUG)
+
+    with pytest.raises(SystemExit) as caught:
+        send.send_cli(args)
+
+    assert caught.value.code == 1
+    captured = capsys.readouterr()
+    assert "FileNotFoundError" in captured.err
+    assert "SYNTHETIC_PRIVATE" not in captured.err + captured.out + caplog.text

@@ -26,7 +26,7 @@ import uuid
 from pymedphys._imports import pydicom, pynetdicom
 
 from pymedphys._dicom.anonymise.diagnostics import redacted_pydicom_diagnostics
-from pymedphys._dicom.connect.base import DicomConnectBase
+from pymedphys._dicom.connect.base import DicomConnectBase, _storage_connection_handler
 from pymedphys._dicom.constants.core import DICOM_SOP_CLASS_NAMES_MODE_PREFIXES
 from pymedphys._utilities.filesystem import encode_file_name
 
@@ -114,6 +114,7 @@ class DicomListener(DicomConnectBase):
             self.ae.add_supported_context(context.abstract_syntax)
 
         handlers = [
+            _storage_connection_handler(),
             (pynetdicom.evt.EVT_C_STORE, self.on_c_store),
             (pynetdicom.evt.EVT_C_ECHO, self.on_c_echo),
             (pynetdicom.evt.EVT_ACCEPTED, self.on_association_accepted),

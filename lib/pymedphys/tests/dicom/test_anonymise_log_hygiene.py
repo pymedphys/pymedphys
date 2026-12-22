@@ -35,12 +35,14 @@ import pathlib
 import struct
 import sys
 import warnings
+from unittest.mock import Mock
 
-from pymedphys._imports import pydicom, pytest
+from pymedphys._imports import pydicom, pynetdicom, pytest
 
 from pymedphys._dicom.anonymise import api as anonymise_api
 from pymedphys._dicom.anonymise import core as anonymise_core
 from pymedphys._dicom.anonymise import diagnostics
+from pymedphys._dicom.connect.send import DicomSender
 from pymedphys._experimental import pseudonymisation
 from pymedphys._experimental.pseudonymisation import strategy as pseudo_strategy
 from pymedphys.cli import define_parser
@@ -526,3 +528,50 @@ def test_redaction_adds_no_process_wide_warning_filter():
         with diagnostics.redacted_pydicom_diagnostics():
             pass
         assert warnings.filters == before
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_send_cli_summarises_reader_warning_and_omits_filename(
+    tmp_path, capsys, caplog, monkeypatch
+):
+    path = _write_undelimited_canary_file(tmp_path / CANARY_DIR / "input.dcm")
+    monkeypatch.setattr(DicomSender, "verify", lambda _: True)
+    sent = []
+    monkeypatch.setattr(DicomSender, "send", lambda _self, paths: sent.extend(paths))
+    args = define_parser().parse_args(
+        ["dicom", "send", "127.0.0.1", "11112", str(path)]
+    )
+    caplog.set_level(logging.DEBUG)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        args.func(args)
+
+    assert sent == [path]
+    assert not [w for w in caught if "ZZCANARY" in str(w.message)]
+    _assert_no_canaries(capsys, caplog)
+    assert diagnostics.SUMMARY in caplog.text
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_sender_summarises_reader_warning_without_the_cli(
+    tmp_path, capsys, caplog, monkeypatch
+):
+    path = _write_undelimited_canary_file(tmp_path / CANARY_DIR / "input.dcm")
+    ae = Mock()
+    assoc = ae.associate.return_value
+    assoc.is_established = True
+    response = pydicom.Dataset()
+    response.Status = 0
+    assoc.send_c_store.return_value = response
+    monkeypatch.setattr(pynetdicom, "AE", lambda: ae)
+    caplog.set_level(logging.DEBUG)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert DicomSender().send([path]) == [response]
+
+    assoc.release.assert_called_once_with()
+    assert not [w for w in caught if "ZZCANARY" in str(w.message)]
+    _assert_no_canaries(capsys, caplog)
+    assert diagnostics.SUMMARY in caplog.text

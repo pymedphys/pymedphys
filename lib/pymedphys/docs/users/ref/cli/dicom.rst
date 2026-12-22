@@ -37,6 +37,15 @@ The sender attempts to release an established connection on failure.
 Earlier objects may already have been stored. Check what arrived before
 retrying a batch.
 
+For ``dicom send`` and ``dicom listen``, the standard C-STORE debug
+messages no longer display instance identifiers. The sender reports
+the input position and status code. Use ``--verbose`` before ``dicom``
+to see successful transfers. Keep track of the order of your input
+files. An invalid input is identified by its position, and the command
+summarises file-reader warnings. Protect logs and check them before
+sharing. Other tools, custom handlers, and the receiving system can
+still record identifiers.
+
 .. argparse::
    :ref: pymedphys.cli.define_parser
    :prog: pymedphys

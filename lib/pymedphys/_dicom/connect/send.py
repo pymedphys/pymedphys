@@ -21,7 +21,11 @@ import pathlib
 
 from pymedphys._imports import pydicom, pynetdicom
 
-from pymedphys._dicom.connect.base import DicomConnectBase
+from pymedphys._dicom.anonymise.diagnostics import (
+    redacted_pydicom_diagnostics,
+    report_errors_by_type,
+)
+from pymedphys._dicom.connect.base import DicomConnectBase, _storage_connection_handler
 
 
 @contextlib.contextmanager
@@ -99,7 +103,12 @@ class DicomSender(DicomConnectBase):
         for context in pynetdicom.StoragePresentationContexts:
             ae.add_requested_context(context.abstract_syntax, transfer_syntax)
 
-        assoc = ae.associate(self.host, self.port, ae_title=self.ae_title)
+        assoc = ae.associate(
+            self.host,
+            self.port,
+            ae_title=self.ae_title,
+            evt_handlers=[_storage_connection_handler()],
+        )
 
         statuses = []
         if assoc.is_established:
@@ -110,16 +119,24 @@ class DicomSender(DicomConnectBase):
                             "dcm_files must be  str, pathlib.Path or pydicom.Dataset"
                         )
 
-                    if not isinstance(dataset, pydicom.Dataset):
-                        dataset = pydicom.dcmread(dataset)
-
                     logging.debug("Sending DICOM object %d", number)
-
-                    statuses.append(assoc.send_c_store(dataset))
+                    with redacted_pydicom_diagnostics():
+                        if not isinstance(dataset, pydicom.Dataset):
+                            dataset = pydicom.dcmread(dataset)
+                        response = assoc.send_c_store(dataset)
+                    statuses.append(response)
+                    status = getattr(response, "Status", None)
+                    if isinstance(status, int):
+                        logging.info(
+                            "DICOM object %d C-STORE status 0x%04X", number, status
+                        )
+                    else:
+                        logging.warning("No C-STORE status for DICOM object %d", number)
 
         return statuses
 
 
+@report_errors_by_type
 def send_cli(args):
     """Send files from the command line to the DICOM location"""
 
@@ -133,12 +150,12 @@ def send_cli(args):
 
     # Prepare the DICOM file (check that all files are valid DICOM)
     dcm_file_paths = []
-    for dcm_file in args.dcmfiles:
+    for number, dcm_file in enumerate(args.dcmfiles, 1):
         dcm_file_path = pathlib.Path(dcm_file)
         try:
             pydicom.dcmread(dcm_file_path)
         except pydicom.errors.InvalidDicomError:
-            logging.error("Invalid DICOM file provided")
+            logging.error("Invalid DICOM file provided at position %d", number)
             return
 
         dcm_file_paths.append(dcm_file_path)
