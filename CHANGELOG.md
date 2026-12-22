@@ -12,6 +12,11 @@ This project adheres to
 
 ## Unreleased
 
+### Merge-queue API credential scope
+
+Merge-queue cleanup keeps its GitHub API credential off redirected requests.
+[PR #2716](https://github.com/pymedphys/pymedphys/pull/2716)
+
 ### MIDI-B answer-key inspection boundaries
 
 MIDI-B answer-key inspection refuses symbolic links and correctly escapes SQLite filenames so it reads the intended received database.
