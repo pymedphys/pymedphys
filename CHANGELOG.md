@@ -1562,8 +1562,9 @@ can start the Claude job.
   [PR #2844](https://github.com/pymedphys/pymedphys/pull/2844)
 - **[Contributor facing only]** CI now selects Python, documentation, tooling, and security checks from the complete tested pull request diff. Unknown inputs select every standard check; symlinks, submodules, or an unverifiable diff select every check; and the required summaries reject unexpected skips. Integration and database tests are cost-gated: besides running on `main` and on pull requests that carry their labels, they run only for inputs that no standard check validates, such as dependency metadata, CI configuration, packaging filters, slow tests, doctests, shared test data, and the release tooling. Policy tests keep the lists of slow-test and doctest modules equal to what a scan of the package finds. The step summary names the reason for each selected check, including the
   path behind any fallback. Tool-only jobs omit the scientific dependencies.
-  Downloaded data are restored only for jobs that use them. Auto-fix hooks
-  run before the push step receives its token. A fix needs a fresh passing
+  Downloaded data are restored only for jobs that use them. CI commits
+  auto-fixes before the push step receives its token and disables Git
+  hooks for both the commit and the push. A fix needs a fresh passing
   run. An empty dependency mapping now fails the CI, security, or release
   summary. Check the declared job dependencies if this happens.
   [PR #2077](https://github.com/pymedphys/pymedphys/pull/2077),

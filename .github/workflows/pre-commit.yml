@@ -22,7 +22,7 @@ jobs:
       contents: write
     timeout-minutes: 15
     outputs:
-      autofix-pushed: ${{ steps.autofix.outputs.pushed }}
+      autofix-pushed: ${{ steps.autofix.outputs.pushed || 'false' }}
 
     steps:
       - name: Check for bot credentials
@@ -89,32 +89,36 @@ jobs:
           steps.pre-commit.outcome == 'failure' &&
           github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository
-        run: uv run --no-sync pre-commit run --all-files || true
+        id: prepare
+        run: |
+          uv run --no-sync pre-commit run --all-files || true
+          if [[ -n "$(git status --porcelain)" ]]; then
+            git config user.email "bot@pymedphys.com"
+            git config user.name "PyMedPhys Bot"
+            git add -A
+            git -c core.hooksPath=/dev/null commit -m "style: auto-fix pre-commit issues"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Pre-commit failed but no auto-fixable changes detected."
+          fi
 
+      # Use the credential only for the push. Ignore repository hook settings
+      # here too, since earlier steps shared this checkout.
       - name: Push auto-fixes
         if: |
           steps.pre-commit.outcome == 'failure' &&
           github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name == github.repository
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          steps.prepare.outputs.changed == 'true'
         id: autofix
         env:
           PR_BRANCH: ${{ github.event.pull_request.head.ref }}
           PUSH_TOKEN: ${{ steps.bot-token.outputs.token || github.token }}
           REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          if [[ -n "$(git status --porcelain)" ]]; then
-            git config user.email "bot@pymedphys.com"
-            git config user.name "PyMedPhys Bot"
-            git add -A
-            git commit -m "style: auto-fix pre-commit issues"
-            # Git redacts the credential in its own output; the token is a masked secret.
-            git push "https://x-access-token:${PUSH_TOKEN}@github.com/${REPOSITORY}.git" "HEAD:${PR_BRANCH}"
-            echo "pushed=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Auto-fix commit pushed. A new CI run will validate the fixes."
-          else
-            echo "pushed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Pre-commit failed but no auto-fixable changes detected."
-          fi
+          git -c core.hooksPath=/dev/null push "https://x-access-token:${PUSH_TOKEN}@github.com/${REPOSITORY}.git" "HEAD:${PR_BRANCH}"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::Auto-fix commit pushed. A new CI run will validate the fixes."
 
       - name: Fail if pre-commit found issues
         if: steps.pre-commit.outcome == 'failure'
