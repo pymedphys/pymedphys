@@ -834,13 +834,13 @@ def _run_viewer():
 
     dicom_path = pathlib.Path(dicom_dir)
     rtstruct_path = pathlib.Path(rtstruct_file)
-    if not dicom_path.is_dir():
-        st.error("DICOM directory path does not exist.")
-        return
-    if not rtstruct_path.is_file():
-        st.error("RTSTRUCT file path does not exist.")
-        return
     try:
+        if not dicom_path.is_dir():
+            st.error("DICOM directory path does not exist.")
+            return
+        if not rtstruct_path.is_file():
+            st.error("RTSTRUCT file path does not exist.")
+            return
         (
             ct_image,
             ct_headers,
@@ -863,7 +863,9 @@ def _run_viewer():
     except _ViewerInputError as error:
         st.error(f"Error loading CT or RTSTRUCT data: {error}")
         return
-    except (ValueError, OSError, AttributeError, TypeError, IndexError, OverflowError):
+    except Exception:  # pylint: disable=broad-exception-caught
+        # A decoder or filesystem error displayed by Streamlit can include
+        # patient data. Only the viewer's own messages are safe to display.
         st.error("Cannot read the CT or RTSTRUCT data.")
         return
 
@@ -877,25 +879,19 @@ def _run_viewer():
     dose_Y: Dict[int, np.ndarray] = {}
     if rtdose_file:
         rtdose_path = pathlib.Path(rtdose_file)
-        if rtdose_path.exists():
-            try:
+        try:
+            if rtdose_path.exists():
                 dose_map, dose_units, dose_X, dose_Y = load_rt_dose(
                     _read_input(rtdose_path), ct_headers=ct_headers
                 )
                 st.sidebar.success("RTDOSE loaded successfully.")
-            except _ViewerInputError as error:
-                st.sidebar.error(f"Error loading RTDOSE: {error}")
-            except (
-                ValueError,
-                OSError,
-                AttributeError,
-                TypeError,
-                IndexError,
-                OverflowError,
-            ):
-                st.sidebar.error("Cannot read the RTDOSE data.")
-        else:
-            st.sidebar.error("Invalid RTDOSE file path.")
+            else:
+                st.sidebar.error("Invalid RTDOSE file path.")
+        except _ViewerInputError as error:
+            st.sidebar.error(f"Error loading RTDOSE: {error}")
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Keep the CT visible without exposing a reader's exception.
+            st.sidebar.error("Cannot read the RTDOSE data.")
 
     num_slices = ct_image.shape[0]
 
