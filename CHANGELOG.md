@@ -1316,7 +1316,8 @@ can start the Claude job.
   longer than 255 UTF-8 bytes, and names that Windows cannot safely store
   stop the download on every platform.
   It rejects XML listing pages over 8 MiB and retries incomplete replies.
-  Check the listing and use a fresh destination before retrying.
+  A rejected listing leaves no series directory. Check the listing and
+  retry in the same location. Use a fresh destination after a partial download.
   The MIDI-B answer-key tool limits TCIA index pages to 1 MiB, refuses
   symbolic links and junctions at the root and inside received packages,
   and opens SQLite filenames literally. Supply ordinary files in a
