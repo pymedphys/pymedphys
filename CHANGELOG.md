@@ -12,14 +12,6 @@ This project adheres to
 
 ## Unreleased
 
-### Clinical delivery calculations are no longer shared between sessions
-
-MetersetMap no longer globally caches parsed TRF, iCOM, Monaco TEL or MOSAIQ treatment-delivery data. A new request reconstructs delivery data from its current source rather than returning a stale patient-bearing cache entry. [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
-
-### Bounded TRF logfile import
-
-MetersetMap now refuses TRF input files over 512 MiB and re-reads patient logfile data for each request instead of sharing a process-wide cache. Sites with larger logfiles must review that limit. [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789)
-
 ### Before upgrading from 0.41.0
 
 **Some 0.41.0 calculations returned incorrect results without a warning.
@@ -113,6 +105,14 @@ scale of individual changes.**
   reuse the preceding score. Check beam types and control point order
   against the original plan. The supported geometry requires Millennium
   120 leaf boundaries.
+- **Updated delivery records.** Repeat MetersetMap comparisons if
+  someone replaced a file at the same path or corrected a Mosaiq
+  field after it was first loaded. In 0.41.0 cached data could still
+  describe the earlier delivery. For example, a TRF step dose could
+  stay at 1.5 MU after a change to 2 MU. Check the selected revision
+  and monitor units against the source.
+  [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
+  [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
 - **MetersetMap searches.** Recheck the files selected for comparisons
   that used wildcards or brackets in a patient ID. A search for `PAT*`
   could include another patient’s records. Repeat any uncertain comparison
@@ -727,6 +727,15 @@ stored as zeros count towards the mean.
   prefix if export or indexing changed the ID. Platform case rules still
   apply. [PR #2673](https://github.com/pymedphys/pymedphys/pull/2673),
   [PR #2787](https://github.com/pymedphys/pymedphys/pull/2787)
+- **Delivery imports.** MetersetMap and the experimental TRF Explorer
+  accept up to 512 MiB per uploaded or indexed TRF file. Streamlit can
+  set a lower upload limit. If a file is refused, check its size and
+  select a complete record of the fraction. Both apps read TRF headers
+  and tables again. MetersetMap converts the supplied TRF, iCOM, Monaco
+  TEL, and Mosaiq inputs again on each load. Reruns can take longer.
+  MetersetMap and gamma calculations still use shared caches.
+  [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
+  [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
 - **MetersetMap app.** The app identifies which deliveries are missing
   before starting a comparison. Load both to continue. An empty comparison has
   no pass percentage. Reports identify the sample, clipping, and early
@@ -1251,6 +1260,10 @@ We also thank the contributors who made these changes in separate pull requests.
   Mosaiq to CSV app. Sites still control access to the database.
   [PR #2750](https://github.com/pymedphys/pymedphys/pull/2750),
   [PR #2752](https://github.com/pymedphys/pymedphys/pull/2752)
+- Jeffrey D. Cooney limited the size of TRF imports and removed shared
+  caching from delivery conversion in MetersetMap.
+  [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
+  [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
 - Jeffrey made new `~/.pymedphys` directories private on POSIX systems.
   Review existing permissions separately. Diagnostic ZIP copies now skip
   occupied filenames, and the DICOM listener rejects series directories
