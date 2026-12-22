@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Jeff
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,6 +20,7 @@ from __future__ import annotations
 import io
 import unittest
 import urllib.error
+import urllib.request
 from typing import Any
 from unittest import mock
 
@@ -213,33 +214,6 @@ class GithubRequestTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ValueError):
                 cleanup.github_request(url, "o/r", "t")
 
-    def test_redirected_requests_do_not_carry_the_token(self):
-        request = cleanup.github_request("https://api.example.com", "o/r", "secret")
-
-        class Response(io.BytesIO):
-            status = 200
-
-        for target in (
-            "https://other.example.com/stolen",
-            "http://api.example.com/insecure",
-            "https://api.example.com/renamed",
-        ):
-            with self.subTest(target=target):
-
-                def urlopen(call, timeout):
-                    self.assertEqual(call.get_header("Authorization"), "Bearer secret")
-                    redirect = (
-                        cleanup.urllib.request.HTTPRedirectHandler().redirect_request(
-                            call, None, 302, "Found", {}, target
-                        )
-                    )
-                    self.assertIsNotNone(redirect)
-                    self.assertFalse(redirect.has_header("Authorization"))
-                    return Response(b"{}")
-
-                with mock.patch.object(cleanup.urllib.request, "urlopen", urlopen):
-                    self.assertEqual(request("GET", "actions/runs"), (200, {}))
-
     def test_requests_carry_the_token_and_decode_errors(self):
         request = cleanup.github_request("https://api.example.com/", "o/r", "secret")
         seen = []
@@ -265,6 +239,18 @@ class GithubRequestTests(unittest.TestCase):
         )
         self.assertEqual(seen[0].get_header("Authorization"), "Bearer secret")
         self.assertEqual(seen[1].get_method(), "POST")
+        handler = urllib.request.HTTPRedirectHandler()
+        for target in (
+            "https://other.example.com/renamed",
+            "http://api.example.com/insecure",
+            "https://api.example.com/renamed",
+        ):
+            with self.subTest(target=target):
+                redirect = handler.redirect_request(
+                    seen[0], None, 302, "Found", {}, target
+                )
+                self.assertIsNotNone(redirect)
+                self.assertFalse(redirect.has_header("Authorization"))
 
 
 if __name__ == "__main__":
