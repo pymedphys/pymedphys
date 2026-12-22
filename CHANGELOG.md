@@ -289,6 +289,10 @@ beams with a Beam Delivery Duration Limit or planned verification images.
 Have the planning team reassess the protective limit and any acquisition
 instructions. A 20 MU exposure can outlast a revised 5 MU beam.
 
+### Flatness and symmetry of off-axis profiles
+
+The experimental `Profile` class in `pymedphys._experimental.paulking.profile` gave wrong flatness and symmetry for fields whose edges are not symmetric about 0 cm, such as half-beam and asymmetric-jaw fields or profiles measured off the beam axis. `slice_umbra` scaled the edges by 80% about 0 cm instead of about the field centre, so the umbra moved towards 0 cm by a fifth of the centre's distance from it and could include penumbra. A flat, symmetric field with edges at 0 and 10 cm had 51% flatness and 51% symmetry instead of 1.8% and 0%; a measured profile resampled to 1 mm, centred 1 mm from 0 cm, changes from 3.04% to 3.50% flatness. The umbra is now the central 80% between the edges, which `get_flatness`, `slice_penumbra`, `slice_shoulders` and `slice_tails` use, and `get_symmetry` compares each umbra point with the interpolated dose at its mirror image about the field centre, midway between the edges. **Recalculate flatness, symmetry and the umbra, penumbra, shoulder and tail slices for profiles whose edges are not symmetric about 0 cm. Also recalculate symmetry for centred fields whose umbra has unpaired samples.** For edges exactly symmetric about 0 cm, only symmetry can change, where the umbra's points are not themselves symmetric and earlier versions paired the wrong points: a symmetric 6 cm field sampled with `np.linspace(-15, 15, 301)` had 2.6% symmetry and now has 0%. The interpolation supplies the dose at a mirror position even when no selected sample lies there, but a sample that rounding places just inside or outside the 80% limit still changes the samples from which the largest difference and the mean dose are taken, and so can change the symmetry. Integer position arrays are handled like floating-point ones. [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
+
 ### TRF isocentric table angles
 
 `pymedphys.trf.read` and `pymedphys trf to-csv` again return
@@ -551,6 +555,7 @@ stored as zeros count towards the mean.
 
 ### (Potentially) breaking changes
 
+- The experimental `Profile` methods `slice_umbra`, `slice_penumbra`, `slice_shoulders`, `slice_tails`, `get_flatness` and `get_symmetry` in `pymedphys._experimental.paulking.profile` return different results for fields whose edges are not symmetric about 0 cm, and the slices can hold a different number of points; `get_symmetry` also changes for some centred fields. See "Flatness and symmetry of off-axis profiles" above. [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
 - **DICOM deletion.** `pymedphys dicom anonymise`,
   `pymedphys experimental dicom anonymise`, and
   `pymedphys experimental dicom pseudonymise` reject trailing `-d`
