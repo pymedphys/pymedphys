@@ -42,6 +42,7 @@
 
 import hashlib
 import math
+import os
 import shutil
 from pathlib import Path
 
@@ -50,6 +51,31 @@ from pymedphys._imports import pydicom
 
 from ._metadata import _check_image_uids
 from .pinnacle_image import image_set_path, is_image_file
+
+
+def _safe_dicom_export_path(export_path, filename):
+    """Keep a Pinnacle DICOM image export inside its selected output folder.
+
+    Modality and SOP Instance UID values originate in imported patient
+    metadata. Neither embedded separators nor pre-existing output symlinks
+    may redirect image writes to another clinical file.
+    """
+    name = str(filename)
+    invalid_characters = {"/", "\\", ":", "*", "?", '"', "<", ">", "|"}
+    if (
+        not name
+        or name in (".", "..")
+        or any(
+            character in invalid_characters or ord(character) < 32 for character in name
+        )
+    ):
+        raise ValueError("Unsafe Pinnacle DICOM export filename")
+
+    root = os.path.realpath(export_path)
+    target = os.path.join(root, name)
+    if os.path.islink(target) or os.path.dirname(os.path.realpath(target)) != root:
+        raise ValueError("Unsafe Pinnacle DICOM output path")
+    return target
 
 
 def _image_references(image_info):
@@ -174,5 +200,5 @@ def convert_image(image, export_path):
             "reconstructed. Recover them before using the image references."
         )
     for path, name in files.items():
-        shutil.copyfile(path, Path(export_path) / name)
+        shutil.copyfile(path, _safe_dicom_export_path(export_path, name))
         image.logger.info("Exported original DICOM image.")
