@@ -12,6 +12,14 @@ This project adheres to
 
 ## Unreleased
 
+### Bounded iCOM buffering before a frame header
+
+While waiting for an iCOM timestamp, the listener retains only the final
+25 bytes that could form a split header with the next read. Long streams
+without a timestamp no longer grow that receive buffer indefinitely.
+Complete frame headers and message contents are preserved across reads.
+[PR #2709](https://github.com/pymedphys/pymedphys/pull/2709)
+
 ### Before upgrading from 0.41.0
 
 **Some 0.41.0 calculations returned incorrect results without a warning.
