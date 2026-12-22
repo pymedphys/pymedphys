@@ -12,14 +12,6 @@ This project adheres to
 
 ## Unreleased
 
-### Bounded iCOM sequence-checking memory
-
-The iCOM recorder keeps only the latest message from each connection for
-sequence and duplicate checks. Long-running listeners no longer retain an
-additional copy of every earlier message in that history. Complete active
-deliveries are still collected separately for archiving.
-[PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
-
 ### Before upgrading from 0.41.0
 
 **Some 0.41.0 calculations returned incorrect results without a warning.
@@ -1083,6 +1075,13 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   energy of each exported beam.
   [PR #2615](https://github.com/pymedphys/pymedphys/pull/2615)
 
+- **iCOM sequence checks.** Restart `pymedphys icom listen` after
+  upgrading. In 0.41.0 the listener kept every message from each IP
+  address for sequence checks. It now keeps just the last accepted
+  message for these checks. It still collects the whole active delivery
+  separately. Existing archives need no conversion.
+  [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
+
 - **[Privacy]** `get_file_within_data_zip()` no longer prints matching archive
   paths when it finds zero or multiple files. Those paths can include patient
   identifiers.
@@ -1258,6 +1257,9 @@ We also thank the contributors who made these changes in separate pull requests.
   [PR #2683](https://github.com/pymedphys/pymedphys/pull/2683),
   [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
+- Jeffrey D. Cooney reduced the iCOM listener’s sequence history and
+  tested duplicate messages and independent senders.
+  [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
 
 #### Project news
 
