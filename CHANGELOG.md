@@ -1222,6 +1222,11 @@ can start the Claude job.
 [PR #2729](https://github.com/pymedphys/pymedphys/pull/2729),
 [PR #2755](https://github.com/pymedphys/pymedphys/pull/2755)
 
+Jeffrey D. Cooney also checked that Imaging Data Commons listings make
+progress and limited the memory used to download each object.
+[PR #2730](https://github.com/pymedphys/pymedphys/pull/2730),
+[PR #2731](https://github.com/pymedphys/pymedphys/pull/2731)
+
 - [Vishu](https://github.com/httpsVishu) made the spline bounds explicit
   for both adjusted fits in `calculate_deformability`. The bounds match
   those SciPy inferred in 0.41.0 from the data and the test point.
@@ -1314,8 +1319,11 @@ can start the Claude job.
 - **[Contributor facing only]** The Imaging Data Commons downloader checks
   the whole series listing before downloading. Duplicate names and names
   that Windows cannot safely store stop the download on every platform.
-  It rejects XML listing pages over 8 MiB and retries incomplete replies.
-  Check the listing and use a fresh destination before retrying.
+  It rejects XML listing pages over 8 MiB and stops when a truncated
+  page lacks a fresh continuation token. It reads each object in 1 MiB
+  chunks and retries incomplete HTTP transfers from the beginning.
+  Check the listing, allow space for the full series on disk, and use
+  a fresh destination after a failed run.
   The MIDI-B answer-key tool limits TCIA index pages to 1 MiB, refuses
   symbolic links in received packages, and opens SQLite filenames
   literally. Supply ordinary files in a trusted directory.
@@ -1324,7 +1332,9 @@ can start the Claude job.
   [PR #2697](https://github.com/pymedphys/pymedphys/pull/2697),
   [PR #2711](https://github.com/pymedphys/pymedphys/pull/2711),
   [PR #2723](https://github.com/pymedphys/pymedphys/pull/2723),
-  [PR #2729](https://github.com/pymedphys/pymedphys/pull/2729)
+  [PR #2729](https://github.com/pymedphys/pymedphys/pull/2729),
+  [PR #2730](https://github.com/pymedphys/pymedphys/pull/2730),
+  [PR #2731](https://github.com/pymedphys/pymedphys/pull/2731)
 - **[Contributor facing only]** Run benchmark tools in a private directory
   and keep standard error private. On POSIX, `--private-stdout` applies
   owner-only permissions to new and reused logs. A final symbolic link
