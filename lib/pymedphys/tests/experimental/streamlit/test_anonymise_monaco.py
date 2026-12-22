@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -37,7 +38,13 @@ def test_file_name_resolves_inside_directory(tmp_path):
 
 @pytest.mark.parametrize(
     "name",
-    ["../012345.zip", "archive/../../012345.zip", "..", "."],
+    [
+        "../012345.zip",
+        "../export-other/synthetic.zip",
+        "archive/../../012345.zip",
+        "..",
+        ".",
+    ],
 )
 def test_file_name_leaving_directory_is_refused(tmp_path, name):
     directory = tmp_path / "export"
@@ -58,7 +65,7 @@ def test_absolute_file_name_is_refused(tmp_path):
 def test_symbolic_link_out_of_directory_is_refused(tmp_path):
     directory = tmp_path / "export"
     directory.mkdir()
-    outside = tmp_path / "outside"
+    outside = tmp_path / "export-other"
     outside.mkdir()
     try:
         (directory / "link").symlink_to(outside, target_is_directory=True)
@@ -67,6 +74,34 @@ def test_symbolic_link_out_of_directory_is_refused(tmp_path):
 
     with pytest.raises(ValueError):
         _path_within(directory, "link/012345.zip")
+
+
+def test_chained_links_cannot_lead_into_a_sibling_directory(tmp_path):
+    export = tmp_path / "export"
+    export.mkdir()
+    sibling = tmp_path / "export-other"
+    sibling.mkdir()
+    try:
+        (export / "outside").symlink_to(sibling, target_is_directory=True)
+        (export / "alias").symlink_to(export / "outside", target_is_directory=True)
+    except OSError:
+        pytest.skip("Creating symbolic links is not permitted here")
+
+    with pytest.raises(ValueError):
+        _path_within(export, "alias/synthetic.zip")
+
+
+def test_root_alias_and_normalised_internal_path_remain_usable(tmp_path):
+    export = tmp_path / "export"
+    export.mkdir()
+    alias = tmp_path / "export-alias"
+    try:
+        alias.symlink_to(export, target_is_directory=True)
+    except OSError:
+        pytest.skip("Creating symbolic links is not permitted here")
+
+    result = _path_within(alias, "nested/../synthetic.zip")
+    assert result == pathlib.Path(export.resolve(), "synthetic.zip")
 
 
 def test_symbolic_link_inside_directory_is_the_entry_itself(tmp_path):

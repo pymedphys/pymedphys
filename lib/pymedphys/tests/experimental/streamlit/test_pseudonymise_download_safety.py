@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Jeff
+# Copyright (C) 2026 Jeffrey D. Cooney
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -22,7 +22,9 @@ pytest.importorskip("pydicom")
 from pymedphys._streamlit.apps import pseudonymise as app  # noqa: E402
 
 
-@pytest.mark.parametrize("bad_batches", [[True], [True, False], [False, True]])
+@pytest.mark.parametrize(
+    "bad_batches", [[True], [True, False], [False, True], [False, True, False]]
+)
 def test_only_successful_batches_receive_download_links(monkeypatch, bad_batches):
     files = [object() for _ in range(2 * len(bad_batches))]
     boundaries = list(range(2, len(files) + 1, 2))
@@ -63,4 +65,9 @@ def test_only_successful_batches_receive_download_links(monkeypatch, bad_batches
         if not bad
     ]
     assert [data for _, data in downloads] == expected
+    assert [name.rsplit(".", 2)[-2:] for name, _ in downloads] == [
+        [str(number), "zip"]
+        for number, failed in enumerate(bad_batches, 1)
+        if not failed
+    ]
     assert all(message == "Problem processing DICOM data" for message in messages)
