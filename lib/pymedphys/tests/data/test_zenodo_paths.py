@@ -80,7 +80,7 @@ def test_untrusted_zenodo_record_names_do_not_write(tmp_path, monkeypatch, recor
     monkeypatch.setenv(download.DATA_DIR_ENVIRONMENT_VARIABLE, str(tmp_path / "cache"))
     with pytest.raises(ValueError, match="Unsafe Zenodo record path"):
         download.zenodo_data_paths(record_name, check_hash=False)
-    assert list(tmp_path.iterdir()) == []
+    assert not list(tmp_path.iterdir())
 
 
 def test_valid_nested_zenodo_names_remain_supported(tmp_path, monkeypatch):

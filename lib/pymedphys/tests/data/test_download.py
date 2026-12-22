@@ -163,7 +163,7 @@ def test_interrupted_download_leaves_nothing_behind(
             "https://example.invalid/interrupted.bin", destination
         )
 
-    assert list(tmp_path.iterdir()) == []
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.usefixtures("no_sleep")

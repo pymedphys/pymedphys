@@ -86,7 +86,7 @@ def test_zenodo_metadata_uses_bounded_streaming(monkeypatch):
 
 def test_redirect_body_is_closed_without_reading(monkeypatch):
     class Redirect(io.BytesIO):
-        def read(self, *args, **kwargs):
+        def read(self, *_args, **_kwargs):
             pytest.fail("Requests read the redirect body")
 
     body = Redirect()
