@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -62,9 +63,11 @@ def test_file_without_a_recorded_hash_is_refused(cache, tmp_path):
     source = tmp_path / "unrecorded.txt"
     source.write_text("data", encoding="utf-8")
 
-    with pytest.raises(download.NoHashFound, match="unrecorded.txt"):
+    with pytest.raises(download.NoHashFound, match="No hash") as error:
         download.data_path("unrecorded.txt", url=source.as_uri(), hash_filepath=hashes)
 
+    assert "unrecorded.txt" not in str(error.value)
+    assert str(hashes) not in str(error.value)
     assert json.loads(hashes.read_text(encoding="utf-8")) == {}
     assert not (data_dir / "unrecorded.txt").exists()
 
@@ -667,7 +670,12 @@ def test_zenodo_downloads_require_hashes_unless_skipped(
     [
         "../escape.txt",
         "nested/../../escape.txt",
-        "/tmp/escape.txt",
+        None,  # An absolute path inside the temporary directory.
+        "folder/.. /outside",
+        "C:drive-relative",
+        r"\\server\share\file.bin",
+        r"\rooted",
+        "a\x00b",
         r"..\\escape.txt",
         r"C:\\escape.txt",
         "",
@@ -679,6 +687,8 @@ def test_download_cache_rejects_paths_outside_cache(cache, tmp_path, name):
     source.write_text("downloaded", encoding="utf-8")
     protected = tmp_path / "escape.txt"
     protected.write_text("original", encoding="utf-8")
+    if name is None:
+        name = protected
 
     with pytest.raises(ValueError, match="Cache filename"):
         download.data_path(name, check_hash=False, url=source.as_uri())
@@ -687,9 +697,11 @@ def test_download_cache_rejects_paths_outside_cache(cache, tmp_path, name):
     assert not data_dir.exists()
 
 
-@pytest.mark.parametrize("name", ["../escape.zip", "/tmp/escape.zip", r"..\\escape.zip"])
-def test_zip_cache_rejects_paths_before_creating_locks(cache, name):
+@pytest.mark.parametrize("name", ["../escape.zip", None, r"..\\escape.zip"])
+def test_zip_cache_rejects_paths_before_creating_locks(cache, name, tmp_path):
     data_dir, _ = cache
+    if name is None:
+        name = tmp_path / "escape.zip"
 
     with pytest.raises(ValueError, match="Cache filename"):
         download.zip_data_paths(name, check_hash=False)

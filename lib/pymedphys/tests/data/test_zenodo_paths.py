@@ -1,8 +1,23 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
+# Copyright (C) 2026 Matthew Jennings
+
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+
+#     http://www.apache.org/licenses/LICENSE-2.0
+
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Zenodo metadata must not direct cache writes outside the data directory."""
 
-import pathlib
+import zipfile
 
-import pytest
+from pymedphys._imports import pytest
 
 from pymedphys._data import download
 
@@ -19,10 +34,26 @@ from pymedphys._data import download
         "nested\\..\\file.bin",
         "C:/escape.bin",
         "file" + chr(0) + ".bin",
+        "file\t.bin",
+        "nested/.. /file.bin",
+        "nested/alias.",
+        "nested/tail ",
+        "nested/a:b",
+        "nested/aux.bin",
+        "nested/con .bin",
+        "nested/LPT¹",
+        "nested/bad?.bin",
+        "nested/data .zip",
+        "nested/data..zip",
+        None,
     ],
 )
-def test_untrusted_zenodo_file_names_do_not_write(tmp_path, monkeypatch, filename):
-    monkeypatch.setattr(download, "get_data_dir", lambda: tmp_path)
+@pytest.mark.parametrize("filenames", [None, ["safe.bin"]])
+def test_untrusted_zenodo_file_names_do_not_write(
+    tmp_path, monkeypatch, filename, filenames
+):
+    root = tmp_path / "cache"
+    monkeypatch.setenv(download.DATA_DIR_ENVIRONMENT_VARIABLE, str(root))
     monkeypatch.setattr(
         download.zenodo,
         "get_zenodo_file_urls",
@@ -32,10 +63,13 @@ def test_untrusted_zenodo_file_names_do_not_write(tmp_path, monkeypatch, filenam
         },
     )
 
+    monkeypatch.setattr(
+        download, "data_path", lambda *_a, **_k: pytest.fail("download started")
+    )
     with pytest.raises(ValueError, match="Unsafe Zenodo file path"):
-        download.zenodo_data_paths("record", check_hash=False)
+        download.zenodo_data_paths("record", check_hash=False, filenames=filenames)
 
-    assert list(tmp_path.iterdir()) == []
+    assert not root.exists()
 
 
 @pytest.mark.parametrize(
@@ -43,29 +77,38 @@ def test_untrusted_zenodo_file_names_do_not_write(tmp_path, monkeypatch, filenam
     ["../escape", "/absolute", "sub/../escape", "C:/escape", "sub\\escape"],
 )
 def test_untrusted_zenodo_record_names_do_not_write(tmp_path, monkeypatch, record_name):
-    monkeypatch.setattr(download, "get_data_dir", lambda: tmp_path)
+    monkeypatch.setenv(download.DATA_DIR_ENVIRONMENT_VARIABLE, str(tmp_path / "cache"))
     with pytest.raises(ValueError, match="Unsafe Zenodo record path"):
         download.zenodo_data_paths(record_name, check_hash=False)
     assert list(tmp_path.iterdir()) == []
 
 
 def test_valid_nested_zenodo_names_remain_supported(tmp_path, monkeypatch):
-    saved = []
-    monkeypatch.setattr(download, "get_data_dir", lambda: tmp_path)
-    monkeypatch.setattr(
-        download.zenodo,
-        "get_zenodo_file_urls",
-        lambda _record: {"nested/safe.bin": "https://example.invalid/safe.bin"},
-    )
+    root = tmp_path / "cache"
+    monkeypatch.setenv(download.DATA_DIR_ENVIRONMENT_VARIABLE, str(root))
+    source = tmp_path / "example.bin"
+    source.write_bytes(b"synthetic")
+    archive = tmp_path / "archive.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("entry", b"zipped")
+    files = {"nested/safe.bin": source.as_uri(), "series/data.zip": archive.as_uri()}
+    monkeypatch.setattr(download.zenodo, "get_zenodo_file_urls", lambda _name: files)
+    first = (root / "record/nested/safe.bin").resolve()
+    second = (root / "record/series/data/entry").resolve()
+    assert download.zenodo_data_paths(
+        "record", check_hash=False, filenames=["nested/safe.bin"]
+    ) == [first]
+    assert first.read_bytes() == b"synthetic"
+    assert not second.parent.exists()
+    assert download.zenodo_data_paths("record", check_hash=False) == [first, second]
+    assert second.read_bytes() == b"zipped"
 
-    def fake_data_path(filename, **_kwargs):
-        saved.append(filename)
-        return tmp_path / filename
 
-    monkeypatch.setattr(download, "data_path", fake_data_path)
-    paths = download.zenodo_data_paths("record", check_hash=False)
-
-    expected = pathlib.Path("record/nested/safe.bin")
-    assert saved == [expected]
-    assert paths == [tmp_path / expected]
-    assert (tmp_path / "record").is_dir()
+@pytest.mark.parametrize("key", [None, ["invalid"]])
+def test_non_text_metadata_is_rejected_before_mapping(monkeypatch, key):
+    monkeypatch.setattr(download, "get_data_dir", lambda: pytest.fail("cache access"))
+    files = [{"key": key, "links": {"self": "https://example.invalid"}}]
+    monkeypatch.setattr(download.zenodo, "get_all_zenodo_file_data", lambda _: files)
+    download.zenodo.get_zenodo_file_urls.cache_clear()
+    with pytest.raises(ValueError, match="Unsafe Zenodo file path"):
+        download.zenodo_data_paths("invalid-key", check_hash=False)

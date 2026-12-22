@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 Cancer Care Associates
 
@@ -22,6 +23,7 @@ import json
 import logging
 import os
 import pathlib
+import re
 import tempfile
 import urllib.error
 import urllib.parse
@@ -79,17 +81,15 @@ _CHUNK_SIZE = 64 * 1024
 def _validated_cache_name(filename):
     """Refuse names that could place a cache file outside the data directory."""
     name = str(filename).replace(os.sep, "/")
-    posix_path = pathlib.PurePosixPath(name)
-    windows_path = pathlib.PureWindowsPath(name)
+    # Windows recognises both separators, even for a drive-relative path.
+    path = pathlib.PureWindowsPath(name)
     if (
-        not posix_path.parts
-        or posix_path.is_absolute()
-        or windows_path.root
-        or windows_path.drive
-        or ".." in posix_path.parts
-        or ".." in windows_path.parts
+        not path.parts
+        or path.anchor
+        or "\x00" in name
+        or any(not part.rstrip(" .") for part in path.parts)
     ):
-        raise ValueError("Cache filename must be a relative path without '..'")
+        raise ValueError("Cache filename must be relative with no parent components.")
 
     return name
 
@@ -292,6 +292,37 @@ def data_path(
     url=None,
     hash_filepath=None,
 ):
+    """Return a cached file, downloading or repairing it when needed.
+
+    Parameters
+    ----------
+    filename : str or path-like
+        Relative cache name, for example ``nested/example.txt``. Absolute,
+        drive-qualified, empty, and parent paths are refused on all systems.
+    check_hash : bool
+        Require the file to match a recorded hash.
+    redownload_on_hash_mismatch : bool
+        Replace a mismatched download and check it once more.
+    delete_when_no_hash_found : bool
+        Remove an unverifiable cached file when checking hashes.
+    url : str, optional
+        Source URL in place of the package's URL for the file.
+    hash_filepath : path-like, optional
+        JSON file of expected hashes in place of the package's list.
+
+    Returns
+    -------
+    pathlib.Path
+        The resolved file path.
+
+    Raises
+    ------
+    ValueError
+        For an unsafe name, before the cache is opened, or a failed hash
+        comparison after any retry.
+    KeyError
+        If verification is required but the expected hash is missing.
+    """
     filename = _validated_cache_name(filename)
     filepath = get_data_dir().joinpath(filename)
 
@@ -382,9 +413,8 @@ def get_cached_filehash(filename, hash_filepath=None):
         cached_filehash = hashes[filename]
     except KeyError:
         raise NoHashFound(
-            f"No hash is recorded for '{filename}' in {hash_filepath}, so it "
-            "cannot be verified. Record its hash, or pass check_hash=False to "
-            "use it unverified."
+            "No hash is recorded for this file. Record its hash, or pass "
+            "check_hash=False to use it unverified."
         ) from None
 
     return cached_filehash
@@ -401,54 +431,84 @@ def data_file_hash_check(filename, hash_filepath=None):
         filepath
     )
 
-    logging.debug("Calculated filehash is %s", calculated_filehash)
-
     cached_filehash = get_cached_filehash(filename, hash_filepath=hash_filepath)
-    logging.debug("Cached filehash is %s", cached_filehash)
 
     return cached_filehash == calculated_filehash
 
 
-def _safe_zenodo_cache_component(value, description):
-    """Validate a relative Zenodo record/file name before using it in a cache path.
+# Apply the same portable rules on every supported Python and OS.
+_WINDOWS_DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]")
 
-    Zenodo API metadata is external input. Both POSIX traversal and Windows
-    drive/backslash paths must be rejected, regardless of the host platform.
-    """
-    name = str(value)
-    if (
-        not name
-        or name.startswith("/")
-        or "\\" in name
-        or "\x00" in name
-        or pathlib.PureWindowsPath(name).drive
-        or any(part in ("", ".", "..") for part in name.split("/"))
+
+def _unsafe_component(part: str) -> bool:
+    return (
+        not part
+        or part.endswith((" ", "."))
+        or re.search(r'[<>:"\\|?*\x00-\x1f]', part) is not None
+        or _WINDOWS_DEVICE.fullmatch(part.partition(".")[0].rstrip(" ").upper())
+        is not None
+    )
+
+
+def _safe_zenodo_cache_component(value, description):
+    """Reject non-text, absolute, ambiguous, and reserved cache paths."""
+    if not isinstance(value, str) or any(
+        _unsafe_component(part) for part in value.split("/")
     ):
         raise ValueError(f"Unsafe Zenodo {description} path")
 
-    return pathlib.Path(name)
+    path = pathlib.Path(value)
+    if description == "file" and path.suffix == ".zip" and _unsafe_component(path.stem):
+        raise ValueError("Unsafe Zenodo file path")
+
+    return path
 
 
 def zenodo_data_paths(
     record_name, check_hash=True, redownload_on_hash_mismatch=True, filenames=None
 ):
+    """Download selected files from a registered Zenodo record.
+
+    Parameters
+    ----------
+    record_name : str
+        Registered record name. Use relative names with forward slashes
+        and no empty, dot, or parent components.
+    check_hash : bool
+        Require a recorded hash for each selected file.
+    redownload_on_hash_mismatch : bool
+        Retry a mismatched download once.
+    filenames : collection of str, optional
+        Select original file keys such as ``nested/data.zip``. By default,
+        download all files. Every key is checked before this selection.
+
+    Returns
+    -------
+    list of pathlib.Path
+        Cached files and the extracted files of each ``.zip`` archive.
+
+    Raises
+    ------
+    ValueError
+        If the record or any file name is unsafe, including a reserved
+        Windows name or a component ending in a space or period. This
+        includes the extraction directory derived from a ZIP name.
+
+    Notes
+    -----
+    Name validation precedes cache access. Later download, hash, or
+    extraction errors can leave earlier files in place. Use a trusted
+    cache directory without links. The metadata limit is 8 MiB.
+    """
     relative_record_path = _safe_zenodo_cache_component(record_name, "record")
     file_urls = zenodo.get_zenodo_file_urls(record_name)
+    safe_files = []
+    for name, url in file_urls.items():
+        path = _safe_zenodo_cache_component(name, "file")
+        if filenames is None or name in filenames:
+            safe_files.append((path, url))
 
-    if filenames is not None:
-        file_urls = {
-            filename: url
-            for filename, url in file_urls.items()
-            if filename in filenames
-        }
-
-    # Validate the complete set before creating directories or downloading
-    # anything; no earlier valid entry should be written if a later one escapes.
-    safe_files = [
-        (_safe_zenodo_cache_component(filename, "file"), url)
-        for filename, url in file_urls.items()
-    ]
-    logging.debug("Zenodo record contains %d file(s)", len(safe_files))
+    logging.debug("Selected %d Zenodo file(s)", len(safe_files))
 
     record_directory = get_data_dir().joinpath(relative_record_path)
     record_directory.mkdir(exist_ok=True, parents=True)
@@ -578,6 +638,38 @@ def zip_data_paths(
     extract_directory=None,
     hash_filepath=None,
 ):
+    """Download a ZIP archive and return the paths of its extracted files.
+
+    Parameters
+    ----------
+    filename : str or path-like
+        Relative cache name, for example ``nested/data.zip``. The cache
+        name rules of ``data_path`` apply even for a custom destination.
+    check_hash : bool
+        Require the archive to match its recorded hash.
+    redownload_on_hash_mismatch : bool
+        Retry a mismatched download once.
+    delete_when_no_hash_found : bool
+        Remove an unverifiable cached archive when checking hashes.
+    url : str, optional
+        Source URL in place of the registered URL.
+    extract_directory : path-like, optional
+        Directory in which to add missing files. This may be outside the
+        cache. By default PyMedPhys manages the extraction in the cache.
+    hash_filepath : path-like, optional
+        JSON file of expected hashes in place of the package's list.
+
+    Returns
+    -------
+    list of pathlib.Path
+        Resolved paths of extracted files.
+
+    Raises
+    ------
+    ValueError
+        If the cache name is unsafe, before creating the extraction lock,
+        or if the hash comparison fails after any retry.
+    """
     filename = _validated_cache_name(filename)
     cache_directory = get_data_dir().joinpath(
         pathlib.Path(os.path.splitext(filename)[0])

@@ -22,3 +22,25 @@ itself. Below is the documentation for a range of these libraries.
     electronfactors
     pinnacle
     experimental/index
+
+Downloaded reference data
+-------------------------
+
+For a private cache, set ``PYMEDPHYS_DATA_DIR`` to a directory you control
+without links to other locations. PyMedPhys requests owner-only access on
+POSIX when it creates the cache directory. It leaves existing permissions
+alone. Check the directory permissions yourself on Windows, or if other
+people already use the cache.
+
+Use relative names such as ``examples/data.zip``. Before downloading from
+Zenodo, check the whole listing for unsafe names even when selecting a
+subset. If the 8 MiB record limit is exceeded, check the catalogue or
+ask the record owner for a smaller listing. Download size and archive
+member names are separate from these catalogue checks. Keep the default
+hash checks enabled when working with registered data.
+
+.. autofunction:: pymedphys.data_path
+
+.. autofunction:: pymedphys.zip_data_paths
+
+.. autofunction:: pymedphys.zenodo_data_paths

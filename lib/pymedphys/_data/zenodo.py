@@ -15,7 +15,11 @@ HERE = pathlib.Path(__file__).resolve().parent
 @functools.lru_cache()
 def get_zenodo_file_urls(record_name):
     files = get_all_zenodo_file_data(record_name)
-    urls = {record["key"]: record["links"]["self"] for record in files}
+    urls = {}
+    for record in files:
+        if not isinstance(record, dict) or not isinstance(record.get("key"), str):
+            raise ValueError("Unsafe Zenodo file path")
+        urls[record["key"]] = record["links"]["self"]
 
     return urls
 
