@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,6 +21,7 @@ from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
 
 from pymedphys._icom.archive import (
+    IcomArchiveError,
     MAX_DECOMPRESSED_ICOM_BYTES,
     read_icom_archive,
 )
@@ -43,10 +46,15 @@ def load_icom_streams(icom_paths):
     icom_streams = []
     remaining = MAX_SELECTED_ICOM_BYTES
 
-    for icom_path in icom_paths:
-        data = load_icom_stream(
-            icom_path, limit=min(MAX_DECOMPRESSED_ICOM_BYTES, remaining)
-        )
+    for number, icom_path in enumerate(icom_paths, start=1):
+        try:
+            data = load_icom_stream(
+                icom_path, limit=min(MAX_DECOMPRESSED_ICOM_BYTES, remaining)
+            )
+        except IcomArchiveError as error:
+            raise IcomArchiveError(
+                f"Cannot load iCOM recording {number} in this selection. {error}."
+            ) from None
         icom_streams.append(data)
         remaining -= len(data)
 
@@ -211,7 +219,17 @@ def icom_input_method(
 
     patient_name = _utilities.filter_patient_names(patient_names)
 
-    icom_streams = load_icom_streams(icom_paths)
+    try:
+        icom_streams = load_icom_streams(icom_paths)
+    except IcomArchiveError as error:
+        st.error(
+            f"{error} Each archive must fit within 128 MiB on disk and "
+            "128 MiB of decoder memory. The complete selection must fit "
+            "within 256 MiB after decompression. Check the original archives "
+            "or choose another complete delivery source. Keep all parts of "
+            "the fraction together."
+        )
+        st.stop()
     deliveries = _deliveries.cached_deliveries_loading(
         icom_streams, _deliveries.delivery_from_icom
     )
