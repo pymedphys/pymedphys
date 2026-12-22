@@ -1,0 +1,103 @@
+# Copyright (C) 2026 Jeff (jdotc1)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Invalid DICOM uploads must not disclose filenames or decoder details."""
+
+import logging
+
+from pymedphys._imports import pytest
+
+# These tests exercise the private experimental DICOM uploader; narrow feature
+# installations may not include its optional Streamlit and pydicom dependencies.
+pytest.importorskip("streamlit")
+pytest.importorskip("pydicom")
+
+from pymedphys._experimental.streamlit.utilities.dicom import loader  # noqa: E402
+
+
+CONTINUATION_MARKER = "DICOM upload unexpectedly continued"
+
+
+def _dicom_upload_app(accept_multiple_files):
+    import streamlit as st
+
+    from pymedphys._experimental.streamlit.utilities.dicom import loader
+
+    loader.dicom_file_loader(
+        accept_multiple_files=accept_multiple_files, stop_before_pixels=True
+    )
+    st.write("DICOM upload unexpectedly continued")
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+@pytest.mark.parametrize("exception_type", [ValueError, RuntimeError])
+def test_failed_dicom_upload_omits_patient_details_and_logs_safe_diagnostic(
+    monkeypatch, caplog, multiple, exception_type
+):
+    from streamlit.testing.v1 import AppTest
+
+    sensitive_filename = "SYNTHETIC-PATIENT-12345-RTPLAN.dcm"
+    sensitive_decoder_value = "DICOM field contained SYNTHETIC-PATIENT-12345"
+
+    def fail_decode(*_args, **_kwargs):
+        raise exception_type(sensitive_decoder_value)
+
+    monkeypatch.setattr(loader.pydicom, "dcmread", fail_decode)
+
+    with caplog.at_level(logging.WARNING, logger=loader.__name__):
+        app = AppTest.from_function(
+            _dicom_upload_app, kwargs={"accept_multiple_files": multiple}
+        ).run()
+        assert not app.exception
+        assert len(app.file_uploader) == 1
+        uploader = app.file_uploader[0]
+        assert uploader.accept_multiple_files is multiple
+
+        uploader.upload(
+            sensitive_filename,
+            b"invalid synthetic DICOM",
+            mime_type="application/dicom",
+        )
+        app.run()
+
+    assert not app.exception
+    assert len(app.error) == 1
+    assert not app.warning
+    assert app.error[0].value == (
+        "Unable to read the uploaded DICOM file. Decoder details are "
+        "withheld because they may contain patient information."
+    )
+
+    rendered_messages = "\n".join(
+        [element.value for element in app.error]
+        + [element.value for element in app.warning]
+        + [element.value for element in app.markdown]
+    )
+    assert sensitive_filename not in rendered_messages
+    assert sensitive_decoder_value not in rendered_messages
+    assert CONTINUATION_MARKER not in rendered_messages
+
+    diagnostics = [
+        record
+        for record in caplog.records
+        if record.name == loader.__name__
+        and record.getMessage().startswith("DICOM upload decoding failed")
+    ]
+    assert len(diagnostics) == 1
+    assert diagnostics[0].getMessage() == (
+        f"DICOM upload decoding failed ({exception_type.__name__})"
+    )
+    assert diagnostics[0].exc_info is None
+    assert sensitive_filename not in diagnostics[0].getMessage()
+    assert sensitive_decoder_value not in diagnostics[0].getMessage()
