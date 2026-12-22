@@ -195,6 +195,11 @@ scale of individual changes.**
   could select two centres instead of six. The closed rectangle now includes
   all nine centres on or inside its edges. Recheck registered overlays
   and the frame of each structure, even when coordinates coincide.
+- **DICOM originals.** If you used trailing `-d` for debug output when
+  anonymising or pseudonymising files, check that the originals still
+  exist. Earlier versions treated that flag as permission to delete them.
+  Recover missing originals from a verified backup.
+  [PR #2648](https://github.com/pymedphys/pymedphys/pull/2648)
 - **Patient files.** Restrict access to old Streamlit hosts. Check each
   installed Streamlit package for `static/downloads/RD.Summed.dcm`,
   cached URLs, backups, and copies. Review previous errors and logs for
@@ -546,6 +551,13 @@ stored as zeros count towards the mean.
 
 ### (Potentially) breaking changes
 
+- **DICOM deletion.** `pymedphys dicom anonymise`,
+  `pymedphys experimental dicom anonymise`, and
+  `pymedphys experimental dicom pseudonymise` reject trailing `-d`
+  before processing. For debug logging, put `-d` immediately after
+  `pymedphys`. To delete originals deliberately, replace trailing `-d`
+  with `--delete_original_files`. By default the commands keep originals.
+  [PR #2648](https://github.com/pymedphys/pymedphys/pull/2648)
 - **RT Plan control points.** Delivery and experimental complexity now
   require complete participating sequences of at least two points with
   matching counts and consecutive indices from zero. Both readers
