@@ -12,16 +12,6 @@ This project adheres to
 
 ## Unreleased
 
-### DICOM send CLI requires a successful C-ECHO preflight
-
-`pymedphys dicom send` now requires a successful C-ECHO response
-(`Status == 0x0000`) before attempting C-STORE transmission. Failure responses,
-missing responses, and responses without a success status prevent sending.
-The verification association is released even when C-ECHO raises an exception.
-Direct calls to `DicomSender.send()` and storage-association negotiation are
-unchanged; C-ECHO does not authenticate the destination.
-[PR #2761](https://github.com/pymedphys/pymedphys/pull/2761)
-
 ### Before upgrading from 0.41.0
 
 **Some 0.41.0 calculations returned incorrect results without a warning.
@@ -566,6 +556,15 @@ stored as zeros count towards the mean.
 
 ### (Potentially) breaking changes
 
+- **DICOM sender verification.** A refusal could previously let
+  `pymedphys dicom send` try to send files. The command now requires
+  a C-ECHO success response (`0x0000`) before reading the files.
+  Check the host, port, AE title, and support for C-ECHO at the
+  receiver. Confirm storage at the destination even when the command
+  exits normally. Verification uses a separate connection and cannot
+  authenticate the receiver. Direct Python calls to `DicomSender.send`
+  still negotiate storage without an echo.
+  [PR #2761](https://github.com/pymedphys/pymedphys/pull/2761)
 - **DICOM deletion.** `pymedphys dicom anonymise`,
   `pymedphys experimental dicom anonymise`, and
   `pymedphys experimental dicom pseudonymise` reject trailing `-d`
@@ -991,12 +990,15 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   The listener now refuses series and conflict directories resolving
   outside storage, refuses final symlinks, and creates new files
   exclusively. Matching datasets keep the existing file and its
-  encoding. Inspect the `orphan` directory for conflicting instances,
+  encoding even if a resend uses a different transfer syntax. The
+  comparison excludes file meta information. Check that separately
+  if you suspect a damaged file. Inspect `orphan` for conflicts,
   and check for partial files before resending after an interruption.
   Keep the storage tree private and stable during transfers.
   [PR #2152](https://github.com/pymedphys/pymedphys/pull/2152),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742),
   [PR #2744](https://github.com/pymedphys/pymedphys/pull/2744),
+  [PR #2763](https://github.com/pymedphys/pymedphys/pull/2763),
   [PR #2764](https://github.com/pymedphys/pymedphys/pull/2764)
 - The DICOM listener now sleeps between foreground checks while its
   background server handles requests. Previously the idle loop could
@@ -1004,8 +1006,17 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   [PR #2708](https://github.com/pymedphys/pymedphys/pull/2708)
 - The DICOM sender now attempts to release each established connection
   even after failed checks, reads, or sends. Earlier objects may have
-  arrived. Check the receiver before retrying a batch.
-  [PR #2712](https://github.com/pymedphys/pymedphys/pull/2712)
+  arrived. Check the receiver before retrying a batch. If release also
+  fails, Python callers still receive the original transfer error.
+  [PR #2712](https://github.com/pymedphys/pymedphys/pull/2712),
+  [PR #2759](https://github.com/pymedphys/pymedphys/pull/2759)
+- **DICOM transfer diagnostics.** The send and listen commands omit
+  instance UIDs from standard C-STORE debug messages. The sender
+  summarises file-reader warnings and identifies invalid input by
+  position. Keep the input order and use `--verbose` before `dicom`
+  to see status codes. Protect earlier logs and review all logs before
+  sharing. Other systems and custom handlers can record identifiers.
+  [PR #2762](https://github.com/pymedphys/pymedphys/pull/2762)
 - DICOM Explorer now stops with a generic upload error. Its server
   warning gives only the exception class. Check earlier screenshots
   and logs for filenames and decoder messages before sharing them.
@@ -1273,6 +1284,14 @@ selection and checks, and made exports and upload errors safer.
 [PR #2776](https://github.com/pymedphys/pymedphys/pull/2776),
 [PR #2780](https://github.com/pymedphys/pymedphys/pull/2780),
 [PR #2785](https://github.com/pymedphys/pymedphys/pull/2785)
+
+Jeffrey D. Cooney also checked C-ECHO responses, removed filenames
+and identifiers from transfer messages, and tested failed sends and
+duplicate deliveries.
+[PR #2759](https://github.com/pymedphys/pymedphys/pull/2759),
+[PR #2761](https://github.com/pymedphys/pymedphys/pull/2761),
+[PR #2762](https://github.com/pymedphys/pymedphys/pull/2762),
+[PR #2763](https://github.com/pymedphys/pymedphys/pull/2763)
 
 - [Vishu](https://github.com/httpsVishu) made the spline bounds explicit
   for both adjusted fits in `calculate_deformability`. The bounds match
