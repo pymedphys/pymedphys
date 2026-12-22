@@ -831,6 +831,23 @@ stored as zeros count towards the mean.
 
 ### New features and enhancements
 
+- `pymedphys pinnacle export` writes an RT Plan for the Dynamic Arc of the
+  public Pinnacle 16.0 test data (Zenodo 3940117): a counterclockwise 6 MV
+  arc of the machine `Acc9_1` in the HFS position, with an MLC and jaws that
+  move at every control point. On that data the exported plan has the vendor
+  plan's 180 gantry angles, 179 intervals, 544.0 MU and 28,800 leaf
+  positions. Each control point carries the gantry angle, the rotation
+  direction, the cumulative meterset weight and every jaw and leaf position.
+  Jaws are rounded to the nearest millimetre, with ties to the even value.
+  Cumulative meterset weights are the running sum of the Pinnacle control
+  point weights rounded to six significant digits, and may differ from the
+  vendor's by up to 1e-6 in the last digit. Source to Surface Distance is
+  omitted, and no beam or control point references a dose reference. Any
+  other arc, including a clockwise one, another machine, energy or patient
+  position, an arc with a moving collimator or couch, wedge or other
+  modifier, or an incomplete record, raises `ValueError` before any file is
+  written, and the static beam export is unchanged. Compare an exported arc
+  with the native plan before use.
 - New `pymedphys.Grid` pairs an array with named dimensions and their coordinates. Call `transpose` with dimension names to move each coordinate vector with its values, and use `with_coordinate_system` to declare the coordinate system of an unlabelled grid. Supply the names in array order. On a square plane, swapping two names can still pass the shape check. The grid holds a read-only view of the supplied NumPy array, so later writes to that array are visible. Prepare masked data before construction. Sequences of timestamps or durations use one kind and unit, and numeric ticks need an explicit temporal dtype. The [reference](https://docs.pymedphys.com/en/latest/users/ref/lib/grid.html) explains input conversion and copying. [PR #2847](https://github.com/pymedphys/pymedphys/pull/2847)
 - Select points by name with `grid.isel(z=2)`. The selected position stays in `grid.fixed_coords` until explicitly removed with `drop_fixed("z")`. Use `sel(z=2.5)` for an exact position or `sel(z=3, method="nearest", tolerance=0.5)` for a nearby sample. Inspect `bounds`, `spacing` and `is_uniform` by name. Use `ascending()` to reverse descending dimensions, `reorder_like(other)` to align the same samples by name and `with_values(array)` for a derived quantity. Use `sample` for individual points, `interp` for combinations of coordinates or `resample_like(other)` for another grid's sampling and order. All three use linear interpolation within the source bounds. Exact points and planes keep their finite values beside missing neighbours. The grid methods `interp` and `resample_like` retain the input dtype for exact subsets and reject mixed requests that would round an exact integer sample. [PR #2863](https://github.com/pymedphys/pymedphys/pull/2863), [PR #2866](https://github.com/pymedphys/pymedphys/pull/2866), [PR #2868](https://github.com/pymedphys/pymedphys/pull/2868)
 - Use `min`, `max`, `mean`, `std` and `sum` on the entire grid or along named dimensions. They skip NaNs with a warning by default. Pass `skipna=True` to skip them silently or `skipna=False` to propagate them. `min_point()` and `max_point()` retain the sample's location and metadata. [PR #2867](https://github.com/pymedphys/pymedphys/pull/2867)
