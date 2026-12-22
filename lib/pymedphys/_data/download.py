@@ -87,7 +87,7 @@ def _tqdm_installed() -> bool:
     return importlib.util.find_spec("tqdm") is not None
 
 
-def _progress_bar(total: int | None, description: str):
+def _progress_bar(total: int | None):
     """A progress bar for a download, which shows nothing without tqdm.
 
     tqdm comes with the user extra; text-detection downloads its model
@@ -100,7 +100,7 @@ def _progress_bar(total: int | None, description: str):
         unit="B",
         unit_scale=True,
         miniters=1,
-        desc=description,
+        desc="Downloading",
     )
 
 
@@ -118,7 +118,8 @@ def _is_permanent_failure(error: BaseException) -> bool:
 def download_with_progress(url: str, filepath: str | os.PathLike[str]) -> None:
     """Download ``url`` to ``filepath`` while showing a progress bar.
 
-    The progress bar needs tqdm; without it the download is silent.
+    With tqdm the progress bar shows the byte count without the URL.
+    Without tqdm the download is silent.
 
     The download is written to a temporary file beside ``filepath`` and only
     moved into place once it is complete, so an interrupted download never
@@ -173,13 +174,13 @@ def download_with_progress(url: str, filepath: str | os.PathLike[str]) -> None:
             expected_size = int(content_length)
 
         file_descriptor, temp_name = tempfile.mkstemp(
-            dir=filepath.parent, prefix=f".{filepath.name}.", suffix=".part"
+            dir=filepath.parent, prefix=".download.", suffix=".part"
         )
         temp_path = pathlib.Path(temp_name)
         try:
             with (
                 os.fdopen(file_descriptor, "wb") as temp_file,
-                _progress_bar(expected_size, url.split("/")[-1]) as progress,
+                _progress_bar(expected_size) as progress,
             ):
                 received = 0
                 while chunk := response.read(_CHUNK_SIZE):
@@ -208,7 +209,9 @@ def get_data_dir():
     """Return the directory that caches downloaded data, creating it if needed.
 
     The ``PYMEDPHYS_DATA_DIR`` environment variable overrides the default of
-    ``~/.pymedphys/data``.
+    ``~/.pymedphys/data``. PyMedPhys requests mode 0700 for the new cache
+    directory. Existing permissions are preserved. For shared use, create
+    the directory first with the required ownership and permissions.
     """
     override = os.environ.get(DATA_DIR_ENVIRONMENT_VARIABLE)
     if override:
@@ -304,8 +307,7 @@ def _checked_data_path(
     hash_filepath,
 ):
     """Check, download, or repair one cached file; the caller holds its lock."""
-    logging.debug("Filepath saving to is %s", filepath)
-    logging.debug("Does filepath exist? %s", filepath.exists())
+    logging.debug("Requested file already cached: %s", filepath.exists())
 
     if check_hash:
         try:
