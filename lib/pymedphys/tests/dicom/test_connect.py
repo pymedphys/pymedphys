@@ -646,6 +646,34 @@ def test_dicom_listener_duplicate_never_rewrites_existing_file(
 
 @pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize(
+    "field", ["MediaStorageSOPClassUID", "MediaStorageSOPInstanceUID"]
+)
+@pytest.mark.parametrize("missing", [True, False])
+def test_matching_dicom_requires_consistent_file_meta(
+    tmp_path, test_dataset, monkeypatch, field, missing
+):
+    listener = DicomListener(storage_directory=tmp_path)
+    event = _store_event(test_dataset)
+    assert listener.on_c_store(event).Status == 0
+    target = _build_hierarchical_path_to_plan(tmp_path, test_dataset)
+    original = target.read_bytes()
+    stored = pydicom.dcmread(target)
+    # Simulate damage to file meta alone. A conforming writer would repair
+    # the missing or inconsistent UID from the matching dataset on save.
+    if missing:
+        delattr(stored.file_meta, field)
+    else:
+        setattr(stored.file_meta, field, pydicom.uid.generate_uid())
+    monkeypatch.setattr(pydicom, "dcmread", lambda _: stored)
+
+    assert listener.on_c_store(event).Status == 0xA700
+    assert target.read_bytes() == original
+    assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
 @pytest.mark.parametrize("inside", [False, True])
 def test_dicom_listener_conflict_stays_in_series(tmp_path, test_dataset, inside):
     storage = tmp_path / "storage"

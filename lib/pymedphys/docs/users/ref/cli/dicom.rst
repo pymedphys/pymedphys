@@ -22,8 +22,10 @@ at the conflict directory, even if the target is inside storage. It creates
 each new file exclusively. Keep the directory tree stable during transfers.
 
 A repeated object with the same dataset keeps the existing file and its
-transfer syntax. A different dataset for the same instance goes into
-the series' ``orphan`` folder. Check this folder and investigate storage
+transfer syntax. If the existing file's media storage SOP class or instance
+UID is missing or inconsistent, the listener refuses the duplicate. Check
+the stored file before retrying. A different dataset for the same instance
+goes into the series' ``orphan`` folder. Check this folder and investigate storage
 failures before resending. An interrupted write may leave a partial file.
 
 The sender attempts to release an established connection on failure.

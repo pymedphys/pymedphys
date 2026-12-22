@@ -188,6 +188,15 @@ class DicomListener(DicomConnectBase):
             # Matching datasets keep the original file, including its encoding.
             existing_ds = pydicom.dcmread(filepath)
             if existing_ds.to_json() == dataset.to_json():
+                # Dataset JSON omits the file meta. Keep the original
+                # transfer syntax, but require the stored SOP UIDs to agree.
+                stored_meta = existing_ds.file_meta
+                if (
+                    stored_meta.get("MediaStorageSOPClassUID") != dataset.SOPClassUID
+                    or stored_meta.get("MediaStorageSOPInstanceUID")
+                    != dataset.SOPInstanceUID
+                ):
+                    raise ValueError("Inconsistent stored DICOM file metadata.")
                 return
 
             orphan = series_dir / "orphan"
