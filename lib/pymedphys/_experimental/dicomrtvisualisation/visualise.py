@@ -32,6 +32,14 @@ DEFAULT_WINDOW_LEVEL: int = 0
 DEFAULT_WINDOW_WIDTH: int = 500
 
 
+class _ViewerInputError(ValueError):
+    """An input diagnostic written by the viewer for display.
+
+    Include only fixed guidance, DICOM attribute names, and slice
+    numbers. Library errors can contain filenames and clinical values.
+    """
+
+
 @dataclass
 class CTSlice:
     SeriesInstanceUID: str
@@ -55,7 +63,7 @@ def _read_input(path: pathlib.Path) -> bytes:
     try:
         return path.read_bytes()
     except OSError as error:
-        raise ValueError("Unable to read the selected DICOM file.") from error
+        raise _ViewerInputError("Unable to read the selected DICOM file.") from error
 
 
 def _first_window_value(value):
@@ -69,20 +77,24 @@ def _ct_calibration(ds: pydicom.Dataset) -> tuple[float, float]:
         ds.get("SOPClassUID") != pydicom.uid.CTImageStorage
         or ds.get("PhotometricInterpretation") != "MONOCHROME2"
     ):
-        raise ValueError("The viewer requires MONOCHROME2 CT Image Storage.")
+        raise _ViewerInputError("The viewer requires MONOCHROME2 CT Image Storage.")
     # Rescale Type may be absent only for HU in a single-energy acquisition.
     multi_energy = ds.get("MultienergyCTAcquisition", "NO")
     if ds.get("RescaleType", "HU") != "HU" or (
         multi_energy != "NO" and "RescaleType" not in ds
     ):
-        raise ValueError("The CT viewer requires RescaleType in Hounsfield units.")
+        raise _ViewerInputError(
+            "The CT viewer requires RescaleType in Hounsfield units."
+        )
     try:
         slope = float(ds.RescaleSlope)
         intercept = float(ds.RescaleIntercept)
     except (AttributeError, ValueError, TypeError, OverflowError):
-        raise ValueError("CT requires RescaleSlope and RescaleIntercept.") from None
+        raise _ViewerInputError(
+            "CT requires RescaleSlope and RescaleIntercept."
+        ) from None
     if not np.isfinite(slope) or slope == 0 or not np.isfinite(intercept):
-        raise ValueError("Invalid CT RescaleSlope or RescaleIntercept.")
+        raise _ViewerInputError("Invalid CT RescaleSlope or RescaleIntercept.")
     return slope, intercept
 
 
@@ -100,7 +112,9 @@ def _ct_padding(ds: pydicom.Dataset) -> tuple[int, int] | None:
         or not isinstance(upper, int)
         or not minimum <= lower <= upper < limit
     ):
-        raise ValueError("Invalid CT PixelPaddingValue or PixelPaddingRangeLimit.")
+        raise _ViewerInputError(
+            "Invalid CT PixelPaddingValue or PixelPaddingRangeLimit."
+        )
     return lower, upper
 
 
@@ -143,15 +157,15 @@ def preprocess_ct_slice_datasets(
                 FrameOfReferenceUID=getattr(ds, "FrameOfReferenceUID", None),
             )
         except Exception as error:
-            raise ValueError(
+            raise _ViewerInputError(
                 f"Cannot read the pixels or geometry of CT slice {idx + 1}."
             ) from error
         if preprocessed_slice.PixelArray.dtype.kind not in "iu":
-            raise ValueError("The viewer requires integer CT pixel data.")
+            raise _ViewerInputError("The viewer requires integer CT pixel data.")
         preprocessed_slice.Padding = _ct_padding(ds)
         preprocessed_data.append(preprocessed_slice)
     if not preprocessed_data:
-        raise ValueError("No valid CT slices found after preprocessing.")
+        raise _ViewerInputError("No valid CT slices found after preprocessing.")
     return preprocessed_data
 
 
@@ -168,7 +182,7 @@ def check_only_one_ct_series(preprocessed_data: Sequence[CTSlice]) -> None:
     series_uid = preprocessed_data[0].SeriesInstanceUID
     for idx, data in enumerate(preprocessed_data[1:], start=2):
         if data.SeriesInstanceUID != series_uid:
-            raise ValueError(
+            raise _ViewerInputError(
                 f"CT slice {idx} has a different SeriesInstanceUID. All slices must belong to the same series."
             )
 
@@ -189,15 +203,15 @@ def check_all_slices_aligned(preprocessed_data: Sequence[CTSlice]) -> None:
 
     for idx, data in enumerate(preprocessed_data[1:], start=2):
         if data.ImagePositionPatient[:2] != ref_position:
-            raise ValueError(
+            raise _ViewerInputError(
                 f"CT slice {idx} has a different ImagePositionPatient. All slices must be aligned."
             )
         if data.ImageOrientationPatient != ref_orientation:
-            raise ValueError(
+            raise _ViewerInputError(
                 f"CT slice {idx} has a different ImageOrientationPatient. All slices must have the same orientation."
             )
         if data.PixelSpacing != ref_spacing:
-            raise ValueError(
+            raise _ViewerInputError(
                 f"CT slice {idx} has a different PixelSpacing. All slices must have the same pixel spacing."
             )
 
@@ -218,12 +232,14 @@ def load_ct_volume(
         try:
             ds = pydicom.dcmread(io.BytesIO(content))
         except Exception as error:
-            raise ValueError("Cannot read a DICOM file in the CT directory.") from error
+            raise _ViewerInputError(
+                "Cannot read a DICOM file in the CT directory."
+            ) from error
         if getattr(ds, "Modality", None) == "CT":
             ct_slice_datasets.append(ds)
 
     if not ct_slice_datasets:
-        raise ValueError("No valid CT slices found in the provided directory.")
+        raise _ViewerInputError("No valid CT slices found in the provided directory.")
 
     preprocessed_data = preprocess_ct_slice_datasets(ct_slice_datasets)
 
@@ -235,15 +251,17 @@ def load_ct_volume(
 
     first_data = preprocessed_data[0]
     if first_data.Rows < 2 or first_data.Columns < 2:
-        raise ValueError("The CT image needs at least two rows and two columns.")
+        raise _ViewerInputError("The CT image needs at least two rows and two columns.")
     if any(
         data.PixelArray.shape != (first_data.Rows, first_data.Columns)
         or not np.isfinite(data.ImagePositionPatient[2])
         for data in preprocessed_data
     ):
-        raise ValueError("CT slices need matching dimensions and finite positions.")
+        raise _ViewerInputError(
+            "CT slices need matching dimensions and finite positions."
+        )
     if len({data.BitsStored for data in preprocessed_data}) > 1:
-        raise ValueError("CT slices have differing BitsStored values.")
+        raise _ViewerInputError("CT slices have differing BitsStored values.")
     if (
         len(
             {
@@ -254,15 +272,17 @@ def load_ct_volume(
         )
         > 1
     ):
-        raise ValueError("CT slices have differing FrameOfReferenceUID values.")
+        raise _ViewerInputError("CT slices have differing FrameOfReferenceUID values.")
     # PS3.3 C.7.6.2.1.1 assigns PixelSpacing[1] to the column step along
     # the first IOP direction. Keep the same convention for CT and dose.
     try:
         x, y, _ = xyz_axes_from_dataset(ct_slice_datasets[0])
     except (ValueError, TypeError, AttributeError) as error:
-        raise ValueError("The CT needs valid transverse geometry.") from error
+        raise _ViewerInputError("The CT needs valid transverse geometry.") from error
     if round(float(first_data.ImageOrientationPatient[0])) == 0:
-        raise ValueError("The viewer cannot draw CT with rows and columns exchanged.")
+        raise _ViewerInputError(
+            "The viewer cannot draw CT with rows and columns exchanged."
+        )
 
     # Rescaling can produce fractions or exceed the signed 16-bit range.
     volume = np.empty(
@@ -277,7 +297,7 @@ def load_ct_volume(
             lower, upper = data.Padding
             padding = (plane >= lower) & (plane <= upper)
             if padding.all():
-                raise ValueError("A CT slice contains only padding.")
+                raise _ViewerInputError("A CT slice contains only padding.")
             plane[padding] = np.nan
         with np.errstate(over="ignore"):
             plane *= data.RescaleSlope
@@ -285,13 +305,13 @@ def load_ct_volume(
     pixel_min = float(np.nanmin(volume))
     pixel_max = float(np.nanmax(volume))
     if not (np.isfinite(pixel_min) and np.isfinite(pixel_max)):
-        raise ValueError("CT rescaling produced non-finite values.")
+        raise _ViewerInputError("CT rescaling produced non-finite values.")
     if not (
         np.isfinite(first_data.WindowCenter)
         and np.isfinite(first_data.WindowWidth)
         and first_data.WindowWidth >= 1
     ):
-        raise ValueError("Invalid CT WindowCenter or WindowWidth.")
+        raise _ViewerInputError("Invalid CT WindowCenter or WindowWidth.")
     wl_default = int(first_data.WindowCenter)
     ww_default = int(first_data.WindowWidth)
     # Streamlit serialises the slider limits as JavaScript integers. Reject
@@ -306,7 +326,7 @@ def load_ct_volume(
         )
         >= 2**53
     ):
-        raise ValueError("The CT exceeds the range of the window controls.")
+        raise _ViewerInputError("The CT exceeds the range of the window controls.")
 
     ct_headers = [
         {"ipp": data.ImagePositionPatient, "frame_uid": data.FrameOfReferenceUID}
@@ -336,17 +356,17 @@ def load_rt_structures(
     try:
         ds = pydicom.dcmread(io.BytesIO(content))
     except pydicom.errors.InvalidDicomError as ide:
-        raise ValueError("The provided file is not a valid DICOM file.") from ide
+        raise _ViewerInputError("The provided file is not a valid DICOM file.") from ide
     except Exception as e:
-        raise ValueError("Cannot read the RTSTRUCT file.") from e
+        raise _ViewerInputError("Cannot read the RTSTRUCT file.") from e
 
     if ds.Modality != "RTSTRUCT":
-        raise ValueError("File is not an RTSTRUCT DICOM file.")
+        raise _ViewerInputError("File is not an RTSTRUCT DICOM file.")
 
     required_sequences = ["StructureSetROISequence", "ROIContourSequence"]
     for seq in required_sequences:
         if not hasattr(ds, seq):
-            raise ValueError(f"RTSTRUCT file is missing the required {seq}.")
+            raise _ViewerInputError(f"RTSTRUCT file is missing the required {seq}.")
 
     structures = {}
     # A single RT Structure Set can define ROIs in different frames.
@@ -360,7 +380,7 @@ def load_rt_structures(
                 # A duplicate number cannot identify a unique frame.
                 regions[number] = None if number in regions else roi
     except (TypeError, ValueError, AttributeError) as error:
-        raise ValueError("Error processing StructureSetROISequence.") from error
+        raise _ViewerInputError("Error processing StructureSetROISequence.") from error
 
     try:
         for roi_contour in ds.ROIContourSequence:
@@ -412,7 +432,7 @@ def load_rt_structures(
                     "Number": roi_num,
                 }
     except Exception as e:
-        raise ValueError("Error processing ROIContourSequence.") from e
+        raise _ViewerInputError("Error processing ROIContourSequence.") from e
 
     if not structures:
         st.warning("No valid structures found in RTSTRUCT file.")
@@ -491,17 +511,19 @@ def load_rt_dose(
     try:
         ds = pydicom.dcmread(io.BytesIO(content))
     except pydicom.errors.InvalidDicomError as ide:
-        raise ValueError("The provided RTDOSE file is not a valid DICOM file.") from ide
+        raise _ViewerInputError(
+            "The provided RTDOSE file is not a valid DICOM file."
+        ) from ide
     except Exception as e:
-        raise ValueError("Cannot read the RTDOSE file.") from e
+        raise _ViewerInputError("Cannot read the RTDOSE file.") from e
 
     if getattr(ds, "Modality", None) != "RTDOSE":
-        raise ValueError("File is not an RTDOSE DICOM file.")
+        raise _ViewerInputError("File is not an RTDOSE DICOM file.")
 
     frame_uids = [header.get("frame_uid") for header in ct_headers]
     frame_uids.append(getattr(ds, "FrameOfReferenceUID", None))
     if len({uid for uid in frame_uids if uid}) > 1:
-        raise ValueError("CT and RTDOSE must share a FrameOfReferenceUID.")
+        raise _ViewerInputError("CT and RTDOSE must share a FrameOfReferenceUID.")
     if not all(frame_uids):
         st.warning(
             "FrameOfReferenceUID missing. Check that the CT and RTDOSE "
@@ -511,21 +533,31 @@ def load_rt_dose(
     # Preserve the original physical scale throughout display and hover.
     dose_units = getattr(ds, "DoseUnits", None)
     if dose_units not in ("GY", "RELATIVE", "CODED"):
-        raise ValueError("The viewer requires DoseUnits of GY, RELATIVE, or CODED.")
+        raise _ViewerInputError(
+            "The viewer requires DoseUnits of GY, RELATIVE, or CODED."
+        )
 
     try:
         dose_grid_scaling = float(ds.DoseGridScaling)
     except (AttributeError, TypeError, ValueError, OverflowError) as e:
-        raise ValueError("A numeric DoseGridScaling is required.") from e
+        raise _ViewerInputError("A numeric DoseGridScaling is required.") from e
     if not np.isfinite(dose_grid_scaling) or dose_grid_scaling <= 0:
-        raise ValueError("DoseGridScaling must be finite and positive.")
+        raise _ViewerInputError("DoseGridScaling must be finite and positive.")
 
     # Give the specific encoding error before the generic geometry diagnostic.
-    _check_dose_encoding(ds)
+    try:
+        _check_dose_encoding(ds)
+    except ValueError:
+        raise _ViewerInputError(
+            "Check the RTDOSE transfer syntax and padding. Big Endian, "
+            "PixelPaddingValue, and PixelPaddingRangeLimit are unsupported."
+        ) from None
     if ds.Rows < 2 or ds.Columns < 2:
-        raise ValueError("The overlay needs at least two rows and two columns.")
+        raise _ViewerInputError("The overlay needs at least two rows and two columns.")
     if not hasattr(ds, "ImageOrientationPatient") or not hasattr(ds, "PixelSpacing"):
-        raise ValueError("The overlay needs ImageOrientationPatient and PixelSpacing.")
+        raise _ViewerInputError(
+            "The overlay needs ImageOrientationPatient and PixelSpacing."
+        )
 
     # The shared reader places complete planes using the signed normal or
     # absolute z positions (PS3.3 C.8.8.3.2), including a single-slice dose.
@@ -533,9 +565,11 @@ def load_rt_dose(
         with np.errstate(over="raise", invalid="raise"):
             stored = dose_grid(ds, storage_order=True)
     except FloatingPointError as error:
-        raise ValueError("DoseGridScaling produced non-finite dose values.") from error
+        raise _ViewerInputError(
+            "DoseGridScaling produced non-finite dose values."
+        ) from error
     except Exception as error:
-        raise ValueError(
+        raise _ViewerInputError(
             "Cannot read RTDOSE pixels or geometry. Check NumberOfFrames, "
             "GridFrameOffsetVector, ImagePositionPatient, ImageOrientationPatient, "
             "PixelSpacing, DoseGridScaling, and DoseUnits."
@@ -543,12 +577,16 @@ def load_rt_dose(
     unit = stored.dose_units_code
     if dose_units == "CODED":
         if not unit or unit.scheme != "UCUM" or unit.value not in ("Gy", "cGy"):
-            raise ValueError("For CODED DoseUnits the viewer requires UCUM Gy or cGy.")
+            raise _ViewerInputError(
+                "For CODED DoseUnits the viewer requires UCUM Gy or cGy."
+            )
         dose_units = unit.value
     if stored.dims != ("z", "y", "x"):
-        raise ValueError("The viewer cannot draw dose with rows and columns exchanged.")
+        raise _ViewerInputError(
+            "The viewer cannot draw dose with rows and columns exchanged."
+        )
     if not np.all(np.isfinite(stored.values)):
-        raise ValueError("DoseGridScaling produced non-finite dose values.")
+        raise _ViewerInputError("DoseGridScaling produced non-finite dose values.")
     slice_z_positions = np.array(
         [header["ipp"][2] for header in ct_headers], dtype=float
     )
@@ -565,10 +603,10 @@ def load_rt_dose(
             )
             continue
         if matches.size > 1:
-            raise ValueError("Multiple CT slices match the same dose plane.")
+            raise _ViewerInputError("Multiple CT slices match the same dose plane.")
         ct_index = int(matches[0])
         if ct_index in dose_map:
-            raise ValueError("Multiple dose planes match the same CT slice.")
+            raise _ViewerInputError("Multiple dose planes match the same CT slice.")
         dose_map[ct_index] = stored.values[idx]
         dose_X[ct_index] = stored.coords["x"]
         dose_Y[ct_index] = stored.coords["y"]
@@ -822,10 +860,10 @@ def _run_viewer():
         )
         contour_map = preprocess_contours(structures)
         st.sidebar.success("CT and RTSTRUCT files loaded successfully.")
-    except ValueError as error:
+    except _ViewerInputError as error:
         st.error(f"Error loading CT or RTSTRUCT data: {error}")
         return
-    except (OSError, AttributeError, TypeError, IndexError, OverflowError):
+    except (ValueError, OSError, AttributeError, TypeError, IndexError, OverflowError):
         st.error("Cannot read the CT or RTSTRUCT data.")
         return
 
@@ -845,9 +883,16 @@ def _run_viewer():
                     _read_input(rtdose_path), ct_headers=ct_headers
                 )
                 st.sidebar.success("RTDOSE loaded successfully.")
-            except ValueError as error:
+            except _ViewerInputError as error:
                 st.sidebar.error(f"Error loading RTDOSE: {error}")
-            except (OSError, AttributeError, TypeError, IndexError, OverflowError):
+            except (
+                ValueError,
+                OSError,
+                AttributeError,
+                TypeError,
+                IndexError,
+                OverflowError,
+            ):
                 st.sidebar.error("Cannot read the RTDOSE data.")
         else:
             st.sidebar.error("Invalid RTDOSE file path.")
