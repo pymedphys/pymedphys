@@ -1,4 +1,5 @@
-# Copyright (C) 2026 PyMedPhys contributors
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -13,6 +14,9 @@
 # limitations under the License.
 
 """Monaco patient IDs are literal directory suffixes, never glob patterns."""
+
+import os
+from unittest.mock import Mock
 
 from pymedphys._imports import pytest
 
@@ -39,6 +43,90 @@ def test_literal_bracketed_id_matches_only_its_own_plan_folder(tmp_path):
     literal_plan.mkdir(parents=True)
     decoy_plan.mkdir(parents=True)
 
-    assert monaco.find_monaco_patient_plans(tmp_path, "PAT[1]") == [
-        literal_plan
-    ]
+    assert monaco.find_monaco_patient_plans(tmp_path, "PAT[1]") == [literal_plan]
+
+
+def test_patient_id_uses_platform_case_rules(tmp_path):
+    plan = tmp_path / "site~RECORD" / "plan"
+    plan.mkdir(parents=True)
+    expected = [plan] if os.name == "nt" else []
+    assert monaco.find_monaco_patient_plans(tmp_path, "record") == expected
+
+
+class PickerStopped(Exception):
+    """Stand in for Streamlit stopping this script run."""
+
+
+def _picker(monkeypatch, root):
+    ui = Mock()
+    ui.text_input.return_value = "SYN[1]"
+    ui.stop.side_effect = PickerStopped
+    monkeypatch.setattr(monaco, "st", ui)
+    monkeypatch.setattr(
+        monaco.misc, "get_site_and_directory", lambda *_a, **_k: ("test", root)
+    )
+    monkeypatch.setattr(monaco, "read_monaco_patient_name", lambda _path: "Synthetic")
+    return ui
+
+
+def test_picker_checks_and_returns_the_literal_plan(tmp_path, monkeypatch):
+    plan = tmp_path / "clinic~SYN[1]" / "plan"
+    plan.mkdir(parents=True)
+    target = plan / "field[2]tel.1"
+    target.touch()
+    (plan / "field2tel.1").touch()
+    ui = _picker(monkeypatch, tmp_path)
+    ui.radio.return_value = target.name
+    assert monaco.monaco_tel_files_picker({})["tel_paths"] == [target.resolve()]
+
+
+def test_picker_refuses_link_to_another_plan_tree(tmp_path, monkeypatch):
+    plan = tmp_path / "clinic~SYN[1]" / "plan"
+    plan.mkdir(parents=True)
+    target = tmp_path / "outsidetel.1"
+    target.touch()
+    link = plan / "testtel.1"
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("Cannot make links on this filesystem")
+    ui = _picker(monkeypatch, tmp_path)
+    ui.radio.return_value = link.name
+    with pytest.raises(PickerStopped):
+        monaco.monaco_tel_files_picker({})
+    ui.error.assert_called_once_with(
+        "Select a regular file inside the Monaco plan folder."
+    )
+
+
+@pytest.mark.parametrize("linked_parent", [True, False])
+def test_picker_rejects_redirected_folders(tmp_path, linked_parent):
+    folder = tmp_path / "site~SYN"
+    other = tmp_path / "other"
+    (other / "plan").mkdir(parents=True)
+    if not linked_parent:
+        folder.mkdir()
+    try:
+        if linked_parent:
+            folder.symlink_to(other, target_is_directory=True)
+        else:
+            (folder / "plan").symlink_to(other / "plan", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Cannot make links on this filesystem")
+    assert not monaco.find_monaco_patient_plans(tmp_path, "SYN")
+
+
+def test_picker_distinguishes_unreachable_site_from_no_match(tmp_path, monkeypatch):
+    missing = tmp_path / "unavailable"
+    ui = _picker(monkeypatch, missing)
+    with pytest.raises(PickerStopped):
+        monaco.monaco_patient_directory_picker({})
+    ui.error.assert_called_once_with(
+        "Unable to read the Monaco location. Check the selected site and access."
+    )
+    missing.mkdir()
+    ui.reset_mock()
+    with pytest.raises(PickerStopped):
+        monaco.monaco_patient_directory_picker({})
+    ui.error.assert_not_called()
+    assert "No Monaco plan directories" in str(ui.write.call_args.args[0])
