@@ -6,6 +6,21 @@ Streamlit app selector. See :doc:`the installation guide <../../get-started/quic
 for environment setup. App-specific connections and configuration may also be
 required.
 
+Loading TRF logfiles
+--------------------
+
+MetersetMap and the experimental TRF Explorer accept up to 512 MiB per
+TRF file. This applies to uploads and to logfiles selected from the
+index. Streamlit can set a lower upload limit with
+``server.maxUploadSize`` (200 MB by default). It receives the upload
+before the app can check it. The server also needs memory for the
+decoded header and table of each selected file.
+
+If a file cannot be loaded, the app reports its position in the
+selection and stops. Check the original file, its size, and access
+permissions. Select a complete set of logs or another complete
+delivery source. Omitting part of a fraction can change the comparison.
+
 Serving the apps
 ----------------
 
