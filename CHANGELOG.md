@@ -75,6 +75,13 @@ scale of individual changes.**
   Repeat earlier depth doses and profiles if the geometry was incomplete
   or tilted. The vertical sampler now rejects tilt and conflicting
   descriptions of the entrance.
+- **Monaco TEL angles.** In 0.41.0, a field at 180° next to one at
+  0° could be read as 0°. Re-read affected plans, recalculate maps
+  selected by gantry angle, and check the direction of collimator
+  half-turns during beam holds before reusing exports.
+  [PR #2813](https://github.com/pymedphys/pymedphys/pull/2813),
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880),
+  [PR #2842](https://github.com/pymedphys/pymedphys/pull/2842)
 - **TRF couch angles.** Decode the original logfiles again if you used
   isocentric table angles from `pymedphys.trf.read` or `pymedphys trf to-csv`
   in v0.40.0 or v0.41.0. A recorded 359° could appear as 358°. Regenerate
@@ -609,10 +616,10 @@ stored as zeros count towards the mean.
   [#2815](https://github.com/pymedphys/pymedphys/pull/2815)
 - **Monaco static segments.** `Delivery.from_monaco` now converts each
   static segment independently. A four-field box at 0°, 90°, 180°, and
-  270° now loads instead of raising `ValueError`. Neighbouring beams could
-  make a static segment or a dynamic beam held at 180° read as -180°.
-  Both now read as +180°. Only angles of exactly 180° change. Within a
-  dynamic run, equally near neighbours with different signs still cause
+  270° now loads instead of raising `ValueError`. A static segment at
+  180° or a dynamic run held entirely at 180° reads as +180° regardless
+  of adjacent fields. Within a dynamic run, 190° followed by 180° still
+  reads as -170° and -180°. Equally near neighbours of opposite signs cause
   `ValueError`, as in 170°, 180°, and 190°.
   `Delivery.to_dicom` treats -180° and +180° as the same collimator
   position and writes no rotation between them. For distinct static
@@ -1222,6 +1229,11 @@ We thank the contributors whose work came together in
   Pinnacle CT export requires the original DICOM images.
   [PR #2819](https://github.com/pymedphys/pymedphys/pull/2819),
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+
+[Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+separated static Monaco segments and tested how a collimator at 180°
+is recorded when the beam is off.
+[PR #2842](https://github.com/pymedphys/pymedphys/pull/2842)
 
 We also thank the contributors who made these changes in separate pull requests.
 
