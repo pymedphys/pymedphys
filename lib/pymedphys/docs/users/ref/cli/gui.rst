@@ -21,6 +21,17 @@ selection and stops. Check the original file, its size, and access
 permissions. Select a complete set of logs or another complete
 delivery source. Omitting part of a fraction can change the comparison.
 
+Rechecking an updated delivery
+------------------------------
+
+In 0.41.0 MetersetMap could keep an earlier delivery when a file was
+replaced or a Mosaiq field was corrected. Select the current records,
+verify their monitor units against the source, and repeat affected
+comparisons. The app now converts the supplied TRF, iCOM, Monaco TEL,
+and Mosaiq inputs each time it loads them. The full TRF header and
+table are read again too. Reruns may take longer. The app still caches
+calculated MetersetMaps and gamma results across sessions.
+
 Serving the apps
 ----------------
 
