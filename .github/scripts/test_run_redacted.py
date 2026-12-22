@@ -97,6 +97,20 @@ class RunRedactedTests(unittest.TestCase):
         self.assertNotIn("builtins.KeyError was raised at:", output)
         self.assertNotIn("while handling:", output)
 
+    def test_an_explicit_cause_is_never_asked_for_its_truth_value(self):
+        class Cause(Exception):
+            def __bool__(self):
+                raise RuntimeError(SECRET)
+
+        def main(arguments):
+            raise ValueError(SECRET) from Cause(SECRET)
+
+        status, output = _quiet(main)
+        self.assertEqual(status, CRASHED)
+        self.assertNotIn(SECRET, output)
+        self.assertIn("builtins.ValueError was raised at:", output)
+        self.assertIn("Cause was raised at:", output)
+
     def test_cyclic_and_deep_exception_chains_do_not_escape_redaction(self):
         cyclic = ValueError(SECRET)
         cyclic.__cause__ = cyclic
@@ -120,21 +134,33 @@ class RunRedactedTests(unittest.TestCase):
 
     def test_module_import_failures_are_redacted(self):
         script = Path(__file__).with_name("run_redacted.py")
-        with tempfile.TemporaryDirectory() as directory:
-            Path(directory, "leaky_import.py").write_text(
-                f"raise RuntimeError({SECRET!r})\n", encoding="utf-8"
-            )
-            completed = subprocess.run(
-                [sys.executable, script, "leaky_import"],
-                capture_output=True,
-                text=True,
-                cwd=directory,
-                env={**os.environ, "PYTHONPATH": directory},
-                check=False,
-            )
-        self.assertEqual(completed.returncode, CRASHED)
-        self.assertNotIn(SECRET, completed.stdout + completed.stderr)
-        self.assertIn("builtins.RuntimeError was raised at:", completed.stdout)
+        cases = (
+            (f"raise RuntimeError({SECRET!r})", CRASHED, "builtins.RuntimeError"),
+            (f"raise SystemExit({SECRET!r})", 1, "Command refused"),
+            ("raise SystemExit(4)", 4, ""),
+        )
+        for source, status, public in cases:
+            with (
+                self.subTest(status=status),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                Path(directory, "leaky_import.py").write_text(
+                    source + "\n", encoding="utf-8"
+                )
+                completed = subprocess.run(
+                    [sys.executable, script, "leaky_import"],
+                    capture_output=True,
+                    text=True,
+                    cwd=directory,
+                    env={**os.environ, "PYTHONPATH": directory},
+                    check=False,
+                )
+                self.assertEqual(completed.returncode, status)
+                self.assertNotIn(SECRET, completed.stdout + completed.stderr)
+                if public:
+                    self.assertIn(public, completed.stdout)
+                else:
+                    self.assertEqual(completed.stdout, "")
 
     def test_a_private_stdout_keeps_the_modules_output_and_not_the_report(self):
         script = Path(__file__).with_name("run_redacted.py")

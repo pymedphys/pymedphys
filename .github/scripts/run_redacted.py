@@ -7,20 +7,21 @@ The MIDI-B benchmark workflow runs the de-identification tools over data
 whose synthetic identifiers the project treats as real, and the logs of a
 public repository's workflows are public. Those tools refuse with messages
 that quote no value, but an unexpected exception's message, or a frame's
-local variables, could quote one. So this runs ``<module>.main(arguments)``
-and, on an exception other than ``SystemExit``, prints only the exception's
-type and, for each frame of its traceback, the code's location: a path
-inside an installed package or this checkout, a line number, and a function
-name, never a message or a value. The caller sends standard error, where
-libraries log, to a private file. A non-integer SystemExit message is
-withheld because a dependency can include sensitive details in a refusal.
+local variables, could quote one. This wrapper handles exceptions during
+import and in ``<module>.main(arguments)``. It reports exception types and
+code locations along the exception chain, stopping at a repeated exception.
+It omits exception messages, source lines, and local values. The caller
+sends standard error, where libraries log, to a private file. A non-integer
+SystemExit message is withheld because a dependency can include sensitive
+details in a refusal.
 
 A library can also log to standard output, so ``--private-stdout`` sends
 the module's standard output, and that of any process it starts, to a
 private file too, while this script's own report of a refusal or a crash
 still goes to the original standard output.
 
-Exit status is the module's own, 1 for a refusal with a message, or 2 if its ``main`` raised.
+The wrapper keeps the module's numeric exit status. It returns 1 for a
+refusal with a message and 2 for a crash during import or execution.
 """
 
 from __future__ import annotations
@@ -81,9 +82,13 @@ def describe(error: BaseException) -> list[str]:
             lines.append(
                 f"  {code_location(frame.filename)}:{frame.lineno} in {frame.name}"
             )
-        current = current.__cause__ or (
-            None if current.__suppress_context__ else current.__context__
-        )
+        # An exception can implement its own truth test, which may raise.
+        if current.__cause__ is not None:
+            current = current.__cause__
+        elif current.__suppress_context__:
+            current = None
+        else:
+            current = current.__context__
         if current is not None:
             lines.append("while handling:")
 
@@ -156,7 +161,7 @@ def _main(argv: Sequence[str]) -> int:
             "usage: run_redacted.py [--private-stdout <file>] <module> [arguments...]"
         )
 
-    def module_main(arguments):
+    def module_main(arguments: Sequence[str]) -> int | None:
         # Module initialisation can fail with the same private values as main.
         return importlib.import_module(argv[0]).main(arguments)
 

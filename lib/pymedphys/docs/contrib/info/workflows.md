@@ -927,6 +927,13 @@ Where the system supports `O_NOFOLLOW`, the output file cannot be a
 symbolic link. A refusal containing text produces a fixed notice and status
 1. Diagnose it locally without posting the private files.
 
+This also applies while the module loads. An unexpected failure during
+import or execution returns 2. The public report lists exception types
+and code locations, omits messages and local values, and stops at a
+repeated exception. The wrapper cannot remove output a library has
+already written. Use `--private-stdout` whenever that output might
+contain sensitive details.
+
 ### AI Assistance
 
 #### `claude.yml`
