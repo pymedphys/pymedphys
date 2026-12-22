@@ -26,6 +26,8 @@ UUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
         ([f"{UUID}/CT.dcm", f"{UUID}/ct.DCM"], "Colliding"),
         ([f"{UUID}/CT.dcm", "other-prefix/OTHER.dcm"], "Unexpected"),
         ([f"{UUID}/.hidden"], "Unexpected"),
+        ([f"{UUID}/first.dcm", f"{UUID}/{'a' * 256}"], "Unexpected"),
+        ([f"{UUID}/first.dcm", f"{UUID}/{'é' * 128}"], "Unexpected"),
         *[
             ([f"{UUID}/first.dcm", f"{UUID}/{name}"], "Unexpected")
             for name in (
@@ -59,7 +61,30 @@ def test_rejects_unsafe_listing_before_any_download(
     monkeypatch.setattr(IDCMODULE, "_download_to_file", never_download)
     with pytest.raises(SystemExit, match=message):
         IDCMODULE.fetch(UUID, tmp_path)
-    assert not list((tmp_path / UUID).iterdir())
+    assert not (tmp_path / UUID).exists()
+
+
+def test_rejecting_a_listing_allows_a_retry_in_the_same_directory(
+    tmp_path, monkeypatch
+):
+    series = tmp_path / UUID
+    listings = mock.Mock(side_effect=[[], [f"{UUID}/image.dcm"]])
+    monkeypatch.setattr(IDCMODULE, "keys", listings)
+    monkeypatch.setattr(
+        IDCMODULE,
+        "_download_to_file",
+        lambda _url, destination: destination.write_bytes(b"synthetic"),
+    )
+
+    with pytest.raises(SystemExit, match="nothing"):
+        IDCMODULE.fetch(UUID, tmp_path)
+    assert not series.exists()
+    assert IDCMODULE.fetch(UUID, tmp_path) == 1
+    assert (series / "image.dcm").read_bytes() == b"synthetic"
+
+    with pytest.raises(FileExistsError):
+        IDCMODULE.fetch(UUID, tmp_path)
+    assert listings.call_count == 2
 
 
 def test_distinct_object_names_are_downloaded(tmp_path, monkeypatch):
@@ -74,6 +99,10 @@ def test_distinct_object_names_are_downloaded(tmp_path, monkeypatch):
     assert IDCMODULE.fetch(UUID, tmp_path) == 2
     assert (tmp_path / UUID / "first.dcm").is_file()
     assert (tmp_path / UUID / "COM10.dcm").is_file()
+
+
+def test_filename_accepts_255_utf8_bytes():
+    assert IDCMODULE._safe_filename("é" * 127 + "a")
 
 
 def test_listing_responses_are_limited_before_xml_parsing(monkeypatch):
@@ -161,7 +190,7 @@ def test_truncated_listing_requires_progress(monkeypatch, tmp_path, tokens):
     with pytest.raises(ValueError, match="continuation token"):
         IDCMODULE.fetch(UUID, tmp_path)
     assert pages.call_count == len(tokens)
-    assert not list((tmp_path / UUID).iterdir())
+    assert not (tmp_path / UUID).exists()
 
 
 def test_s3_continuation_token_is_opaque(monkeypatch):

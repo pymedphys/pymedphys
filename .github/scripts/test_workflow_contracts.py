@@ -113,15 +113,27 @@ class WorkflowContractTests(unittest.TestCase):
         job = jobs("pre-commit.yml")["pre-commit"]
         initial, retry = job.split("      - name: Reapply auto-fixes\n")
         retry, push = retry.split("      - name: Push auto-fixes\n")
+        push = push.split("      - name: Fail if pre-commit found issues\n")[0]
         self.assertNotIn("PUSH_TOKEN", initial + retry)
         self.assertIn("PUSH_TOKEN:", push)
         self.assertIn("pre-commit run --all-files", retry)
         self.assertNotIn("pre-commit run", push)
-        guard = retry.split("        run:", 1)[0]
-        self.assertTrue(push.startswith(guard))
+        guard = retry.split("        id:", 1)[0]
+        self.assertTrue(push.startswith(guard.rstrip() + " &&"))
         self.assertIn("steps.pre-commit.outcome == 'failure'", guard)
         self.assertIn("github.event_name == 'pull_request'", guard)
         self.assertIn("head.repo.full_name == github.repository", guard)
+        self.assertIn("steps.prepare.outputs.changed == 'true'", push)
+        self.assertIn("git -c core.hooksPath=/dev/null commit ", retry)
+        git_commands = [
+            line.strip()
+            for line in push.splitlines()
+            if line.lstrip().startswith("git ")
+        ]
+        self.assertEqual(len(git_commands), 1)
+        self.assertTrue(
+            git_commands[0].startswith("git -c core.hooksPath=/dev/null push ")
+        )
 
     def test_claude_checks_the_author_of_the_triggering_text(self):
         job = jobs("claude.yml")["claude"]

@@ -68,6 +68,21 @@ class AnswerKeyFileSafetyTests(unittest.TestCase):
                     keys.listing(package.parent)
             hashed.assert_not_called()
 
+    def test_listing_refuses_a_linked_package_root_before_walking_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "outside"
+            target.mkdir()
+            link = root / "received"
+            try:
+                link.symlink_to(target, target_is_directory=True)
+            except OSError:
+                self.skipTest("symbolic links are unavailable")
+            with mock.patch.object(Path, "rglob") as walk:
+                with self.assertRaisesRegex(ValueError, "symbolic link"):
+                    keys.listing(link)
+                walk.assert_not_called()
+
     def test_regular_package_files_are_still_listed(self):
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory) / "1"

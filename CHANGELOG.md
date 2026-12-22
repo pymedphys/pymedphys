@@ -1317,16 +1317,19 @@ progress and limited the memory used to download each object.
   [PR #2686](https://github.com/pymedphys/pymedphys/pull/2686),
   [PR #2716](https://github.com/pymedphys/pymedphys/pull/2716)
 - **[Contributor facing only]** The Imaging Data Commons downloader checks
-  the whole series listing before downloading. Duplicate names and names
-  that Windows cannot safely store stop the download on every platform.
-  It rejects XML listing pages over 8 MiB and stops when a truncated
-  page lacks a fresh continuation token. It reads each object in 1 MiB
-  chunks and retries incomplete HTTP transfers from the beginning.
-  Check the listing, allow space for the full series on disk, and use
-  a fresh destination after a failed run.
+  the whole series listing before downloading. Duplicate names, names
+  longer than 255 UTF-8 bytes, and names that Windows cannot safely store
+  stop the download on every platform. It rejects XML listing pages over
+  8 MiB and stops when a truncated page lacks a fresh continuation token.
+  A rejected listing leaves no new series directory. Check the listing
+  and retry that series in the same location. The downloader reads each
+  object in 1 MiB chunks and retries incomplete HTTP transfers from the
+  beginning. Allow space for the full series on disk and use a fresh
+  destination after a partial download.
   The MIDI-B answer-key tool limits TCIA index pages to 1 MiB, refuses
-  symbolic links in received packages, and opens SQLite filenames
-  literally. Supply ordinary files in a trusted directory.
+  symbolic links and junctions at the root and inside received packages,
+  and opens SQLite filenames literally. Supply ordinary files in a
+  trusted directory.
   [PR #2680](https://github.com/pymedphys/pymedphys/pull/2680),
   [PR #2681](https://github.com/pymedphys/pymedphys/pull/2681),
   [PR #2697](https://github.com/pymedphys/pymedphys/pull/2697),
@@ -1338,8 +1341,8 @@ progress and limited the memory used to download each object.
 - **[Contributor facing only]** Run benchmark tools in a private directory
   and keep standard error private. On POSIX, `--private-stdout` applies
   owner-only permissions to new and reused logs. A final symbolic link
-  is refused where `O_NOFOLLOW` is supported. Text refusals now print
-  `Command refused; message withheld.` and return status 1. Investigate
+  is refused where `O_NOFOLLOW` is supported. A text refusal during import
+  or execution prints `Command refused; message withheld.` and returns 1. Investigate
   locally and keep the captured output out of public reports.
   [PR #2727](https://github.com/pymedphys/pymedphys/pull/2727),
   [PR #2728](https://github.com/pymedphys/pymedphys/pull/2728)
@@ -1572,8 +1575,9 @@ progress and limited the memory used to download each object.
   [PR #2844](https://github.com/pymedphys/pymedphys/pull/2844)
 - **[Contributor facing only]** CI now selects Python, documentation, tooling, and security checks from the complete tested pull request diff. Unknown inputs select every standard check; symlinks, submodules, or an unverifiable diff select every check; and the required summaries reject unexpected skips. Integration and database tests are cost-gated: besides running on `main` and on pull requests that carry their labels, they run only for inputs that no standard check validates, such as dependency metadata, CI configuration, packaging filters, slow tests, doctests, shared test data, and the release tooling. Policy tests keep the lists of slow-test and doctest modules equal to what a scan of the package finds. The step summary names the reason for each selected check, including the
   path behind any fallback. Tool-only jobs omit the scientific dependencies.
-  Downloaded data are restored only for jobs that use them. Auto-fix hooks
-  run before the push step receives its token. A fix needs a fresh passing
+  Downloaded data are restored only for jobs that use them. CI commits
+  auto-fixes before the push step receives its token and disables Git
+  hooks for both the commit and the push. A fix needs a fresh passing
   run. An empty dependency mapping now fails the CI, security, or release
   summary. Check the declared job dependencies if this happens.
   [PR #2077](https://github.com/pymedphys/pymedphys/pull/2077),

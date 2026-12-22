@@ -198,8 +198,9 @@ Runs pre-commit hooks for code formatting and basic checks.
     dependencies. An installation failure therefore fails that step instead
     of being reported as a hook failure
   - Checks out the event's exact head commit before applying auto-fixes
-  - Repeats the hooks in a step without the push token. The later push step
-    has the same eligibility conditions and shares the runner and checkout
+  - Repeats the hooks and commits any changes without the push token.
+    Only a prepared commit triggers the push. Both Git operations disable
+    repository hooks. The steps still share the runner and checkout.
 
 #### `lint.yml`
 Dedicated linting workflow for code quality.
@@ -760,7 +761,8 @@ Courtesy of the U.S. National Library of Medicine.
   which refuses the set unless each series' file count and digest are those
   that the check pins. Each listing page may contain up to 8 MiB of XML.
   The downloader checks all filenames before it downloads any files of
-  that series. Use a fresh output directory after a failed attempt.
+  that series. A rejected listing leaves no new folder for that series.
+  Use a fresh output directory after a partial download.
   Its job can only read the repository
 - **Results**: the job summary shows `face-validation-vhp.md`, and the
   `face-validation-vhp-results` artefact, kept for 90 days, holds it with
