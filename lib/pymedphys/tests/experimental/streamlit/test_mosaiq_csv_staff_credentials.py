@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Jeff
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,6 +15,8 @@
 
 """Keep source password bytes out of experimental MOSAIQ CSV exports."""
 
+import csv
+
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import pytest
 
@@ -21,6 +24,11 @@ pytest.importorskip("streamlit")
 pytest.importorskip("pandas")
 
 from pymedphys._experimental.streamlit.apps import mosaiq_to_csv as app  # noqa: E402
+from pymedphys._experimental.streamlit.apps.mosaiq_to_csv import (  # noqa: E402
+    _apply_table_type_conversions_inplace,
+    _get_all_tables,
+    _save_tables_to_tests_directory,
+)
 
 
 @pytest.mark.parametrize(
@@ -31,7 +39,7 @@ from pymedphys._experimental.streamlit.apps import mosaiq_to_csv as app  # noqa:
     ],
 )
 def test_every_staff_password_is_replaced_including_unnamed_rows(
-    monkeypatch, passwords
+    monkeypatch, tmp_path, passwords
 ):
     source = {
         "Ident": pd.DataFrame({"Pat_Id1": [1]}),
@@ -46,7 +54,7 @@ def test_every_staff_password_is_replaced_including_unnamed_rows(
         "Staff": pd.DataFrame(
             {
                 "Staff_ID": [1, 2],
-                "First_Name": ["Simon", " "],
+                "First_Name": ["Sample", " "],
                 "User_Name": ["synthetic-a", "synthetic-b"],
                 "PasswordBytes": passwords,
             }
@@ -54,17 +62,25 @@ def test_every_staff_password_is_replaced_including_unnamed_rows(
         "TxFieldPoint": pd.DataFrame(),
     }
 
-    def get_table(connection, types, table, column, values):
+    def get_table(_connection, types, table, _column, _values):
         types[table] = {"PasswordBytes": "binary"} if table == "Staff" else {}
         return source[table].copy(deep=True)
 
     monkeypatch.setattr(app, "get_filtered_table", get_table)
     monkeypatch.setattr(app.st, "write", lambda *_: None)
-    tables, types = app._get_all_tables(object(), ["synthetic-id"])
+    monkeypatch.setattr(app, "FIRST_NAME_USERNAME_MAP", {"Sample": "test-user"})
+    monkeypatch.setattr(app, "TEST_DATA_DIR", tmp_path)
+    monkeypatch.setattr(app.st, "button", lambda _: True)
+    tables, types = _get_all_tables(object(), ["synthetic-id"])
     assert tables["Staff"]["PasswordBytes"].tolist() == [b"\x00" * 15] * 2
     assert source["Staff"]["PasswordBytes"].tolist() == passwords
 
-    app._apply_table_type_conversions_inplace(tables, types)
-    csv = tables["Staff"].to_csv(index=False)
-    assert "SYNTHETIC-PASSWORD" not in csv
-    assert tables["Staff"]["PasswordBytes"].tolist() == ["AAAAAAAAAAAAAAAAAAAA"] * 2
+    _apply_table_type_conversions_inplace(tables, types)
+    # Fifteen zero bytes encode to twenty A characters, with no padding.
+    expected = ["A" * 20] * 2
+    assert tables["Staff"]["PasswordBytes"].tolist() == expected
+    _save_tables_to_tests_directory(tables, types)
+    output = tmp_path / "Staff.csv"
+    assert b"SYNTHETIC-PASSWORD" not in output.read_bytes()
+    with output.open(encoding="utf-8", newline="") as staff_csv:
+        assert [row["PasswordBytes"] for row in csv.DictReader(staff_csv)] == expected
