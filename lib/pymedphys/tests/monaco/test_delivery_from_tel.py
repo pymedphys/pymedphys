@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 Cancer Care Associates and Simon Biggs
 
@@ -45,8 +46,6 @@ def test_delivery_from_monaco():
 
 
 def _compare_tel_to_dicom(tel_path, dcm_path):
-    print(f"tel_path: {tel_path} | dcm_path: {dcm_path}")
-
     if tel_path.name.startswith("rxB"):
         fraction_group_number = 2
     else:
@@ -284,7 +283,8 @@ def _template_plan(gantry_angle):
                 FractionGroupNumber=1,
                 NumberOfBeams=1,
                 ReferencedBeamSequence=[
-                    item(ReferencedBeamNumber=1, BeamMeterset=80.0)
+                    # Deliberately different from the 80 MU in the TEL file.
+                    item(ReferencedBeamNumber=1, BeamMeterset=71.0)
                 ],
             )
         ],
@@ -327,6 +327,34 @@ def test_a_collimator_held_at_180_after_a_dynamic_run_is_written_without_rotatio
 
     referenced = written.FractionGroupSequence[0].ReferencedBeamSequence[0]
     assert float(referenced.BeamMeterset) == 80.0
+    # With a final weight of one, the 30 MU hold is at 30 / 80.
+    assert [float(point.CumulativeMetersetWeight) for point in control_points] == [
+        0.0,
+        0.375,
+        0.375,
+        1.0,
+    ]
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "start, end, direction", [(170.0, 180.0, "CC"), (180.0, 0.0, "CW")]
+)
+def test_static_collimator_direction_during_hold(tmp_path, start, end, direction):
+    # DICOM views the collimator from the source. The direction for an
+    # exact half-turn records the writer's convention during a hold.
+    delivery = _delivery_from_records(
+        tmp_path, [_tel_record(0.0, 40.0, collimator=a) for a in (start, end)]
+    )
+    written = delivery.to_dicom(_template_plan(0.0))
+    points = written.BeamSequence[0].ControlPointSequence
+    assert [float(p.CumulativeMetersetWeight) for p in points] == [0, 0.5, 0.5, 1]
+    assert [p.BeamLimitingDeviceRotationDirection for p in points] == [
+        "NONE",
+        direction,
+        "NONE",
+        "NONE",
+    ]
 
 
 @pytest.mark.pydicom

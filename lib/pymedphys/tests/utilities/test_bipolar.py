@@ -83,9 +83,8 @@ def _static_tel_segment(gantry, monitor_units):
 
 
 def test_monaco_beam_at_180_after_one_at_0(tmp_path):
-    # Monaco's static beams are converted together, so the second beam of this
-    # AP/PA pair, whose nearest segment at another angle is in the beam at 0,
-    # read as 0.
+    # When Monaco's static beams were converted together, the second beam
+    # of this AP/PA pair could read as 0 degrees.
     tel_path = tmp_path / "tel.1"
     tel_path.write_text(
         "\n".join([_static_tel_segment(0.0, 50.0), _static_tel_segment(180.0, 50.0)]),
