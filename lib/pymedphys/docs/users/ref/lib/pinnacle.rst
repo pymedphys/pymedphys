@@ -34,6 +34,16 @@ Missing metadata still produces a warning. Without the original DICOM
 series, CT export fails because raw pixels alone cannot establish the
 calibration. See :doc:`../cli/pinnacle` for RT-only export.
 
+Image outputs
+*************
+
+Use an empty, private output directory and keep its parents stable.
+Allow space for a complete series. The exporter stages the original
+bytes before replacing any existing regular image files by name.
+Other hard links to earlier files keep the old contents. A symbolic
+link or device at an image name raises ``ValueError``. An error during
+replacement can leave an incomplete series. Check all results.
+
 ***
 API
 ***

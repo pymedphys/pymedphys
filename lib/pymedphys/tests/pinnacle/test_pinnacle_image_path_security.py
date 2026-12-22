@@ -142,6 +142,7 @@ def test_metadata_refuses_pipes(tmp_path):
 
 
 @pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
 @pytest.mark.parametrize("kind", ["directory", "symbolic", "hard"])
 def test_rejected_original_stops_series_before_reading_or_copying(
     tmp_path, kind, monkeypatch
@@ -162,6 +163,7 @@ def test_rejected_original_stops_series_before_reading_or_copying(
 
 
 @pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
 def test_originals_preserve_bytes_geometry_and_calibration(tmp_path):
     image = _make_image_set(tmp_path, 3, 2, pixel_size_cm=(0.1, 0.25))
     originals = _supply_originals(image)

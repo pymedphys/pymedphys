@@ -27,8 +27,11 @@ Check that every referenced slice is present and belongs to the same
 patient. Resolve any warning about incomplete or inconsistent original
 data before using the result. See :doc:`../lib/pinnacle`.
 
-Use a new, empty directory. Earlier files remain in place and an error
-during export can still leave an incomplete set.
+Use a new, empty output directory under your control. Keep it and its
+parents stable. A symbolic link or device at an intended image name
+stops export. An existing regular image file is replaced by name.
+Other files remain in place. A failure while moving the completed
+files can leave an incomplete set. Check every output before use.
 
 To export only RT objects while recovering the original CT, omit
 ``--image`` and explicitly select all three RT modalities. For example::

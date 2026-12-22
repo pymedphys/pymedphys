@@ -310,10 +310,17 @@ class PinnacleExport:
                 If original DICOM images are unavailable, conflict with the
                 series references, or lack CT rescale information. Pinnacle
                 raw pixels alone cannot establish Hounsfield units. Unsafe
-                image identifiers and input paths also stop export.
+                image identifiers, input paths, and output entries such
+                as symbolic links and devices also stop export.
+            OSError
+                If an original image could not be copied.
 
         Notes
         -----
+        Use an empty directory under your control. Copies are staged
+        before replacing existing regular files by name. An error during
+        replacement can leave an incomplete series.
+
         Only the available original DICOM images are exported. A partial
         series produces a warning. Recover missing images before relying
         on any RT Structure Set references. The exporter copies the original
