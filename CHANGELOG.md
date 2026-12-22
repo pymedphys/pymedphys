@@ -1087,6 +1087,37 @@ duplicate when Python runs with `-O`. A checksum mismatch raises the
 existing error and preserves the incoming logfile.
 [PR #2394](https://github.com/pymedphys/pymedphys/pull/2394)
 
+TRF directory conversion treats brackets in the input folder name
+literally. If you previously used such a folder, check which logfiles
+you converted and repeat the conversion if it selected a sibling folder.
+Both conversion methods finish writing the header and table before
+replacing the CSV files individually. Use a private, writable folder
+with room for both temporary files. Run one conversion at a time. If
+replacement fails, repeat it and check both outputs. New and replaced
+CSV files and the logfile index use owner-only permissions on POSIX.
+Check permissions on earlier files and Windows directory access rules.
+[PR #2777](https://github.com/pymedphys/pymedphys/pull/2777),
+[PR #2779](https://github.com/pymedphys/pymedphys/pull/2779),
+[PR #2741](https://github.com/pymedphys/pymedphys/pull/2741)
+
+TRF indexing checks that paths in imported indexes resolve inside the
+configured `indexed` folder before checking duplicates. Correct outside
+paths or links and retry. New records encode separators and percent signs
+in centre names. For example, `Site/North` uses `Site%2FNorth` as one
+folder. Check scripts that depend on the old layout. Existing files stay
+where they are.
+[PR #2735](https://github.com/pymedphys/pymedphys/pull/2735),
+[PR #2743](https://github.com/pymedphys/pymedphys/pull/2743),
+[PR #2739](https://github.com/pymedphys/pymedphys/pull/2739)
+
+Diagnostic ZIP extraction now checks the archive destination and each
+selected TRF path before writing. Use regular ZIP files in the intake
+folder, portable member names, and stable folders only trusted operators
+can change. Check for unexpected directories, links, or invalid names
+if extraction stops. Inspect any files left by earlier attempts.
+[PR #2736](https://github.com/pymedphys/pymedphys/pull/2736),
+[PR #2737](https://github.com/pymedphys/pymedphys/pull/2737)
+
 ### DICOM listener CLI defaults to local-only binding
 
 `pymedphys dicom listen` now binds to `127.0.0.1` (the local computer)
@@ -1232,6 +1263,19 @@ We also thank the contributors who made these changes in separate pull requests.
   [PR #2683](https://github.com/pymedphys/pymedphys/pull/2683),
   [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
+
+[Jeffrey D. Cooney](https://github.com/jdotc1) checked the paths used
+when importing TRF indexes and unpacking diagnostic ZIPs, protected
+logfile index and CSV writes, and kept directory conversion in the
+selected folder.
+[PR #2735](https://github.com/pymedphys/pymedphys/pull/2735),
+[PR #2736](https://github.com/pymedphys/pymedphys/pull/2736),
+[PR #2737](https://github.com/pymedphys/pymedphys/pull/2737),
+[PR #2739](https://github.com/pymedphys/pymedphys/pull/2739),
+[PR #2741](https://github.com/pymedphys/pymedphys/pull/2741),
+[PR #2743](https://github.com/pymedphys/pymedphys/pull/2743),
+[PR #2777](https://github.com/pymedphys/pymedphys/pull/2777),
+[PR #2779](https://github.com/pymedphys/pymedphys/pull/2779)
 
 #### Project news
 
