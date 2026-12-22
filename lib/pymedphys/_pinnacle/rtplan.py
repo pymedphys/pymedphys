@@ -393,7 +393,7 @@ def _cumulative_meterset_weights(weights: list) -> list:
     differ in the last digit, by at most 1e-6.
 
     The first value is exactly 0 and the last exactly 1, the Final
-    Cumulative Meterset Weight.
+    Cumulative Meterset Weight. The values never decrease and never exceed 1.
     """
     values = [float(w) for w in weights]
     if (
@@ -408,7 +408,11 @@ def _cumulative_meterset_weights(weights: list) -> list:
         )
     cumulative = [0.0]
     for i in range(1, len(values) - 1):
-        cumulative.append(_round_significant(math.fsum(values[:i])))
+        # A total slightly above 1 (within the tolerance) can push a prefix
+        # past 1, so clamp to [previous value, 1] to keep the sequence
+        # non-decreasing and never above the final weight.
+        prefix = _round_significant(math.fsum(values[:i]))
+        cumulative.append(min(1.0, max(cumulative[-1], prefix)))
     cumulative.append(1.0)
     return cumulative
 
@@ -514,9 +518,9 @@ def _add_arc_beam(plan, ds, beam, machine, number: int) -> int:
     for index, (cp, angle, weight) in enumerate(zip(points, angles, weights)):
         x_jaws = [-_jaw_mm(cp["RightJawPosition"]), _jaw_mm(cp["LeftJawPosition"])]
         y_jaws = [-_jaw_mm(cp["TopJawPosition"]), _jaw_mm(cp["BottomJawPosition"])]
-        if not (_positive(cp["RightJawPosition"] + cp["LeftJawPosition"])) or not (
-            _positive(cp["TopJawPosition"] + cp["BottomJawPosition"])
-        ):
+        # Check after rounding to the millimetre: DICOM stores the rounded
+        # values, so X1 < X2 and Y1 < Y2 must hold for those.
+        if not (x_jaws[0] < x_jaws[1] and y_jaws[0] < y_jaws[1]):
             raise _arc_unsupported("the jaws are closed or crossed.")
         leaves = _arc_leaf_values(cp, len(boundaries) - 1)
         devices = [

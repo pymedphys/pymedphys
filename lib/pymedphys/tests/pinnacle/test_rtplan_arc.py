@@ -269,6 +269,21 @@ def test_cumulative_weights_never_decrease_and_end_at_one():
     assert cumulative == sorted(cumulative)
 
 
+def test_weights_summing_slightly_above_one_do_not_decrease():
+    weights = [0.5, 0.500008, 0.0, 0.0]
+    assert abs(sum(weights) - 1 - 8e-6) < 1e-12
+    cumulative = rtplan._cumulative_meterset_weights(weights)
+    assert cumulative == sorted(cumulative)
+    assert max(cumulative) == 1
+    assert cumulative[0] == 0 and cumulative[-1] == 1
+
+
+@pytest.mark.parametrize("total", [1.00002, 0.99998])
+def test_weight_total_outside_tolerance_is_refused(total):
+    with pytest.raises(ValueError, match="Dynamic Arc"):
+        rtplan._cumulative_meterset_weights([0.5, total - 0.5, 0.0])
+
+
 @pytest.mark.parametrize(
     "weights",
     [
@@ -355,6 +370,11 @@ def _closed_jaws(beam, machine, plan):
     cp["RightJawPosition"], cp["LeftJawPosition"] = 0, 0
 
 
+def _jaws_close_after_rounding(beam, machine, plan):
+    cp = _manager(beam)["ControlPointList"][1]
+    cp["RightJawPosition"], cp["LeftJawPosition"] = 0.02, -0.01
+
+
 def _missing_key(beam, machine, plan):
     del _manager(beam)["ControlPointList"][1]["Weight"]
 
@@ -377,6 +397,7 @@ def _missing_machine_key(beam, machine, plan):
         _crossed_leaves,
         _leaf_count,
         _closed_jaws,
+        _jaws_close_after_rounding,
         _missing_key,
         _missing_machine_key,
         lambda beam, machine, plan: beam.update(UseMLC=0),
