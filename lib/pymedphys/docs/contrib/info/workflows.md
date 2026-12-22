@@ -198,8 +198,9 @@ Runs pre-commit hooks for code formatting and basic checks.
     dependencies. An installation failure therefore fails that step instead
     of being reported as a hook failure
   - Checks out the event's exact head commit before applying auto-fixes
-  - Repeats the hooks in a step without the push token. The later push step
-    has the same eligibility conditions and shares the runner and checkout
+  - Repeats the hooks and commits any changes without the push token.
+    Only a prepared commit triggers the push. Both Git operations disable
+    repository hooks. The steps still share the runner and checkout.
 
 #### `lint.yml`
 Dedicated linting workflow for code quality.

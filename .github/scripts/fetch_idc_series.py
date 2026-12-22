@@ -98,6 +98,10 @@ def _safe_filename(name: str) -> bool:
     """Allow a single ordinary filename, including when run on Windows."""
     if not name or name.startswith(".") or name.endswith((" ", ".")):
         return False
+    # Keep a component within 255 bytes on UTF-8 filesystems. This also
+    # limits its length to at most 255 UTF-16 code units on Windows.
+    if len(name.encode("utf-8")) > 255:
+        return False
     if any(c in '<>:"/\\|?*' or ord(c) < 32 or ord(c) == 127 for c in name):
         return False
 
@@ -113,7 +117,8 @@ def fetch(uuid: str, out: pathlib.Path) -> int:
     if not _UUID.fullmatch(uuid):
         raise SystemExit("Not a series UUID.")
     folder = out / uuid
-    folder.mkdir(parents=True, exist_ok=False)
+    if folder.exists() or folder.is_symlink():
+        raise FileExistsError("The series destination already exists.")
     names = keys(uuid)
     if not names:
         raise SystemExit("The bucket holds nothing for this series.")
@@ -130,6 +135,10 @@ def fetch(uuid: str, out: pathlib.Path) -> int:
         if folded in seen:
             raise SystemExit("Colliding object names in series.")
         seen.add(folded)
+
+    # A refused listing leaves nothing to clean up. Still require a new
+    # directory if another process created the destination during the listing.
+    folder.mkdir(parents=True, exist_ok=False)
 
     def download(key: str) -> None:
         name = key.rsplit("/", 1)[-1]
