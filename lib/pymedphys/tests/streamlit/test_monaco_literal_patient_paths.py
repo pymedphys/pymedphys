@@ -93,6 +93,46 @@ def test_monaco_name_is_rechecked_after_demographic_changes(tmp_path):
         monaco.read_monaco_patient_name(str(folder))
 
 
+def test_picker_refreshes_name_in_the_same_and_another_session(tmp_path):
+    testing = pytest.importorskip("streamlit.testing.v1")
+    folder = tmp_path / "site~SYNTHETIC"
+    plan = folder / "plan" / "field[2]tel.1"
+    plan.parent.mkdir(parents=True)
+    record = folder / "demographic.SYNTHETIC"
+    script = """
+import streamlit as st
+from streamlit.runtime.scriptrunner import get_script_run_ctx
+from pymedphys._streamlit.utilities import monaco
+
+get_script_run_ctx().session_id = st.session_state["test_session"]
+site = {"name": "test", "monaco": {"focaldata": st.session_state["root"], "clinic": "."}}
+selection = monaco.monaco_tel_files_picker({"site": [site]}, patient_id="SYNTHETIC")
+st.text(selection["tel_paths"][0].read_text(encoding="ascii"))
+"""
+
+    def start(session):
+        app = testing.AppTest.from_string(script, default_timeout=45)
+        app.session_state["test_session"] = session
+        app.session_state["root"] = str(tmp_path)
+        return app
+
+    def check(app, name, revision):
+        app.run()
+        assert not app.exception
+        assert app.text.values == [revision]
+        assert f"Patient Name: `SYNTHETIC, {name}`" in app.markdown.values
+
+    record.write_text("a\nb\nSYNTHETIC^One", encoding="ascii")
+    plan.write_text("first", encoding="ascii")
+    first = start("picker-a")
+    check(first, "One", "first")
+
+    record.write_text("a\nb\nSYNTHETIC^Two", encoding="ascii")
+    plan.write_text("second", encoding="ascii")
+    check(start("picker-b"), "Two", "second")
+    check(first, "Two", "second")
+
+
 def test_picker_refuses_link_to_another_plan_tree(tmp_path, monkeypatch):
     plan = tmp_path / "clinic~SYN[1]" / "plan"
     plan.mkdir(parents=True)
