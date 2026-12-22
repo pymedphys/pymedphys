@@ -24,11 +24,12 @@ import subprocess
 import tempfile
 import types
 from contextlib import contextmanager
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from pymedphys._imports import psutil, pydicom, pynetdicom, pytest
 
 import pymedphys._utilities.test as pmp_test_utils
+from pymedphys._dicom.connect import listen
 from pymedphys._dicom.connect.listen import (
     DicomListener,
     hierarchical_dicom_storage_directory,
@@ -292,6 +293,21 @@ def test_hierarchical_dicom_storage_directory_stays_inside_storage(
 
     assert series_directory.parent.parent.parent == tmp_path
     assert ".." not in series_directory.parts
+
+
+@pytest.mark.timeout(10)
+def test_listener_cli_waits_after_startup(monkeypatch):
+    events = Mock(port=0)
+    events.sleep.side_effect = [None, InterruptedError]
+    monkeypatch.setattr(listen, "DicomListener", Mock(return_value=events))
+    monkeypatch.setattr(listen, "signal", Mock())
+    monkeypatch.setattr(listen, "time", events)
+    args = types.SimpleNamespace(
+        host="127.0.0.1", port=0, aetitle="TEST", storage_directory=None
+    )
+    with pytest.raises(InterruptedError):
+        listen.listen_cli(args)
+    assert events.method_calls == [call.start(), call.sleep(1), call.sleep(1)]
 
 
 def test_listen_help_describes_stored_names(capsys, monkeypatch):
