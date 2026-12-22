@@ -12,6 +12,10 @@ This project adheres to
 
 ## Unreleased
 
+### Clinical DBF tables are no longer globally cached
+
+The experimental iView DBF loader no longer caches clinical table objects between Streamlit sessions. Missing-file errors now omit filesystem paths that could contain patient identifiers. [PR #2791](https://github.com/pymedphys/pymedphys/pull/2791)
+
 ### Before upgrading from 0.41.0
 
 **Some 0.41.0 calculations returned incorrect results without a warning.
