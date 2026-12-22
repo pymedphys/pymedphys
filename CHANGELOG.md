@@ -607,6 +607,24 @@ stored as zeros count towards the mean.
   [#2765](https://github.com/pymedphys/pymedphys/pull/2765),
   [#2843](https://github.com/pymedphys/pymedphys/pull/2843),
   [#2815](https://github.com/pymedphys/pymedphys/pull/2815)
+- **Monaco static segments.** `Delivery.from_monaco` now converts each
+  static segment independently. A four-field box at 0°, 90°, 180°, and
+  270° now loads instead of raising `ValueError`. Neighbouring beams could
+  make a static segment or a dynamic beam held at 180° read as -180°.
+  Both now read as +180°. Only angles of exactly 180° change. Within a
+  dynamic run, equally near neighbours with different signs still cause
+  `ValueError`, as in 170°, 180°, and 190°.
+  `Delivery.to_dicom` treats -180° and +180° as the same collimator
+  position and writes no rotation between them. For distinct static
+  collimator orientations in one template beam, export raises `ValueError`
+  if the signed angles differ by more than 180°. For example, 190° and
+  180° read as -170° and +180°, a difference of 350°. During a beam
+  hold, changing the sign of 180° can reverse the written direction of
+  an exact collimator half-turn. Check that direction against the source
+  before using the exported plan.
+  Recalculate maps that select control points by gantry angle from
+  affected Monaco deliveries.
+  [PR #2842](https://github.com/pymedphys/pymedphys/pull/2842)
 - `pymedphys.trf.read` and `pymedphys trf to-csv` return the recorded couch
   angle for values previously reported one degree too small in magnitude.
   See "TRF isocentric table angles" above.
