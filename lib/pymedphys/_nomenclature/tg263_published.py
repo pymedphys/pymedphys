@@ -179,7 +179,7 @@ def load(
     Raises
     ------
     TG263Error
-        If the file does not have the edition's SHA-256, or what is read
+        If the workbook exceeds 16 MiB, lacks the pinned SHA-256, or what is read
         from it does not have the edition's worksheet name and entries.
     OSError
         If the file cannot be downloaded, written, or read.
@@ -187,19 +187,16 @@ def load(
     edition = PUBLISHED if edition is None else edition
     if spreadsheet is None:
         spreadsheet = spreadsheet_path(edition, download=download)
-    elif sha256(spreadsheet) != edition.sha256:
-        raise tg263.TG263Error(
-            f"{spreadsheet.name} does not have the pinned SHA-256 {edition.sha256} "
-            f"of {edition.file}"
-        )
-    nomenclature = tg263.read_spreadsheet(spreadsheet)
-    # The digest recorded in the nomenclature is of the bytes it was read
-    # from, so this checks those bytes, not an earlier read of the file.
+    nomenclature = tg263.read_spreadsheet(spreadsheet, expected_sha256=edition.sha256)
+    return check_edition(nomenclature, edition)
+
+
+def check_edition(
+    nomenclature: tg263.Nomenclature, edition: Edition
+) -> tg263.Nomenclature:
+    """Verify the recorded file digest, worksheet, and entries against the pin."""
     if nomenclature.source.sha256 != edition.sha256:
-        raise tg263.TG263Error(
-            f"{spreadsheet.name} changed while it was read: it no longer has "
-            f"the pinned SHA-256 {edition.sha256}"
-        )
+        raise tg263.TG263Error("The workbook changed while it was read")
     if nomenclature.source.sheet != edition.sheet:
         raise tg263.TG263Error(
             f"{edition.file} holds the worksheet {nomenclature.source.sheet!r}, "
