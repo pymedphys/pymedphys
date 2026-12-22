@@ -50,12 +50,12 @@ def mosaiq_input_method(config, patient_id="", key_namespace="", site=None, **_)
         "Patient ID", patient_id, key=f"{key_namespace}_patient_id"
     )
     st.write(patient_id)
+    if not patient_id:
+        return {}
 
     # Fast reruns can overlap even in one browser session. Keep the
     # connection exclusive until the last delivery query has finished.
     with st_mosaiq.get_uncached_mosaiq_connection(**server) as connection:
-        if not patient_id:
-            return {}
         return _select_fields(connection, mosaiq_site, patient_id, key_namespace)
 
 
