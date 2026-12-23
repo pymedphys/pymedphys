@@ -1,6 +1,26 @@
 iCom listener
 =============
 
+Before starting the listener, choose a private directory that other
+accounts cannot modify. On POSIX systems the listener requests owner
+access only for new archive directories (mode 0700) and creates each
+compressed recording with mode 0600. This also covers records set aside
+for manual review and files saved after a name collision. Check the
+account used by other tools that read these recordings. On Windows,
+configure access through the directory permissions.
+
+Use one recording account per archive root or give each account a
+separate root. A directory created by one listener can prevent another
+account from saving a delivery. Test each listener with synthetic data
+before recording. If the listener cannot write to a directory, it logs
+the failure and continues without retrying that delivery.
+
+An identical, readable listener archive is left in place. If its name is a
+symbolic link, the listener treats it as unavailable for comparison
+and saves the incoming record in ``archive_path_collision``. Review
+the permissions on existing directories and recordings separately.
+Protect the live capture and operator logs as well.
+
 The listener applies its ten-second socket timeout when connecting and
 when reading data. If the connection fails, check the linac address and
 network route. The command-line listener waits fifteen minutes before

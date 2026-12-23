@@ -829,6 +829,16 @@ stored as zeros count towards the mean.
 - Experimental pseudonymisation now writes Person Name values within DICOM's limit of 64 characters per component group (PS3.5 Table 6.2-1). Previously the family, given, and middle names were each replaced with a hash of about 40 characters, even when empty, so every pseudonymised name was about 126 characters long and pydicom warned about it. Each non-empty name is now the first 20 characters of the same hash, and empty names stay empty. A retained name prefix or suffix is cut to the room left in the 64 characters. Pseudonymised names therefore differ from those written by earlier versions. To link earlier output to new output, truncate each of its family, given, and middle names to 20 characters, and treat the hash an empty name produced as empty. This applies to `pymedphys.experimental.pseudonymisation`, the `pymedphys experimental dicom pseudonymise` command, and the DICOM Pseudonymisation app. [PR #1944](https://github.com/pymedphys/pymedphys/pull/1944)
 - `pymedphys dicom listen` stores objects whose Patient ID contains `% / \ : * ? " < > |` or a control character in a folder with those characters encoded, for example `AB%2F123` for the Patient ID `AB/123`, which earlier versions stored in the nested folders `AB/123`. Objects stored before upgrading stay where they are, so move them, or allow for both layouts, if your workflow finds a patient's files by folder name. [PR #2152](https://github.com/pymedphys/pymedphys/pull/2152)
 - On Linux and macOS, `pymedphys icom listen` now names the archive folder of a patient whose ID or name contains a double quote with `%22` in its place, for example `123456_SMITH, JOHN %22JACK%22`, so later deliveries for such a patient go to a new folder. Earlier versions kept the double quote, which Windows does not allow. [PR #2154](https://github.com/pymedphys/pymedphys/pull/2154)
+- **iCOM archive access.** On POSIX systems `pymedphys icom listen` now
+  creates compressed patient archives with mode `0600` and requests
+  `0700` for new archive folders. In 0.41.0 other local users could
+  have access through the process defaults. Before upgrading, use one
+  recording account per archive root or give each account a separate
+  root. A second account may be unable to save deliveries in a private
+  folder. Check access for each reader. Review permissions on existing archives,
+  directories, and the live capture separately. If an archive name is a
+  symbolic link, check `archive_path_collision` for the new recording.
+  [PR #2768](https://github.com/pymedphys/pymedphys/pull/2768)
 - iCOM now reads 10-byte fields. The listener archives deliveries and patient
   names it previously missed, and `pymedphys.Delivery.from_icom` returns
   previously missing angles. The listener sets aside records with unreadable
@@ -1293,6 +1303,10 @@ We also thank the contributors who made these changes in separate pull requests.
   [PR #2717](https://github.com/pymedphys/pymedphys/pull/2717),
   [PR #2719](https://github.com/pymedphys/pymedphys/pull/2719),
   [PR #2720](https://github.com/pymedphys/pymedphys/pull/2720)
+
+Jeffrey D. Cooney restricted access to newly written iCOM archives
+and added tests for file and directory permissions.
+[PR #2768](https://github.com/pymedphys/pymedphys/pull/2768)
 
 #### Project news
 
