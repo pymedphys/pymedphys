@@ -87,6 +87,7 @@ def test_convert_patient_name_uses_alphabetic_component_group(
     [
         # Any component group may be absent, including the alphabetic group
         "=山田^太郎=やまだ^たろう",
+        "==やまだ^たろう",
         # An alphabetic group with a family name but no given name
         "Yamada=山田^太郎=やまだ^たろう",
     ],

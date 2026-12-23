@@ -63,6 +63,14 @@ source records and repeat uncertain comparisons.
 MetersetMap patient names
 -------------------------
 
+.. warning::
+
+   Treat MetersetMap PNG and PDF reports as confidential patient records.
+   They include the reference patient ID and, when available, the reference
+   patient's name. The reference and evaluation labels can include plan
+   names. A missing name or a font notice still leaves an identified report.
+   Store and share reports only through your organisation's approved systems.
+
 A DICOM patient name can contain alphabetic, ideographic, and phonetic
 forms separated by ``=``. MetersetMap shows the alphabetic family and
 given names on the DICOM page, in the overview, and in the PNG and PDF
@@ -80,12 +88,18 @@ appears as ``YAMADA, Tarou``.
   ``=山田=^^ミドル`` gives ``山田`` because the last form has only a middle name.
 - If no form has a family or given name, the label is ``(no patient name)``.
 
+The report uses the same single representation as the reference plan
+on screen, including a usable ideographic or phonetic form when the
+alphabetic form lacks both names. It never fills in a missing component
+from another form or from the evaluation patient.
+
 The browser and the report can use different fonts. If the report's
 primary font lacks a character in the DICOM name, the PNG and PDF show
 ``(name unavailable in report font)`` in its place. The patient ID stays
-visible. Check it against the source plan. Recheck earlier reports whose
-labels mixed forms or showed missing characters. The label does not
-affect the MetersetMap or gamma calculation.
+visible. Check the ID and plan against the source records before filing
+the report. Recheck earlier reports whose labels mixed forms or showed
+missing characters. The label does not affect the MetersetMap or gamma
+calculation.
 
 Command line options
 --------------------
