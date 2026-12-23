@@ -53,8 +53,12 @@ prescriptions. This can happen when a trial ends and the next begins
 on the same line, even with a comment between them. The reader raises
 ``ValueError`` before selecting a trial if it finds multiple top-level
 ``Trial`` fields in a section or loses a trial header during conversion.
-Check the trial order and fraction counts in the original plan and
-obtain a fresh export with separate trial records.
+It also refuses to split trials inside a comment, quoted field, or
+nested record. In earlier versions a commented-out trial with the
+same name as a real trial could supply its prescription when selected
+by name. Check the trial order, beam assignments, and fraction counts
+against the original plan. Obtain a fresh export with separate trial
+records if the boundaries are unclear.
 
 The synthetic tests follow the example in
 `issue 1555 <https://github.com/pymedphys/pymedphys/issues/1555>`__.

@@ -148,8 +148,9 @@ scale of individual changes.**
   quoted value could let fields from a Store block enter the enclosing
   record. A leading blank line, a one-line Store block, a comment on
   a trial header, or two trials sharing a line could hide a trial or
-  change which prescription was selected. Verify the trial order and
-  fraction counts. Repeat affected exports from the unedited original.
+  change which prescription was selected. Even a trial inside a comment
+  could be selected by name. Verify the trial order and fraction counts.
+  Repeat affected exports from the unedited original.
   [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - **Pinnacle structures.** Check earlier exports for missing or garbled
   accents and `?` in ROI names. Verify the image header and try saved
@@ -689,8 +690,9 @@ stored as zeros count towards the mean.
   the last. A missing or ambiguous end, including a trailing comment
   that continues past the closing line, raises `ValueError`. So does
   a section with multiple top-level `Trial` fields or a trial header
-  lost during conversion. If the reader cannot separate the trials,
-  obtain a fresh export from Pinnacle.
+  lost during conversion. A repeated opening inside a comment, quoted
+  value, or nested record cannot start a separate trial. If the reader
+  cannot separate the trials, obtain a fresh export from Pinnacle.
   [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - **Pinnacle text.** Image headers and `plan.roi` now use ISO 8859-1
   (Latin-1) on every platform. A Latin-1 `é` survives export. UTF-8

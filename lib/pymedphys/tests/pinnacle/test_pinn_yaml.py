@@ -16,10 +16,13 @@
 """Read synthetic Pinnacle text files with ``pinn_to_dict``."""
 
 import textwrap
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 from pymedphys._imports import pytest
 
 from pymedphys._pinnacle.pinn_yaml import pinn_to_dict
+from pymedphys._pinnacle.pinnacle_plan import PinnaclePlan
 
 # The Store block quoted in issue #1555, from a plan.Trial file.
 ISSUE_STORE_BLOCK = """\
@@ -290,6 +293,46 @@ def test_separate_trials_keep_their_own_prescriptions(tmp_path):
         25,
         5,
     ]
+
+
+@pytest.mark.parametrize("real, hidden", [(25, 5), (5, 25)])
+def test_named_selection_cannot_choose_a_trial_in_a_comment(tmp_path, real, hidden):
+    first, second = TWO_PRESCRIPTIONS.split("};\nTrial ={\n")
+    first += "};\n"
+    second = "Trial ={\n" + second
+    expected = second.replace(" = 5;", f" = {real};")
+    commented = second.replace(" = 5;", f" = {hidden};")
+    source = SimpleNamespace(images=[], logger=Mock())
+    path = tmp_path / "plan.Trial"
+
+    _write(path, first + expected, ISSUE_STORE_BLOCK)
+    clean = PinnaclePlan(source, tmp_path, {})
+    clean.active_trial = "Trial_2"
+    assert clean.active_trial is clean.trials[1]
+    assert clean.trials[1]["PrescriptionList"][0]["NumberOfFractions"] == real
+
+    _write(path, first + "/*\n" + commented + "*/\n" + expected, ISSUE_STORE_BLOCK)
+    ambiguous = PinnaclePlan(source, tmp_path, {})
+    with pytest.raises(ValueError, match="separate the trials"):
+        ambiguous.active_trial = "Trial_2"
+    assert ambiguous.active_trial is None
+
+
+@pytest.mark.parametrize(
+    "surround",
+    [
+        '  Note = "first line\nHIDDEN_TRIAL\nlast line";\n',
+        "  Nested ={\nHIDDEN_TRIAL\n};\n",
+    ],
+)
+def test_a_repeated_first_line_must_be_at_a_record_boundary(tmp_path, surround):
+    fake = 'Trial ={\n  Name = "Hidden";\n};'
+    nested = surround.replace("HIDDEN_TRIAL", fake)
+    template = ONE_TRIAL.replace("    STORE\n", "    STORE\n" + nested) + ONE_TRIAL
+    path = _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+
+    with pytest.raises(ValueError, match="separate the trials"):
+        pinn_to_dict(path)
 
 
 @pytest.mark.parametrize("prefix", ["Store = { };\n", "\n"], ids=["store", "blank"])

@@ -70,7 +70,7 @@ def pinn_to_dict(filename):
             and _scan_line(first_line, False, False)[0] > 0
         ):
             raise ValueError(STORE_BLOCK_ON_FIRST_LINE)
-        indices = [i for i, line in enumerate(data) if line == first_line]
+        indices = _section_starts(data)
 
         for i, _ in enumerate(indices):
             next_index = -1
@@ -90,6 +90,28 @@ def pinn_to_dict(filename):
                 result = section
 
     return result
+
+
+def _section_starts(lines: list[str]) -> list[int]:
+    """Check each proposed split before resetting the scanner for a trial."""
+    first = lines[0]
+    starts = [i for i, line in enumerate(lines) if line == first]
+    if len(starts) == 1 or not any(re.search(r"\bTrial\b", line) for line in lines):
+        return starts
+
+    # A commented-out trial can repeat the opening line exactly. Splitting
+    # there would lose the comment and make its prescription selectable by
+    # name. A repeated line inside a string or another record is unsafe too.
+    headers = _TrialHeaders()
+    in_string = in_comment = False
+    for i, line in enumerate(lines):
+        if line == first and (in_string or in_comment or headers.depth):
+            raise ValueError(AMBIGUOUS_TRIALS)
+        if i == starts[-1]:
+            break
+        _, in_string, in_comment, code = _scan_line(line, in_string, in_comment)
+        headers.scan(code)
+    return starts
 
 
 def _load_section(lines):
@@ -183,7 +205,9 @@ class _TrialHeaders:
                     self.count += 1
                 self.depth += 1
             elif delimiter[0] == "}":
-                self.depth -= 1
+                # A one-line Store can have extra closing braces. They must
+                # not put a later trial below the root of the file.
+                self.depth = max(0, self.depth - 1)
             start = delimiter.end()
 
         # A multiline comment can separate the three parts of a header.
