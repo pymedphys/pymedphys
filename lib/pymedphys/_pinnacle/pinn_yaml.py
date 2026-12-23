@@ -45,6 +45,8 @@ import re
 from pymedphys._imports import yaml
 
 STORE_BLOCK_START = re.compile(r"^\s*Store = {")
+TRIAL_BLOCK_START = re.compile(r"^\s*Trial\s*=\s*{")
+AMBIGUOUS_TRIALS = "Unable to separate the trials in a Pinnacle text file"
 STORE_BLOCK_WITHOUT_END = (
     "Unable to find where a Store block ends in a Pinnacle text file"
 )
@@ -65,7 +67,7 @@ def pinn_to_dict(filename):
         if (
             len(data) > 1
             and STORE_BLOCK_START.search(first_line)
-            and _scan_braces(first_line, False, False)[0] > 0
+            and _scan_line(first_line, False, False)[0] > 0
         ):
             raise ValueError(STORE_BLOCK_ON_FIRST_LINE)
         indices = [i for i, line in enumerate(data) if line == first_line]
@@ -91,36 +93,43 @@ def pinn_to_dict(filename):
 
 
 def _load_section(lines):
-    """Reject trials that the first-line split left in the same section."""
-    # A blank or one-line Store prefix can leave two trials together. Inspect
-    # the root keys before SafeLoader builds a dict and the last trial silently
-    # replaces the first, which is the default for export.
-    loader = yaml.SafeLoader(convert_to_yaml(lines))
+    """Reject lost or repeated trial headers before selecting a default."""
+    # The comment rewrite can discard a header but leave its prescriptions
+    # under the preceding trial. Count the original declarations as well as
+    # the root keys that survived, before SafeLoader collapses duplicates.
+    text, declarations = _convert_section(lines)
+    if declarations > 1:
+        raise ValueError(AMBIGUOUS_TRIALS)
+
+    loader = yaml.SafeLoader(text)
     try:
         node = loader.get_single_node()
+        trials = 0
+        if isinstance(node, yaml.MappingNode):
+            trials = sum(key.value == "Trial" for key, _ in node.value)
+        if trials > 1 or trials < declarations:
+            raise ValueError(AMBIGUOUS_TRIALS)
         if node is None:
             return None
-        if isinstance(node, yaml.MappingNode):
-            if sum(key.value == "Trial" for key, _ in node.value) > 1:
-                raise ValueError(
-                    "Unable to separate the trials in a Pinnacle text file"
-                )
         return loader.construct_document(node)
     finally:
         loader.dispose()
 
 
-def _scan_braces(
+def _scan_line(
     line: str, in_string: bool, in_comment: bool
-) -> tuple[int, bool, bool]:
-    """Count the structural braces of one line.
+) -> tuple[int, bool, bool, str]:
+    """Count structural braces and identify text outside quotes and comments.
 
     Returns the number of ``{`` less the number of ``}``, leaving out those in
     quoted strings and in ``/* ... */`` comments, and whether the line ends
     inside a quoted string or a comment. A string or comment can run over
     several lines, so a line starts in the state the previous line ended in.
+    The final item is for recognising headers only. The YAML rewrite still
+    uses the original line.
     """
     balance = 0
+    code = []
     i = 0
     while i < len(line):
         char = line[i]
@@ -134,20 +143,31 @@ def _scan_braces(
             elif char == '"':
                 in_string = False
         elif line.startswith("/*", i):
+            code.append(" ")
             in_comment = True
             i += 1
         elif char == '"':
+            code.append('""')
             in_string = True
-        elif char == "{":
-            balance += 1
-        elif char == "}":
-            balance -= 1
+        else:
+            code.append(char)
+            if char == "{":
+                balance += 1
+            elif char == "}":
+                balance -= 1
         i += 1
-    return balance, in_string, in_comment
+    return balance, in_string, in_comment, "".join(code)
 
 
 def convert_to_yaml(data):
+    return _convert_section(data)[0]
+
+
+def _convert_section(data):
+    """Return the rewritten text and the original number of root trials."""
     out = ""
+    depth = 0
+    trials = 0
     listIndents = []
     in_comment = False
     store_depth = 0
@@ -161,9 +181,12 @@ def convert_to_yaml(data):
         # a line of a multiline comment field, never starts a Store block.
         line_starts_in_string = in_string
         line_starts_in_comment = in_block_comment
-        balance, in_string, in_block_comment = _scan_braces(
+        balance, in_string, in_block_comment, code = _scan_line(
             line, in_string, in_block_comment
         )
+        if depth == 0 and TRIAL_BLOCK_START.match(code):
+            trials += 1
+        depth += balance
 
         # Skip Store blocks ("Store = {" followed by "At .Name = Type {"
         # entries), which the export does not use and which do not convert
@@ -240,7 +263,7 @@ def convert_to_yaml(data):
     if store_depth > 0:
         raise ValueError(STORE_BLOCK_WITHOUT_END)
 
-    return out
+    return out, trials
 
 
 def pinn_to_yaml(filename):

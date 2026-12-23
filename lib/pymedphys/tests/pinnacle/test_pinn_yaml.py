@@ -312,6 +312,71 @@ def test_repeated_trial_in_one_section_of_a_split_file_is_refused(tmp_path):
         pinn_to_dict(path)
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Trial ={ /* note */",
+        "Trial /* note */ ={",
+        "/* note */ Trial ={",
+        "Trial ={ /* } */",
+    ],
+)
+def test_comment_cannot_hide_the_second_trial_header(tmp_path, header):
+    # Dropping the second header can put both sets of beams and prescriptions
+    # under one Trial. The second set would replace the first without warning.
+    template = TWO_PRESCRIPTIONS.replace("};\nTrial ={\n", f"}};\n{header}\n")
+    path = _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+
+    with pytest.raises(ValueError, match="separate the trials"):
+        pinn_to_dict(path)
+
+
+@pytest.mark.parametrize("header", ["Trial ={ /* note */", "/* note */ Trial ={"])
+def test_comment_cannot_hide_the_only_trial_header(tmp_path, header):
+    template = ONE_TRIAL.replace("Trial ={", header)
+    path = _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+
+    with pytest.raises(ValueError, match="separate the trials"):
+        pinn_to_dict(path)
+
+
+def test_comment_before_second_trial_cannot_hide_the_rest_of_a_section(tmp_path):
+    template = TWO_PRESCRIPTIONS.replace("};\nTrial ={", "};\n/* note */\nTrial ={")
+    path = _write(tmp_path / "plan.Trial", "\n" + template, ISSUE_STORE_BLOCK)
+
+    with pytest.raises(ValueError, match="separate the trials"):
+        pinn_to_dict(path)
+
+
+def test_trial_openings_inside_other_fields_are_not_file_boundaries(tmp_path):
+    template = """\
+Trial ={
+  Name = "Trial_1";
+  Details ={
+    Trial ={
+      Name = "Nested";
+    };
+  };
+  STORE
+  NumberOfFractions = 25;
+};
+"""
+    block = 'Store = {\n  /* Trial ={ */\n  Note = "Trial ={";\n};\n'
+    path = _write(tmp_path / "plan.Trial", template, block)
+
+    trial = pinn_to_dict(path)["Trial"]
+    assert trial["Name"] == "Trial_1"
+    assert trial["Details"]["Trial"] == {"Name": "Nested"}
+    assert trial["NumberOfFractions"] == 25
+
+
+def test_trial_text_in_a_root_field_is_not_a_header(tmp_path):
+    template = 'Note = "First line\nTrial ={\nLast line";\n  /* Trial ={ */\n};\n'
+    path = _write(tmp_path / "text", template, "")
+
+    assert pinn_to_dict(path) == {"Note": "First line Trial : Last line"}
+
+
 def test_nested_trial_and_trial_text_are_not_file_boundaries(tmp_path):
     template = """\
 Trial ={

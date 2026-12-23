@@ -146,10 +146,10 @@ scale of individual changes.**
 - **Pinnacle Store blocks.** Check the trials, beams, and prescription
   against the original plan. In 0.41.0, a brace in a comment or a
   quoted value could let fields from a Store block enter the enclosing
-  record. A leading blank line or one-line Store block could also
-  leave only the last trial available for export. Verify the selected
-  trial and its fraction count. Repeat affected exports from the
-  unedited original.
+  record. A leading blank line, a one-line Store block, or a comment
+  on a trial header could hide a trial or change which prescription
+  was selected. Verify the trial order and fraction counts. Repeat
+  affected exports from the unedited original.
   [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - **Pinnacle structures.** Check earlier exports for missing or garbled
   accents and `?` in ROI names. Verify the image header and try saved
@@ -688,8 +688,9 @@ stored as zeros count towards the mean.
   A multiline block must begin after the first line and close before
   the last. A missing or ambiguous end, including a trailing comment
   that continues past the closing line, raises `ValueError`. So does
-  a section with more than one top-level `Trial` field. If the reader
-  cannot separate the trials, obtain a fresh export from Pinnacle.
+  a section with multiple top-level `Trial` fields or a trial header
+  lost during conversion. If the reader cannot separate the trials,
+  obtain a fresh export from Pinnacle.
   [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - **Pinnacle text.** Image headers and `plan.roi` now use ISO 8859-1
   (Latin-1) on every platform. A Latin-1 `é` survives export. UTF-8
