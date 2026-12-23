@@ -331,6 +331,46 @@ def test_comment_cannot_hide_the_second_trial_header(tmp_path, header):
         pinn_to_dict(path)
 
 
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        "}; /* note */ Trial ={",
+        "};Trial={",
+        "}; Trial ={ /* note */",
+        "}; Trial /* note\n */ ={",
+        "}; Trial = /* note\n */ {",
+        "}; Other = { }; Trial ={",
+    ],
+)
+def test_trial_opening_after_a_close_cannot_replace_the_prescription(
+    tmp_path, boundary
+):
+    # The YAML rewrite drops closing lines. Without a check on the source
+    # this can leave the second prescription under the first trial.
+    template = TWO_PRESCRIPTIONS.replace("};\nTrial ={", boundary)
+    path = _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+
+    with pytest.raises(ValueError, match="separate the trials"):
+        pinn_to_dict(path)
+
+
+def test_several_closing_braces_before_a_trial_opening_are_counted(tmp_path):
+    template = TWO_PRESCRIPTIONS.replace("  };\n};\nTrial ={", "  }; }; Trial ={")
+    path = _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+
+    with pytest.raises(ValueError, match="separate the trials"):
+        pinn_to_dict(path)
+
+
+def test_quoted_and_commented_joins_do_not_start_a_trial(tmp_path):
+    template = ONE_TRIAL.replace(
+        "    STORE", '    STORE\n    Note = "}; Trial ={";\n    /* }; Trial ={ */'
+    )
+    path = _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+
+    assert pinn_to_dict(path)["Trial"]["Prescription"]["NumberOfFractions"] == 25
+
+
 @pytest.mark.parametrize("header", ["Trial ={ /* note */", "/* note */ Trial ={"])
 def test_comment_cannot_hide_the_only_trial_header(tmp_path, header):
     template = ONE_TRIAL.replace("Trial ={", header)

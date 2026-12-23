@@ -146,10 +146,10 @@ scale of individual changes.**
 - **Pinnacle Store blocks.** Check the trials, beams, and prescription
   against the original plan. In 0.41.0, a brace in a comment or a
   quoted value could let fields from a Store block enter the enclosing
-  record. A leading blank line, a one-line Store block, or a comment
-  on a trial header could hide a trial or change which prescription
-  was selected. Verify the trial order and fraction counts. Repeat
-  affected exports from the unedited original.
+  record. A leading blank line, a one-line Store block, a comment on
+  a trial header, or two trials sharing a line could hide a trial or
+  change which prescription was selected. Verify the trial order and
+  fraction counts. Repeat affected exports from the unedited original.
   [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - **Pinnacle structures.** Check earlier exports for missing or garbled
   accents and `?` in ROI names. Verify the image header and try saved

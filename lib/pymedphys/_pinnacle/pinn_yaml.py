@@ -45,7 +45,7 @@ import re
 from pymedphys._imports import yaml
 
 STORE_BLOCK_START = re.compile(r"^\s*Store = {")
-TRIAL_BLOCK_START = re.compile(r"^\s*Trial\s*=\s*{")
+TRIAL_ASSIGNMENT = re.compile(r"\s*Trial\s*=\s*")
 AMBIGUOUS_TRIALS = "Unable to separate the trials in a Pinnacle text file"
 STORE_BLOCK_WITHOUT_END = (
     "Unable to find where a Store block ends in a Pinnacle text file"
@@ -159,6 +159,43 @@ def _scan_line(
     return balance, in_string, in_comment, "".join(code)
 
 
+class _TrialHeaders:
+    """Count root Trial openings before the YAML rewrite drops closing lines."""
+
+    def __init__(self):
+        self.count = 0
+        self.depth = 0
+        self.pending = ""
+
+    def scan(self, code: str) -> None:
+        # Quotes and comments are already masked. A line such as
+        # '}; /* note */ Trial ={' returns to depth zero before opening
+        # another trial, even though the line's net brace count is zero.
+        if self.pending:
+            code = self.pending + " " + code
+            self.pending = ""
+        start = 0
+        for delimiter in re.finditer(r"[{};]", code):
+            if delimiter[0] == "{":
+                if self.depth == 0 and TRIAL_ASSIGNMENT.fullmatch(
+                    code, start, delimiter.start()
+                ):
+                    self.count += 1
+                self.depth += 1
+            elif delimiter[0] == "}":
+                self.depth -= 1
+            start = delimiter.end()
+
+        # A multiline comment can separate the three parts of a header.
+        # Carry only a possible prefix, even across very long comments.
+        if self.depth == 0:
+            tail = code[start:].strip()
+            if tail == "Trial":
+                self.pending = "Trial"
+            elif TRIAL_ASSIGNMENT.fullmatch(tail):
+                self.pending = "Trial ="
+
+
 def convert_to_yaml(data):
     return _convert_section(data)[0]
 
@@ -166,8 +203,7 @@ def convert_to_yaml(data):
 def _convert_section(data):
     """Return the rewritten text and the original number of root trials."""
     out = ""
-    depth = 0
-    trials = 0
+    headers = _TrialHeaders()
     listIndents = []
     in_comment = False
     store_depth = 0
@@ -184,9 +220,7 @@ def _convert_section(data):
         balance, in_string, in_block_comment, code = _scan_line(
             line, in_string, in_block_comment
         )
-        if depth == 0 and TRIAL_BLOCK_START.match(code):
-            trials += 1
-        depth += balance
+        headers.scan(code)
 
         # Skip Store blocks ("Store = {" followed by "At .Name = Type {"
         # entries), which the export does not use and which do not convert
@@ -263,7 +297,7 @@ def _convert_section(data):
     if store_depth > 0:
         raise ValueError(STORE_BLOCK_WITHOUT_END)
 
-    return out, trials
+    return out, headers.count
 
 
 def pinn_to_yaml(filename):

@@ -49,11 +49,12 @@ comment or quoted string. Two file boundaries also matter.
 The first trial is the default for export. A leading blank line or a
 one-line Store block can leave two trials in the same section. A
 comment on a trial opening line can also hide the boundary between
-prescriptions. The reader raises ``ValueError`` before selecting a
-trial if it finds multiple top-level ``Trial`` fields in a section
-or loses a trial header during conversion. Check the trial order and
-fraction counts in the original plan and obtain a fresh export with
-separate trial records.
+prescriptions. This can happen when a trial ends and the next begins
+on the same line, even with a comment between them. The reader raises
+``ValueError`` before selecting a trial if it finds multiple top-level
+``Trial`` fields in a section or loses a trial header during conversion.
+Check the trial order and fraction counts in the original plan and
+obtain a fresh export with separate trial records.
 
 The synthetic tests follow the example in
 `issue 1555 <https://github.com/pymedphys/pymedphys/issues/1555>`__.
