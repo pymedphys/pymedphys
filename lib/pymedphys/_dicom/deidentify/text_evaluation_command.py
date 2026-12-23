@@ -81,6 +81,7 @@ from .text_detection import TextDetectionError
 from .text_evaluation import (
     EVALUATED,
     EvaluationSettings,
+    case_head,
     evaluate,
     namespace_of,
     split_of,
@@ -94,6 +95,7 @@ from .text_evaluation_criteria import CHOSEN_CRITERIA, HELD_OUT_COLLECTIONS, ass
 from .text_evaluation_detector import (
     EvaluationDetector,
     PostProcessing,
+    input_shape,
     published_point,
     published_variant,
 )
@@ -123,12 +125,19 @@ from .text_evaluation_phantom_report import (
 )
 from .text_evaluation_phantoms import phantom_cases
 from .text_evaluation_search import GRIDS, VARIANTS
+from .text_evaluation_parts import CasePart
 from .text_evaluation_shards import (
+    CaseCost,
+    Sizing,
+    case_cost,
     case_groups,
-    case_weight,
     merged,
-    placement,
+    part_weights,
+    parts_of,
+    plan,
     shard_record,
+    shareable,
+    splittable_cases,
 )
 from .text_evaluation_sources import DicomCase, SkippedFiles
 from .text_evaluation_archives import (
@@ -367,6 +376,13 @@ def _detector(
     return detector, _settings(points, arguments.evaluated)
 
 
+def detector_sizing(detector: functools.partial[EvaluationDetector]) -> Sizing:
+    """How the run's detector sizes a frame's network input."""
+    variant, model = detector.args
+    fixed = getattr(getattr(model, "network_input", None), "fixed_shape", None)
+    return functools.partial(input_shape, variant=variant, fixed=fixed)
+
+
 def todays_detector(arguments: argparse.Namespace) -> bool:
     """Whether the arguments name today's detector, today's model at the
     settings that D-037 describes, whose point of today's post-processing
@@ -394,16 +410,67 @@ _RUN = ("model", "settings", "variant", "grid", "evaluated", "converted")
 def _measure(arguments: argparse.Namespace) -> dict[str, str]:
     detector, settings = _detector(arguments)
     cases = _cases(arguments)
+    # A case's frames' network input, as the run's variant sizes it from the
+    # headers, places it in a shard; where it is heavier than the workers'
+    # fair share, shares out its frames, unless they are too large to share;
+    # and splits across shards a case too large to share that one worker
+    # could not measure in its share, where that lightens the slowest
+    # shard (:func:`parts_of`). A case that is not measured costs
+    # nothing, and its headers are not read; nor are any in an unsharded
+    # run of one worker, which places nothing. A run given ``--shard 0/1``
+    # costs its cases and writes a record as any shard does.
+    heads = [case_head(each, settings) for each in cases]
+    if arguments.shard is None and arguments.workers == 1:
+        run = evaluate(cases, detector, settings)
+        return _written(summarise(run), cases_report(run), arguments)
+    sizing = detector_sizing(detector)
+    costs = [
+        case_cost(each, sizing) if head.evaluated else CaseCost(0.0, 0, 0.0)
+        for each, head in zip(cases, heads)
+    ]
+    weights = [
+        max(1.0, cost.units) if head.evaluated else 0.0
+        for cost, head in zip(costs, heads)
+    ]
+    shared = [shareable(cost) for cost in costs]
     if arguments.shard is not None:
         shard, shards = arguments.shard
-        weights = [case_weight(each) for each in cases]
-        owners = placement(case_groups(cases), shards, weights)
-        positions = [place for place, owner in enumerate(owners) if owner == shard]
+        groups = case_groups(cases)
+        parts = parts_of(
+            groups,
+            weights,
+            costs,
+            splittable_cases(groups, heads, cases),
+            shards=shards,
+            workers=arguments.workers,
+        )
+        owners = plan(
+            groups, shards, weights, parts, [not each for each in shared], costs=costs
+        )
+        mine = [
+            (place, part)
+            for place, owned in enumerate(owners)
+            for part, owner in enumerate(owned)
+            if owner == shard
+        ]
+        positions = [place for place, _ in mine]
         run = evaluate(
-            [cases[place] for place in positions],
+            [
+                cases[place]
+                if parts[place] == 1
+                else CasePart(cases[place], part, parts[place])
+                for place, part in mine
+            ],
             detector,
             settings,
             workers=arguments.workers,
+            weights=[
+                weights[place]
+                if parts[place] == 1
+                else part_weights(weights[place], costs[place], parts[place])[part]
+                for place, part in mine
+            ],
+            shareable=[shared[place] for place, _ in mine],
         )
         named = {key: getattr(arguments, key) for key in _RUN}
         record = shard_record(
@@ -416,7 +483,14 @@ def _measure(arguments: argparse.Namespace) -> dict[str, str]:
             owners=owners,
         )
         return {"shard.json": _json(record)}
-    run = evaluate(cases, detector, settings, workers=arguments.workers)
+    run = evaluate(
+        cases,
+        detector,
+        settings,
+        workers=arguments.workers,
+        weights=weights,
+        shareable=shared,
+    )
     return _written(summarise(run), cases_report(run), arguments)
 
 
