@@ -282,6 +282,15 @@ def _convert_section(data):
             in_comment = True
             continue
 
+        # The rewrite skips comments only from column zero. An indented
+        # or trailing comment can leave its next lines looking like live
+        # prescription fields. A dropped opening quote has the same risk.
+        drops_opening_quote = (
+            in_string and not line_starts_in_string and ("}" in line or "*/" in line)
+        )
+        if headers.count and (in_block_comment or drops_opening_quote):
+            raise ValueError(AMBIGUOUS_TRIALS)
+
         if re.search(r"\*\/", line):
             in_comment = False
             continue

@@ -296,7 +296,14 @@ def test_separate_trials_keep_their_own_prescriptions(tmp_path):
 
 
 @pytest.mark.parametrize("real, hidden", [(25, 5), (5, 25)])
-def test_named_selection_cannot_choose_a_trial_in_a_comment(tmp_path, real, hidden):
+@pytest.mark.parametrize(
+    "opening",
+    ["\n/*\n", " /* ", "\n  /* ", " /*\n  "],
+    ids=["separate", "joined", "indented", "indented-header"],
+)
+def test_named_selection_cannot_choose_a_trial_in_a_comment(
+    tmp_path, real, hidden, opening
+):
     first, second = TWO_PRESCRIPTIONS.split("};\nTrial ={\n")
     first += "};\n"
     second = "Trial ={\n" + second
@@ -311,11 +318,24 @@ def test_named_selection_cannot_choose_a_trial_in_a_comment(tmp_path, real, hidd
     assert clean.active_trial is clean.trials[1]
     assert clean.trials[1]["PrescriptionList"][0]["NumberOfFractions"] == real
 
-    _write(path, first + "/*\n" + commented + "*/\n" + expected, ISSUE_STORE_BLOCK)
+    template = first.rstrip("\n") + opening + commented + "*/\n" + expected
+    _write(path, template, ISSUE_STORE_BLOCK)
     ambiguous = PinnaclePlan(source, tmp_path, {})
     with pytest.raises(ValueError, match="separate the trials"):
         ambiguous.active_trial = "Trial_2"
     assert ambiguous.active_trial is None
+
+
+def test_a_dropped_quote_cannot_expose_a_fraction_count(tmp_path):
+    # The closing brace causes the rewrite to drop the opening quote.
+    template = ONE_TRIAL.replace(
+        "  };\n};\n",
+        '  }; Note = "unused\n    NumberOfFractions = 5;\n    }";\n};\n',
+    )
+    path = _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+
+    with pytest.raises(ValueError, match="separate the trials"):
+        pinn_to_dict(path)
 
 
 @pytest.mark.parametrize(
