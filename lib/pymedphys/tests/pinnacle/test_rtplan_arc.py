@@ -18,6 +18,8 @@ The beam, machine and numbers here are synthetic. The comparison with the
 vendor DICOM of the public Pinnacle 16.0 data is in ``test_pinnacle.py``.
 """
 
+# pylint: disable = protected-access, unused-argument
+
 # pylint: disable = redefined-outer-name
 
 import copy

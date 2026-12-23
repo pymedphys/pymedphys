@@ -457,14 +457,23 @@ def _arc_leaf_values(cp: dict, leaf_pairs: int) -> list:
 
 def _arc_points(plan, machine: dict, beam: dict):
     """Gate one Dynamic Arc and return its control points and trajectory."""
-    if (
-        beam["Modality"] != "Photons"
-        or beam["SetBeamType"] != _ARC_BEAM_TYPE
-        or beam["UseMLC"] != 1
-        or beam["MachineEnergyName"] != _ARC_ENERGY
-        or (machine["Name"], machine["VersionTimestamp"]) != _ARC_MACHINE
-        or plan.patient_position != _ARC_PATIENT_POSITION
-    ):
+    observed = (
+        beam["Modality"],
+        beam["SetBeamType"],
+        beam["UseMLC"],
+        beam["MachineEnergyName"],
+        (machine["Name"], machine["VersionTimestamp"]),
+        plan.patient_position,
+    )
+    expected = (
+        "Photons",
+        _ARC_BEAM_TYPE,
+        1,
+        _ARC_ENERGY,
+        _ARC_MACHINE,
+        _ARC_PATIENT_POSITION,
+    )
+    if observed != expected:
         raise _arc_unsupported(
             "the beam, machine, energy, MLC use or patient position differs "
             "from the verified arc."
