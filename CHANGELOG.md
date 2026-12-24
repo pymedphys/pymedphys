@@ -771,6 +771,22 @@ stored as zeros count towards the mean.
 - `pymedphys.gamma` raises `ValueError` for a `gamma_cap` of 1 or less, which could turn failures into passes, and for a non-positive or non-finite normalisation dose, including the default for an all-zero reference. Local normalisation at an analysed point with zero dose also raises `ValueError`. Raise the cutoff to exclude these points. [PR #2119](https://github.com/pymedphys/pymedphys/pull/2119)
 - PyMedPhys now requires Python 3.12 or later; v0.41.0 supported Python 3.10 to 3.12. Upgrade Python to 3.12 or later before upgrading PyMedPhys, or keep v0.41.0 on Python 3.10 or 3.11. Python 3.11 reaches end of life in October 2027, and NumPy 2.5 and SciPy 1.18 already require Python 3.12. [PR #2098](https://github.com/pymedphys/pymedphys/pull/2098), [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
 - PyMedPhys now requires NumPy 2.0 or later and pandas 2.2.2 or later; v0.41.0 required NumPy 1.26 or later and pandas 1.0 or later. Upgrade both before upgrading PyMedPhys, or keep v0.41.0 with NumPy 1. NumPy 1.26.4, released in February 2024, was the last NumPy 1 release; the current releases of SciPy, contourpy, pylibjpeg-openjpeg, and tifffile require NumPy 2; and pandas 2.2.2 is the first pandas release that works with NumPy 2. [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
+- `pymedphys.data_path` and `pymedphys.zip_data_paths` now reject
+  empty, absolute, drive-qualified, and parent paths with `ValueError`.
+  Use a relative cache name such as `nested/data.zip`. A separate
+  `extract_directory` may still point outside the cache.
+  `pymedphys.zenodo_data_paths` checks the record name, every file key,
+  and ZIP extraction names before writing, even for a subset. Check the
+  full listing for non-text keys, backslashes, empty components, trailing
+  spaces or periods, and Windows-reserved names. Give each file a distinct
+  destination after case folding and Unicode normalisation. Keep other
+  files out of ZIP extraction directories and avoid collisions with cache
+  locks or extraction markers. A Zenodo catalogue larger than 8 MiB is
+  refused. Ask the record owner to correct the names or
+  provide a smaller listing. Use a trusted cache directory without links.
+  [PR #2756](https://github.com/pymedphys/pymedphys/pull/2756),
+  [PR #2801](https://github.com/pymedphys/pymedphys/pull/2801),
+  [PR #2740](https://github.com/pymedphys/pymedphys/pull/2740)
 - `pymedphys.data_path`, `pymedphys.zip_data_paths`, and
   `pymedphys.zenodo_data_paths` now raise `NoHashFound` before downloading a
   file without a recorded hash when `check_hash=True` (the default). Downloads
@@ -878,7 +894,11 @@ stored as zeros count towards the mean.
   [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042)
 - The `PYMEDPHYS_DATA_DIR` environment variable overrides the location of the
   downloaded data cache, which defaults to `~/.pymedphys/data`.
-  [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042)
+  For a new cache directory PyMedPhys requests mode 0700 on POSIX.
+  Check permissions on existing caches and, for shared use, create the
+  directory with the appropriate permissions before the first download.
+  [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042),
+  [PR #2722](https://github.com/pymedphys/pymedphys/pull/2722)
 - `pymedphys --version` prints the installed version. Previously the option
   was not recognised and the help text was printed instead.
   [PR #2060](https://github.com/pymedphys/pymedphys/pull/2060)
@@ -1126,14 +1146,16 @@ restrict network access and do not expose it to the public internet. This
 change affects the CLI default, not callers configuring `DicomListener`
 directly. [PR #2645](https://github.com/pymedphys/pymedphys/pull/2645)
 
-### Retry diagnostics do not reveal secrets from exceptions
+### Download diagnostics
 
-Retries of failed data downloads now log the exception type and numeric HTTP
-status (when available), rather than the exception message. HTTP exceptions
-can contain a signed download URL, access token or
-patient identifier; retry diagnostics no longer copy those values to terminal
-output or an application logger. Raised exceptions retain their original
-contents for callers that handle them directly. [PR #2635](https://github.com/pymedphys/pymedphys/pull/2635)
+Download progress now shows a byte count without the source name or URL.
+Retry logs give the exception type and any HTTP status. PyMedPhys reports
+an unsupported scheme or an incomplete download without repeating the URL.
+Missing-hash errors omit the filename and manifest path. Earlier output
+could include signed URLs. Review shared logs and replace exposed tokens.
+Check exceptions from the network library before sharing them.
+[PR #2635](https://github.com/pymedphys/pymedphys/pull/2635),
+[PR #2701](https://github.com/pymedphys/pymedphys/pull/2701)
 
 ### Mosaiq mock-database credential handling
 
@@ -1234,6 +1256,18 @@ We thank the contributors whose work came together in
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 
 We also thank the contributors who made these changes in separate pull requests.
+
+[Jeffrey D. Cooney](https://github.com/jdotc1) protected download and
+upload diagnostics, restricted cache names and permissions, and bounded
+remote catalogue and archive reads.
+[PR #2701](https://github.com/pymedphys/pymedphys/pull/2701),
+[PR #2722](https://github.com/pymedphys/pymedphys/pull/2722),
+[PR #2724](https://github.com/pymedphys/pymedphys/pull/2724),
+[PR #2726](https://github.com/pymedphys/pymedphys/pull/2726),
+[PR #2740](https://github.com/pymedphys/pymedphys/pull/2740),
+[PR #2756](https://github.com/pymedphys/pymedphys/pull/2756),
+[PR #2801](https://github.com/pymedphys/pymedphys/pull/2801),
+[PR #2802](https://github.com/pymedphys/pymedphys/pull/2802)
 
 - [Vishu](https://github.com/httpsVishu) made the spline bounds explicit
   for both adjusted fits in `calculate_deformability`. The bounds match
@@ -1429,7 +1463,20 @@ and added tests for file and directory permissions.
   clean-imports check no longer ignores the long-removed `pedromartinez`
   module.
   [PR #2089](https://github.com/pymedphys/pymedphys/pull/2089)
-- **[Contributor facing only]** The maintainer helper that uploads test data to Zenodo (`pymedphys._data.upload`) now sends its access token in an `Authorization` header rather than in the request URL, which server logs and exception messages can record. When Zenodo rejects a token, the request is retried with a new one, up to three times; previously the retry always failed with a `TypeError`, and a retried file upload would have sent an empty file. [PR #2094](https://github.com/pymedphys/pymedphys/pull/2094)
+- **[Contributor facing only]** The Zenodo upload helper sends the token
+  in the `Authorization` header and tries up to three tokens. A retry
+  resends the complete file. The helper omits reply bodies and checksums
+  from errors for missing or mismatched checksums, invalid deposition JSON,
+  and missing deposition IDs. Verify the deposition and file integrity
+  before retrying, and keep diagnostics private.
+  [PR #2094](https://github.com/pymedphys/pymedphys/pull/2094),
+  [PR #2726](https://github.com/pymedphys/pymedphys/pull/2726)
+- **[Contributor facing only]** Text Detector Evaluation and Clean Graphics
+  refuse Zenodo catalogues above 4 MiB and incomplete or oversized ZIP
+  ranges. They discard redirect bodies. Check the catalogue size and
+  range support before rerunning these checks. Archive pins are unchanged.
+  [PR #2724](https://github.com/pymedphys/pymedphys/pull/2724),
+  [PR #2802](https://github.com/pymedphys/pymedphys/pull/2802)
 - **[Contributor facing only]** Coding agents have repository guidance. `AGENTS.md` gives every agent the development commands, architecture, conventions, and workflow rules, and points to the pull request rules in `CONTRIBUTING.md`. `CLAUDE.md` points Claude Code to it and adds how the `@claude` workflow runs and how to handle workflow files, which it stages in `claude_created_workflows_preview/` when a push lacks the `workflows` permission. Maintainers' personal preferences stay in their own agent settings, not in the repository. [PR #1928](https://github.com/pymedphys/pymedphys/pull/1928), [PR #2071](https://github.com/pymedphys/pymedphys/pull/2071), [PR #2087](https://github.com/pymedphys/pymedphys/pull/2087)
 - **[Contributor facing only]** A development command,
   `pymedphys dev deid-tables`, generates Tables E.1-1, E.1-1a, and E.3.10-1
