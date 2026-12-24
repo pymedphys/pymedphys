@@ -1295,6 +1295,11 @@ remote catalogue and archive reads.
   [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
 
+[Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+made the opt-in Anthropic key check independent of the model and the
+length of its reply.
+[PR #2833](https://github.com/pymedphys/pymedphys/pull/2833)
+
 Jeffrey D. Cooney restricted access to newly written iCOM archives
 and added tests for file and directory permissions.
 [PR #2768](https://github.com/pymedphys/pymedphys/pull/2768)
@@ -1635,7 +1640,21 @@ and added tests for file and directory permissions.
   configuration at startup, so a configured log file is not opened before
   pytest isolates the home directory.
   [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042)
-- **[Contributor facing only]** `--include-slow`, `--include-mosaiqdb`, and `--include-anthropic` add their tests to the default selection. `--slow`, `--mosaiqdb`, `--pydicom`, and the new `--anthropic` (for tests that need an Anthropic API key) run only the marked tests, and combining several of them selects the union instead of skipping every test. [PR #1843](https://github.com/pymedphys/pymedphys/pull/1843), [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042)
+- **[Contributor facing only]** `--include-slow`, `--include-mosaiqdb`,
+  and `--include-anthropic` add tests to the default selection. Use
+  `--slow`, `--mosaiqdb`, `--pydicom`, and the new `--anthropic` to run
+  only the selected groups. Combining them selects their union.
+  With the `ai` extra, `--anthropic` checks that the API key can list a
+  model without generating a reply. The live test skips when
+  `ANTHROPIC_API_KEY` is unset. Older Anthropic SDKs may lack the model
+  list API. On failure, retry in the locked development environment
+  (Anthropic SDK 2.3.0), then check credentials, network access, and
+  model availability locally. The test withholds model identifiers and
+  error responses.
+  [Issue #1902](https://github.com/pymedphys/pymedphys/issues/1902),
+  [PR #1843](https://github.com/pymedphys/pymedphys/pull/1843),
+  [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042),
+  [PR #2833](https://github.com/pymedphys/pymedphys/pull/2833)
 - **[Contributor facing only]** `pymedphys dev tests <path>` now runs only the
   given file, directory, or test ID, relative to `lib/pymedphys` or the current
   directory. Previously the whole suite ran whatever path was given. Values of
