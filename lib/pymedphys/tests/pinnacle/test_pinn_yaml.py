@@ -338,6 +338,64 @@ def test_a_dropped_quote_cannot_expose_a_fraction_count(tmp_path):
         pinn_to_dict(path)
 
 
+@pytest.mark.parametrize("separator", ["\n", "Store = { };\n"], ids=["blank", "store"])
+@pytest.mark.parametrize("real, hidden", [(25, 5), (5, 25)])
+@pytest.mark.parametrize("named", [False, True], ids=["default", "named"])
+def test_each_selectable_section_needs_a_real_trial(
+    tmp_path, separator, real, hidden, named
+):
+    # The splits are at the root, but one section has no live Trial.
+    first, second = TWO_PRESCRIPTIONS.split("};\nTrial ={\n")
+    first += "};\n"
+    second = "Trial ={\n" + second
+    target = second if named else first
+    count = 5 if named else 25
+    genuine = target.replace(f" = {count};", f" = {real};")
+    hidden_trial = target.replace("  STORE\n", "").replace(
+        f" = {count};", f" = {hidden};"
+    )
+    comment = "  /* }\n" + hidden_trial + "*/\n"
+    source = SimpleNamespace(images=[], logger=Mock())
+    path = tmp_path / "plan.Trial"
+
+    def select(plan):
+        if named:
+            plan.active_trial = "Trial_2"
+        else:
+            _ = plan.trials
+
+    sections = [first, genuine] if named else [genuine, second]
+    _write(path, separator + separator.join(sections), ISSUE_STORE_BLOCK)
+    plan = PinnaclePlan(source, tmp_path, {})
+    select(plan)
+    assert plan.active_trial["PrescriptionList"][0]["NumberOfFractions"] == real
+
+    sections.insert(1 if named else 0, comment)
+    _write(path, separator + separator.join(sections), ISSUE_STORE_BLOCK)
+    plan = PinnaclePlan(source, tmp_path, {})
+    with pytest.raises(ValueError, match="separate the trials"):
+        select(plan)
+    assert plan.active_trial is None
+
+
+def test_an_unrelated_section_cannot_supply_the_default_trial(tmp_path):
+    other = ONE_TRIAL.replace("Trial ={", "Other ={")
+    _write(tmp_path / "plan.Trial", "\n" + other + "\n" + ONE_TRIAL, ISSUE_STORE_BLOCK)
+    plan = PinnaclePlan(SimpleNamespace(images=[], logger=Mock()), tmp_path, {})
+    with pytest.raises(ValueError, match="separate the trials"):
+        _ = plan.trials
+    assert plan.active_trial is None
+
+
+def test_a_trial_section_uses_the_trial_key_even_after_another_record(tmp_path):
+    other = 'Other ={\n  Name = "Unused";\n};\n'
+    template = TWO_PRESCRIPTIONS.replace("Trial ={", other + "Trial ={")
+    _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+    plan = PinnaclePlan(SimpleNamespace(images=[], logger=Mock()), tmp_path, {})
+    assert [trial["Name"] for trial in plan.trials] == ["Trial_1", "Trial_2"]
+    assert plan.active_trial is plan.trials[0]
+
+
 @pytest.mark.parametrize(
     "surround",
     [

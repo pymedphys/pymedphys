@@ -689,8 +689,8 @@ stored as zeros count towards the mean.
   A multiline block must begin after the first line and close before
   the last. A missing or ambiguous end, including a trailing comment
   that continues past the closing line, raises `ValueError`. So does
-  a section with multiple top-level `Trial` fields or a trial header
-  lost during conversion. A repeated opening inside a comment, quoted
+  a section of `plan.Trial` without exactly one top-level `Trial`
+  before and after conversion. A repeated opening inside a comment, quoted
   value, or nested record cannot start a separate trial. The reader
   also stops if a continued comment or discarded opening quote could
   make text look like a prescription. Obtain a fresh export from

@@ -51,8 +51,10 @@ one-line Store block can leave two trials in the same section. A
 comment on a trial opening line can also hide the boundary between
 prescriptions. This can happen when a trial ends and the next begins
 on the same line, even with a comment between them. The reader raises
-``ValueError`` before selecting a trial if it finds multiple top-level
-``Trial`` fields in a section or loses a trial header during conversion.
+``ValueError`` before selecting a trial unless every section in
+``plan.Trial`` contains one top-level ``Trial`` both in the original
+text and after conversion. A repeated blank line or one-line Store
+can delimit a section containing only a commented-out trial.
 It also refuses to split trials inside a comment, quoted field, or
 nested record. Outside skipped Store blocks, an indented or trailing
 comment that continues on another line can expose its contents as

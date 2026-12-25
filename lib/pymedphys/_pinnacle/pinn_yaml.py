@@ -55,7 +55,7 @@ STORE_BLOCK_ON_FIRST_LINE = (
 )
 
 
-def pinn_to_dict(filename):
+def pinn_to_dict(filename, *, require_trial=False):
     result = None
     with open(filename, encoding="ISO-8859-1", errors="ignore") as fp:
         data = fp.readlines()
@@ -82,10 +82,13 @@ def pinn_to_dict(filename):
                 if not isinstance(result, list):
                     result = []
 
-            section = _load_section(data[indices[i] : next_index])
+            section = _load_section(
+                data[indices[i] : next_index], require_trial=require_trial
+            )
 
             if isinstance(result, list):
-                result.append(section[list(section.keys())[0]])
+                key = "Trial" if require_trial else next(iter(section))
+                result.append(section[key])
             else:
                 result = section
 
@@ -114,13 +117,15 @@ def _section_starts(lines: list[str]) -> list[int]:
     return starts
 
 
-def _load_section(lines):
+def _load_section(lines, *, require_trial):
     """Reject lost or repeated trial headers before selecting a default."""
     # The comment rewrite can discard a header but leave its prescriptions
     # under the preceding trial. Count the original declarations as well as
     # the root keys that survived, before SafeLoader collapses duplicates.
     text, declarations = _convert_section(lines)
-    if declarations > 1:
+    # A repeated separator can surround a whole commented-out trial.
+    # Points and image records use this reader too, without a Trial key.
+    if declarations > 1 or (require_trial and not declarations):
         raise ValueError(AMBIGUOUS_TRIALS)
 
     loader = yaml.SafeLoader(text)
@@ -129,7 +134,7 @@ def _load_section(lines):
         trials = 0
         if isinstance(node, yaml.MappingNode):
             trials = sum(key.value == "Trial" for key, _ in node.value)
-        if trials > 1 or trials < declarations:
+        if trials != declarations:
             raise ValueError(AMBIGUOUS_TRIALS)
         if node is None:
             return None
