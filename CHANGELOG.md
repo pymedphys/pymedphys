@@ -1297,6 +1297,11 @@ can start the Claude job.
 [PR #2729](https://github.com/pymedphys/pymedphys/pull/2729),
 [PR #2755](https://github.com/pymedphys/pymedphys/pull/2755)
 
+Jeffrey D. Cooney also checked that Imaging Data Commons listings make
+progress and limited the memory used to download each object.
+[PR #2730](https://github.com/pymedphys/pymedphys/pull/2730),
+[PR #2731](https://github.com/pymedphys/pymedphys/pull/2731)
+
 [Jeffrey D. Cooney](https://github.com/jdotc1) protected download and
 upload diagnostics, restricted cache names and permissions, and bounded
 remote catalogue and archive reads.
@@ -1417,10 +1422,13 @@ loading errors.
 - **[Contributor facing only]** The Imaging Data Commons downloader checks
   the whole series listing before downloading. Duplicate names, names
   longer than 255 UTF-8 bytes, and names that Windows cannot safely store
-  stop the download on every platform.
-  It rejects XML listing pages over 8 MiB and retries incomplete replies.
-  A rejected listing leaves no series directory. Check the listing and
-  retry in the same location. Use a fresh destination after a partial download.
+  stop the download on every platform. It rejects XML listing pages over
+  8 MiB and stops when a truncated page lacks a fresh continuation token.
+  A rejected listing leaves no new series directory. Check the listing
+  and retry that series in the same location. The downloader reads each
+  object in 1 MiB chunks and retries incomplete HTTP transfers from the
+  beginning. Allow space for the full series on disk and use a fresh
+  destination after a partial download.
   The MIDI-B answer-key tool limits TCIA index pages to 1 MiB, refuses
   symbolic links and junctions at the root and inside received packages,
   and opens SQLite filenames literally. Supply ordinary files in a
@@ -1430,7 +1438,9 @@ loading errors.
   [PR #2697](https://github.com/pymedphys/pymedphys/pull/2697),
   [PR #2711](https://github.com/pymedphys/pymedphys/pull/2711),
   [PR #2723](https://github.com/pymedphys/pymedphys/pull/2723),
-  [PR #2729](https://github.com/pymedphys/pymedphys/pull/2729)
+  [PR #2729](https://github.com/pymedphys/pymedphys/pull/2729),
+  [PR #2730](https://github.com/pymedphys/pymedphys/pull/2730),
+  [PR #2731](https://github.com/pymedphys/pymedphys/pull/2731)
 - **[Contributor facing only]** Run benchmark tools in a private directory
   and keep standard error private. On POSIX, `--private-stdout` applies
   owner-only permissions to new and reused logs. A final symbolic link

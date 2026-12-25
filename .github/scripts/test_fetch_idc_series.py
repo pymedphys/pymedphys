@@ -1,4 +1,4 @@
-"""Reject object-name collisions before downloading an IDC DICOM series."""
+"""Check IDC series listings and downloads with offline responses."""
 
 import http.client
 import importlib.util
@@ -55,10 +55,10 @@ def test_rejects_unsafe_listing_before_any_download(
 ):
     monkeypatch.setattr(IDCMODULE, "keys", lambda _uuid: object_names)
 
-    def never_download(_url):
+    def never_download(_url, _destination):
         pytest.fail("invalid series listing must not trigger file downloads")
 
-    monkeypatch.setattr(IDCMODULE, "_get", never_download)
+    monkeypatch.setattr(IDCMODULE, "_download_to_file", never_download)
     with pytest.raises(SystemExit, match=message):
         IDCMODULE.fetch(UUID, tmp_path)
     assert not (tmp_path / UUID).exists()
@@ -70,7 +70,11 @@ def test_rejecting_a_listing_allows_a_retry_in_the_same_directory(
     series = tmp_path / UUID
     listings = mock.Mock(side_effect=[[], [f"{UUID}/image.dcm"]])
     monkeypatch.setattr(IDCMODULE, "keys", listings)
-    monkeypatch.setattr(IDCMODULE, "_get", lambda _url: b"synthetic")
+    monkeypatch.setattr(
+        IDCMODULE,
+        "_download_to_file",
+        lambda _url, destination: destination.write_bytes(b"synthetic"),
+    )
 
     with pytest.raises(SystemExit, match="nothing"):
         IDCMODULE.fetch(UUID, tmp_path)
@@ -86,7 +90,11 @@ def test_rejecting_a_listing_allows_a_retry_in_the_same_directory(
 def test_distinct_object_names_are_downloaded(tmp_path, monkeypatch):
     objects = [f"{UUID}/first.dcm", f"{UUID}/COM10.dcm"]
     monkeypatch.setattr(IDCMODULE, "keys", lambda _uuid: objects)
-    monkeypatch.setattr(IDCMODULE, "_get", lambda url: url.encode("ascii"))
+    monkeypatch.setattr(
+        IDCMODULE,
+        "_download_to_file",
+        lambda url, destination: destination.write_bytes(url.encode("ascii")),
+    )
 
     assert IDCMODULE.fetch(UUID, tmp_path) == 2
     assert (tmp_path / UUID / "first.dcm").is_file()
@@ -154,3 +162,144 @@ def test_chunked_listing_at_the_limit(monkeypatch):
         IDCMODULE.urllib.request, "urlopen", mock.Mock(return_value=reply)
     )
     assert IDCMODULE._get(IDCMODULE.BUCKET, max_bytes=4) == b"<x/>"
+
+
+def _page(name, truncated, token=None):
+    next_page = (
+        ""
+        if token is None
+        else f"<NextContinuationToken>{token}</NextContinuationToken>"
+    )
+    return (
+        '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+        f"<Contents><Key>{UUID}/{name}</Key></Contents>"
+        f"<IsTruncated>{str(truncated).lower()}</IsTruncated>{next_page}</ListBucketResult>"
+    ).encode()
+
+
+@pytest.mark.parametrize("tokens", [(None,), ("",), ("a", "a"), ("a", "b", "a")])
+def test_truncated_listing_requires_progress(monkeypatch, tmp_path, tokens):
+    # A finite sequence also stops the test if cycle detection regresses.
+    pages = mock.Mock(
+        side_effect=[_page(str(i), True, token) for i, token in enumerate(tokens)]
+    )
+    monkeypatch.setattr(IDCMODULE, "_get", pages)
+    monkeypatch.setattr(
+        IDCMODULE.urllib.request, "urlopen", mock.Mock(side_effect=AssertionError)
+    )
+    with pytest.raises(ValueError, match="continuation token"):
+        IDCMODULE.fetch(UUID, tmp_path)
+    assert pages.call_count == len(tokens)
+    assert not (tmp_path / UUID).exists()
+
+
+def test_s3_continuation_token_is_opaque(monkeypatch):
+    pages = mock.Mock(side_effect=[_page("one", True, "a+/="), _page("two", False)])
+    monkeypatch.setattr(IDCMODULE, "_get", pages)
+    assert IDCMODULE.keys(UUID) == [f"{UUID}/one", f"{UUID}/two"]
+    assert "continuation-token=a%2B%2F%3D" in pages.call_args.args[0]
+
+
+def test_large_objects_are_written_in_bounded_chunks(tmp_path, monkeypatch):
+    payload = b"x" * (2 * (1 << 20) + 7)
+    chunk_sizes = []
+
+    class Response(io.BytesIO):
+        def read(self, size: int | None = -1, /) -> bytes:
+            chunk_sizes.append(size)
+            return super().read(size)
+
+    monkeypatch.setattr(
+        IDCMODULE.urllib.request,
+        "urlopen",
+        lambda url, timeout: Response(payload),
+    )
+    path = tmp_path / "object.dcm"
+    IDCMODULE._download_to_file(IDCMODULE.BUCKET + "file", path)
+    assert path.read_bytes() == payload
+    assert len(chunk_sizes) >= 4
+    assert all(size == 1 << 20 for size in chunk_sizes)
+
+
+def test_failed_stream_is_discarded_before_retry(tmp_path, monkeypatch):
+    attempts = []
+
+    class BrokenResponse(io.BytesIO):
+        def read(self, size: int | None = -1, /) -> bytes:
+            if self.tell() >= 3:
+                raise OSError("broken response")
+            return super().read(3)
+
+    def fake_open(url, timeout):
+        attempts.append(url)
+        return (
+            BrokenResponse(b"bad partial")
+            if len(attempts) == 1
+            else io.BytesIO(b"valid")
+        )
+
+    monkeypatch.setattr(IDCMODULE.urllib.request, "urlopen", fake_open)
+    monkeypatch.setattr(IDCMODULE.time, "sleep", lambda seconds: None)
+    path = tmp_path / "object.dcm"
+    IDCMODULE._download_to_file(IDCMODULE.BUCKET + "file", path)
+    assert len(attempts) == 2
+    assert path.read_bytes() == b"valid"
+
+
+@pytest.mark.parametrize("recover", [True, False])
+@pytest.mark.parametrize("chunked", [True, False])
+def test_incomplete_http_object_is_discarded(tmp_path, monkeypatch, recover, chunked):
+    if chunked:
+        # A full block has reached disk when the next chunk ends early.
+        header = b"Transfer-Encoding: chunked"
+        body = b"100000\r\n" + b"x" * (1 << 20) + b"\r\n5\r\nab"
+    else:
+        header, body = b"Content-Length: 5", b"ab"
+
+    path = tmp_path / "object.dcm"
+    delays = []
+    replies = []
+
+    def open_object(_url, timeout):
+        assert timeout > 0
+        assert not path.exists()
+        if recover and replies:
+            response = _response(b"Content-Length: 5", b"valid")
+        else:
+            response = _response(header, body)
+        replies.append(response)
+        return response
+
+    monkeypatch.setattr(IDCMODULE.urllib.request, "urlopen", open_object)
+    monkeypatch.setattr(IDCMODULE.time, "sleep", delays.append)
+    if recover:
+        IDCMODULE._download_to_file(IDCMODULE.BUCKET, path)
+        assert path.read_bytes() == b"valid"
+        assert delays == [2]
+        assert len(replies) == 2
+    else:
+        with pytest.raises(OSError, match="^IDC object download failed$") as error:
+            IDCMODULE._download_to_file(IDCMODULE.BUCKET, path)
+        assert error.value.__suppress_context__ and error.value.__cause__ is None
+        assert delays == [2, 4, 8, 16]
+        assert len(replies) == 5
+        assert not path.exists()
+    assert all(reply.closed for reply in replies)
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_failed_download_preserves_existing_target(tmp_path, monkeypatch, connected):
+    path = tmp_path / "existing.dcm"
+    path.write_bytes(b"original")
+    delays = []
+    monkeypatch.setattr(IDCMODULE.time, "sleep", delays.append)
+    response = (
+        mock.Mock(return_value=io.BytesIO(b"valid"))
+        if connected
+        else mock.Mock(side_effect=OSError("SYNTHETIC"))
+    )
+    monkeypatch.setattr(IDCMODULE.urllib.request, "urlopen", response)
+    with pytest.raises(OSError, match="^IDC object download failed$"):
+        IDCMODULE._download_to_file(IDCMODULE.BUCKET, path)
+    assert path.read_bytes() == b"original"
+    assert delays == ([] if connected else [2, 4, 8, 16])
