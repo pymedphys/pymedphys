@@ -120,6 +120,12 @@ scale of individual changes.**
   recording with the original selection. Repeat uncertain comparisons.
   New iCOM and TRF labels include a count and a short fingerprint of all
   recordings in selection order.
+- **iCOM archives.** Repeat MetersetMap comparisons and experimental
+  iCOM analyses that used an XZ file with padding between streams.
+  In 0.41.0 the reader could stop at the padding and silently omit
+  the rest of the recording. For example, it could report 10 of 15 MU.
+  Check the total and each part of the fraction against the original
+  delivery record. [PR #2778](https://github.com/pymedphys/pymedphys/pull/2778)
 - **iCOM.** Check for missing deliveries, unexpected folder names, and
   shortened Patient IDs. Verify suspect records against the original ID.
   A 10-byte ID could prevent archiving, and an unsupported character could
@@ -724,6 +730,14 @@ stored as zeros count towards the mean.
   [PR #2146](https://github.com/pymedphys/pymedphys/pull/2146),
   [#2749](https://github.com/pymedphys/pymedphys/pull/2749),
   [#2753](https://github.com/pymedphys/pymedphys/pull/2753)
+- **iCOM archives.** MetersetMap and the experimental iCOM tools read
+  all streams separated by valid XZ padding. They reject incomplete
+  streams, invalid padding, and files exceeding 128 MiB on disk, 128 MiB
+  of decoder memory, or 256 MiB after decompression. Each MetersetMap
+  selection also has a 256 MiB total after decompression. Check the
+  archive or use another complete source if a selection fails. Keep
+  all parts of a fraction together.
+  [PR #2778](https://github.com/pymedphys/pymedphys/pull/2778)
 - **Patient ID searches.** MetersetMap matches one full ID literally in
   Monaco DICOM exports, iCOM archives, and indexed TRF files. `*`, `?`,
   and brackets no longer expand patterns. Directory separators, NUL,
@@ -1307,6 +1321,9 @@ remote catalogue and archive reads.
   [PR #2745](https://github.com/pymedphys/pymedphys/pull/2745),
   [PR #2747](https://github.com/pymedphys/pymedphys/pull/2747),
   [PR #2748](https://github.com/pymedphys/pymedphys/pull/2748)
+- Jeffrey D. Cooney added a shared reader for compressed iCOM archives
+  and tested limits on both individual recordings and selections.
+  [PR #2778](https://github.com/pymedphys/pymedphys/pull/2778)
 - Jeffrey also limited reuse of Mosaiq connections to the current
   Streamlit session and removed shared caching of query rows in the
   Mosaiq to CSV app. Sites still control access to the database.

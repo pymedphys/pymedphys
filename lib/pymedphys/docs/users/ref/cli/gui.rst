@@ -92,6 +92,26 @@ A file reader's error text and filenames are omitted from these
 messages. Older ``ct_volume.dat`` files are ignored and left in place.
 Protect any existing copies.
 
+Checking iCOM recordings
+------------------------
+
+For a fraction recorded in several parts, select every part in delivery
+order. Check the number of recordings on the report and verify the total
+monitor units against the source. If you analysed a file containing
+multiple XZ streams with padding between them in 0.41.0, repeat the
+comparison. The earlier reader could stop after the first stream.
+
+MetersetMap and the experimental iCOM tools accept up to 128 MiB on disk
+and 256 MiB of decompressed data per archive. The XZ decoder can use up
+to 128 MiB per stream. Each MetersetMap selection can contain up to
+256 MiB after decompression across all its files. Parsing, holding the
+deliveries, and comparing them require additional memory.
+
+If a recording fails to load, check the complete archive for damage and
+confirm its size with the person responsible for the server. Restore
+the recording from the original capture or choose a different complete
+record of the fraction. Omitting a part can change the result.
+
 Command line options
 --------------------
 
