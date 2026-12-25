@@ -91,7 +91,9 @@ appears as ``YAMADA, Tarou``.
 The report uses the same single representation as the reference plan
 on screen, including a usable ideographic or phonetic form when the
 alphabetic form lacks both names. It never fills in a missing component
-from another form or from the evaluation patient.
+from another form or from the evaluation patient. Dollar signs in the
+header are literal text. If rendering fails, the app withholds both
+report files and gives a message without the identifying labels.
 
 The browser and the report can use different fonts. If the report's
 primary font lacks a character in the DICOM name, the PNG and PDF show

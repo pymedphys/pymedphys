@@ -23,11 +23,13 @@ empty. The plans here are synthetic.
 import io
 import logging
 import re
+import traceback
+import warnings
 from unittest.mock import Mock
 
 import pytest
 
-from pymedphys._imports import PILImage, font_manager, matplotlib, pypdfium2
+from pymedphys._imports import PILImage, font_manager, matplotlib, plt, pypdfium2
 from pymedphys._imports import numpy as np
 from pymedphys._imports import streamlit as st
 
@@ -182,6 +184,71 @@ def test_readable_surnames_in_saved_reports(tmp_path, monkeypatch, family, names
     for first, second in zip(first_headers, second_headers):
         assert not np.array_equal(first, second)
     assert first_results == second_results
+
+
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize(
+    "method", ["File upload", "Search Monaco file export location"]
+)
+def test_adjacent_dollar_signs_are_literal_in_both_reports(
+    tmp_path, monkeypatch, method
+):
+    with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
+        plan = _import_plan(tmp_path, monkeypatch, "^^Middle==Example$$Label", method)
+        label = "EXAMPLE$$LABEL"
+        assert plan["patient_name"] == label
+        headers, results = _save_report(tmp_path / "plan", plan, label)
+        control = dict(plan, patient_name="EXAMPLELABEL")
+        other, baseline = _save_report(tmp_path / "control", control, "EXAMPLELABEL")
+    for actual, without_dollars in zip(headers, other):
+        assert not np.array_equal(actual, without_dollars)
+    assert results == baseline
+
+
+@pytest.mark.parametrize("failure", ["png", "pdf", "display", "glyph"])
+def test_report_error_keeps_identifiers_private(
+    tmp_path, monkeypatch, failure, caplog, capsys, recwarn
+):
+    plan = _import_plan(
+        tmp_path, monkeypatch, "^^Middle==Private$$Label", "File upload"
+    )
+    directory = tmp_path / "reports"
+    before = plt.get_fignums()
+    save = plt.Figure.savefig
+
+    def fail(figure):
+        header = next(
+            t.get_text()
+            for axis in figure.axes
+            for t in axis.texts
+            if "Patient Name" in t.get_text()
+        )
+        if failure == "glyph":
+            warnings.warn(f"Glyph 1 missing from font {header}", stacklevel=2)
+        else:
+            raise ValueError(header)
+
+    def save_or_fail(figure, filename, **kwargs):
+        if filename.suffix == f".{failure}":
+            fail(figure)
+        save(figure, filename, **kwargs)
+
+    monkeypatch.setattr(plt.Figure, "savefig", save_or_fail)
+    if failure in ("display", "glyph"):
+        monkeypatch.setattr(st, "pyplot", fail)
+
+    with pytest.raises(RuntimeError, match="render the comparison report") as exc:
+        _save_report(directory, plan, plan["patient_name"])
+    assert exc.value.__context__ is None
+    captured = capsys.readouterr()
+    diagnostics = [caplog.text, captured.out, captured.err]
+    diagnostics.extend(traceback.format_exception(exc.value))
+    diagnostics.extend(str(warning.message) for warning in recwarn)
+    for key in ("patient_name", "patient_id", "identifier"):
+        assert plan[key] not in "".join(diagnostics)
+    assert not list(directory.iterdir())
+    assert plt.get_fignums() == before
+    st.download_button.assert_not_called()
 
 
 @pytest.mark.filterwarnings("error:Glyph .* missing from font")

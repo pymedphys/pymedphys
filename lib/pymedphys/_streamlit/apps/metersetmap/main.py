@@ -21,6 +21,7 @@ import pathlib
 import tempfile
 import threading
 import uuid
+import warnings
 from contextlib import ExitStack
 from datetime import datetime
 
@@ -299,6 +300,20 @@ def plot_gamma_hist(gamma_result):
     plt.title(gamma_summary(gamma_result), fontsize=10)
 
 
+def _render_safely(render, *args, **kwargs):
+    """Keep identifying labels out of renderer warnings and tracebacks."""
+    # Backends can include the entire label in different exception types.
+    try:
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message="Glyph .* missing from font")
+            return render(*args, **kwargs)
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
+
+    # Raise outside the handler so the original exception is not chained.
+    raise RuntimeError("Unable to render the comparison report.")
+
+
 def plot_and_save_results(
     reference_metersetmap,
     evaluation_metersetmap,
@@ -377,12 +392,21 @@ def plot_and_save_results(
     ax_header.axis("off")
     ax_footer.axis("off")
 
-    ax_header.text(
-        0, 0, header_text, ha="left", wrap=True, fontsize=21, parse_math=False
-    )
-    ax_footer.text(0, 1, footer_text, ha="left", va="top", wrap=True, fontsize=6)
-
     try:
+        # Matplotlib's automatic wrapping can measure dollar signs as maths
+        # even when parse_math is disabled for the final drawing.
+        _render_safely(
+            ax_header.text,
+            0,
+            0,
+            header_text,
+            ha="left",
+            wrap=False,
+            fontsize=21,
+            parse_math=False,
+            usetex=False,
+        )
+        ax_footer.text(0, 1, footer_text, ha="left", va="top", wrap=True, fontsize=6)
         plt.sca(axs[2, 0])
         pymedphys.metersetmap.display(
             reference_metersetmap, vmin=0, vmax=largest_metersetmap
@@ -542,6 +566,19 @@ def _report_header(reference, evaluation) -> str:
     )
 
 
+def _save_reports(fig, images, staged_pdf):
+    fig.tight_layout()
+    fig.savefig(images / "report.png", dpi=100)
+    # Use the same figure for both reports, without an external
+    # converter. Rasterise the large cell arrays, keeping text sharp.
+    for axis in fig.axes:
+        for collection in axis.collections:
+            collection.set_rasterized(True)
+    fig.savefig(staged_pdf, dpi=100)
+    st.write("## Results")
+    st.pyplot(fig)
+
+
 def run_calculation(
     reference_results,
     evaluation_results,
@@ -589,20 +626,13 @@ def run_calculation(
             evaluation_metersetmap,
             gamma_result,
             images,
-            header_text=_report_header(reference_results, evaluation_results),
+            header_text=_render_safely(
+                _report_header, reference_results, evaluation_results
+            ),
             footer_text=f"Comparison record: {record}",
         )
         try:
-            fig.tight_layout()
-            fig.savefig(images / "report.png", dpi=100)
-            # Use the same figure for both reports, without an external
-            # converter. Rasterise the large cell arrays, keeping text sharp.
-            for axis in fig.axes:
-                for collection in axis.collections:
-                    collection.set_rasterized(True)
-            fig.savefig(staged_pdf, dpi=100)
-            st.write("## Results")
-            st.pyplot(fig)
+            _render_safely(_save_reports, fig, images, staged_pdf)
         finally:
             plt.close(fig)
 
