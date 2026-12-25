@@ -480,6 +480,49 @@ def test_a_close_cannot_hide_the_following_beam(tmp_path, after_store, comment, 
     assert plan.active_trial is None
 
 
+def _assert_refused_before_selection(tmp_path, named):
+    plan = PinnaclePlan(SimpleNamespace(images=[], logger=Mock()), tmp_path, {})
+    with pytest.raises(ValueError, match="separate the trials"):
+        if named:
+            plan.active_trial = "Trial_1"
+        else:
+            _ = plan.trials
+    assert plan.active_trial is None
+
+
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("ending", ["", "\n", "\n\n"])
+def test_last_line_cannot_hide_another_beam(tmp_path, ending, named):
+    first, _ = TWO_TRIALS_WITH_LISTS.split('    };\n    Beam ={\n      Name = "2";')
+    last = '    }; Beam ={ Name = "2"; PrescriptionName = "rx"; }; }; };'
+    _write(tmp_path / "plan.Trial", first + last + ending, ISSUE_STORE_BLOCK)
+    _assert_refused_before_selection(tmp_path, named)
+
+
+@pytest.mark.parametrize(
+    "ending", ["}; }; };", "}; }; }; /* Beam ={ */\n", "}; }; };\n\n"]
+)
+def test_last_line_can_still_close_the_trial(tmp_path, ending):
+    first, _ = TWO_TRIALS_WITH_LISTS.split('    };\n    Beam ={\n      Name = "2";')
+    _write(tmp_path / "plan.Trial", first + ending, ISSUE_STORE_BLOCK)
+    plan = PinnaclePlan(SimpleNamespace(images=[], logger=Mock()), tmp_path, {})
+    (trial,) = plan.trials
+    assert [(b["Name"], b["PrescriptionName"]) for b in trial["BeamList"]] == [
+        ("1", "rx")
+    ]
+    assert trial["PrescriptionList"][0]["NumberOfFractions"] == 25
+
+
+def test_final_line_can_end_a_comment_but_cannot_add_a_field(tmp_path):
+    path = tmp_path / "plan.Trial"
+    prefix = ONE_TRIAL + "/* end\n"
+    _write(path, prefix + "Beam ={ */\n", ISSUE_STORE_BLOCK)
+    assert pinn_to_dict(path)["Trial"]["Prescription"]["NumberOfFractions"] == 25
+
+    _write(path, prefix + "*/ Beam ={ };\n", ISSUE_STORE_BLOCK)
+    _assert_refused_before_selection(tmp_path, named=False)
+
+
 @pytest.mark.parametrize(
     "boundary",
     [

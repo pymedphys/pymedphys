@@ -85,7 +85,9 @@ def pinn_to_dict(filename, *, require_trial=False):
                     result = []
 
             section = _load_section(
-                data[indices[i] : next_index], require_trial=require_trial
+                data[indices[i] : next_index],
+                require_trial=require_trial,
+                omitted_line=data[-1] if next_index == -1 else "",
             )
 
             if isinstance(result, list):
@@ -120,12 +122,12 @@ def _section_starts(lines: list[str]) -> list[int]:
     return starts
 
 
-def _load_section(lines, *, require_trial):
+def _load_section(lines, *, require_trial, omitted_line):
     """Reject lost or repeated trial headers before selecting a default."""
     # The comment rewrite can discard a header but leave its prescriptions
     # under the preceding trial. Count the original declarations as well as
     # the root keys that survived, before SafeLoader collapses duplicates.
-    text, declarations = _convert_section(lines)
+    text, declarations = _convert_section(lines, omitted_line=omitted_line)
     # A repeated separator can surround a whole commented-out trial.
     # Points and image records use this reader too, without a Trial key.
     if declarations > 1 or (require_trial and not declarations):
@@ -243,7 +245,7 @@ def convert_to_yaml(data):
     return _convert_section(data)[0]
 
 
-def _convert_section(data):
+def _convert_section(data, *, omitted_line=""):
     """Return the rewritten text and the original number of root trials."""
     out = ""
     headers = _TrialHeaders()
@@ -350,6 +352,13 @@ def _convert_section(data):
         raise ValueError(STORE_BLOCK_WITHOUT_END)
     if in_block_comment and headers.count and headers.depth:
         raise ValueError(AMBIGUOUS_TRIALS)
+
+    # The last physical line is omitted from the YAML. It may close
+    # records or finish a comment, but must not hide another beam or field.
+    if headers.count and omitted_line:
+        tail = _scan_line(omitted_line, in_string, in_block_comment)
+        if in_string or not CLOSING_SUFFIX.fullmatch(tail.code):
+            raise ValueError(AMBIGUOUS_TRIALS)
 
     return out, headers.count
 

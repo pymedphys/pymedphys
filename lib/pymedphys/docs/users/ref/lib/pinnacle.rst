@@ -44,7 +44,10 @@ comment or quoted string. Two file boundaries also matter.
   multiline Store block. The reader uses repetitions of the first line
   to split trials.
 - A multiline Store block must close before the last physical line of
-  the file. The reader omits that line.
+  the file. The reader omits that line from conversion. In a trial it
+  checks the line first. It may be blank or contain closing braces,
+  semicolons, or comments. A field or beam opening there stops the read,
+  even if the file ends without a newline.
 
 The first trial is the default for export. A leading blank line or a
 one-line Store block can leave two trials in the same section. A
