@@ -73,8 +73,16 @@ A closing brace and the next beam must be on separate lines. If a Store
 or a beam ends on the line where the next beam starts, the reader raises
 ``ValueError`` before selecting a trial. Otherwise it could skip a whole
 beam while leaving a plausible list. The same check protects prescription
-fields on closing lines. Recheck the number of beams and their
-prescription links.
+fields on closing lines.
+
+Keep each field and record opening on its own line. If a prescription
+opens on the same line as an empty property, discarding that line can
+assign its fraction count to the previous prescription. The reader
+rejects multiple assignments on one line and empty beam, prescription,
+or trial records written on one line. A separate empty property can
+still be skipped. Braces and equals signs inside quoted names are part
+of the name. Recheck the selected trial, its beams, their prescription
+links, and the fraction count for each prescription.
 
 In earlier versions a commented-out trial with the same name as a real
 trial could supply its prescription when selected by name. Check the

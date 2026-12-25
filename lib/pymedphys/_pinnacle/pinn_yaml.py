@@ -48,6 +48,8 @@ from pymedphys._imports import yaml
 STORE_BLOCK_START = re.compile(r"^\s*Store = {")
 TRIAL_ASSIGNMENT = re.compile(r"\s*Trial\s*=\s*")
 CLOSING_SUFFIX = re.compile(r"[\s};]*")
+EMPTY_BLOCK = re.compile(r'\s*([^\s{};="]+)\s*=\s*\{\s*\}(?:\s*;)?\s*')
+QUOTED_NAME = re.compile(r'\s*(?:Name|PrescriptionName)\s*=\s*"')
 AMBIGUOUS_TRIALS = "Unable to separate the trials in a Pinnacle text file"
 STORE_BLOCK_WITHOUT_END = (
     "Unable to find where a Store block ends in a Pinnacle text file"
@@ -245,6 +247,22 @@ def convert_to_yaml(data):
     return _convert_section(data)[0]
 
 
+def _check_trial_line(code: str) -> None:
+    """Reject declarations that the line-by-line rewrite would lose."""
+    # Quotes and comments are masked, so a second assignment is live.
+    if code.count("=") > 1:
+        raise ValueError(AMBIGUOUS_TRIALS)
+    if "}" not in code or CLOSING_SUFFIX.fullmatch(code):
+        return
+
+    # The rewrite skips an empty property on its own line. Looking only
+    # at the innermost braces could also skip the enclosing prescription
+    # and give its fraction count to the preceding one.
+    empty = EMPTY_BLOCK.fullmatch(code)
+    if not empty or empty[1] in {"Beam", "Prescription", "Trial"}:
+        raise ValueError(AMBIGUOUS_TRIALS)
+
+
 def _convert_section(data, *, omitted_line=""):
     """Return the rewritten text and the original number of root trials."""
     out = ""
@@ -253,6 +271,7 @@ def _convert_section(data, *, omitted_line=""):
     store_depth = 0
     store_indent = 0
     in_string = False
+    in_name = False
     in_block_comment = False
     for line in data:
         # Braces count only outside quoted strings and comments, which can run
@@ -309,27 +328,28 @@ def _convert_section(data, *, omitted_line=""):
         if headers.count and in_string and not line_starts_in_string and "}" in line:
             raise ValueError(AMBIGUOUS_TRIALS)
 
-        # The rewrite discards closing lines. A second beam can replace
-        # the first if its opening is lost, even without a Store between
-        # them. Also protect a scalar assignment just before the close.
-        if headers.count and "}" in scan.code:
-            before, _, after = scan.code.partition("}")
-            if not CLOSING_SUFFIX.fullmatch(after) or "=" in before.rsplit("{", 1)[-1]:
-                raise ValueError(AMBIGUOUS_TRIALS)
+        # Use the same structural text to check and skip trial lines.
+        # A quoted brace in a name must not close a list or erase the name.
+        structure = line
+        if headers.count:
+            structure = scan.code
+            _check_trial_line(structure)
+            if not line_starts_in_string:
+                in_name = bool(QUOTED_NAME.match(structure))
 
         # Get the indentation of this line
         thisIndent = len(re.match(r"^\s*", line).group())
 
         # Check for start list/array
-        if re.search("Array ={", line) or re.search("List ={", line):
+        if re.search("Array ={", structure) or re.search("List ={", structure):
             listIndents.append(thisIndent)
 
         # Check for end list/array
-        if re.search("}", line) and thisIndent in listIndents:
+        if "}" in structure and thisIndent in listIndents:
             listIndents.pop()
 
         # If this is the end of an object, discard as not needed for YAML
-        if re.search("}", line):
+        if "}" in structure:
             continue
 
         # If this line is one indentation in from a start of list,
@@ -339,12 +359,17 @@ def _convert_section(data, *, omitted_line=""):
             subbed_line = re.sub(r"^\s*", "", line)
             line = f"{spaces}- {subbed_line}"
 
-        # Replace ={ and = with : for assignment
-        line = re.sub(" ={", " :", line)
-        line = re.sub(" = ", " : ", line)
+        # Trial selection and prescription links use exact names. Changing
+        # an equals sign inside a name can make two records indistinguishable.
+        if in_name:
+            if not line_starts_in_string:
+                line = line.replace("=", ":", 1)
+        else:
+            line = re.sub(" ={", " :", line)
+            line = re.sub(" = ", " : ", line)
 
-        # Remove semicolons at end of lines
-        line = re.sub(";$", "", line)
+        if not (in_name and in_string):
+            line = re.sub(";$", "", line)
 
         out += "" + line
 

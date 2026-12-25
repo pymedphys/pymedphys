@@ -523,6 +523,111 @@ def test_final_line_can_end_a_comment_but_cannot_add_a_field(tmp_path):
     _assert_refused_before_selection(tmp_path, named=False)
 
 
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("first, second", [(25, 5), (5, 25)])
+@pytest.mark.parametrize(
+    "name, block",
+    [
+        ("other", "Properties ={ };"),
+        ("other", "Store = { };"),
+        ("other}", ""),
+    ],
+)
+def test_a_brace_cannot_hide_another_prescription(
+    tmp_path, name, block, first, second, named
+):
+    # Both beams use the first prescription. Dropping the second opening
+    # would turn its fraction count into a duplicate key under the first.
+    text = TWO_TRIALS_WITH_LISTS.replace(" = 25;", f" = {first};")
+    boundary = "  };\n  BeamList ={"
+    prefix, rest = text.split(boundary, 1)
+    opening = ["Prescription ={", f'Name = "{name}";']
+    if block:
+        opening.append(block)
+    prefix += "    "
+    tail = f"\n      NumberOfFractions = {second};\n    }};\n" + boundary + rest
+    path = tmp_path / "plan.Trial"
+    _write(path, prefix + "\n      ".join(opening) + tail, ISSUE_STORE_BLOCK)
+    plan = PinnaclePlan(SimpleNamespace(images=[], logger=Mock()), tmp_path, {})
+    if named:
+        plan.active_trial = "Trial_1"
+    trial = plan.trials[0]
+    assert plan.active_trial is trial
+    assert [
+        (rx["Name"], rx["NumberOfFractions"]) for rx in trial["PrescriptionList"]
+    ] == [("rx", first), (name, second)]
+    assert [b["PrescriptionName"] for b in trial["BeamList"]] == ["rx", "rx"]
+
+    _write(path, prefix + " ".join(opening) + tail, ISSUE_STORE_BLOCK)
+    _assert_refused_before_selection(tmp_path, named)
+
+
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("block", ["Properties ={ };", "Store = { };"])
+def test_an_empty_block_cannot_hide_a_beam_opening(tmp_path, block, named):
+    second = '    Beam ={\n      Name = "2";'
+    with_block = second.replace("Beam ={", "Beam ={ " + block)
+    template = TWO_TRIALS_WITH_LISTS.replace(second, with_block)
+    _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+    _assert_refused_before_selection(tmp_path, named)
+
+
+@pytest.mark.parametrize("record", ["    Beam", "    Prescription", "Trial"])
+def test_an_empty_record_cannot_disappear_as_an_unused_property(tmp_path, record):
+    opening = record + " ={\n"
+    template = TWO_TRIALS_WITH_LISTS.replace(opening, record + " ={ };\n" + opening, 1)
+    _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+    _assert_refused_before_selection(tmp_path, named=False)
+
+
+@pytest.mark.parametrize(
+    "first, second", [("one ={}", "one :}"), ("one = two", "one : two")]
+)
+def test_quoted_names_cannot_collapse_to_the_same_trial(tmp_path, first, second):
+    template = TWO_PRESCRIPTIONS.replace("Trial_1", first).replace("Trial_2", second)
+    _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+    plan = PinnaclePlan(SimpleNamespace(images=[], logger=Mock()), tmp_path, {})
+
+    plan.active_trial = second
+    assert plan.active_trial["PrescriptionList"][0]["NumberOfFractions"] == 5
+    plan.active_trial = first
+    assert plan.active_trial["PrescriptionList"][0]["NumberOfFractions"] == 25
+
+
+def test_quoted_prescription_names_are_literal_on_both_sides_of_a_link(tmp_path):
+    name = "rx ={}"
+    template = TWO_TRIALS_WITH_LISTS.replace('"rx"', f'"{name}"')
+    path = _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+    first, _ = pinn_to_dict(path)
+    assert first["PrescriptionList"][0]["Name"] == name
+    assert [beam["PrescriptionName"] for beam in first["BeamList"]] == [name, name]
+
+
+def test_quoted_closing_brace_cannot_hide_a_second_beam(tmp_path):
+    path = tmp_path / "plan.Trial"
+    template = TWO_TRIALS_WITH_LISTS.replace('"2"', '"2}"')
+    _write(path, template, ISSUE_STORE_BLOCK)
+    first, _ = pinn_to_dict(path)
+    assert [beam["Name"] for beam in first["BeamList"]] == ["1", "2}"]
+
+    joined = template.replace('Beam ={\n      Name = "2}"', 'Beam ={ Name = "2}"')
+    _write(path, joined, ISSUE_STORE_BLOCK)
+    _assert_refused_before_selection(tmp_path, named=True)
+
+
+def test_final_line_cannot_start_with_a_live_fraction_count(tmp_path):
+    prefix, _ = ONE_TRIAL.split("    NumberOfFractions")
+    last = "    NumberOfFractions = 5; }; };"
+    _write(tmp_path / "plan.Trial", prefix + last, ISSUE_STORE_BLOCK)
+    _assert_refused_before_selection(tmp_path, named=False)
+
+
+def test_quoted_name_continuation_keeps_assignment_text(tmp_path):
+    template = ONE_TRIAL.replace("Trial_1", "first;\n    second = third")
+    path = _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+    assert pinn_to_dict(path)["Trial"]["Name"] == "first; second = third"
+
+
 @pytest.mark.parametrize(
     "boundary",
     [

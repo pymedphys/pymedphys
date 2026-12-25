@@ -698,8 +698,12 @@ stored as zeros count towards the mean.
   A comment on a beam header or field raises `ValueError`. A beam
   opening on the closing line of a Store or another beam could also
   disappear. The reader now stops before selecting a trial in that case,
-  including when the opening is on the last line of the file.
-  Recheck the beam count and prescription links. Obtain a fresh export
+  including when the opening is on the last line of the file. A second
+  prescription could replace the first one's fraction count when its
+  opening shared a line with an empty property. The reader refuses
+  joined assignments and keeps braces and equals signs in quoted names
+  so that distinct trials stay distinct. Recheck the selected trial,
+  beam counts, prescription links, and fractions. Obtain a fresh export
   from Pinnacle if the trial boundaries are unclear.
   [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - **Pinnacle text.** Image headers and `plan.roi` now use ISO 8859-1
