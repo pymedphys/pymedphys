@@ -215,5 +215,13 @@ def load(
 
 
 def sha256(path: pathlib.Path) -> str:
-    """Return the SHA-256 of a file's bytes."""
-    return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+    """Hash the spreadsheet in bounded chunks without buffering it in memory.
+
+    The cache may contain an unexpectedly large or corrupted file. Checking
+    its integrity should not consume memory proportional to its size.
+    """
+    digest = hashlib.sha256()
+    with pathlib.Path(path).open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
