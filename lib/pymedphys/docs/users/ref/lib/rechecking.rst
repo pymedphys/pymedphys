@@ -299,6 +299,21 @@ Y position. Use a complete TYPE row or a full detector declaration with
 the auxiliary count. For MapCHECK, verify unique coordinates and consecutive
 row numbers. Recover damaged records from the measuring system.
 
+If you used the experimental ``pymedphys._experimental.paulking.profile.Profile``,
+recalculate flatness, symmetry, and the umbra, penumbra, shoulder, and
+tail slices for off-axis fields. With gradient extrema at 0 and 10 cm,
+the central 80% runs from 1 to 9 cm. In 0.41.0 it ran from 0 to 8 cm
+and could include a steep dose fall-off.
+
+Check symmetry again for centred fields too, especially with integer
+doses or uneven spacing. The calculation pairs each selected position
+with its reflection about the field centre, interpolating between samples.
+It divides the largest absolute difference by the absolute mean of the
+selected doses. Flatness divides their range by their mean. Both are
+fractions. Each sample has equal weight. Check the detected edges and
+the samples at both limits, since rounding can change which points
+contribute. Verify the measurement convention for your machine.
+
 For Pinnacle, follow the :doc:`export guidance </users/ref/cli/pinnacle>`
 and verify CT, structure, and dose landmarks together before repeating any
 analysis. Retain the original source when an export cannot establish the

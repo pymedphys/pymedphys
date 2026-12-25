@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 Paul King, Simon Biggs
 
@@ -579,18 +580,35 @@ class Profile:
 
         return Profile(new_x, self.y, meta=self.meta)
 
-    def slice_umbra(self):
-        """umbra central 80%
+    def _edge_centre_and_half_width(self):
+        """Midpoint and half the distance between the edges, as floats.
 
-        Source dose profile sliced to include only the central region between beam edges.
+        The edge positions are converted before they are added or subtracted,
+        so integer positions cannot wrap around.
+        """
+        lt, rt = (float(edge) for edge in self.get_edges())
+        return (lt + rt) / 2, (rt - lt) / 2
+
+    def slice_umbra(self):
+        """Return the samples in the central 80% of the measured field.
+
+        The bounds are inclusive and centred midway between the positions
+        of greatest positive and negative gradient. For edges at 0 and
+        10 cm, this selects positions from 1 to 9 cm.
 
         Returns
         -------
         Profile
+            Selected samples in their original order.
 
+        Raises
+        ------
+        IndexError
+            If no sample lies within the bounds.
         """
-        lt, rt = self.get_edges()
-        idx = [i for i, d in enumerate(self.x) if d >= 0.8 * lt and d <= 0.8 * rt]
+        centre, half_width = self._edge_centre_and_half_width()
+        start, stop = centre - 0.8 * half_width, centre + 0.8 * half_width
+        idx = [i for i, d in enumerate(self.x) if d >= start and d <= stop]
         new_x = self.x[idx[0] : idx[-1] + 1]
         new_y = self.y[idx[0] : idx[-1] + 1]
 
@@ -674,31 +692,47 @@ class Profile:
         return (lt_tail, rt_tail)
 
     def get_flatness(self):
-        """dose range relative to mean
-
-        Calculated as the dose range normalized to mean dose.
+        """Return the dose range in the central 80% divided by its mean.
 
         Returns
         -------
         float
+            Range relative to the arithmetic mean of the selected samples.
 
+        Raises
+        ------
+        IndexError
+            If the central region contains no samples.
         """
         dose = self.slice_umbra().y
         return (max(dose) - min(dose)) / np.average(dose)
 
     def get_symmetry(self):
-        """max point diff relative to mean
+        """Return the largest relative difference across the field centre.
 
-        Calculated as the maximum difference between corresponding points
-        on opposite sides of the profile center, relative to mean dose.
+        Reflect each sample in the central 80% about the midpoint of the
+        measured edges. Use linear interpolation on the full profile for
+        a reflected position between samples.
 
         Returns
         -------
         float
+            Maximum absolute difference divided by the absolute mean of
+            the selected doses. Each sample has equal weight. Rounding at
+            the window limits can change both the maximum and the mean.
 
+        Raises
+        ------
+        IndexError
+            If the central region contains no samples.
         """
-        dose = self.slice_umbra().y
-        return max(np.abs(np.subtract(dose, dose[::-1]) / np.average(dose)))
+        centre, _ = self._edge_centre_and_half_width()
+        umbra = self.slice_umbra()
+        dose = umbra.y
+        # A new profile interpolates the current positions and doses, which
+        # an in-place scaling or shift leaves out of step with self.interp.
+        mirrored = Profile(self.x, self.y).get_y(2 * centre - umbra.x)
+        return max(np.abs(np.subtract(dose, mirrored) / np.average(dose)))
 
     def make_symmetric(self):
         """avg of corresponding points
