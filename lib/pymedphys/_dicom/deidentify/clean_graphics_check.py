@@ -445,7 +445,11 @@ def read_members(
         archive = _archive(key, archives)
         if {each.collection for each in pinned} != {archive.collection.name}:
             raise CheckRefused("A member's archive is not of its collection.")
-        with opener(archive, BLOCK) as opened:
+        try:
+            stream = opener(archive, BLOCK)
+        except EvaluationRefused as refusal:
+            raise CheckRefused(str(refusal)) from None
+        with stream as opened:
             try:
                 archive_index(archive, opened)
             except EvaluationRefused:

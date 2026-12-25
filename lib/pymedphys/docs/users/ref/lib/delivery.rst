@@ -46,6 +46,19 @@ degrees and stays 180 next to one at 170. It also stays 180 next to
 stays at 180 degrees. If equally near neighbours have different signs, as in
 90, 180, 0, the conversion raises ``ValueError``.
 
+:meth:`pymedphys.Delivery.from_monaco` applies this rule within each dynamic
+run of consecutive TEL records marked ``1,1`` with increasing cumulative MU.
+A two-point run from 0 to 180 degrees reads 0 and +180. A run through
+170, 180, and 190 degrees raises ``ValueError`` because the two equally
+near neighbours of 180 have opposite signs after conversion.
+
+The reader converts each static segment (marked ``2,2``) independently.
+Static segments at 90, 180, and 0 degrees keep those angles, and a
+four-field box at 0, 90, 180, and 270 degrees reads 0, 90, 180, and -90.
+A dynamic run from 190 to 180 degrees ends at -180. A static segment at
+180 degrees immediately afterwards reads +180. Both represent the same
+orientation.
+
 MetersetMaps by gantry angle
 ----------------------------
 
@@ -196,6 +209,18 @@ in the signed or unsigned ranges, including during holds, and irradiating
 collimator half-turns. Supply continuous angles such as 179 and 181
 only when the source establishes the trajectory.
 
+For two static Monaco segments in one template beam, a collimator change
+from 170 to 180 degrees during a hold is written as ``CC``. A change from
+190 to 180 degrees reads as -170 to +180. The signed values differ by
+350 degrees, so export raises ``ValueError``. If a dynamic run ends at
+-180 degrees and a static segment follows at +180, the writer records
+180 degrees with no rotation across the hold.
+
+During a beam hold, the writer allows an exact collimator half-turn.
+For example, it writes -180 to 0 degrees as ``CC`` and +180 to 0 degrees
+as ``CW``. The endpoints alone cannot establish which way the collimator
+turned. Check the written direction against the source before using the plan.
+
 Equivalent endpoints in angle-only data are written as stationary.
 In an RT Plan, those endpoints with ``CW`` or ``CC`` specify a full
 revolution. Reading refuses this case, an explicit long path that
@@ -214,5 +239,7 @@ API
 ***
 
 .. automethod:: pymedphys.Delivery.from_dicom
+
+.. automethod:: pymedphys.Delivery.from_monaco
 
 .. automethod:: pymedphys.Delivery.to_dicom
