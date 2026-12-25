@@ -158,6 +158,11 @@ def content_sha256(structures: Sequence[Mapping[str, object]]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+# The published sheet is small; provide generous headroom for local copies
+# while rejecting implausibly large or hostile workbook inputs before parsing.
+MAX_TG263_WORKBOOK_BYTES = 16 * 1024 * 1024
+
+
 def read_spreadsheet(path: pathlib.Path) -> Nomenclature:
     """Read a TG-263 Structure Spreadsheet.
 
@@ -179,7 +184,12 @@ def read_spreadsheet(path: pathlib.Path) -> Nomenclature:
         Boolean, or an error, or for any problem :func:`parse_sheet` rejects.
     """
     path = pathlib.Path(path)
-    data = path.read_bytes()
+    # Unpinned local .xls files can be arbitrarily large or malformed. Cap
+    # them before xlrd parses their compound-document streams in memory.
+    with path.open("rb") as spreadsheet:
+        data = spreadsheet.read(MAX_TG263_WORKBOOK_BYTES + 1)
+    if len(data) > MAX_TG263_WORKBOOK_BYTES:
+        raise TG263Error("TG-263 spreadsheet exceeds the 16 MiB size limit")
     try:
         book = xlrd.open_workbook(file_contents=data)
     except (xlrd.XLRDError, xlrd.compdoc.CompDocError) as error:
