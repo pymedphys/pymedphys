@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2020 University of New South Wales & Ingham Institute
 # Copyright (C) 2020 Stuart Swerdloff and Simon Biggs
@@ -14,24 +15,48 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import contextlib
 import logging
 import pathlib
 
 from pymedphys._imports import pydicom, pynetdicom
 
-from pymedphys._dicom.connect.base import DicomConnectBase
+from pymedphys._dicom.anonymise.diagnostics import (
+    redacted_pydicom_diagnostics,
+    report_errors_by_type,
+)
+from pymedphys._dicom.connect.base import DicomConnectBase, _storage_connection_handler
+
+
+@contextlib.contextmanager
+def _release_after_operation(association):
+    """Preserve a failed operation even if its release also fails."""
+    try:
+        yield
+    except BaseException:
+        try:
+            association.release()
+        except Exception:  # pylint: disable=broad-exception-caught
+            # The transfer error is primary. A peer's error may contain source data.
+            logging.error("Could not release DICOM association after an error")
+        raise
+    association.release()
 
 
 class DicomSender(DicomConnectBase):
     """Class which provides SCU functionality to send DICOM objects"""
 
     def verify(self):
-        """Verify that we can connect to the DICOM endpoint using C_ECHO
+        """Check application communication on a separate association.
+
+        Only a C-ECHO response with status 0x0000 is successful (DICOM
+        PS3.7, 9.1.5.1.4). This does not authenticate a peer or test
+        storage. Exceptions raised by the transport propagate to the caller.
 
         Returns
         -------
         bool
-            True if the C_ECHO was successful, False otherwise.
+            False if negotiation fails or the response lacks the success code.
         """
 
         ae = pynetdicom.AE(ae_title=self.ae_title)
@@ -40,21 +65,20 @@ class DicomSender(DicomConnectBase):
         # Associate with a peer DICOM AE
         assoc = ae.associate(self.host, self.port, ae_title=self.ae_title)
 
-        result = None
+        if not assoc.is_established:
+            return False
 
-        if assoc.is_established:
-            try:
-                status = assoc.send_c_echo()
-
-                if status:
-                    result = status.Status
-            finally:
-                assoc.release()
-
-        return result is not None
+        with _release_after_operation(assoc):
+            status = assoc.send_c_echo()
+            # A response with a failure Status is not successful verification.
+            return status is not None and getattr(status, "Status", None) == 0x0000
 
     def send(self, dcm_files):
-        """Send each DICOM object to the configured DICOM location
+        """Send each DICOM object to the configured DICOM location.
+
+        Negotiate storage directly, without calling ``verify``. If a read
+        or transfer fails, release is attempted before the error propagates.
+        Earlier objects may already have arrived.
 
         Parameters
         ----------
@@ -79,29 +103,40 @@ class DicomSender(DicomConnectBase):
         for context in pynetdicom.StoragePresentationContexts:
             ae.add_requested_context(context.abstract_syntax, transfer_syntax)
 
-        assoc = ae.associate(self.host, self.port, ae_title=self.ae_title)
+        assoc = ae.associate(
+            self.host,
+            self.port,
+            ae_title=self.ae_title,
+            evt_handlers=[_storage_connection_handler()],
+        )
 
         statuses = []
         if assoc.is_established:
-            try:
+            with _release_after_operation(assoc):
                 for number, dataset in enumerate(dcm_files, 1):
                     if not isinstance(dataset, (pydicom.Dataset, pathlib.Path, str)):
                         raise TypeError(
                             "dcm_files must be  str, pathlib.Path or pydicom.Dataset"
                         )
 
-                    if not isinstance(dataset, pydicom.Dataset):
-                        dataset = pydicom.dcmread(dataset)
-
                     logging.debug("Sending DICOM object %d", number)
-
-                    statuses.append(assoc.send_c_store(dataset))
-            finally:
-                assoc.release()
+                    with redacted_pydicom_diagnostics():
+                        if not isinstance(dataset, pydicom.Dataset):
+                            dataset = pydicom.dcmread(dataset)
+                        response = assoc.send_c_store(dataset)
+                    statuses.append(response)
+                    status = getattr(response, "Status", None)
+                    if isinstance(status, int):
+                        logging.info(
+                            "DICOM object %d C-STORE status 0x%04X", number, status
+                        )
+                    else:
+                        logging.warning("No C-STORE status for DICOM object %d", number)
 
         return statuses
 
 
+@report_errors_by_type
 def send_cli(args):
     """Send files from the command line to the DICOM location"""
 
@@ -110,17 +145,17 @@ def send_cli(args):
 
     # Check we can contact the listener
     if not dicom_sender.verify():
-        logging.error("Unable to connect to DICOM host")
+        logging.error("DICOM verification failed. No files were sent.")
         return
 
     # Prepare the DICOM file (check that all files are valid DICOM)
     dcm_file_paths = []
-    for dcm_file in args.dcmfiles:
+    for number, dcm_file in enumerate(args.dcmfiles, 1):
         dcm_file_path = pathlib.Path(dcm_file)
         try:
             pydicom.dcmread(dcm_file_path)
         except pydicom.errors.InvalidDicomError:
-            logging.error("Invalid DICOM file provided: %s", dcm_file)
+            logging.error("Invalid DICOM file provided at position %d", number)
             return
 
         dcm_file_paths.append(dcm_file_path)

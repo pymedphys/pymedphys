@@ -46,9 +46,26 @@ the datasets differ. It does not convert pixels to decide whether two
 images are equivalent. Each conflicting transfer creates a new file,
 including a retry. Check this folder and available space before resending.
 
+The ``dicom send`` command checks communication with C-ECHO on a
+separate connection before reading the files. If verification fails,
+check the host, port, and AE title and confirm that the peer accepts
+C-ECHO. Only status ``0x0000`` allows the command to proceed. Check
+the log and the receiver even if the process exits normally. A successful
+echo does not authenticate the destination or guarantee storage. Python
+calls to ``DicomSender.send`` still negotiate storage directly.
+
 The sender attempts to release an established connection on failure.
 Earlier objects may already have been stored. Check what arrived before
 retrying a batch.
+
+For ``dicom send`` and ``dicom listen``, the standard C-STORE debug
+messages no longer display instance identifiers. The sender reports
+the input position and status code. Use ``--verbose`` before ``dicom``
+to see successful transfers. Keep track of the order of your input
+files. An invalid input is identified by its position, and the command
+summarises file-reader warnings. Protect logs and check them before
+sharing. Other tools, custom handlers, and the receiving system can
+still record identifiers.
 
 .. argparse::
    :ref: pymedphys.cli.define_parser
