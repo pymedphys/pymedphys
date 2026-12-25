@@ -60,6 +60,61 @@ used in earlier comparisons that relied on patterns. A wildcard could
 select files from several patients. Verify each selection against the
 source records and repeat uncertain comparisons.
 
+MetersetMap patient names
+-------------------------
+
+.. warning::
+
+   Treat MetersetMap PNG and PDF reports as confidential patient records.
+   They include the reference patient ID and, when available, the reference
+   patient's name. The reference and evaluation labels can include plan
+   names. A missing name or a font notice still leaves an identified report.
+   Store and share reports only through your organisation's approved systems.
+
+A DICOM patient name can contain alphabetic, ideographic, and phonetic
+forms separated by ``=``. MetersetMap shows the alphabetic family and
+given names on the DICOM page, in the overview, and in the PNG and PDF
+headers for the reference plan. For example, ``Yamada^Tarou=山田^太郎``
+appears as ``YAMADA, Tarou``.
+
+- A family name alone takes priority. ``Yamada=山田^太郎`` gives ``YAMADA``.
+  A comma can be part of a family name. Only ``^`` separates components,
+  so ``Part, Two=Alias^Test`` gives ``PART, TWO``.
+  An explicitly empty given name keeps the comma, as in ``Sample^^Middle``.
+- MetersetMap skips forms with neither a family nor a given name.
+  If it skips the alphabetic form, it prefers the first usable form
+  containing ``^`` (``=山田^太郎`` gives ``山田, 太郎``). Otherwise it shows
+  the first available family name in upper case. For example,
+  ``=山田=^^ミドル`` gives ``山田`` because the last form has only a middle name.
+- If no form has a family or given name, the label is ``(no patient name)``.
+
+The report uses the same single representation as the reference plan
+on screen, including a usable ideographic or phonetic form when the
+alphabetic form lacks both names. It never fills in a missing component
+from another form or from the evaluation patient. Dollar signs in the
+header are literal text. If rendering fails, the app withholds both
+report files and gives a message without the identifying labels.
+
+The browser and the report can use different fonts. If the report's
+primary font lacks a character in the name, the PNG and PDF show
+``(name unavailable in report font)`` in its place. This applies to all
+reference inputs, including native Monaco and MOSAIQ names. Only DICOM
+names use the component groups described above.
+The PDF embeds the selected font even when Matplotlib is configured
+to use only the 14 core PDF fonts. Those fonts can turn different
+characters into identical question marks.
+
+The report fits the whole header on the page by reducing the text size
+down to 10 points. If the name still does not fit, the PNG and PDF show
+``(name too long for report)``. Both keep the patient ID and the reference
+and evaluation labels. If those fields cannot fit, the app stops before
+saving either report.
+
+Check the ID and plan against the source records before filing the
+report. Recheck earlier reports whose labels mixed forms, showed missing
+characters, or cut off a name. The label does not affect the MetersetMap
+or gamma calculation.
+
 Exporting a Monaco archive
 --------------------------
 

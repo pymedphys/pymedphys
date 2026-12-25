@@ -21,10 +21,11 @@ import pathlib
 import tempfile
 import threading
 import uuid
+import warnings
 from contextlib import ExitStack
 from datetime import datetime
 
-from pymedphys._imports import imageio
+from pymedphys._imports import font_manager, imageio, matplotlib
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import plt
@@ -39,6 +40,10 @@ from . import _config, _dicom, _icom, _monaco, _mosaiq, _trf
 
 # pyplot has a process-wide current figure shared by Streamlit sessions.
 _PLOT_LOCK = threading.RLock()
+
+# Font metrics depend on pixel rounding. Measure the header at the same
+# resolution used to write the PNG, independently of the screen settings.
+_REPORT_DPI = 100
 
 DATA_OPTION_LABELS = {
     "monaco": "Monaco tel.1 filepath",
@@ -299,6 +304,48 @@ def plot_gamma_hist(gamma_result):
     plt.title(gamma_summary(gamma_result), fontsize=10)
 
 
+def _render_safely(render, *args, **kwargs):
+    """Keep identifying labels out of renderer warnings and tracebacks."""
+    # Backends can include the entire label in different exception types.
+    try:
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", message="Glyph .* missing from font")
+            return render(*args, **kwargs)
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
+
+    # Raise outside the handler so the original exception is not chained.
+    raise RuntimeError("Unable to render the comparison report.")
+
+
+def _fit_report_header(axis, header_text, short_header):
+    # Lay out the plots first. An overlong name must not resize the plots
+    # or push the header off the page while we measure it.
+    axis.figure.tight_layout()
+    # Automatic wrapping can interpret dollar signs as maths even with
+    # parse_math=False, and does not split a long single word.
+    label = axis.text(
+        0, 1, "", ha="left", va="top", wrap=False, parse_math=False, usetex=False
+    )
+    panel = axis.get_window_extent()
+    for text in (header_text, short_header):
+        if text is None:
+            break
+        label.set_text(text)
+        # Keep a margin for differences between screen and PDF font metrics.
+        for size in range(21, 9, -1):
+            label.set_fontsize(size)
+            bounds = label.get_window_extent()
+            if (
+                bounds.width <= 0.95 * panel.width
+                and bounds.height <= 0.95 * panel.height
+            ):
+                return
+
+    # A patient ID or plan label must never be cut short.
+    raise ValueError("The comparison header does not fit.")
+
+
 def plot_and_save_results(
     reference_metersetmap,
     evaluation_metersetmap,
@@ -306,6 +353,8 @@ def plot_and_save_results(
     png_record_directory,
     header_text="",
     footer_text="",
+    *,
+    short_header=None,
 ):
     gamma = gamma_result.values
     reference_filepath = png_record_directory.joinpath("reference.png")
@@ -358,7 +407,7 @@ def plot_and_save_results(
     heights = [0.5, 1, 1, 1, 0.4]
     gs_kw = dict(width_ratios=widths, height_ratios=heights)
 
-    fig, axs = plt.subplots(5, 2, figsize=(10, 16), gridspec_kw=gs_kw)
+    fig, axs = plt.subplots(5, 2, figsize=(10, 16), dpi=_REPORT_DPI, gridspec_kw=gs_kw)
     gs = axs[0, 0].get_gridspec()
 
     for ax in axs[0, 0:]:
@@ -377,10 +426,8 @@ def plot_and_save_results(
     ax_header.axis("off")
     ax_footer.axis("off")
 
-    ax_header.text(0, 0, header_text, ha="left", wrap=True, fontsize=21)
-    ax_footer.text(0, 1, footer_text, ha="left", va="top", wrap=True, fontsize=6)
-
     try:
+        ax_footer.text(0, 1, footer_text, ha="left", va="top", wrap=True, fontsize=6)
         plt.sca(axs[2, 0])
         pymedphys.metersetmap.display(
             reference_metersetmap, vmin=0, vmax=largest_metersetmap
@@ -406,6 +453,8 @@ def plot_and_save_results(
 
         plt.sca(ax_hist)
         plot_gamma_hist(gamma_result)
+        if header_text:
+            _render_safely(_fit_report_header, ax_header, header_text, short_header)
     except Exception:
         plt.close(fig)
         raise
@@ -518,6 +567,48 @@ def stop_unless_deliveries_loaded(reference_results, evaluation_results):
         st.stop()
 
 
+def _report_headers(reference, evaluation) -> tuple[str, str | None]:
+    """Keep the reference ID and both plan labels in every header."""
+
+    def header(name=None):
+        name_line = "" if name is None else f"Patient Name: {name}\n"
+        return (
+            f"Patient ID: {reference['patient_id']}\n"
+            f"{name_line}"
+            f"Reference: {reference['identifier']}\n"
+            f"Evaluation: {evaluation['identifier']}"
+        )
+
+    if reference.get("patient_name") is None:
+        return header(), None
+
+    # Font coverage depends on the displayed label, regardless of which
+    # input supplied it. Only the DICOM reader interprets name groups.
+    name = str(reference["patient_name"])
+    properties = font_manager.FontProperties(size=21)
+    font = font_manager.get_font(font_manager.findfont(properties))
+    if any(not font.get_char_index(ord(char)) for char in name):
+        return header("(name unavailable in report font)"), None
+
+    return header(name), header("(name too long for report)")
+
+
+def _save_reports(fig, images, staged_pdf):
+    fig.savefig(images / "report.png", dpi=_REPORT_DPI)
+    # Use the same figure for both reports, without an external
+    # converter. Rasterise the large cell arrays, keeping text sharp.
+    for axis in fig.axes:
+        for collection in axis.collections:
+            collection.set_rasterized(True)
+    # PDF core fonts can silently replace a supported character with '?'.
+    # Embed the selected font while holding the plot lock, then restore
+    # the caller's settings even if the PDF backend raises.
+    with matplotlib.rc_context({"pdf.use14corefonts": False}):
+        fig.savefig(staged_pdf, dpi=_REPORT_DPI)
+    st.write("## Results")
+    st.pyplot(fig)
+
+
 def run_calculation(
     reference_results,
     evaluation_results,
@@ -539,8 +630,6 @@ def run_calculation(
     )
     st.write(gamma_summary(gamma_result).replace("\n", "  \n"))
 
-    patient_id = reference_results["patient_id"]
-
     st.write("Creating figure...")
     # Two runs can have identical identifiers and entirely different doses.
     # Keep each complete set immutable, even across concurrent sessions.
@@ -548,18 +637,6 @@ def run_calculation(
     pdf_filepath = escan_directory / f"{record}.pdf"
     png_record_directory = png_output_directory / record
     png_filepath = png_record_directory / "report.png"
-
-    try:
-        patient_name_text = f"Patient Name: {reference_results['patient_name']}\n"
-    except KeyError:
-        patient_name_text = ""
-
-    header_text = (
-        f"Patient ID: {patient_id}\n"
-        f"{patient_name_text}"
-        f"Reference: {reference_results['identifier']}\n"
-        f"Evaluation: {evaluation_results['identifier']}\n"
-    )
 
     png_output_directory.mkdir(exist_ok=True, parents=True)
     escan_directory.mkdir(exist_ok=True, parents=True)
@@ -574,25 +651,20 @@ def run_calculation(
         images = pathlib.Path(png_stage) / record
         images.mkdir()
         staged_pdf = pathlib.Path(pdf_stage) / pdf_filepath.name
+        header, short_header = _render_safely(
+            _report_headers, reference_results, evaluation_results
+        )
         fig = plot_and_save_results(
             reference_metersetmap,
             evaluation_metersetmap,
             gamma_result,
             images,
-            header_text=header_text,
+            header_text=header,
+            short_header=short_header,
             footer_text=f"Comparison record: {record}",
         )
         try:
-            fig.tight_layout()
-            fig.savefig(images / "report.png", dpi=100)
-            # Use the same figure for both reports, without an external
-            # converter. Rasterise the large cell arrays, keeping text sharp.
-            for axis in fig.axes:
-                for collection in axis.collections:
-                    collection.set_rasterized(True)
-            fig.savefig(staged_pdf, dpi=100)
-            st.write("## Results")
-            st.pyplot(fig)
+            _render_safely(_save_reports, fig, images, staged_pdf)
         finally:
             plt.close(fig)
 

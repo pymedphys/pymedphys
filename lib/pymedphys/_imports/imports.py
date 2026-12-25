@@ -20,6 +20,7 @@ import imagecodecs
 import imageio.v2 as imageio
 import keyring
 import matplotlib
+import matplotlib.font_manager as font_manager
 import matplotlib.image
 import matplotlib.patches
 import matplotlib.path

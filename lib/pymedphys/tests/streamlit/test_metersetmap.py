@@ -237,7 +237,7 @@ def _load_file_upload_metersetmap():
     return app_test
 
 
-def _open_field_plan() -> bytes:
+def open_field_plan(patient_name="SYNTHETIC^PLAN", *, charset="ISO_IR 192") -> bytes:
     """A synthetic RT Plan file: one beam of 100 MU through a 100 mm x 100 mm field.
 
     It holds what ``Delivery.from_dicom`` reads, with the 80 leaf pair MLCX
@@ -255,7 +255,8 @@ def _open_field_plan() -> bytes:
             "SOPClassUID": pydicom.uid.RTPlanStorage,
             "SOPInstanceUID": pydicom.uid.generate_uid(),
             "PatientID": "SYNTHETIC",
-            "PatientName": "SYNTHETIC^PLAN",
+            "SpecificCharacterSet": charset,
+            "PatientName": patient_name,
             "RTPlanName": "OPEN FIELD",
             "FractionGroupSequence": [
                 {
@@ -325,7 +326,7 @@ def test_run_calculation_without_deliveries_asks_for_both():
 def test_run_calculation_without_evaluation_deliveries_asks_for_them():
     app_test = _load_file_upload_metersetmap()
     utl.widget(app_test.file_uploader, "Upload DICOM RT Plan File").set_value(
-        ("plan.dcm", _open_field_plan(), "application/dicom")
+        ("plan.dcm", open_field_plan(), "application/dicom")
     ).run()
     utl.assert_no_exception(app_test)
     assert "100.0" in utl.code_values(app_test, "Total MU")

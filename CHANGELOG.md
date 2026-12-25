@@ -120,6 +120,12 @@ scale of individual changes.**
   recording with the original selection. Repeat uncertain comparisons.
   New iCOM and TRF labels include a count and a short fingerprint of all
   recordings in selection order.
+- **MetersetMap report names.** Check the patient ID and reference
+  plan before filing earlier PNG or PDF reports for names with
+  multiple representations. A label could mix two forms, for example
+  `YAMADA, Tarou=山田`. Regenerate reports with misleading labels.
+  The label does not affect the MetersetMap or gamma calculation.
+  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - **iCOM.** Check for missing deliveries, unexpected folder names, and
   shortened Patient IDs. Verify suspect records against the original ID.
   A 10-byte ID could prevent archiving, and an unsupported character could
@@ -750,6 +756,23 @@ stored as zeros count towards the mean.
   [#2818](https://github.com/pymedphys/pymedphys/pull/2818),
   [#2857](https://github.com/pymedphys/pymedphys/pull/2857)
 
+- **DICOM patient names.** MetersetMap keeps the alphabetic surname
+  even when it stands alone (`Sample=Example^Test` gives `SAMPLE`).
+  Commas within the surname stay part of it.
+  If the first representation has neither a family nor a given name,
+  the app uses another representation or shows `(no patient name)`.
+  If the report's primary font lacks a character, the PNG and PDF
+  show `(name unavailable in report font)` for any reference input,
+  including native Monaco and MOSAIQ names.
+  The PDF embeds the selected font to keep distinct characters visible
+  even when `pdf.use14corefonts` is enabled.
+  Dollar signs in the header are literal. The report reduces the text
+  size or shows `(name too long for report)` to avoid cutting off a name.
+  If the patient ID or plan labels cannot fit, neither report is saved.
+  Rendering failures no longer expose the label in the error. Check the
+  patient ID and plan against the source and regenerate affected reports.
+  Native Monaco demographic text keeps literal equals signs.
+  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define exactly one ASYMY and one MLCX device and no other limiting device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
@@ -1245,6 +1268,11 @@ Shapely 1.7 or later, and toml.
 ### News around this release
 
 #### Contributor acknowledgements
+
+We thank [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+for separating the written forms of DICOM names in MetersetMap and
+testing the labels in saved reports.
+[PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 
 We thank the contributors whose work came together in
 [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880).
