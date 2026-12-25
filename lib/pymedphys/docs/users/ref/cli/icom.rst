@@ -21,6 +21,11 @@ and saves the incoming record in ``archive_path_collision``. Review
 the permissions on existing directories and recordings separately.
 Protect the live capture and operator logs as well.
 
+The listener applies its ten-second socket timeout when connecting and
+when reading data. If the connection fails, check the linac address and
+network route. The command-line listener waits fifteen minutes before
+retrying a failed connection attempt.
+
 .. automodule:: pymedphys.cli.icom
     :no-members:
 

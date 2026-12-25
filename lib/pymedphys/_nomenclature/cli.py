@@ -32,10 +32,10 @@ Structure Spreadsheet that PyMedPhys pins, checks it against the pinned
 SHA-256, and converts it to JSON that records the spreadsheet's file name,
 worksheet version, SHA-256, and AAPM's attribution. PyMedPhys does not include
 the spreadsheet; the download is cached in the PyMedPhys data directory. With
-``--spreadsheet FILE`` it converts that workbook instead, without downloading:
-a copy of the pinned edition is checked against the pin, and any other
-workbook is converted with a note that it was not. It never overwrites an
-existing file.
+``--spreadsheet FILE`` it converts that workbook without downloading.
+A copy of the pinned edition is checked against the pin. Other workbooks
+are converted with a note. Workbooks over 16 MiB cause exit status 1 before
+parsing or creating output. The converter never overwrites an existing file.
 Converted files are not to be edited by hand: their loader rejects a file
 whose entries no longer match its recorded digest.
 """
@@ -97,8 +97,9 @@ def add_commands(nomenclature_subparsers) -> None:
         metavar="FILE",
         help=(
             "Convert this .xls workbook instead of downloading the pinned "
-            "edition. A copy of the pinned edition is checked against the pin; "
-            "any other workbook is converted with a note that it was not."
+            "edition. Workbooks over 16 MiB cause exit status 1 without "
+            "output. A copy of the pinned edition is checked against the "
+            "pin. Other workbooks are converted with a note."
         ),
     )
     tg263_parser.set_defaults(func=convert_tg263_cli)
@@ -193,9 +194,11 @@ def _local(
 ) -> tg263.Nomenclature:
     """Read a local workbook, checking it against the pin if it is a copy."""
     try:
-        if tg263_published.sha256(spreadsheet) == edition.sha256:
-            return tg263_published.load(edition, spreadsheet=spreadsheet)
+        # This converter accepts other editions. Determine which one we
+        # actually parsed using the digest of the same bounded read.
         nomenclature = tg263.read_spreadsheet(spreadsheet)
+        if nomenclature.source.sha256 == edition.sha256:
+            return tg263_published.check_edition(nomenclature, edition)
     except OSError as error:
         _fail(f"cannot read {spreadsheet.name}: {_reason(error)}")
     except tg263.TG263Error as error:

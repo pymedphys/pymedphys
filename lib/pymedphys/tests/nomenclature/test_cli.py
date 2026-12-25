@@ -490,3 +490,23 @@ def test_without_a_command_the_usage_is_printed(capsys):
     cli.main([])
 
     assert capsys.readouterr().out.startswith(f"usage: {cli.PROG}")
+
+
+def test_local_edition_uses_one_read_for_the_pin_and_conversion(
+    tmp_path, monkeypatch, capsys
+):
+    _stand_in_published(monkeypatch)
+    original = pathlib.Path.open
+    reads = []
+
+    def counted(self, *args, **kwargs):
+        if self == SPREADSHEET:
+            reads.append(self)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "open", counted)
+    output = tmp_path / "converted.json"
+    _run(str(output), "--spreadsheet", str(SPREADSHEET))
+    assert capsys.readouterr().err == ""
+    assert reads == [SPREADSHEET]
+    assert tg263.load_json(output).source.sha256 == tg263_published.PUBLISHED.sha256

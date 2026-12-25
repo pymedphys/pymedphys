@@ -1,4 +1,5 @@
 # Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -160,16 +161,53 @@ class PinnacleExport:
         Returns
         -------
         plans : list
-            List of PinnaclePlan's available within the Pinnacle raw data in the path
-            configured.
+            Plans in the order recorded in the patient file. Plan paths
+            retain the supplied spelling of the patient directory.
+
+        Raises
+        ------
+        ValueError
+            If any plan identifier or directory is unsafe. All entries are
+            checked before creating the first plan, including when selecting
+            a single plan. Keep the source tree stable during use.
         """
 
         # Read patient info to populate patients plans
         if not self._plans:
-            self._plans = []
+            # PlanID originates in an exported patient file. Validate every
+            # directory name before instantiating a plan or reading plan data.
+            # A separator could make Plan_<id> traverse outside this patient.
+            root = os.path.realpath(self._path)
+            safe_plans = []
             for plan in self.patient_info["PlanList"]:
-                path_plan = os.path.join(self._path, f"Plan_{plan['PlanID']}")
-                self._plans.append(PinnaclePlan(self, path_plan, plan))
+                raw_id = plan.get("PlanID")
+                plan_id = "" if raw_id is None else str(raw_id)
+                invalid_characters = {"/", "\\", ":", "*", "?", '"', "<", ">", "|"}
+                if (
+                    not plan_id
+                    or plan_id.endswith((" ", "."))
+                    or any(
+                        character in invalid_characters or ord(character) < 32
+                        for character in plan_id
+                    )
+                ):
+                    raise ValueError("Unsafe Pinnacle plan identifier")
+                name = f"Plan_{plan_id}"
+                path_plan = os.path.join(self._path, name)
+                # Reject pre-existing symlink/junction aliases as well as
+                # traversal, even when the alias resolves to a sibling plan.
+                if (
+                    os.path.islink(path_plan)
+                    or os.path.isjunction(path_plan)
+                    or os.path.normcase(os.path.realpath(path_plan))
+                    != os.path.normcase(os.path.join(root, name))
+                ):
+                    raise ValueError("Unsafe Pinnacle plan directory")
+                safe_plans.append((plan, path_plan))
+
+            self._plans = [
+                PinnaclePlan(self, path_plan, plan) for plan, path_plan in safe_plans
+            ]
 
         return self._plans
 
