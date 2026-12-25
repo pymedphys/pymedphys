@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,6 +16,7 @@
 
 
 import pathlib
+from xml.parsers.expat import ExpatError
 
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
@@ -26,9 +29,28 @@ from pymedphys._streamlit.utilities import misc
 
 CATEGORY = categories.DRAFT
 TITLE = "iView Database Explorer"
+# Cap untrusted XML before parsing; reading an entire oversized export can
+# exhaust the server process shared by Streamlit sessions.
+MAX_XML_BYTES = 32 * 1024 * 1024
 
 
-@st.cache_data()
+def read_iview_xml(path):
+    """Read and parse no more than MAX_XML_BYTES of XML."""
+    with open(path, "rb") as source:
+        content = source.read(MAX_XML_BYTES + 1)
+    if len(content) > MAX_XML_BYTES:
+        raise ValueError("XML export exceeds the permitted size")
+    return xmltodict.parse(content)
+
+
+def _is_export_file(target: pathlib.Path, root: pathlib.Path) -> bool:
+    """A second hard link could place the same file outside the export."""
+    return (
+        target.is_relative_to(root) and target.is_file() and target.stat().st_nlink <= 1
+    )
+
+
+@st.cache_data(scope="session")
 def get_files_for_extension(directory: pathlib.Path, extension: str):
     """Cached file list.
 
@@ -40,9 +62,38 @@ def get_files_for_extension(directory: pathlib.Path, extension: str):
         The extension to recursively search for
 
     """
-    return [
-        str(item.relative_to(directory)) for item in directory.glob(f"**/*{extension}")
-    ]
+    try:
+        root = directory.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return []
+
+    files = []
+    for item in directory.glob(f"**/*{extension}"):
+        try:
+            target = item.resolve(strict=True)
+            if _is_export_file(target, root):
+                files.append(str(item.relative_to(directory)))
+        except (OSError, RuntimeError):
+            # One unavailable export must not hide other choices.
+            continue
+    return files
+
+
+def safe_iview_xml_path(database_directory, relative_filename):
+    """Check a relative XML choice at selection time in a stable, trusted tree.
+
+    The subsequent open is separate. Keep the export unchanged during use.
+    """
+    if not isinstance(relative_filename, str):
+        raise ValueError("No XML file selected")
+    candidate = pathlib.Path(relative_filename)
+    if candidate.anchor or ".." in candidate.parts:
+        raise ValueError("Choose a relative XML file inside the database folder")
+    root = pathlib.Path(database_directory).resolve(strict=True)
+    target = (root / candidate).resolve(strict=True)
+    if candidate.suffix.lower() != ".xml" or not _is_export_file(target, root):
+        raise ValueError("XML file is not a regular file inside the database folder")
+    return target
 
 
 def main():
@@ -102,14 +153,25 @@ def main():
 
     st.write("## Display XML")
 
+    st.caption(
+        "Use a trusted export that stays unchanged during viewing. The preview "
+        "checks that the file resolves inside the database directory when selected. "
+        "It accepts up to 32 MiB and uses the XML encoding declaration or byte-order "
+        "mark, with UTF-8 as the default. Use an approved local viewer for larger files."
+    )
     chosen_file = st.selectbox("Select XML file", options=xml_files)
+    if chosen_file is not None:
+        display_iview_xml(database_directory, chosen_file)
 
+
+def display_iview_xml(database_directory, chosen_file):
+    """Recheck a cached choice and report preview errors without source details."""
     try:
-        xml_path = database_directory.joinpath(chosen_file)
-    except TypeError:
-        st.stop()
-
-    with open(xml_path) as fd:
-        doc = xmltodict.parse(fd.read())
-
+        xml_path = safe_iview_xml_path(database_directory, chosen_file)
+        doc = read_iview_xml(xml_path)
+    except (ValueError, OSError, RuntimeError, LookupError, ExpatError):
+        st.error(
+            "Unable to display this XML file. Check access, location, size, and encoding."
+        )
+        return
     st.write(doc)

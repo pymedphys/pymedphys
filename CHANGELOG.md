@@ -105,11 +105,18 @@ scale of individual changes.**
   reuse the preceding score. Check beam types and control point order
   against the original plan. The supported geometry requires Millennium
   120 leaf boundaries.
-- **MetersetMap searches.** Recheck the files selected for comparisons
-  that used wildcards or brackets in a patient ID. A search for `PAT*`
-  could include another patient’s records. Repeat any uncertain comparison
-  with one full ID as stored in the filename or folder.
-  [PR #2787](https://github.com/pymedphys/pymedphys/pull/2787)
+- **Plan and field selection.** Verify the records used in earlier
+  MetersetMap comparisons, electron insert calculations, and Monaco
+  exports if IDs or plan names contained brackets or wildcards. A
+  pattern could select another record. Recheck comparisons made after
+  a DICOM plan was replaced at the same path or a Mosaiq field list
+  changed. An earlier revision could still appear. The difference in
+  results depends on the deliveries. Repeat uncertain cases with the
+  intended inputs.
+  [PR #2787](https://github.com/pymedphys/pymedphys/pull/2787),
+  [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
+  [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
+  [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793)
 - **MetersetMaps.** Recompute integer sweeps, crossed apertures, and
   unequal-width leaf banks. A 200 mm sweep over 100 MU could give
   100 MU at the centre instead of 50 MU. Its corrected integral is
@@ -719,6 +726,35 @@ stored as zeros count towards the mean.
   prefix if export or indexing changed the ID. Platform case rules still
   apply. [PR #2673](https://github.com/pymedphys/pymedphys/pull/2673),
   [PR #2787](https://github.com/pymedphys/pymedphys/pull/2787)
+- **Monaco plan folders.** The MetersetMap, Electrons, and Monaco
+  anonymisation apps now match literal folder suffixes using platform
+  case rules. The plan picker rereads the demographic file each time
+  it displays a name. Recheck previous selections if a record changed.
+  Select the full ID and the exact plan name. Use a stable
+  export with ordinary patient and plan folders. Linked folders, plans
+  resolving outside the plan tree, plans with multiple hard links,
+  and linked demographic files can stop selection. Obtain a fresh
+  copy if the layout is uncertain.
+  [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
+  [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
+- **MetersetMap inputs.** Search Monaco file export location now
+  rereads the RT Plan when you select a previously used path. Check
+  which revision earlier comparisons used. The Mosaiq input reads names,
+  fields, and deliveries on a separate connection for each request.
+  TRF lookups still use the current session's connection. Allow
+  for additional connections and recheck selections if records changed.
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880),
+  [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
+  [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793)
+- **iView Database Explorer.** The experimental Explorer skips XML
+  and JPG files it cannot verify inside the export, including files with
+  multiple hard links. Use separate copies and keep that tree stable
+  while viewing. The XML preview rechecks the selection, reads
+  up to 32 MiB plus one byte to detect larger files, and uses XML
+  encoding rules. Use an approved local viewer for larger exports.
+  Check the encoding declaration if text no longer displays.
+  [PR #2772](https://github.com/pymedphys/pymedphys/pull/2772),
+  [PR #2773](https://github.com/pymedphys/pymedphys/pull/2773)
 - **MetersetMap app.** The app identifies which deliveries are missing
   before starting a comparison. Load both to continue. An empty comparison has
   no pass percentage. Reports identify the sample, clipping, and early
@@ -903,6 +939,23 @@ stored as zeros count towards the mean.
   was not recognised and the help text was printed instead.
   [PR #2060](https://github.com/pymedphys/pymedphys/pull/2060)
 - **[Privacy]** Experimental pseudonymisation omits missing clinical input paths from `FileNotFoundError` messages, avoiding disclosure of patient-bearing filenames through exception reporting. [PR #2644](https://github.com/pymedphys/pymedphys/pull/2644)
+- **[Security]** Experimental iCOM and iView apps now keep cached
+  data and file lists within a browser session. Start a new session
+  after replacing an export. Allow memory for separate copies when
+  several people use the apps at once.
+  [PR #2702](https://github.com/pymedphys/pymedphys/pull/2702),
+  [PR #2781](https://github.com/pymedphys/pymedphys/pull/2781)
+- **[Security]** MOSAIQ Claude Chat keeps user-entered keys and
+  clients in the current session. A configured server key still
+  applies to everyone. Allow for separate connection pools when several
+  sessions use that key. Restart shared servers and rotate keys that
+  may have been shared before upgrading.
+  [PR #2769](https://github.com/pymedphys/pymedphys/pull/2769)
+- **[Security]** DICOM Pseudonymisation offers a numbered download
+  button for each successful part. ZIP names now include a random
+  preparation identifier. Save all parts before refreshing and check
+  their contents before sharing them.
+  [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795)
 - **[Security]** Experimental pseudonymisation now warns about its security
   limitations. It hashes UIDs and some numeric values without a secret key,
   so anyone who holds the original UIDs can re-link records, and anyone can
@@ -1282,6 +1335,20 @@ remote catalogue and archive reads.
   [PR #2745](https://github.com/pymedphys/pymedphys/pull/2745),
   [PR #2747](https://github.com/pymedphys/pymedphys/pull/2747),
   [PR #2748](https://github.com/pymedphys/pymedphys/pull/2748)
+- [Jeffrey D. Cooney](https://github.com/jdotc1) separated clinical app
+  caches and chat credentials by session, tightened Monaco and iView file
+  selection, checked that revised records are read, and replaced hand-written
+  download links in the DICOM Pseudonymisation app.
+  [PR #2702](https://github.com/pymedphys/pymedphys/pull/2702),
+  [PR #2769](https://github.com/pymedphys/pymedphys/pull/2769),
+  [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
+  [PR #2772](https://github.com/pymedphys/pymedphys/pull/2772),
+  [PR #2773](https://github.com/pymedphys/pymedphys/pull/2773),
+  [PR #2781](https://github.com/pymedphys/pymedphys/pull/2781),
+  [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
+  [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793),
+  [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795),
+  [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
 - Jeffrey also limited reuse of Mosaiq connections to the current
   Streamlit session and removed shared caching of query rows in the
   Mosaiq to CSV app. Sites still control access to the database.

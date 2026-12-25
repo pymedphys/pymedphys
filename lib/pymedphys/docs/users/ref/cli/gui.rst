@@ -45,6 +45,67 @@ without ``--address``, ``server.allowedHosts`` to Streamlit on the command
 line, so these settings override Streamlit's configuration files and
 environment variables.
 
+Selecting a Monaco plan
+-----------------------
+
+When reading Monaco plan folders directly, enter the complete ID after
+the ``~`` in the patient folder name. This is a separate search from the
+DICOM export search below. The picker matches the suffix literally using
+the platform's usual case rules. For example, ``SYN[1]`` selects a folder
+ending in ``~SYN[1]``. Choose the exact relative plan name shown, and
+check any earlier selections made with brackets or wildcards.
+
+Use a stable copy of the export in an access-controlled directory. Keep
+one ordinary patient folder per ID, with an ordinary ``plan`` folder
+and a separate regular demographic file. For a folder named
+``label~marker~suffix`` the reader still uses ``demographic.marker``.
+Each time it displays a name, the picker reads and checks the demographic
+file again. Links and junctions can redirect reads to another record. The picker
+rejects linked patient and plan folders and checks the selected file's
+resolved location. The reader refuses linked demographic files.
+Use separate copies for plans and demographic files. Multiple hard links
+are refused even when both names are inside the export.
+Check the site, access permissions, and export layout if a record is
+missing. Obtain a fresh copy if in doubt.
+
+Sessions and downloads
+----------------------
+
+A new browser session reads its own experimental iCOM and iView data.
+Use a new session for an updated export. Concurrent sessions can each
+hold a copy of a large table in server memory. Keep the iView export
+unchanged during selection. The Explorer checks XML and JPG locations
+when listing them and XML again at preview. It skips files it cannot
+verify and files with multiple hard links, including links within the
+export. XML previews accept up to 32 MiB, using XML encoding declarations
+and byte-order marks, with UTF-8 as the default. Use an approved local
+viewer for larger files.
+
+Experimental MOSAIQ Claude Chat uses the operator's shared
+``ANTHROPIC_API_KEY`` when configured. Otherwise enter a key for the
+current session. Restart shared servers after upgrading and rotate any
+key that might have been shared. Session isolation does not restrict
+access to the server or its files.
+
+The connection setting limits each session's Anthropic client. Two sessions
+with the default of two connections each can open four connections using
+the same server key. Allow for all sessions when choosing a limit and
+check the account's request and token quotas separately.
+
+The Mosaiq input in MetersetMap opens a separate SQL connection for
+each request and keeps it through field selection and delivery reads.
+Looking up a patient name for a TRF still uses the session's connection.
+Check server capacity for simultaneous users. If a plan was overwritten
+under the same name after **Search Monaco file export location** read
+it, check which revision earlier comparisons used and repeat any
+uncertain comparisons.
+
+In DICOM Pseudonymisation, save each numbered ZIP from the sidebar
+before refreshing. Each preparation has a new random identifier. A
+batch closes after the file that takes the input past 50,000,000 bytes,
+so a ZIP can be larger. Check all parts against the intended input and
+read the app's limitations before sharing files.
+
 Finding MetersetMap records
 ---------------------------
 

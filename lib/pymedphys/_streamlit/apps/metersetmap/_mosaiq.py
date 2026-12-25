@@ -14,7 +14,6 @@
 
 from pymedphys._imports import streamlit as st
 
-import pymedphys
 import pymedphys._mosaiq.credentials as _pp_msq_credentials
 from pymedphys._mosaiq import helpers as msq_helpers
 from pymedphys._streamlit.apps.metersetmap import _config, _deliveries
@@ -22,12 +21,11 @@ from pymedphys._streamlit.utilities import misc as st_misc
 from pymedphys._streamlit.utilities import mosaiq as st_mosaiq
 
 
-@st.cache_data(hash_funcs={pymedphys.mosaiq.Connection: id})
+# Patient data must be obtained for the current connection and session.
 def get_patient_fields(connection, patient_id):
     return msq_helpers.get_patient_fields(connection, patient_id)
 
 
-@st.cache_data(hash_funcs={pymedphys.mosaiq.Connection: id})
 def get_patient_name(connection, patient_id):
     return msq_helpers.get_patient_name(connection, patient_id)
 
@@ -52,11 +50,16 @@ def mosaiq_input_method(config, patient_id="", key_namespace="", site=None, **_)
         "Patient ID", patient_id, key=f"{key_namespace}_patient_id"
     )
     st.write(patient_id)
-
-    connection = st_mosaiq.get_cached_mosaiq_connection(**server)
-
-    if patient_id == "":
+    if not patient_id:
         return {}
+
+    # Fast reruns can overlap even in one browser session. Keep the
+    # connection exclusive until the last delivery query has finished.
+    with st_mosaiq.get_uncached_mosaiq_connection(**server) as connection:
+        return _select_fields(connection, mosaiq_site, patient_id, key_namespace)
+
+
+def _select_fields(connection, mosaiq_site, patient_id, key_namespace):
 
     patient_name = get_patient_name(connection, patient_id)
 
