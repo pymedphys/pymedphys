@@ -47,6 +47,7 @@ from pymedphys._imports import yaml
 
 STORE_BLOCK_START = re.compile(r"^\s*Store = {")
 TRIAL_ASSIGNMENT = re.compile(r"\s*Trial\s*=\s*")
+CLOSING_SUFFIX = re.compile(r"[\s};]*")
 AMBIGUOUS_TRIALS = "Unable to separate the trials in a Pinnacle text file"
 STORE_BLOCK_WITHOUT_END = (
     "Unable to find where a Store block ends in a Pinnacle text file"
@@ -68,7 +69,7 @@ def pinn_to_dict(filename, *, require_trial=False):
         if (
             len(data) > 1
             and STORE_BLOCK_START.search(first_line)
-            and _scan_line(first_line, False, False).balance > 0
+            and _store_depth(_scan_line(first_line, False, False).code) > 0
         ):
             raise ValueError(STORE_BLOCK_ON_FIRST_LINE)
         indices = _section_starts(data)
@@ -146,7 +147,6 @@ def _load_section(lines, *, require_trial):
 
 
 class _LineScan(NamedTuple):
-    balance: int
     in_string: bool
     in_comment: bool
     code: str
@@ -154,17 +154,14 @@ class _LineScan(NamedTuple):
 
 
 def _scan_line(line: str, in_string: bool, in_comment: bool) -> _LineScan:
-    """Count structural braces and identify text outside quotes and comments.
+    """Identify structural text outside quotes and comments.
 
-    Returns the number of ``{`` less the number of ``}``, leaving out those in
-    quoted strings and in ``/* ... */`` comments, and whether the line ends
-    inside a quoted string or a comment. A string or comment can run over
-    several lines, so a line starts in the state the previous line ended in.
+    A string or comment can span several lines, so a line starts in the
+    state the previous line ended in.
     A line can contain a comment and finish outside it. Track both facts
     so the YAML rewrite resumes on the next line, even after a one-line
     comment starting in column zero.
     """
-    balance = 0
     code = []
     has_comment = in_comment
     i = 0
@@ -189,12 +186,18 @@ def _scan_line(line: str, in_string: bool, in_comment: bool) -> _LineScan:
             in_string = True
         else:
             code.append(char)
-            if char == "{":
-                balance += 1
-            elif char == "}":
-                balance -= 1
         i += 1
-    return _LineScan(balance, in_string, in_comment, "".join(code), has_comment)
+    return _LineScan(in_string, in_comment, "".join(code), has_comment)
+
+
+def _store_depth(code: str, depth: int = 0) -> int:
+    """Find the outer Store close before a following opening can mask it."""
+    for brace in re.finditer(r"[{}]", code):
+        depth += 1 if brace[0] == "{" else -1
+        if depth == 0 and not CLOSING_SUFFIX.fullmatch(code, brace.end()):
+            # Skipping the rest of this line would discard a live field.
+            raise ValueError(STORE_BLOCK_WITHOUT_END)
+    return depth
 
 
 class _TrialHeaders:
@@ -268,7 +271,7 @@ def _convert_section(data):
         # a block is refused. Dropping the start of a continued comment or
         # string would expose its remaining lines as fields in the parent.
         if store_depth > 0:
-            store_depth += scan.balance
+            store_depth = _store_depth(scan.code, store_depth)
             indent = len(re.match(r"^\s*", line).group())
             if store_depth < 0 or (
                 store_depth == 0
@@ -280,13 +283,13 @@ def _convert_section(data):
         if not (
             line_starts_in_string or line_starts_in_comment
         ) and STORE_BLOCK_START.search(line):
-            if scan.balance > 0:
-                store_depth = scan.balance
+            depth = _store_depth(scan.code)
+            if depth > 0:
+                store_depth = depth
                 store_indent = len(re.match(r"^\s*", line).group())
-                continue
-            if in_string or in_block_comment:
+            elif in_string or in_block_comment:
                 raise ValueError(STORE_BLOCK_WITHOUT_END)
-            # Leave self-contained one-line blocks to the existing rewrite.
+            continue
 
         # Dropping a line that also contains a beam header could attach
         # its fields to the previous beam. Only skip whole comment lines.
@@ -303,6 +306,14 @@ def _convert_section(data):
         # Dropping an opening quote can expose the next line as a field.
         if headers.count and in_string and not line_starts_in_string and "}" in line:
             raise ValueError(AMBIGUOUS_TRIALS)
+
+        # The rewrite discards closing lines. A second beam can replace
+        # the first if its opening is lost, even without a Store between
+        # them. Also protect a scalar assignment just before the close.
+        if headers.count and "}" in scan.code:
+            before, _, after = scan.code.partition("}")
+            if not CLOSING_SUFFIX.fullmatch(after) or "=" in before.rsplit("{", 1)[-1]:
+                raise ValueError(AMBIGUOUS_TRIALS)
 
         # Get the indentation of this line
         thisIndent = len(re.match(r"^\s*", line).group())

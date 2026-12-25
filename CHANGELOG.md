@@ -695,9 +695,11 @@ stored as zeros count towards the mean.
   also stops if a continued comment or discarded opening quote could
   make text look like a prescription. Reading resumes after a whole-line
   comment in the first column, which could previously hide later beams.
-  A comment on a beam header or field raises `ValueError`. Recheck the
-  beam count and prescription links. Obtain a fresh export from Pinnacle
-  if the trial boundaries are unclear.
+  A comment on a beam header or field raises `ValueError`. A beam
+  opening on the closing line of a Store or another beam could also
+  disappear. The reader now stops before selecting a trial in that case.
+  Recheck the beam count and prescription links. Obtain a fresh export
+  from Pinnacle if the trial boundaries are unclear.
   [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - **Pinnacle text.** Image headers and `plan.roi` now use ISO 8859-1
   (Latin-1) on every platform. A Latin-1 `é` survives export. UTF-8

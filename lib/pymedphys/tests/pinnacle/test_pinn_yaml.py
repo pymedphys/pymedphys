@@ -149,6 +149,10 @@ def test_store_block_from_issue_is_skipped(tmp_path):
         pytest.param("Store = { };\n", id="one-line"),
         pytest.param("Store = { }; };\n", id="one-line-closing-more"),
         pytest.param(
+            "Store = {\n  At .A = SimpleString {\n  }; At .B = SimpleString {\n  };\n};\n",
+            id="joined-entries-within-store",
+        ),
+        pytest.param(
             'Store = {\n  At .Note = SimpleString {\n    String = "a { b";\n  };\n};\n',
             id="brace-in-string",
         ),
@@ -436,6 +440,61 @@ def test_ambiguous_comment_cannot_hide_a_beam(tmp_path, comment):
     plan = PinnaclePlan(SimpleNamespace(images=[], logger=Mock()), tmp_path, {})
 
     with pytest.raises(ValueError, match="separate the trials"):
+        _ = plan.trials
+    assert plan.active_trial is None
+
+
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("comment", ["", " /* note */"])
+@pytest.mark.parametrize("after_store", [False, True])
+def test_a_close_cannot_hide_the_following_beam(tmp_path, after_store, comment, named):
+    second = '    Beam ={\n      Name = "2";'
+    template = TWO_TRIALS_WITH_LISTS
+    if after_store:
+        template = template.replace(second, "    STORE\n" + second)
+    path = _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+    source = SimpleNamespace(images=[], logger=Mock())
+    plan = PinnaclePlan(source, tmp_path, {})
+    if named:
+        plan.active_trial = "Trial_1"
+    first, other = plan.trials
+    assert plan.active_trial is first
+    assert [(b["Name"], b["PrescriptionName"]) for b in first["BeamList"]] == [
+        ("1", "rx"),
+        ("2", "rx"),
+    ]
+    assert [(b["Name"], b["PrescriptionName"]) for b in other["BeamList"]] == [
+        ("3", "rx")
+    ]
+
+    text = path.read_text(encoding="latin-1")
+    joined = text.replace("};\n" + second, "};" + comment + " " + second.lstrip())
+    assert joined != text
+    path.write_text(joined, encoding="latin-1", newline="\n")
+    plan = PinnaclePlan(source, tmp_path, {})
+    with pytest.raises(ValueError, match="Store block ends|separate the trials"):
+        if named:
+            plan.active_trial = "Trial_1"
+        else:
+            _ = plan.trials
+    assert plan.active_trial is None
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        "Store = { }; NumberOfFractions = 25;",
+        "Store = {\n    }; NumberOfFractions = 25;",
+        "Store = {\n      At .Pm = StringKeyDict {\n      }; }; NumberOfFractions = 25;",
+        "NumberOfFractions = 25; };",
+        "}; NumberOfFractions = 25;",
+    ],
+)
+def test_a_discarded_close_cannot_hide_a_prescription_field(tmp_path, boundary):
+    template = ONE_TRIAL.replace("    NumberOfFractions = 25;", "    " + boundary)
+    _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+    plan = PinnaclePlan(SimpleNamespace(images=[], logger=Mock()), tmp_path, {})
+    with pytest.raises(ValueError, match="Store block ends|separate the trials"):
         _ = plan.trials
     assert plan.active_trial is None
 

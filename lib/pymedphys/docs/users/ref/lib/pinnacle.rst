@@ -65,7 +65,13 @@ A whole-line comment between beams can span several lines if it starts
 in the first column. Reading resumes after the closing line. A comment
 that shares a line with a beam field or header raises ``ValueError``.
 Previously a comment could hide the rest of the beams in that trial.
-Recheck the number of beams and their prescription links.
+
+A closing brace and the next beam must be on separate lines. If a Store
+or a beam ends on the line where the next beam starts, the reader raises
+``ValueError`` before selecting a trial. Otherwise it could skip a whole
+beam while leaving a plausible list. The same check protects prescription
+fields on closing lines. Recheck the number of beams and their
+prescription links.
 
 In earlier versions a commented-out trial with the same name as a real
 trial could supply its prescription when selected by name. Check the
