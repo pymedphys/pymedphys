@@ -21,13 +21,20 @@ from . import utility
 
 def read_patient_name(patient_directory):
     patient_directory = pathlib.Path(patient_directory)
-    patient_id = str(patient_directory.name).split("~")[1]
+    parts = patient_directory.name.split("~", maxsplit=1)
+    if len(parts) != 2 or not parts[1]:
+        raise ValueError("Invalid Monaco patient directory name")
+
+    patient_id = parts[1]
     demographic_file = patient_directory.joinpath(f"demographic.{patient_id}")
 
-    if not demographic_file.exists():
-        raise ValueError(
-            f"Could not find demographic file at the location {str(demographic_file)}"
-        )
+    # A clinical archive may contain symlinked files. Do not let an alias
+    # substitute another patient's demographic record or escape the selected
+    # directory. Keep full patient paths and IDs out of diagnostic messages.
+    if demographic_file.is_symlink() or not demographic_file.is_file():
+        raise ValueError("Monaco demographic file is missing or unsafe")
+    if demographic_file.resolve().parent != patient_directory.resolve():
+        raise ValueError("Monaco demographic file is outside the patient directory")
 
     read_monaco_file = utility.create_read_monaco_file()
 
