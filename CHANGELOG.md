@@ -143,6 +143,15 @@ scale of individual changes.**
   peak from 32.10 to 22.16 Gy. Recover all grids and repeat the export
   in a clean directory. New dose files include the required Part 10
   file meta information group length and version.
+- **Pinnacle Store blocks.** Check the trials, beams, and prescription
+  against the original plan. In 0.41.0, a brace in a comment or a
+  quoted value could let fields from a Store block enter the enclosing
+  record. A leading blank line, a one-line Store block, a comment on
+  a trial header, or two trials sharing a line could hide a trial or
+  change which prescription was selected. Even a trial inside a comment
+  could be selected by name. Verify the trial order and fraction counts.
+  Repeat affected exports from the unedited original.
+  [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - **Pinnacle structures.** Check earlier exports for missing or garbled
   accents and `?` in ROI names. Verify the image header and try saved
   filters on a test export. A changed name can omit a wanted structure
@@ -691,6 +700,30 @@ stored as zeros count towards the mean.
   dose rates in gray raise an error. The viewer skips structures
   without a verified common CT frame.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **Pinnacle Store blocks.** `pymedphys pinnacle export` and
+  `PinnacleExport` now skip unused `Store = {` blocks in the layout
+  reported in [issue #1555](https://github.com/pymedphys/pymedphys/issues/1555).
+  In 0.41.0 these could prevent export. Keep the original file intact.
+  A multiline block must begin after the first line and close before
+  the last. A missing or ambiguous end, including a trailing comment
+  that continues past the closing line, raises `ValueError`. So does
+  a section of `plan.Trial` without exactly one top-level `Trial`
+  before and after conversion. A repeated opening inside a comment, quoted
+  value, or nested record cannot start a separate trial. The reader
+  also stops if a continued comment or discarded opening quote could
+  make text look like a prescription. Reading resumes after a whole-line
+  comment in the first column, which could previously hide later beams.
+  A comment on a beam header or field raises `ValueError`. A beam
+  opening on the closing line of a Store or another beam could also
+  disappear. The reader now stops before selecting a trial in that case,
+  including when the opening is on the last line of the file. A second
+  prescription could replace the first one's fraction count when its
+  opening shared a line with an empty property. The reader refuses
+  joined assignments and keeps braces and equals signs in quoted names
+  so that distinct trials stay distinct. Recheck the selected trial,
+  beam counts, prescription links, and fractions. Obtain a fresh export
+  from Pinnacle if the trial boundaries are unclear.
+  [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - **Pinnacle text.** Image headers and `plan.roi` now use ISO 8859-1
   (Latin-1) on every platform. A Latin-1 `é` survives export. UTF-8
   `é` reads as `Ã©`. In ROI names bytes `0x80` to `0x9F` become `?`
@@ -1299,6 +1332,10 @@ remote catalogue and archive reads.
   those SciPy inferred in 0.41.0 from the data and the test point.
   The initial fit already used these bounds.
   [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255)
+- [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+  made it possible to export Pinnacle trials containing unused Store
+  blocks and tested that the surrounding prescriptions and beams survive.
+  [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - [Jeffrey D. Cooney](https://github.com/jdotc1) disabled disk caching in
   the RT viewer and made the dose summation app stop at the first
   patient ID mismatch. The Monaco archive filter now
