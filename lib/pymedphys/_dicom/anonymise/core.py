@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2019, 2026 Matthew Jennings
 # Copyright (C) 2020 Stuart Swerdloff, Simon Biggs
 # Copyright (C) 2018 Matthew Jennings, Simon Biggs
@@ -13,18 +14,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import fnmatch
 import functools
 import json
 import logging
+import os
 from copy import copy  # , deepcopy
-from glob import glob
 from os.path import abspath, basename, dirname
 from os.path import join as pjoin
+from pathlib import Path
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
 
 from pymedphys._dicom.anonymise import strategy
+from pymedphys._dicom.anonymise.diagnostics import redacted_pydicom_diagnostics
 from pymedphys._dicom.constants import (
     DICOM_SOP_CLASS_NAMES_MODE_PREFIXES,
     NotInBaselineError,
@@ -326,9 +330,10 @@ def is_anonymised_directory(dirpath, ignore_private_tags=False):
     ``*.dcm`` in a directory hold only empty or dummy values.
 
     This function applies ``is_anonymised_file`` to files matching
-    ``*.dcm`` in the directory and its subdirectories. Matching follows
-    Python's ``glob`` rules, including case-insensitive matching on
-    Windows; other files are not checked. It is very likely to return
+    ``*.dcm`` in the directory and its subdirectories. The supplied
+    directory is treated literally, including any glob metacharacters.
+    The audit includes dot-prefixed files and directories. Suffix
+    matching is case-insensitive on Windows. It is very likely to return
     ``False`` for files processed by a different tool.
 
     ``True`` does not mean that the data cannot identify anyone. The
@@ -357,16 +362,48 @@ def is_anonymised_directory(dirpath, ignore_private_tags=False):
     -------
     is_anonymised : ``bool``
         ``True`` if ``is_anonymised_file`` is ``True`` for every file
-        checked, ``False`` otherwise.
+        checked, including when an accessible tree has no matches.
+        A missing or unreadable directory, a linked child directory,
+        or a linked or unreadable DICOM file gives ``False``. This includes
+        a missing DICOM file header. This check does not validate file
+        completeness or DICOM conformance.
     """
-    is_anonymised = True
-    dicom_filepaths = glob(str(dirpath) + "/**/*.dcm", recursive=True)
 
-    for dicom_filepath in dicom_filepaths:
-        if not is_anonymised_file(
-            dicom_filepath, ignore_private_tags=ignore_private_tags
+    def raise_walk_error(error):
+        raise error
+
+    # Select files in the walk that reports errors. A second search can
+    # silently omit a directory that becomes inaccessible between walks.
+    try:
+        for current_dir, directory_names, file_names in os.walk(
+            dirpath, followlinks=False, onerror=raise_walk_error
         ):
-            is_anonymised = False
-            break
+            current = Path(current_dir)
+            for name in directory_names:
+                child = current / name
+                if child.is_symlink() or child.is_junction():
+                    return False
+            for name in fnmatch.filter(file_names, "*.dcm"):
+                path = current / name
+                if path.is_symlink() or not path.is_file():
+                    return False
+                if not _audit_file(path, ignore_private_tags):
+                    return False
+    except OSError:
+        return False
 
-    return is_anonymised
+    return True
+
+
+def _audit_file(path: Path, ignore_private_tags: bool) -> bool:
+    """A directory cannot pass its audit if decoding a selected file fails."""
+    with redacted_pydicom_diagnostics():
+        try:
+            return is_anonymised_file(path, ignore_private_tags=ignore_private_tags)
+        except (
+            EOFError,
+            ValueError,
+            pydicom.errors.InvalidDicomError,
+            pydicom.errors.BytesLengthException,
+        ):
+            return False

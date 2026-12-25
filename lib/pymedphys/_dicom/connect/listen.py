@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020 University of New South Wales & Ingham Institute
 # Copyright (C) 2020 Stuart Swerdloff and Simon Biggs
@@ -15,14 +16,17 @@
 # limitations under the License.
 
 import logging
+import os
 import pathlib
 import signal
 import sys
 import tempfile
+import time
 import uuid
 
 from pymedphys._imports import pydicom, pynetdicom
 
+from pymedphys._dicom.anonymise.diagnostics import redacted_pydicom_diagnostics
 from pymedphys._dicom.connect.base import DicomConnectBase
 from pymedphys._dicom.constants.core import DICOM_SOP_CLASS_NAMES_MODE_PREFIXES
 from pymedphys._utilities.filesystem import encode_file_name
@@ -85,8 +89,6 @@ class DicomListener(DicomConnectBase):
         # The application entity
         self.ae = None
 
-        logging.debug("Will store files received in: %s", self.storage_directory)
-
     def start(self):
         """Start the listener.
 
@@ -143,6 +145,21 @@ class DicomListener(DicomConnectBase):
             self.on_released_callback(self.association_directory)
 
     def on_c_store(self, event):
+        status = pydicom.Dataset()
+        try:
+            with redacted_pydicom_diagnostics():
+                self._store(event)
+        except (OSError, ValueError, RuntimeError, pydicom.errors.InvalidDicomError):
+            # Do not pass a filesystem exception with its path to pynetdicom.
+            logging.error("Could not store DICOM object. Check the storage directory.")
+            status.ErrorComment = "SCP internal error - Unable to store file"
+            status.Status = 0xA700
+        else:
+            logging.info("DICOM object received")
+            status.Status = 0x0000
+        return status
+
+    def _store(self, event):
         dataset = event.dataset
 
         try:
@@ -161,35 +178,17 @@ class DicomListener(DicomConnectBase):
                 mode_prefix, encode_file_name(dataset.SOPInstanceUID)
             )
         )
-        filepath = series_dir.joinpath(filename)
+        target = series_dir.joinpath(filename)
+        transfer_syntax = event.context.transfer_syntax
+        filepath = self._destination(target, dataset, transfer_syntax)
+        if filepath is None:
+            return
 
-        status_ds = pydicom.Dataset()
-        status_ds.Status = 0x0000
-
-        if filepath.exists():
-            # If the file already exists, open it up and compare the contents
-            # (converting to JSON string to perform comparison)
-            existing_ds = pydicom.dcmread(filepath)
-
-            if not existing_ds.to_json() == dataset.to_json():
-                # If the contents don't match, save conflicting incoming file in an
-                # "orphan" sub-directory.
-
-                # Just give the file a unique name in the orphan directory
-                filename = str(uuid.uuid4())
-                filepath = series_dir.joinpath("orphan", filename)
-                filepath.parent.mkdir(exist_ok=True)
-
-                logging.warning(
-                    "DICOM file exists, storing in orphan directory: %s", filename
-                )
-
-        context = event.context
         meta = pydicom.Dataset()
         meta.MediaStorageSOPClassUID = dataset.SOPClassUID
         meta.MediaStorageSOPInstanceUID = dataset.SOPInstanceUID
         meta.ImplementationClassUID = pynetdicom.PYNETDICOM_IMPLEMENTATION_UID
-        meta.TransferSyntaxUID = context.transfer_syntax
+        meta.TransferSyntaxUID = transfer_syntax
 
         # The following is not mandatory, set for convenience
         meta.ImplementationVersionName = pynetdicom.PYNETDICOM_IMPLEMENTATION_VERSION
@@ -200,29 +199,95 @@ class DicomListener(DicomConnectBase):
             {},
             file_meta=meta,
             preamble=b"\0" * 128,
-            is_implicit_VR=context.transfer_syntax.is_implicit_VR,
-            is_little_endian=context.transfer_syntax.is_little_endian,
+            is_implicit_VR=transfer_syntax.is_implicit_VR,
+            is_little_endian=transfer_syntax.is_little_endian,
         )
         file_ds.update(dataset)
 
-        try:
-            # `enforce_file_format` ensures that a compliant File Meta
-            # Information Header is written
-            file_ds.save_as(filepath, enforce_file_format=True)
-            status_ds.Status = 0x0000  # Success
+        # Close a complete private file before making it visible at its
+        # destination. The context removes the staging name even on failure.
+        with tempfile.NamedTemporaryFile(
+            dir=filepath.parent, prefix=".pymedphys-", delete_on_close=False
+        ) as output:
+            file_ds.save_as(output, enforce_file_format=True)
+            output.close()
+            staged = pathlib.Path(output.name)
+            try:
+                _install_stored_object(staged, filepath)
+            except FileExistsError:
+                if filepath != target:
+                    raise
+                # Another association installed a complete file first.
+                # Compare it just as we would on a later retransmission.
+                retry = self._destination(target, dataset, transfer_syntax)
+                if retry is not None:
+                    _install_stored_object(staged, retry)
 
-            logging.info("DICOM object received: %s", filepath)
-        except OSError:
-            logging.error("Could not write file to specified directory:")
-            logging.error("    %s", filepath)
-            logging.error(
-                "Directory may not exist or you may not have write permission"
+    def _destination(
+        self,
+        filepath: pathlib.Path,
+        dataset: "pydicom.dataset.Dataset",
+        transfer_syntax: str,
+    ) -> pathlib.Path | None:
+        """Choose the storage path, or return None for a valid duplicate."""
+        if filepath.is_symlink():
+            raise ValueError("Unsafe DICOM storage path.")
+
+        if filepath.exists():
+            if not filepath.is_file():
+                raise ValueError("Expected a regular DICOM file.")
+            existing_ds = pydicom.dcmread(filepath)
+            if existing_ds.to_json() == dataset.to_json():
+                stored_meta = existing_ds.file_meta
+                if (
+                    stored_meta.get("MediaStorageSOPClassUID") != dataset.SOPClassUID
+                    or stored_meta.get("MediaStorageSOPInstanceUID")
+                    != dataset.SOPInstanceUID
+                ):
+                    raise ValueError("Inconsistent stored DICOM file metadata.")
+                # Dataset JSON omits the transfer syntax and keeps the raw
+                # bytes of OW values. A byte-order change can change the dose.
+                if _same_native_byte_order(
+                    stored_meta.get("TransferSyntaxUID"), transfer_syntax
+                ):
+                    return None
+
+            orphan = filepath.parent / "orphan"
+            if (
+                orphan.is_symlink()
+                or orphan.is_junction()
+                or not orphan.resolve().is_relative_to(self.storage_directory.resolve())
+            ):
+                raise ValueError("Unsafe DICOM conflict directory.")
+            orphan.mkdir(exist_ok=True)
+            filepath = orphan / str(uuid.uuid4())
+            logging.warning(
+                "Storing a conflicting DICOM object in the orphan directory"
             )
 
-            status_ds.ErrorComment = "SCP internal error - Unable to write file"
-            status_ds.Status = 0xA700  # Failed - Out of Resources - IOError
+        return filepath
 
-        return status_ds
+
+def _same_native_byte_order(stored: str | None, incoming: str) -> bool:
+    """Compare only the native encodings negotiated by this listener."""
+    little_endian = (
+        pydicom.uid.ImplicitVRLittleEndian,
+        pydicom.uid.ExplicitVRLittleEndian,
+        pydicom.uid.DeflatedExplicitVRLittleEndian,
+    )
+    return (stored in little_endian and incoming in little_endian) or (
+        stored == incoming == pydicom.uid.ExplicitVRBigEndian
+    )
+
+
+def _install_stored_object(staged: pathlib.Path, destination: pathlib.Path) -> None:
+    """Install a complete object without replacing a competing file or link."""
+    if os.name == "nt":
+        # On Windows rename fails when the destination exists.
+        staged.rename(destination)
+    else:
+        # POSIX rename can replace an existing destination.
+        destination.hardlink_to(staged)
 
 
 def listen_cli(args):
@@ -253,4 +318,4 @@ def listen_cli(args):
     signal.signal(signal.SIGTERM, handler_stop_signals)
 
     while True:
-        pass
+        time.sleep(1)

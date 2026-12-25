@@ -311,8 +311,10 @@ def anonymise_directory(
     r"""Apply ``anonymise_file`` to files matching ``*.dcm`` in a directory
     and its subdirectories.
 
-    Matching follows Python's ``glob`` rules, including case-insensitive
-    matching on Windows. Other files are not processed.
+    The supplied directory is literal. The recursive search below it
+    follows Python's ``glob`` rules, including case-insensitive matching
+    on Windows. It skips dot-prefixed names and follows directory links.
+    Check the input tree before requesting deletion of originals.
 
     With ``output_dirpath``, the output keeps the source folder structure,
     so folder names, which may include
@@ -392,7 +394,12 @@ def anonymise_directory(
     dicom_dirpath = str(dicom_dirpath)
 
     # Sorted so that the file numbers in log messages are reproducible.
-    dicom_filepaths = sorted(glob(dicom_dirpath + "/**/*.dcm", recursive=True))
+    if not dicom_dirpath:
+        raise ValueError("A DICOM input directory is required.")
+    dicom_filepaths = sorted(
+        os.path.join(dicom_dirpath, name)
+        for name in glob("**/*.dcm", root_dir=dicom_dirpath, recursive=True)
+    )
     failing_filepaths = []
     anon_filepaths = []
     errors = []
