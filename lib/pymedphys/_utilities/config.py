@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2018 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,6 +16,7 @@
 
 import json
 import os
+import pathlib
 
 
 def get_gantry_tolerance(index, file_hash, config):
@@ -83,9 +85,26 @@ def get_sql_servers_list(config):
     return sql_servers_list
 
 
-def get_filepath(index, config, filehash):
-    data_directory = get_data_directory(config)
-    relative_path = index[filehash]["filepath"]
-    filepath = os.path.abspath(os.path.join(data_directory, "indexed", relative_path))
+def confined_index_path(indexed_directory, relative_path):
+    """Resolve a previously indexed logfile within its designated data tree.
 
-    return filepath
+    Index JSON can be imported from older deployments. Reject entries that
+    would cause a hash check to read a file outside the indexed directory.
+    """
+    root = pathlib.Path(indexed_directory).resolve()
+    path = pathlib.Path(relative_path)
+    if path.drive and path.drive.casefold() != root.drive.casefold():
+        raise ValueError("Existing logfile path resolves outside the indexed directory")
+    try:
+        resolved = (root / path).resolve()
+    except (OSError, RuntimeError, ValueError):
+        raise ValueError("Invalid indexed logfile path") from None
+    if not resolved.is_relative_to(root):
+        raise ValueError("Existing logfile path resolves outside the indexed directory")
+    return str(resolved)
+
+
+def get_filepath(index, config, filehash):
+    """Resolve an indexed logfile without allowing escapes from the index tree."""
+    indexed_root = pathlib.Path(get_data_directory(config), "indexed")
+    return confined_index_path(indexed_root, index[filehash]["filepath"])
