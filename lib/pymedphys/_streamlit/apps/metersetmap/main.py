@@ -579,16 +579,16 @@ def _report_headers(reference, evaluation) -> tuple[str, str | None]:
             f"Evaluation: {evaluation['identifier']}"
         )
 
-    if "patient_name" not in reference:
+    if reference.get("patient_name") is None:
         return header(), None
 
-    name = reference["patient_name"]
-    if reference.get("patient_name_from_dicom"):
-        # The browser and Matplotlib need not have the same fonts.
-        properties = font_manager.FontProperties(size=21)
-        font = font_manager.get_font(font_manager.findfont(properties))
-        if any(not font.get_char_index(ord(char)) for char in name):
-            return header("(name unavailable in report font)"), None
+    # Font coverage depends on the displayed label, regardless of which
+    # input supplied it. Only the DICOM reader interprets name groups.
+    name = str(reference["patient_name"])
+    properties = font_manager.FontProperties(size=21)
+    font = font_manager.get_font(font_manager.findfont(properties))
+    if any(not font.get_char_index(ord(char)) for char in name):
+        return header("(name unavailable in report font)"), None
 
     return header(name), header("(name too long for report)")
 

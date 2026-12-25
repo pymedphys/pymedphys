@@ -177,7 +177,7 @@ def test_readable_surnames_in_saved_reports(tmp_path, monkeypatch, family, names
             method = methods[index]
             plan = _import_plan(tmp_path, monkeypatch, name, method)
             report = _save_report(tmp_path / f"plan-{index}", plan, expected)
-            control = dict(plan, patient_name=expected, patient_name_from_dicom=False)
+            control = dict(plan, patient_name=expected)
             headers, _ = _save_report(tmp_path / f"control-{index}", control, expected)
             for actual, reference in zip(report[0], headers):
                 np.testing.assert_array_equal(actual, reference)
@@ -354,11 +354,32 @@ def test_report_shows_the_whole_name_or_a_notice(
         plan = _import_plan(tmp_path, monkeypatch, raw, "File upload")
         assert plan["patient_name"] == label
         headers, results = _save_report(tmp_path / "plan", plan, expected)
-        control = dict(plan, patient_name=expected, patient_name_from_dicom=False)
+        control = dict(plan, patient_name=expected)
         reference, baseline = _save_report(tmp_path / "control", control, expected)
         for actual, wanted in zip(headers, reference):
             np.testing.assert_array_equal(actual, wanted)
         assert results == baseline
+
+
+@pytest.mark.parametrize("source", ["Monaco", "MOSAIQ"])
+def test_unavailable_font_notice_for_a_native_reference(tmp_path, monkeypatch, source):
+    # The reference uses the same synthetic delivery but a native name
+    # already supplied by the input method, without DICOM component groups.
+    plan = _import_plan(tmp_path, monkeypatch, "Example", "File upload")
+    native = {
+        "deliveries": plan["deliveries"],
+        "identifier": source,
+        "patient_id": plan["patient_id"],
+        "patient_name": "山田, 太郎",
+    }
+    notice = "(name unavailable in report font)"
+    with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
+        headers, results = _save_report(tmp_path / "native", native, notice)
+        control = dict(native, patient_name=notice)
+        expected, baseline = _save_report(tmp_path / "control", control, notice)
+    for actual, wanted in zip(headers, expected):
+        np.testing.assert_array_equal(actual, wanted)
+    assert results == baseline
 
 
 @pytest.mark.filterwarnings("error:Glyph .* missing from font")

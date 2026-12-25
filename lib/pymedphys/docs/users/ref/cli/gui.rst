@@ -96,8 +96,10 @@ header are literal text. If rendering fails, the app withholds both
 report files and gives a message without the identifying labels.
 
 The browser and the report can use different fonts. If the report's
-primary font lacks a character in the DICOM name, the PNG and PDF show
-``(name unavailable in report font)`` in its place.
+primary font lacks a character in the name, the PNG and PDF show
+``(name unavailable in report font)`` in its place. This applies to all
+reference inputs, including native Monaco and MOSAIQ names. Only DICOM
+names use the component groups described above.
 The PDF embeds the selected font even when Matplotlib is configured
 to use only the 14 core PDF fonts. Those fonts can turn different
 characters into identical question marks.

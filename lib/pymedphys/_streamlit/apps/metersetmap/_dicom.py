@@ -205,7 +205,6 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
         "site": monaco_site,
         "patient_id": patient_id,
         "patient_name": patient_name,
-        "patient_name_from_dicom": True,
         "data_paths": data_paths,
         "identifier": identifier,
         "deliveries": deliveries,
