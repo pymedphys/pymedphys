@@ -6,6 +6,32 @@ Streamlit app selector. See :doc:`the installation guide <../../get-started/quic
 for environment setup. App-specific connections and configuration may also be
 required.
 
+Loading TRF logfiles
+--------------------
+
+MetersetMap and the experimental TRF Explorer accept up to 512 MiB per
+TRF file. This applies to uploads and to logfiles selected from the
+index. Streamlit can set a lower upload limit with
+``server.maxUploadSize`` (200 MB by default). It receives the upload
+before the app can check it. The server also needs memory for the
+decoded header and table of each selected file.
+
+If a file cannot be loaded, the app reports its position in the
+selection and stops. Check the original file, its size, and access
+permissions. Select a complete set of logs or another complete
+delivery source. Omitting part of a fraction can change the comparison.
+
+Rechecking an updated delivery
+------------------------------
+
+In 0.41.0 MetersetMap could keep an earlier delivery when a file was
+replaced or a Mosaiq field was corrected. Select the current records,
+verify their monitor units against the source, and repeat affected
+comparisons. The app now converts the supplied TRF, iCOM, Monaco TEL,
+and Mosaiq inputs each time it loads them. The full TRF header and
+table are read again too. Reruns may take longer. The app still caches
+calculated MetersetMaps and gamma results across sessions.
+
 Serving the apps
 ----------------
 
