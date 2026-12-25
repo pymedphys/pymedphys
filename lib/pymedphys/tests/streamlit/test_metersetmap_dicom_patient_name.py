@@ -238,6 +238,31 @@ def test_wide_names_keep_their_last_letter_in_both_reports(
     assert results == baseline
 
 
+@pytest.mark.parametrize("font_type", [3, 42])
+def test_pdf_core_fonts_cannot_substitute_the_same_character_for_two_names(
+    tmp_path, monkeypatch, font_type
+):
+    options = {
+        "font.family": "DejaVu Sans",
+        "pdf.use14corefonts": True,
+        "pdf.fonttype": font_type,
+    }
+    reports = []
+    with matplotlib.rc_context(options):
+        for index, name in enumerate(("Ω", "Δ")):
+            plan = _import_plan(
+                tmp_path, monkeypatch, "^^Middle==" + name, "File upload"
+            )
+            reports.append(_save_report(tmp_path / str(index), plan, name))
+            assert matplotlib.rcParams["pdf.use14corefonts"] is True
+            assert matplotlib.rcParams["pdf.fonttype"] == font_type
+
+    (first, results), (second, baseline) = reports
+    for a, b in zip(first, second):
+        assert not np.array_equal(a, b)
+    assert results == baseline
+
+
 def test_report_withholds_a_header_that_cannot_fit_even_without_a_name(
     tmp_path, monkeypatch
 ):
@@ -266,6 +291,7 @@ def test_report_error_keeps_identifiers_private(
     directory = tmp_path / "reports"
     before = plt.get_fignums()
     save = plt.Figure.savefig
+    pdf_core_fonts = []
 
     def fail(figure):
         header = next(
@@ -280,6 +306,8 @@ def test_report_error_keeps_identifiers_private(
             raise ValueError(header)
 
     def save_or_fail(figure, filename, **kwargs):
+        if filename.suffix == ".pdf":
+            pdf_core_fonts.append(matplotlib.rcParams["pdf.use14corefonts"])
         if filename.suffix == f".{failure}":
             fail(figure)
         save(figure, filename, **kwargs)
@@ -288,8 +316,11 @@ def test_report_error_keeps_identifiers_private(
     if failure in ("display", "glyph"):
         monkeypatch.setattr(st, "pyplot", fail)
 
-    with pytest.raises(RuntimeError, match="render the comparison report") as exc:
-        _save_report(directory, plan, plan["patient_name"])
+    with matplotlib.rc_context({"pdf.use14corefonts": True}):
+        with pytest.raises(RuntimeError, match="render the comparison report") as exc:
+            _save_report(directory, plan, plan["patient_name"])
+        assert matplotlib.rcParams["pdf.use14corefonts"] is True
+    assert pdf_core_fonts == ([] if failure == "png" else [False])
     assert exc.value.__context__ is None
     captured = capsys.readouterr()
     diagnostics = [caplog.text, captured.out, captured.err]

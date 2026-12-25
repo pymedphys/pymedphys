@@ -25,7 +25,7 @@ import warnings
 from contextlib import ExitStack
 from datetime import datetime
 
-from pymedphys._imports import font_manager, imageio
+from pymedphys._imports import font_manager, imageio, matplotlib
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import plt
@@ -600,7 +600,11 @@ def _save_reports(fig, images, staged_pdf):
     for axis in fig.axes:
         for collection in axis.collections:
             collection.set_rasterized(True)
-    fig.savefig(staged_pdf, dpi=_REPORT_DPI)
+    # PDF core fonts can silently replace a supported character with '?'.
+    # Embed the selected font while holding the plot lock, then restore
+    # the caller's settings even if the PDF backend raises.
+    with matplotlib.rc_context({"pdf.use14corefonts": False}):
+        fig.savefig(staged_pdf, dpi=_REPORT_DPI)
     st.write("## Results")
     st.pyplot(fig)
 

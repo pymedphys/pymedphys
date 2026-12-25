@@ -98,6 +98,9 @@ report files and gives a message without the identifying labels.
 The browser and the report can use different fonts. If the report's
 primary font lacks a character in the DICOM name, the PNG and PDF show
 ``(name unavailable in report font)`` in its place.
+The PDF embeds the selected font even when Matplotlib is configured
+to use only the 14 core PDF fonts. Those fonts can turn different
+characters into identical question marks.
 
 The report fits the whole header on the page by reducing the text size
 down to 10 points. If the name still does not fit, the PNG and PDF show

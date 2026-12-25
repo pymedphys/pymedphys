@@ -763,6 +763,8 @@ stored as zeros count towards the mean.
   the app uses another representation or shows `(no patient name)`.
   If the report's primary font lacks a character, the PNG and PDF
   show `(name unavailable in report font)` in place of the DICOM name.
+  The PDF embeds the selected font to keep distinct characters visible
+  even when `pdf.use14corefonts` is enabled.
   Dollar signs in the header are literal. The report reduces the text
   size or shows `(name too long for report)` to avoid cutting off a name.
   If the patient ID or plan labels cannot fit, neither report is saved.
