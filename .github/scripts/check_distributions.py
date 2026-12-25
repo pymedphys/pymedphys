@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -42,6 +43,7 @@ import dataclasses
 import datetime
 import email.parser
 import hashlib
+import http.client
 import json
 import os
 import platform
@@ -564,6 +566,10 @@ def _matches_distribution(filename: str, kind: str, version: str) -> bool:
     return filename == f"pymedphys-{version}.tar.gz"
 
 
+# Limit untrusted Simple API metadata before decoding or parsing it.
+MAX_INDEX_JSON_BYTES = 4 * 1024 * 1024
+
+
 def _published_url(
     index: PackageIndex,
     kind: str,
@@ -581,7 +587,18 @@ def _published_url(
     while True:
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                listing = json.load(response)
+                raw = response.read(MAX_INDEX_JSON_BYTES + 1)
+                if len(raw) > MAX_INDEX_JSON_BYTES:
+                    raise ValueError(
+                        "Package index JSON listing exceeds the size limit"
+                    )
+                # A sized HTTP read may return early at EOF even if the
+                # remaining Content-Length is positive and the JSON parses.
+                if isinstance(response, http.client.HTTPResponse) and response.length:
+                    raise OSError("Incomplete package index response")
+                listing = json.loads(raw)
+        except http.client.IncompleteRead:
+            raise OSError("Incomplete package index response") from None
         except urllib.error.HTTPError as error:
             # Not yet listed, or a transient index error: retry within wait.
             if error.code != 404 and error.code != 429 and error.code < 500:

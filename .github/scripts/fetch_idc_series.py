@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import http.client
 import pathlib
 import re
 import sys
@@ -44,16 +46,27 @@ _NAMESPACE = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _ATTEMPTS = 5
 _WORKERS = 16
+# S3 ListObjectsV2 returns at most 1000 keys; allow room for metadata/XML.
+_MAX_LISTING_BYTES = 8 << 20
 
 
-def _get(url: str, timeout: float = 120.0) -> bytes:
-    """The body of a GET, retried with a growing wait."""
+def _get(url: str, timeout: float = 120.0, *, max_bytes: int | None = None) -> bytes:
+    """The body of a GET, optionally capped for untrusted XML listings."""
     for attempt in range(_ATTEMPTS):
         try:
             # Only the fixed https bucket URL is ever opened.
             with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310
-                return response.read()
-        except OSError:
+                if max_bytes is None:
+                    return response.read()
+                data = response.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    raise ValueError("IDC object listing exceeds the size limit")
+                # A bounded read can stop before the declared length, even
+                # when the body so far contains a complete XML document.
+                if isinstance(response, http.client.HTTPResponse) and response.length:
+                    raise OSError("Incomplete IDC object listing")
+                return data
+        except (OSError, http.client.IncompleteRead):
             if attempt == _ATTEMPTS - 1:
                 raise
             time.sleep(2 ** (attempt + 1))
@@ -68,7 +81,12 @@ def keys(uuid: str) -> list[str]:
         query = {"list-type": "2", "prefix": f"{uuid}/"}
         if token:
             query["continuation-token"] = token
-        root = ET.fromstring(_get(BUCKET + "?" + urllib.parse.urlencode(query)))
+        root = ET.fromstring(
+            _get(
+                BUCKET + "?" + urllib.parse.urlencode(query),
+                max_bytes=_MAX_LISTING_BYTES,
+            )
+        )
         found += [key.text or "" for key in root.iter(f"{_NAMESPACE}Key") if key.text]
         truncated = root.findtext(f"{_NAMESPACE}IsTruncated") == "true"
         token = root.findtext(f"{_NAMESPACE}NextContinuationToken")
@@ -76,15 +94,34 @@ def keys(uuid: str) -> list[str]:
             return found
 
 
+def _safe_filename(name: str) -> bool:
+    """Allow a single ordinary filename, including when run on Windows."""
+    if not name or name.startswith(".") or name.endswith((" ", ".")):
+        return False
+    # Keep a component within 255 bytes on UTF-8 filesystems. This also
+    # limits its length to at most 255 UTF-16 code units on Windows.
+    if len(name.encode("utf-8")) > 255:
+        return False
+    if any(c in '<>:"/\\|?*' or ord(c) < 32 or ord(c) == 127 for c in name):
+        return False
+
+    # Windows checks the part before the first dot, ignoring trailing spaces.
+    stem = name.partition(".")[0].rstrip(" ").upper()
+    return not re.fullmatch(
+        r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]", stem
+    )
+
+
 def fetch(uuid: str, out: pathlib.Path) -> int:
     """Download one series into ``out / uuid``, and return its file count."""
     if not _UUID.fullmatch(uuid):
-        raise SystemExit(f"Not a series UUID: {uuid!r}.")
+        raise SystemExit("Not a series UUID.")
     folder = out / uuid
-    folder.mkdir(parents=True, exist_ok=False)
+    if folder.exists() or folder.is_symlink():
+        raise FileExistsError("The series destination already exists.")
     names = keys(uuid)
     if not names:
-        raise SystemExit(f"The bucket holds nothing for series {uuid}.")
+        raise SystemExit("The bucket holds nothing for this series.")
 
     # S3 keys are hierarchical; flattening them to basename can silently
     # overwrite another DICOM object. Check the *whole listing* before any
@@ -92,18 +129,16 @@ def fetch(uuid: str, out: pathlib.Path) -> int:
     seen: set[str] = set()
     for key in names:
         name = key.rsplit("/", 1)[-1]
-        if (
-            not key.startswith(f"{uuid}/")
-            or not name
-            or name.startswith(".")
-            or "/" in name
-            or "\\" in name
-        ):
-            raise SystemExit(f"Unexpected object name in series {uuid}.")
+        if not key.startswith(f"{uuid}/") or not _safe_filename(name):
+            raise SystemExit("Unexpected object name in series.")
         folded = name.casefold()
         if folded in seen:
-            raise SystemExit(f"Colliding object names in series {uuid}.")
+            raise SystemExit("Colliding object names in series.")
         seen.add(folded)
+
+    # A refused listing leaves nothing to clean up. Still require a new
+    # directory if another process created the destination during the listing.
+    folder.mkdir(parents=True, exist_ok=False)
 
     def download(key: str) -> None:
         name = key.rsplit("/", 1)[-1]

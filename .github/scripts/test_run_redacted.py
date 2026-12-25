@@ -9,8 +9,9 @@ import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from unittest import mock
 
-from run_redacted import CRASHED, code_location, run
+from run_redacted import CRASHED, _main, code_location, run
 
 SECRET = "SYNTHETIC-PATIENT-NAME"
 
@@ -23,6 +24,15 @@ def _quiet(main, arguments=()):
 
 
 class RunRedactedTests(unittest.TestCase):
+    def test_refusal_at_import_uses_the_same_fixed_diagnostic(self):
+        output = StringIO()
+        with (
+            mock.patch("importlib.import_module", side_effect=SystemExit(SECRET)),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(_main(["synthetic"]), 1)
+        self.assertEqual(output.getvalue(), "Command refused; message withheld.\n")
+
     def test_returns_the_status_of_main(self):
         self.assertEqual(_quiet(lambda arguments: 0), (0, ""))
         self.assertEqual(_quiet(lambda arguments: None), (0, ""))
@@ -33,17 +43,22 @@ class RunRedactedTests(unittest.TestCase):
         _quiet(seen.extend, ["--a", "b"])
         self.assertEqual(seen, ["--a", "b"])
 
-    def test_prints_a_refusal_which_quotes_no_value_by_contract(self):
+    def test_refusal_cannot_disclose_patient_data(self):
         def main(arguments):
-            raise SystemExit("the work directory must not exist")
+            raise SystemExit(arguments[0])
 
-        self.assertEqual(_quiet(main), (1, "the work directory must not exist\n"))
+        for message in (f"Cannot open /private/{SECRET}/plan.dcm", SECRET.encode()):
+            with self.subTest(kind=type(message)):
+                self.assertEqual(
+                    _quiet(main, [message]), (1, "Command refused; message withheld.\n")
+                )
 
     def test_keeps_a_numeric_exit(self):
         def main(arguments):
-            raise SystemExit(4)
+            raise SystemExit(*arguments)
 
-        self.assertEqual(_quiet(main), (4, ""))
+        self.assertEqual(_quiet(main, [4]), (4, ""))
+        self.assertEqual(_quiet(main), (0, ""))
 
     def test_a_crash_names_its_type_and_frames_but_no_message(self):
         def inner():
@@ -127,6 +142,53 @@ class RunRedactedTests(unittest.TestCase):
         self.assertIn("builtins.ValueError was raised at:", completed.stdout)
         # Each process buffers its own output, so either line may come first.
         self.assertCountEqual(kept.splitlines(), [SECRET, f"{SECRET} child"])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file permissions")
+    def test_private_stdout_file_is_owner_only_even_when_reused(self):
+        script = Path(__file__).with_name("run_redacted.py")
+        with tempfile.TemporaryDirectory() as directory:
+            module = Path(directory, "brief.py")
+            module.write_text(
+                f"def main(arguments):\n    print('{SECRET}')\n"
+                "    raise SystemExit('private-refusal')\n",
+                encoding="utf-8",
+            )
+            private = Path(directory, "stdout.log")
+            for preexisting in (False, True):
+                if preexisting:
+                    private.chmod(0o644)
+                result = subprocess.run(
+                    [sys.executable, script, "--private-stdout", private, "brief"],
+                    capture_output=True,
+                    cwd=directory,
+                    env={**os.environ, "PYTHONPATH": directory},
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, b"Command refused; message withheld.\n")
+                self.assertEqual(private.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(private.read_text(encoding="utf-8"), SECRET + "\n")
+
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "requires O_NOFOLLOW")
+    def test_refuses_a_link_before_running_the_module(self):
+        script = Path(__file__).with_name("run_redacted.py")
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory, "target")
+            target.write_bytes(b"unchanged")
+            link = Path(directory, SECRET)
+            link.symlink_to(target)
+            result = subprocess.run(
+                [sys.executable, script, "--private-stdout", link, "unavailable"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, CRASHED)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(
+                result.stderr, "Could not open private benchmark output.\n"
+            )
+            self.assertEqual(target.read_bytes(), b"unchanged")
 
     def test_code_locations_drop_installation_paths(self):
         self.assertEqual(

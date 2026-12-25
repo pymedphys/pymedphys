@@ -109,6 +109,56 @@ def needs(job: str) -> set[str]:
 
 
 class WorkflowContractTests(unittest.TestCase):
+    def test_auto_fix_hooks_run_before_the_push_token_is_supplied(self):
+        job = jobs("pre-commit.yml")["pre-commit"]
+        initial, retry = job.split("      - name: Reapply auto-fixes\n")
+        retry, push = retry.split("      - name: Push auto-fixes\n")
+        push = push.split("      - name: Fail if pre-commit found issues\n")[0]
+        self.assertNotIn("PUSH_TOKEN", initial + retry)
+        self.assertIn("PUSH_TOKEN:", push)
+        self.assertIn("pre-commit run --all-files", retry)
+        self.assertNotIn("pre-commit run", push)
+        guard = retry.split("        id:", 1)[0]
+        self.assertTrue(push.startswith(guard.rstrip() + " &&"))
+        self.assertIn("steps.pre-commit.outcome == 'failure'", guard)
+        self.assertIn("github.event_name == 'pull_request'", guard)
+        self.assertIn("head.repo.full_name == github.repository", guard)
+        self.assertIn("steps.prepare.outputs.changed == 'true'", push)
+        self.assertIn("git -c core.hooksPath=/dev/null commit ", retry)
+        git_commands = [
+            line.strip()
+            for line in push.splitlines()
+            if line.lstrip().startswith("git ")
+        ]
+        self.assertEqual(len(git_commands), 1)
+        self.assertTrue(
+            git_commands[0].startswith("git -c core.hooksPath=/dev/null push ")
+        )
+
+    def test_claude_checks_the_author_of_the_triggering_text(self):
+        job = jobs("claude.yml")["claude"]
+        condition = job.split("    runs-on:", 1)[0]
+        self.assertNotIn("allowed_non_write_users:", job)
+        events = re.findall(
+            r"github\.event_name == '(\w+)' &&.*?contains\(fromJSON\('([^']+)'\), "
+            r"github\.event\.(\w+)\.author_association\)",
+            condition,
+            re.DOTALL,
+        )
+        self.assertCountEqual(
+            [(event, subject) for event, _, subject in events],
+            [
+                ("issue_comment", "comment"),
+                ("pull_request_review_comment", "comment"),
+                ("pull_request_review", "review"),
+                ("issues", "issue"),
+            ],
+        )
+        for _, associations, _ in events:
+            self.assertCountEqual(
+                json.loads(associations), ["OWNER", "MEMBER", "COLLABORATOR"]
+            )
+
     def test_merge_groups_run_both_required_workflows(self):
         for filename, summary_id, name in (
             ("ci.yml", "summary", "CI Summary"),

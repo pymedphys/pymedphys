@@ -1282,6 +1282,21 @@ We thank the contributors whose work came together in
 
 We also thank the contributors who made these changes in separate pull requests.
 
+[Jeffrey D. Cooney](https://github.com/jdotc1) protected credentials and
+benchmark output, tightened the checks on downloaded files and listings,
+and made CI catch missing job results. He also restricted which mentions
+can start the Claude job.
+[PR #2706](https://github.com/pymedphys/pymedphys/pull/2706),
+[PR #2710](https://github.com/pymedphys/pymedphys/pull/2710),
+[PR #2711](https://github.com/pymedphys/pymedphys/pull/2711),
+[PR #2716](https://github.com/pymedphys/pymedphys/pull/2716),
+[PR #2723](https://github.com/pymedphys/pymedphys/pull/2723),
+[PR #2725](https://github.com/pymedphys/pymedphys/pull/2725),
+[PR #2727](https://github.com/pymedphys/pymedphys/pull/2727),
+[PR #2728](https://github.com/pymedphys/pymedphys/pull/2728),
+[PR #2729](https://github.com/pymedphys/pymedphys/pull/2729),
+[PR #2755](https://github.com/pymedphys/pymedphys/pull/2755)
+
 [Jeffrey D. Cooney](https://github.com/jdotc1) protected download and
 upload diagnostics, restricted cache names and permissions, and bounded
 remote catalogue and archive reads.
@@ -1390,15 +1405,40 @@ loading errors.
 - **[Contributor facing only]** CI and the security scan run no jobs on draft pull requests. Marking a pull request ready for review starts both on its current commit, and converting it back to a draft cancels any run in progress, so work in progress uses no Actions runners. The merge queue still runs every check before a change reaches `main`. [PR #2269](https://github.com/pymedphys/pymedphys/pull/2269)
 - **[Contributor facing only]** Merge-queue validation uses the quick Ubuntu/Python 3.14 unit matrix while retaining every integration, database and security check. Main, releases and PRs labelled `full-test` retain the full OS/Python matrix. This avoids repeating all 12 environments immediately before and after each merge; platform failures discovered on main are corrected or reverted there. [PR #2249](https://github.com/pymedphys/pymedphys/pull/2249)
 - **[Contributor facing only]** CI no longer runs on a push to `main`: the merge queue updates `main` to the commit its merge group already tested, and each merge's run had put the full OS/Python matrix's jobs ahead of the next merge group, which then reached the queue's two-hour limit. The full matrix, with every other CI check, runs on `main` each night at 15:37 UTC instead, and anyone with write access can start the same run on any branch from the **Actions** tab. A failure of the nightly or a manual run on `main` opens or comments on the "CI failed on main" issue, and a later run waits for a running nightly or manual run instead of cancelling it. The security scan still runs on each push to `main`, and no time limit changes. [PR #2591](https://github.com/pymedphys/pymedphys/pull/2591)
-- **[Contributor facing only]** The merge queue no longer loses runners to builds it has abandoned or to a selection step that chooses nothing. When the queue drops a merge group, because a group ahead of it failed or timed out, the new `Merge Queue Cleanup` workflow cancels that group's unfinished CI and security runs; until now they ran on for hours and held runners that the rebuilt groups needed, so those groups reached the queue's time limit in turn. Merge groups also skip the `changes` job of CI and the security scan, which always chose every check there, so their checks start without first waiting for a runner for it; the summaries require every check to run and pass in a merge group. Pull requests choose their checks as before. [PR #2686](https://github.com/pymedphys/pymedphys/pull/2686)
-- **[Contributor facing only]** [Jeffrey D. Cooney](https://github.com/jdotc1)
-  added checks for duplicate filenames in Imaging Data Commons downloads
-  and a 1 MiB limit on the TCIA index page read by the MIDI-B answer key
-  tool. The TCIA tests check that a response at the limit succeeds, an
-  oversized response fails without retrying, and both streams close.
+- **[Contributor facing only]** When a merge group drops out of the queue,
+  Merge Queue Cleanup cancels its unfinished CI and security runs. This
+  frees runners for groups that GitHub has to rebuild. The cleanup
+  credential applies only to the original API request. If a redirect
+  requires authentication, check the configured endpoint. Merge groups
+  skip change selection and run every required check. PRs still select
+  checks from the changed files.
+  [PR #2686](https://github.com/pymedphys/pymedphys/pull/2686),
+  [PR #2716](https://github.com/pymedphys/pymedphys/pull/2716)
+- **[Contributor facing only]** The Imaging Data Commons downloader checks
+  the whole series listing before downloading. Duplicate names, names
+  longer than 255 UTF-8 bytes, and names that Windows cannot safely store
+  stop the download on every platform.
+  It rejects XML listing pages over 8 MiB and retries incomplete replies.
+  A rejected listing leaves no series directory. Check the listing and
+  retry in the same location. Use a fresh destination after a partial download.
+  The MIDI-B answer-key tool limits TCIA index pages to 1 MiB, refuses
+  symbolic links and junctions at the root and inside received packages,
+  and opens SQLite filenames literally. Supply ordinary files in a
+  trusted directory.
   [PR #2680](https://github.com/pymedphys/pymedphys/pull/2680),
   [PR #2681](https://github.com/pymedphys/pymedphys/pull/2681),
-  [PR #2697](https://github.com/pymedphys/pymedphys/pull/2697)
+  [PR #2697](https://github.com/pymedphys/pymedphys/pull/2697),
+  [PR #2711](https://github.com/pymedphys/pymedphys/pull/2711),
+  [PR #2723](https://github.com/pymedphys/pymedphys/pull/2723),
+  [PR #2729](https://github.com/pymedphys/pymedphys/pull/2729)
+- **[Contributor facing only]** Run benchmark tools in a private directory
+  and keep standard error private. On POSIX, `--private-stdout` applies
+  owner-only permissions to new and reused logs. A final symbolic link
+  is refused where `O_NOFOLLOW` is supported. A text refusal during import
+  or execution prints `Command refused; message withheld.` and returns 1. Investigate
+  locally and keep the captured output out of public reports.
+  [PR #2727](https://github.com/pymedphys/pymedphys/pull/2727),
+  [PR #2728](https://github.com/pymedphys/pymedphys/pull/2728)
 - **[Contributor facing only]** Merge-group builds no longer run the de-identification corpus with the `dicom` extra alone or at the NumPy and pandas minimum versions. Those twelve jobs took most of each build's runner time, and the risks they check, a package missing from the extra or a behaviour that differs at the minimum versions, change with dependency inputs, so they now run nightly, on manual runs and releases, with the `full-test` label, and on pull requests that change dependency inputs, CI configuration, `_extras.py`, `_imports/` or `_vendor/`. The Ubuntu/Python 3.14 run still runs every corpus test on every pull request and merge group, and a new static test, run with every unit-test run, fails when DICOM code imports an optional package that neither the `dicom` extra nor the base install provides. The DICOM validation jobs' dicom3tools install now has time limits and three attempts, so a hung package-index download no longer holds the job to its time limit. [PR #2688](https://github.com/pymedphys/pymedphys/pull/2688)
 - **[Contributor facing only]** Merge groups no longer run the Windows and macOS tests of the CI tooling in `.github/scripts`; on 23 Nov 2026 a shortage of GitHub's macOS runners left one such job without a runner and dropped a merge group. Pull requests that change the tooling, main's nightly and manual runs, and releases still run them on both platforms, and Ubuntu's tooling tests still run in every merge group. [PR #2689](https://github.com/pymedphys/pymedphys/pull/2689)
 - **[Contributor facing only]** The unit tests' `ct-defacing-variants` part builds each of its module's runs on one pytest worker. Its tests move, unchanged, into two classes by the runs they share, and the part runs with `--dist loadscope`, which keeps each class on one worker, so only the defaced run that both classes compare with is built on both; with `worksteal`, both workers could build any of the runs, each taking minutes, which took the part past its 30-minute limit at the NumPy and pandas minimum versions. Every other part keeps `worksteal`, and no time limit changes. [PR #2692](https://github.com/pymedphys/pymedphys/pull/2692)
@@ -1639,7 +1679,16 @@ loading errors.
   minimum model and reasoning level.
   [PR #2076](https://github.com/pymedphys/pymedphys/pull/2076), [PR #2095](https://github.com/pymedphys/pymedphys/pull/2095),
   [PR #2844](https://github.com/pymedphys/pymedphys/pull/2844)
-- **[Contributor facing only]** CI now selects Python, documentation, tooling, and security checks from the complete tested pull request diff. Unknown inputs select every standard check; symlinks, submodules, or an unverifiable diff select every check; and the required summaries reject unexpected skips. Integration and database tests are cost-gated: besides running on `main` and on pull requests that carry their labels, they run only for inputs that no standard check validates, such as dependency metadata, CI configuration, packaging filters, slow tests, doctests, shared test data, and the release tooling. Policy tests keep the lists of slow-test and doctest modules equal to what a scan of the package finds. The step summary names the reason for each selected check, including the path behind any fallback. Jobs that need only tools, such as pre-commit, no longer install the scientific stack, and only jobs that use the downloaded test data restore its cache. [PR #2077](https://github.com/pymedphys/pymedphys/pull/2077)
+- **[Contributor facing only]** CI now selects Python, documentation, tooling, and security checks from the complete tested pull request diff. Unknown inputs select every standard check; symlinks, submodules, or an unverifiable diff select every check; and the required summaries reject unexpected skips. Integration and database tests are cost-gated: besides running on `main` and on pull requests that carry their labels, they run only for inputs that no standard check validates, such as dependency metadata, CI configuration, packaging filters, slow tests, doctests, shared test data, and the release tooling. Policy tests keep the lists of slow-test and doctest modules equal to what a scan of the package finds. The step summary names the reason for each selected check, including the
+  path behind any fallback. Tool-only jobs omit the scientific dependencies.
+  Downloaded data are restored only for jobs that use them. CI commits
+  auto-fixes before the push step receives its token and disables Git
+  hooks for both the commit and the push. A fix needs a fresh passing
+  run. An empty dependency mapping now fails the CI, security, or release
+  summary. Check the declared job dependencies if this happens.
+  [PR #2077](https://github.com/pymedphys/pymedphys/pull/2077),
+  [PR #2706](https://github.com/pymedphys/pymedphys/pull/2706),
+  [PR #2710](https://github.com/pymedphys/pymedphys/pull/2710)
 - **[Contributor facing only]** Added the design document for the DICOM
   de-identification engine that will replace `pymedphys.dicom.anonymise` and
   experimental pseudonymisation
@@ -1712,13 +1761,44 @@ loading errors.
   declared only Apache-2.0. Build with Hatchling 1.27 or later. The
   distribution check verifies the expression, declarations, and files.
   The vendored logging backport for Python 3.7 and earlier is removed. [PR #2063](https://github.com/pymedphys/pymedphys/pull/2063), [PR #2360](https://github.com/pymedphys/pymedphys/pull/2360), [PR #2515](https://github.com/pymedphys/pymedphys/pull/2515), [PR #2611](https://github.com/pymedphys/pymedphys/pull/2611)
-- **[Contributor facing only]** Publishing a GitHub release runs the Release workflow, which is the only way to publish to PyPI. It builds the wheel from the sdist, checks both archives, installs the wheel into a fresh virtual environment to check its imports and `pymedphys --version`, and fails unless the tag is `v` followed by the package version; integration builds run the same distribution check. Release validation runs in parallel with that single build, and publishing waits for every quality gate. After publishing, the workflow checks on Linux, Windows, and macOS that the files PyPI serves match the build and install cleanly, with the sdist built afresh; runs the test suite against the published wheel with dependencies resolved afresh from PyPI; uploads the GitHub release assets once the published files are verified, and reads them back; and fails its `Release Summary` unless every job succeeded. `check_distributions.py` runs the distribution checks locally, and its `--published` mode runs the post-publication checks, with `--tests` to run the test suite and `--summary` to write a report. [PR #1961](https://github.com/pymedphys/pymedphys/pull/1961), [PR #2060](https://github.com/pymedphys/pymedphys/pull/2060), [PR #2064](https://github.com/pymedphys/pymedphys/pull/2064), [PR #2074](https://github.com/pymedphys/pymedphys/pull/2074), [PR #2077](https://github.com/pymedphys/pymedphys/pull/2077)
+- **[Contributor facing only]** Publishing a GitHub release starts the
+  Release workflow, the only route to PyPI. Release validation and one
+  build run in parallel. The tag must be `v` followed by the package
+  version. The build checks the sdist and its wheel, installs the wheel
+  afresh, and checks imports and `pymedphys --version`. Integration
+  builds use the same distribution checks. Publishing waits for all gates.
+  The workflow verifies the published files against the build on Linux,
+  Windows, and macOS, installs both formats, builds from source, tests
+  the wheel with freshly resolved dependencies, and checks the GitHub
+  release assets after uploading them. The summary requires every job to
+  pass. Run `check_distributions.py` locally, adding `--published` for
+  the post-publication checks, `--tests` to run the suite, and `--summary`
+  for a report. If verification refuses a PyPI JSON listing larger than
+  4 MiB or a truncated response, check the index before retrying.
+  [PR #1961](https://github.com/pymedphys/pymedphys/pull/1961),
+  [PR #2060](https://github.com/pymedphys/pymedphys/pull/2060),
+  [PR #2064](https://github.com/pymedphys/pymedphys/pull/2064),
+  [PR #2074](https://github.com/pymedphys/pymedphys/pull/2074),
+  [PR #2077](https://github.com/pymedphys/pymedphys/pull/2077),
+  [PR #2725](https://github.com/pymedphys/pymedphys/pull/2725)
 - **[Contributor facing only]** The `pymedphys dev build` command has been
   removed. It drove a PyOxidizer and Electron desktop build whose Electron
   app, PyOxidizer configuration, and `build` extra had already been removed,
   so it could only fail.
   [PR #2053](https://github.com/pymedphys/pymedphys/pull/2053)
-- **[Contributor facing only]** Mentioning `@claude` in an issue, a pull request comment, or a review, as someone with write access, runs `anthropics/claude-code-action` with Claude Opus 5.5. It replaces the Claude Assistant workflow, which replied through Claude 3 Opus to any issue comment containing "claude". The workflow uses the action's default tools: it cannot run repository code or change `.github/workflows/`, and CI tests the commits it pushes. [PR #1928](https://github.com/pymedphys/pymedphys/pull/1928), [PR #1997](https://github.com/pymedphys/pymedphys/pull/1997), [PR #2071](https://github.com/pymedphys/pymedphys/pull/2071)
+- **[Contributor facing only]** A mention of `@claude` in an issue, comment,
+  or review can start the Claude Code job if the author is an owner,
+  member, or collaborator. On issue assignment the author is the original
+  issue writer. The action checks the human triggering the workflow for
+  write or admin access. A maintainer can request assistance in a new
+  comment. This replaces the Claude 3 Opus assistant that responded to
+  any issue comment containing “claude”. Claude Opus 5.5 uses the action’s
+  default tools. CI tests the commits it pushes. The action cannot run
+  repository code or modify `.github/workflows/`.
+  [PR #1928](https://github.com/pymedphys/pymedphys/pull/1928),
+  [PR #1997](https://github.com/pymedphys/pymedphys/pull/1997),
+  [PR #2071](https://github.com/pymedphys/pymedphys/pull/2071),
+  [PR #2755](https://github.com/pymedphys/pymedphys/pull/2755)
 - **[Contributor facing only]** Development uses uv instead of Poetry: `uv.lock` pins the development environment, `pymedphys dev propagate` exports the requirements files from it, and hatchling builds the package. Separate GitHub Actions workflows for unit and integration tests, linting, type checking, pre-commit, documentation, security scanning with pip-audit, Bandit, and zizmor, dependency updates, and releases replace the single `Library` workflow. [PR #1961](https://github.com/pymedphys/pymedphys/pull/1961), [PR #2034](https://github.com/pymedphys/pymedphys/pull/2034)
 - **[Contributor facing only]** The `lint` dependency group includes `mypy` and the `types-python-dateutil`, `types-PyYAML`, `types-requests`, `types-tabulate`, and `types-toml` stubs, so CI's advisory mypy check uses locked versions. The full unit-test matrix covers every supported Python version on Ubuntu, macOS, and Windows. Dependabot proposes grouped weekly updates of the GitHub Actions, and the weekly Python dependency-update workflow regenerates the derived files and runs the non-slow tests, the documentation build, and the wheel checks before opening its pull request. `SECURITY.md` says how to report a vulnerability. [PR #2037](https://github.com/pymedphys/pymedphys/pull/2037), [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
 

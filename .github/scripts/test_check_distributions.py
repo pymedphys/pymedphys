@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,6 +19,7 @@ import base64
 import contextlib
 import dataclasses
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -1102,6 +1104,57 @@ class PublishedTests(unittest.TestCase):
 
         self.assertEqual(len(sleeps), 1)
         self.assertIn(WHEEL_NAME, url)
+
+    def test_rejects_oversized_simple_api_listing_without_unbounded_read(self):
+        index = self._publish(WHEEL_NAME, SDIST_NAME)
+        read_limits = []
+
+        class OversizedIndex:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self, limit=-1):
+                read_limits.append(limit)
+                return b"x" * limit
+
+        with mock.patch("urllib.request.urlopen", return_value=OversizedIndex()):
+            with self.assertRaisesRegex(ValueError, "size limit"):
+                _published_url(index, "wheel", VERSION, wait=0, sleep=self.fail)
+
+        self.assertEqual(read_limits, [check_distributions.MAX_INDEX_JSON_BYTES + 1])
+
+    def test_complete_json_still_requires_a_complete_http_body(self):
+        index = self._publish(WHEEL_NAME)
+        body = (self.root / "simple" / "pymedphys" / "index.json").read_bytes()
+        for missing in (0, 1):
+            with self.subTest(missing=missing):
+                # A missing final space would still leave parseable JSON.
+                header = (
+                    f"HTTP/1.1 200 OK\r\nContent-Length: {len(body) + missing}\r\n\r\n"
+                )
+                sock = mock.Mock()
+                sock.makefile.return_value = io.BytesIO(header.encode("ascii") + body)
+                response = http.client.HTTPResponse(sock)
+                response.begin()
+                with (
+                    mock.patch("urllib.request.urlopen", return_value=response),
+                    mock.patch.object(
+                        check_distributions, "MAX_INDEX_JSON_BYTES", len(body)
+                    ),
+                ):
+                    if missing:
+                        with self.assertRaisesRegex(OSError, "Incomplete"):
+                            _published_url(
+                                index, "wheel", VERSION, wait=0, sleep=self.fail
+                            )
+                    else:
+                        url = _published_url(
+                            index, "wheel", VERSION, wait=0, sleep=self.fail
+                        )
+                        self.assertIn(WHEEL_NAME, url)
 
     def test_a_permanent_index_error_is_not_retried(self):
         index = self._publish(WHEEL_NAME, SDIST_NAME)
