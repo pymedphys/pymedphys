@@ -120,6 +120,12 @@ scale of individual changes.**
   recording with the original selection. Repeat uncertain comparisons.
   New iCOM and TRF labels include a count and a short fingerprint of all
   recordings in selection order.
+- **MetersetMap report names.** Check the patient ID and reference
+  plan before filing earlier PNG or PDF reports for names with
+  multiple representations. A label could mix two forms, for example
+  `YAMADA, Tarou=山田`. Regenerate reports with misleading labels.
+  The label does not affect the MetersetMap or gamma calculation.
+  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - **iCOM.** Check for missing deliveries, unexpected folder names, and
   shortened Patient IDs. Verify suspect records against the original ID.
   A 10-byte ID could prevent archiving, and an unsupported character could
@@ -738,6 +744,14 @@ stored as zeros count towards the mean.
   [#2818](https://github.com/pymedphys/pymedphys/pull/2818),
   [#2857](https://github.com/pymedphys/pymedphys/pull/2857)
 
+- **Patient names.** The MetersetMap and experimental Electrons apps
+  format only the part before the first `=` in a multipart name.
+  The MetersetMap DICOM importer keeps an alphabetic surname alone
+  (`Yamada=山田^太郎` gives `YAMADA`). It skips forms without a family
+  or given name (`=山田=^^ミドル` gives `山田`). If none qualifies, it
+  shows `(no patient name)`. The private `convert_patient_name` raises
+  `ValueError` if the first group lacks a recognised separator.
+  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define exactly one ASYMY and one MLCX device and no other limiting device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
