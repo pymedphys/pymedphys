@@ -41,6 +41,10 @@ from . import _config, _dicom, _icom, _monaco, _mosaiq, _trf
 # pyplot has a process-wide current figure shared by Streamlit sessions.
 _PLOT_LOCK = threading.RLock()
 
+# Font metrics depend on pixel rounding. Measure the header at the same
+# resolution used to write the PNG, independently of the screen settings.
+_REPORT_DPI = 100
+
 DATA_OPTION_LABELS = {
     "monaco": "Monaco tel.1 filepath",
     "dicom": "DICOM RTPlan file upload",
@@ -403,7 +407,7 @@ def plot_and_save_results(
     heights = [0.5, 1, 1, 1, 0.4]
     gs_kw = dict(width_ratios=widths, height_ratios=heights)
 
-    fig, axs = plt.subplots(5, 2, figsize=(10, 16), gridspec_kw=gs_kw)
+    fig, axs = plt.subplots(5, 2, figsize=(10, 16), dpi=_REPORT_DPI, gridspec_kw=gs_kw)
     gs = axs[0, 0].get_gridspec()
 
     for ax in axs[0, 0:]:
@@ -590,13 +594,13 @@ def _report_headers(reference, evaluation) -> tuple[str, str | None]:
 
 
 def _save_reports(fig, images, staged_pdf):
-    fig.savefig(images / "report.png", dpi=100)
+    fig.savefig(images / "report.png", dpi=_REPORT_DPI)
     # Use the same figure for both reports, without an external
     # converter. Rasterise the large cell arrays, keeping text sharp.
     for axis in fig.axes:
         for collection in axis.collections:
             collection.set_rasterized(True)
-    fig.savefig(staged_pdf, dpi=100)
+    fig.savefig(staged_pdf, dpi=_REPORT_DPI)
     st.write("## Results")
     st.pyplot(fig)
 

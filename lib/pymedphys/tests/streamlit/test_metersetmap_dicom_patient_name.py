@@ -208,14 +208,24 @@ def test_adjacent_dollar_signs_are_literal_in_both_reports(
     assert results == baseline
 
 
-def test_wide_names_keep_their_last_letter_in_both_reports(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "family, dpi, prefix",
+    [
+        ("DejaVu Sans", 100, "W" * 47),
+        # At 72 dpi this string can fit the screen but overflow a 100 dpi PNG.
+        ("STIXGeneral", 72, "A" * 59),
+    ],
+)
+def test_wide_names_keep_their_last_letter_in_both_reports(
+    tmp_path, monkeypatch, family, dpi, prefix
+):
     reports = []
-    with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
+    with matplotlib.rc_context({"font.family": family, "figure.dpi": dpi}):
         for method, suffix in (
             ("File upload", "A"),
             ("Search Monaco file export location", "B"),
         ):
-            label = "W" * 47 + suffix
+            label = prefix + suffix
             plan = _import_plan(tmp_path, monkeypatch, "^^Middle==" + label, method)
             reports.append(_save_report(tmp_path / suffix, plan, label))
 
