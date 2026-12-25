@@ -1,5 +1,6 @@
 import functools
 import getpass
+import io
 import json
 import pathlib
 
@@ -7,13 +8,22 @@ from pymedphys._imports import keyring, requests
 
 ZENODO_HOSTNAME = "zenodo.org"
 BASE_URL = f"https://{ZENODO_HOSTNAME}/api/records/"
+MAX_RECORD_METADATA_BYTES = 8 * 1024 * 1024
 HERE = pathlib.Path(__file__).resolve().parent
 
 
 @functools.lru_cache()
 def get_zenodo_file_urls(record_name):
     files = get_all_zenodo_file_data(record_name)
-    urls = {record["key"]: record["links"]["self"] for record in files}
+    urls = {}
+    for record in files:
+        if (
+            not isinstance(record, dict)
+            or not isinstance(record.get("key"), str)
+            or record["key"] in urls
+        ):
+            raise ValueError("Unsafe Zenodo file path")
+        urls[record["key"]] = record["links"]["self"]
 
     return urls
 
@@ -26,13 +36,36 @@ def get_all_zenodo_file_data(record_name):
     return files
 
 
+def _discard_redirect_body(response, **_kwargs):
+    # Requests otherwise buffers redirect bodies even with stream=True.
+    # Keep the redirect headers, but close the connection before it reads.
+    if response.is_redirect:
+        response.close()
+        response.raw = io.BytesIO()
+
+
 @functools.lru_cache()
 def get_all_zenodo_file_data_by_id(record_id):
-    response = requests.get(f"{BASE_URL}{record_id}", timeout=30)
-    data = json.loads(response.text)
-    files = data["files"]
+    # Stream and cap untrusted API metadata before decoding JSON. A 30-second
+    # network timeout does not limit response size or JSON parsing memory.
+    chunks = []
+    total = 0
+    with requests.get(
+        f"{BASE_URL}{record_id}",
+        timeout=30,
+        stream=True,
+        hooks={"response": _discard_redirect_body},
+    ) as response:
+        if response.status_code != 200:
+            raise ValueError("HTTP error retrieving Zenodo metadata.")
+        for chunk in response.iter_content(chunk_size=65536):
+            total += len(chunk)
+            if total > MAX_RECORD_METADATA_BYTES:
+                raise ValueError("Zenodo metadata response exceeds the size limit")
+            chunks.append(chunk)
 
-    return files
+    data = json.loads(b"".join(chunks))
+    return data["files"]
 
 
 @functools.lru_cache()

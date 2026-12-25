@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 Cancer Care Associates
 
@@ -18,15 +19,19 @@ import contextlib
 import functools
 import hashlib
 import importlib.util
+import itertools
 import json
 import logging
 import os
 import pathlib
+import re
 import tempfile
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Iterable, Iterator
 from http import HTTPStatus
 
 from pymedphys._imports import tqdm
@@ -76,6 +81,22 @@ DATA_DIR_ENVIRONMENT_VARIABLE = "PYMEDPHYS_DATA_DIR"
 _CHUNK_SIZE = 64 * 1024
 
 
+def _validated_cache_name(filename):
+    """Refuse names that could place a cache file outside the data directory."""
+    name = str(filename).replace(os.sep, "/")
+    # Windows recognises both separators, even for a drive-relative path.
+    path = pathlib.PureWindowsPath(name)
+    if (
+        not path.parts
+        or path.anchor
+        or "\x00" in name
+        or any(not part.rstrip(" .") for part in path.parts)
+    ):
+        raise ValueError("Cache filename must be relative with no parent components.")
+
+    return name
+
+
 class _NoProgress:
     """Stands in for tqdm's progress bar where tqdm is not installed."""
 
@@ -87,7 +108,7 @@ def _tqdm_installed() -> bool:
     return importlib.util.find_spec("tqdm") is not None
 
 
-def _progress_bar(total: int | None, description: str):
+def _progress_bar(total: int | None):
     """A progress bar for a download, which shows nothing without tqdm.
 
     tqdm comes with the user extra; text-detection downloads its model
@@ -100,7 +121,7 @@ def _progress_bar(total: int | None, description: str):
         unit="B",
         unit_scale=True,
         miniters=1,
-        desc=description,
+        desc="Downloading",
     )
 
 
@@ -118,7 +139,8 @@ def _is_permanent_failure(error: BaseException) -> bool:
 def download_with_progress(url: str, filepath: str | os.PathLike[str]) -> None:
     """Download ``url`` to ``filepath`` while showing a progress bar.
 
-    The progress bar needs tqdm; without it the download is silent.
+    With tqdm the progress bar shows the byte count without the URL.
+    Without tqdm the download is silent.
 
     The download is written to a temporary file beside ``filepath`` and only
     moved into place once it is complete, so an interrupted download never
@@ -138,7 +160,7 @@ def download_with_progress(url: str, filepath: str | os.PathLike[str]) -> None:
     scheme = urllib.parse.urlsplit(url).scheme
     if scheme not in SUPPORTED_URL_SCHEMES:
         raise ValueError(
-            f"Unsupported URL scheme {scheme!r} in {url!r}; "
+            f"Unsupported URL scheme {scheme!r}; "
             f"expected one of {SUPPORTED_URL_SCHEMES}"
         )
 
@@ -173,13 +195,13 @@ def download_with_progress(url: str, filepath: str | os.PathLike[str]) -> None:
             expected_size = int(content_length)
 
         file_descriptor, temp_name = tempfile.mkstemp(
-            dir=filepath.parent, prefix=f".{filepath.name}.", suffix=".part"
+            dir=filepath.parent, prefix=".download.", suffix=".part"
         )
         temp_path = pathlib.Path(temp_name)
         try:
             with (
                 os.fdopen(file_descriptor, "wb") as temp_file,
-                _progress_bar(expected_size, url.split("/")[-1]) as progress,
+                _progress_bar(expected_size) as progress,
             ):
                 received = 0
                 while chunk := response.read(_CHUNK_SIZE):
@@ -194,8 +216,7 @@ def download_with_progress(url: str, filepath: str | os.PathLike[str]) -> None:
 
             if expected_size is not None and received < expected_size:
                 raise urllib.error.ContentTooShortError(
-                    f"Download of {url} stopped after {received} of "
-                    f"{expected_size} bytes",
+                    f"Download stopped after {received} of {expected_size} bytes",
                     (str(filepath), response.headers),
                 )
 
@@ -209,7 +230,9 @@ def get_data_dir():
     """Return the directory that caches downloaded data, creating it if needed.
 
     The ``PYMEDPHYS_DATA_DIR`` environment variable overrides the default of
-    ``~/.pymedphys/data``.
+    ``~/.pymedphys/data``. PyMedPhys requests mode 0700 for the new cache
+    directory. Existing permissions are preserved. For shared use, create
+    the directory first with the required ownership and permissions.
     """
     override = os.environ.get(DATA_DIR_ENVIRONMENT_VARIABLE)
     if override:
@@ -217,7 +240,9 @@ def get_data_dir():
     else:
         data_dir = pmp_config.get_config_dir().joinpath("data")
 
-    data_dir.mkdir(parents=True, exist_ok=True)
+    # Restrict newly created caches: downloaded files can contain clinical data.
+    # Do not alter the permissions of a caller-supplied existing directory.
+    data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     return data_dir
 
@@ -270,7 +295,38 @@ def data_path(
     url=None,
     hash_filepath=None,
 ):
-    filename = str(filename).replace(os.sep, "/")
+    """Return a cached file, downloading or repairing it when needed.
+
+    Parameters
+    ----------
+    filename : str or path-like
+        Relative cache name, for example ``nested/example.txt``. Absolute,
+        drive-qualified, empty, and parent paths are refused on all systems.
+    check_hash : bool
+        Require the file to match a recorded hash.
+    redownload_on_hash_mismatch : bool
+        Replace a mismatched download and check it once more.
+    delete_when_no_hash_found : bool
+        Remove an unverifiable cached file when checking hashes.
+    url : str, optional
+        Source URL in place of the package's URL for the file.
+    hash_filepath : path-like, optional
+        JSON file of expected hashes in place of the package's list.
+
+    Returns
+    -------
+    pathlib.Path
+        The resolved file path.
+
+    Raises
+    ------
+    ValueError
+        For an unsafe name, before the cache is opened, or a failed hash
+        comparison after any retry.
+    KeyError
+        If verification is required but the expected hash is missing.
+    """
+    filename = _validated_cache_name(filename)
     filepath = get_data_dir().joinpath(filename)
 
     containing_directory = pathlib.Path(filepath).parent
@@ -303,8 +359,7 @@ def _checked_data_path(
     hash_filepath,
 ):
     """Check, download, or repair one cached file; the caller holds its lock."""
-    logging.debug("Filepath saving to is %s", filepath)
-    logging.debug("Does filepath exist? %s", filepath.exists())
+    logging.debug("Requested file already cached: %s", filepath.exists())
 
     if check_hash:
         try:
@@ -361,9 +416,8 @@ def get_cached_filehash(filename, hash_filepath=None):
         cached_filehash = hashes[filename]
     except KeyError:
         raise NoHashFound(
-            f"No hash is recorded for '{filename}' in {hash_filepath}, so it "
-            "cannot be verified. Record its hash, or pass check_hash=False to "
-            "use it unverified."
+            "No hash is recorded for this file. Record its hash, or pass "
+            "check_hash=False to use it unverified."
         ) from None
 
     return cached_filehash
@@ -380,36 +434,119 @@ def data_file_hash_check(filename, hash_filepath=None):
         filepath
     )
 
-    logging.debug("Calculated filehash is %s", calculated_filehash)
-
     cached_filehash = get_cached_filehash(filename, hash_filepath=hash_filepath)
-    logging.debug("Cached filehash is %s", cached_filehash)
 
     return cached_filehash == calculated_filehash
+
+
+# Apply the same portable rules on every supported Python and OS.
+_WINDOWS_DEVICE = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]")
+
+
+def _unsafe_component(part: str) -> bool:
+    return (
+        not part
+        or part.endswith((" ", "."))
+        or re.search(r'[<>:"\\|?*\x00-\x1f\ud800-\udfff]', part) is not None
+        or _WINDOWS_DEVICE.fullmatch(part.partition(".")[0].rstrip(" ").upper())
+        is not None
+    )
+
+
+def _safe_zenodo_cache_component(value, description):
+    """Reject non-text, absolute, ambiguous, and reserved cache paths."""
+    if not isinstance(value, str) or any(
+        _unsafe_component(part) for part in value.split("/")
+    ):
+        raise ValueError(f"Unsafe Zenodo {description} path")
+
+    path = pathlib.Path(value)
+    if description == "file" and path.suffix == ".zip" and _unsafe_component(path.stem):
+        raise ValueError("Unsafe Zenodo file path")
+
+    return path
+
+
+def _zenodo_destinations(path: pathlib.Path) -> Iterator[pathlib.Path]:
+    """Reserve each file, its lock, and the whole managed extraction tree."""
+    yield path
+    yield _sidecar_path(path, DOWNLOAD_LOCK_SUFFIX)
+    if path.suffix == ".zip":
+        directory = path.with_suffix("")
+        yield directory
+        yield _sidecar_path(directory, EXTRACTION_LOCK_SUFFIX)
+        yield _sidecar_path(directory, EXTRACTED_ARCHIVE_MARKER)
+
+
+def _check_zenodo_destinations(paths: Iterable[pathlib.Path]) -> None:
+    # Compare components so that x conflicts with x/y but does not block xy.
+    # Sorting puts a duplicate or the first descendant immediately after
+    # its reserved destination. Use the same conservative rule on every OS.
+    destinations = sorted(
+        tuple(unicodedata.normalize("NFC", part.casefold()) for part in target.parts)
+        for path in paths
+        for target in _zenodo_destinations(path)
+    )
+    for current, following in itertools.pairwise(destinations):
+        if following[: len(current)] == current:
+            raise ValueError("Unsafe Zenodo file path")
 
 
 def zenodo_data_paths(
     record_name, check_hash=True, redownload_on_hash_mismatch=True, filenames=None
 ):
+    """Download selected files from a registered Zenodo record.
+
+    Parameters
+    ----------
+    record_name : str
+        Registered record name. Use relative names with forward slashes
+        and no empty, dot, or parent components.
+    check_hash : bool
+        Require a recorded hash for each selected file.
+    redownload_on_hash_mismatch : bool
+        Retry a mismatched download once.
+    filenames : collection of str, optional
+        Select original file keys such as ``nested/data.zip``. By default,
+        download all files. Every key is checked before this selection.
+
+    Returns
+    -------
+    list of pathlib.Path
+        Cached files and the extracted files of each ``.zip`` archive.
+
+    Raises
+    ------
+    ValueError
+        If the record or any file name is unsafe, including a reserved
+        Windows name or a component ending in a space or period. This
+        includes the extraction directory derived from a ZIP name.
+        Also raised for conflicting files, lock names, or extraction
+        destinations after case folding and Unicode normalisation.
+
+    Notes
+    -----
+    Name validation precedes cache access. Later download, hash, or
+    extraction errors can leave earlier files in place. Use a trusted
+    cache directory without links. The metadata limit is 8 MiB.
+    """
+    relative_record_path = _safe_zenodo_cache_component(record_name, "record")
     file_urls = zenodo.get_zenodo_file_urls(record_name)
+    paths = {name: _safe_zenodo_cache_component(name, "file") for name in file_urls}
+    _check_zenodo_destinations(paths.values())
+    safe_files = [
+        (path, file_urls[name])
+        for name, path in paths.items()
+        if filenames is None or name in filenames
+    ]
 
-    if filenames is not None:
-        file_urls = {
-            filename: url
-            for filename, url in file_urls.items()
-            if filename in filenames
-        }
+    logging.debug("Selected %d Zenodo file(s)", len(safe_files))
 
-    logging.debug("File URLS are %s", file_urls)
-
-    record_directory = get_data_dir().joinpath(record_name)
-    record_directory.mkdir(exist_ok=True)
-
-    relative_record_path = pathlib.Path(record_name)
+    record_directory = get_data_dir().joinpath(relative_record_path)
+    record_directory.mkdir(exist_ok=True, parents=True)
 
     data_paths = []
-    for filename, url in file_urls.items():
-        filename = pathlib.Path(filename)
+    for filename, url in safe_files:
         save_filename = relative_record_path.joinpath(filename)
 
         if filename.suffix == ".zip":
@@ -533,6 +670,39 @@ def zip_data_paths(
     extract_directory=None,
     hash_filepath=None,
 ):
+    """Download a ZIP archive and return the paths of its extracted files.
+
+    Parameters
+    ----------
+    filename : str or path-like
+        Relative cache name, for example ``nested/data.zip``. The cache
+        name rules of ``data_path`` apply even for a custom destination.
+    check_hash : bool
+        Require the archive to match its recorded hash.
+    redownload_on_hash_mismatch : bool
+        Retry a mismatched download once.
+    delete_when_no_hash_found : bool
+        Remove an unverifiable cached archive when checking hashes.
+    url : str, optional
+        Source URL in place of the registered URL.
+    extract_directory : path-like, optional
+        Directory in which to add missing files. This may be outside the
+        cache. By default PyMedPhys manages the extraction in the cache.
+    hash_filepath : path-like, optional
+        JSON file of expected hashes in place of the package's list.
+
+    Returns
+    -------
+    list of pathlib.Path
+        Resolved paths of extracted files.
+
+    Raises
+    ------
+    ValueError
+        If the cache name is unsafe, before creating the extraction lock,
+        or if the hash comparison fails after any retry.
+    """
+    filename = _validated_cache_name(filename)
     cache_directory = get_data_dir().joinpath(
         pathlib.Path(os.path.splitext(filename)[0])
     )
