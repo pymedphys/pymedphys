@@ -97,11 +97,18 @@ report files and gives a message without the identifying labels.
 
 The browser and the report can use different fonts. If the report's
 primary font lacks a character in the DICOM name, the PNG and PDF show
-``(name unavailable in report font)`` in its place. The patient ID stays
-visible. Check the ID and plan against the source records before filing
-the report. Recheck earlier reports whose labels mixed forms or showed
-missing characters. The label does not affect the MetersetMap or gamma
-calculation.
+``(name unavailable in report font)`` in its place.
+
+The report fits the whole header on the page by reducing the text size
+down to 10 points. If the name still does not fit, the PNG and PDF show
+``(name too long for report)``. Both keep the patient ID and the reference
+and evaluation labels. If those fields cannot fit, the app stops before
+saving either report.
+
+Check the ID and plan against the source records before filing the
+report. Recheck earlier reports whose labels mixed forms, showed missing
+characters, or cut off a name. The label does not affect the MetersetMap
+or gamma calculation.
 
 Exporting a Monaco archive
 --------------------------

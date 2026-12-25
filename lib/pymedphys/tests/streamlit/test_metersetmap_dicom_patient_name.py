@@ -123,7 +123,10 @@ def _save_report(directory, plan, expected, *, evaluation=None):
     with pypdfium2.PdfDocument(pdf_path) as pdf:
         page = pdf[0]
         text = " ".join(page.get_textpage().get_text_bounded().split())
-        assert f"Patient ID: SYNTHETIC Patient Name: {expected} Reference:" in text
+        assert (
+            f"Patient ID: SYNTHETIC Patient Name: {expected} "
+            f"Reference: {plan['identifier']} Evaluation: {evaluation['identifier']}"
+        ) in text
         if evaluation is not plan:
             assert evaluation["patient_name"] not in text
             assert evaluation["patient_id"] not in text
@@ -205,6 +208,44 @@ def test_adjacent_dollar_signs_are_literal_in_both_reports(
     assert results == baseline
 
 
+def test_wide_names_keep_their_last_letter_in_both_reports(tmp_path, monkeypatch):
+    reports = []
+    with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
+        for method, suffix in (
+            ("File upload", "A"),
+            ("Search Monaco file export location", "B"),
+        ):
+            label = "W" * 47 + suffix
+            plan = _import_plan(tmp_path, monkeypatch, "^^Middle==" + label, method)
+            reports.append(_save_report(tmp_path / suffix, plan, label))
+
+    (first, results), (second, baseline) = reports
+    # Reading the PDF text alone cannot show that the suffix was on the page.
+    for a, b in zip(first, second):
+        assert not np.array_equal(a, b)
+        assert np.all(a[:, -2:] == 255)
+        assert np.all(b[:, -2:] == 255)
+    assert results == baseline
+
+
+def test_report_withholds_a_header_that_cannot_fit_even_without_a_name(
+    tmp_path, monkeypatch
+):
+    plan = _import_plan(tmp_path, monkeypatch, "==Example", "File upload")
+    plan["patient_id"] = "W" * 64
+    directory = tmp_path / "reports"
+    before = plt.get_fignums()
+    with (
+        matplotlib.rc_context({"font.family": "DejaVu Sans"}),
+        pytest.raises(RuntimeError, match="render the comparison report") as exc,
+    ):
+        _save_report(directory, plan, plan["patient_name"])
+    assert exc.value.__context__ is None
+    assert not list(directory.iterdir())
+    assert plt.get_fignums() == before
+    st.download_button.assert_not_called()
+
+
 @pytest.mark.parametrize("failure", ["png", "pdf", "display", "glyph"])
 def test_report_error_keeps_identifiers_private(
     tmp_path, monkeypatch, failure, caplog, capsys, recwarn
@@ -260,6 +301,7 @@ def test_report_error_keeps_identifiers_private(
         ("^^Middle=^^ミドル", "(no patient name)", "(no patient name)"),
         ("==Part, Two^Test", "PART, TWO, Test", "PART, TWO, Test"),
         ("Test$X$=Other^Example", "TEST$X$", "TEST$X$"),
+        ("^^Middle==" + "W" * 64, "W" * 64, "(name too long for report)"),
     ],
 )
 def test_report_shows_the_whole_name_or_a_notice(

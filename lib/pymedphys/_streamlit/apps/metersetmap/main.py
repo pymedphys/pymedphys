@@ -314,6 +314,34 @@ def _render_safely(render, *args, **kwargs):
     raise RuntimeError("Unable to render the comparison report.")
 
 
+def _fit_report_header(axis, header_text, short_header):
+    # Lay out the plots first. An overlong name must not resize the plots
+    # or push the header off the page while we measure it.
+    axis.figure.tight_layout()
+    # Automatic wrapping can interpret dollar signs as maths even with
+    # parse_math=False, and does not split a long single word.
+    label = axis.text(
+        0, 1, "", ha="left", va="top", wrap=False, parse_math=False, usetex=False
+    )
+    panel = axis.get_window_extent()
+    for text in (header_text, short_header):
+        if text is None:
+            break
+        label.set_text(text)
+        # Keep a margin for differences between screen and PDF font metrics.
+        for size in range(21, 9, -1):
+            label.set_fontsize(size)
+            bounds = label.get_window_extent()
+            if (
+                bounds.width <= 0.95 * panel.width
+                and bounds.height <= 0.95 * panel.height
+            ):
+                return
+
+    # A patient ID or plan label must never be cut short.
+    raise ValueError("The comparison header does not fit.")
+
+
 def plot_and_save_results(
     reference_metersetmap,
     evaluation_metersetmap,
@@ -321,6 +349,8 @@ def plot_and_save_results(
     png_record_directory,
     header_text="",
     footer_text="",
+    *,
+    short_header=None,
 ):
     gamma = gamma_result.values
     reference_filepath = png_record_directory.joinpath("reference.png")
@@ -393,19 +423,6 @@ def plot_and_save_results(
     ax_footer.axis("off")
 
     try:
-        # Matplotlib's automatic wrapping can measure dollar signs as maths
-        # even when parse_math is disabled for the final drawing.
-        _render_safely(
-            ax_header.text,
-            0,
-            0,
-            header_text,
-            ha="left",
-            wrap=False,
-            fontsize=21,
-            parse_math=False,
-            usetex=False,
-        )
         ax_footer.text(0, 1, footer_text, ha="left", va="top", wrap=True, fontsize=6)
         plt.sca(axs[2, 0])
         pymedphys.metersetmap.display(
@@ -432,6 +449,8 @@ def plot_and_save_results(
 
         plt.sca(ax_hist)
         plot_gamma_hist(gamma_result)
+        if header_text:
+            _render_safely(_fit_report_header, ax_header, header_text, short_header)
     except Exception:
         plt.close(fig)
         raise
@@ -544,30 +563,33 @@ def stop_unless_deliveries_loaded(reference_results, evaluation_results):
         st.stop()
 
 
-def _report_header(reference, evaluation) -> str:
-    """Build the header under the plot lock, using the report's primary font."""
-    name_line = ""
-    if "patient_name" in reference:
-        name = reference["patient_name"]
-        if reference.get("patient_name_from_dicom"):
-            # The browser and Matplotlib need not have the same fonts. Never
-            # show an incomplete name or warn with its missing characters.
-            properties = font_manager.FontProperties(size=21)
-            font = font_manager.get_font(font_manager.findfont(properties))
-            if any(not font.get_char_index(ord(char)) for char in name):
-                name = "(name unavailable in report font)"
-        name_line = f"Patient Name: {name}\n"
+def _report_headers(reference, evaluation) -> tuple[str, str | None]:
+    """Keep the reference ID and both plan labels in every header."""
 
-    return (
-        f"Patient ID: {reference['patient_id']}\n"
-        f"{name_line}"
-        f"Reference: {reference['identifier']}\n"
-        f"Evaluation: {evaluation['identifier']}\n"
-    )
+    def header(name=None):
+        name_line = "" if name is None else f"Patient Name: {name}\n"
+        return (
+            f"Patient ID: {reference['patient_id']}\n"
+            f"{name_line}"
+            f"Reference: {reference['identifier']}\n"
+            f"Evaluation: {evaluation['identifier']}"
+        )
+
+    if "patient_name" not in reference:
+        return header(), None
+
+    name = reference["patient_name"]
+    if reference.get("patient_name_from_dicom"):
+        # The browser and Matplotlib need not have the same fonts.
+        properties = font_manager.FontProperties(size=21)
+        font = font_manager.get_font(font_manager.findfont(properties))
+        if any(not font.get_char_index(ord(char)) for char in name):
+            return header("(name unavailable in report font)"), None
+
+    return header(name), header("(name too long for report)")
 
 
 def _save_reports(fig, images, staged_pdf):
-    fig.tight_layout()
     fig.savefig(images / "report.png", dpi=100)
     # Use the same figure for both reports, without an external
     # converter. Rasterise the large cell arrays, keeping text sharp.
@@ -621,14 +643,16 @@ def run_calculation(
         images = pathlib.Path(png_stage) / record
         images.mkdir()
         staged_pdf = pathlib.Path(pdf_stage) / pdf_filepath.name
+        header, short_header = _render_safely(
+            _report_headers, reference_results, evaluation_results
+        )
         fig = plot_and_save_results(
             reference_metersetmap,
             evaluation_metersetmap,
             gamma_result,
             images,
-            header_text=_render_safely(
-                _report_header, reference_results, evaluation_results
-            ),
+            header_text=header,
+            short_header=short_header,
             footer_text=f"Comparison record: {record}",
         )
         try:

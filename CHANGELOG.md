@@ -763,9 +763,11 @@ stored as zeros count towards the mean.
   the app uses another representation or shows `(no patient name)`.
   If the report's primary font lacks a character, the PNG and PDF
   show `(name unavailable in report font)` in place of the DICOM name.
-  Dollar signs in the header are literal. Rendering failures no longer
-  expose the label in the error. Check the patient ID when a name is
-  incomplete or hard to read.
+  Dollar signs in the header are literal. The report reduces the text
+  size or shows `(name too long for report)` to avoid cutting off a name.
+  If the patient ID or plan labels cannot fit, neither report is saved.
+  Rendering failures no longer expose the label in the error. Check the
+  patient ID and plan against the source and regenerate affected reports.
   Native Monaco demographic text keeps literal equals signs.
   [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
