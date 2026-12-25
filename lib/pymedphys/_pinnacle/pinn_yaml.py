@@ -41,6 +41,7 @@
 
 
 import re
+from typing import NamedTuple
 
 from pymedphys._imports import yaml
 
@@ -67,7 +68,7 @@ def pinn_to_dict(filename, *, require_trial=False):
         if (
             len(data) > 1
             and STORE_BLOCK_START.search(first_line)
-            and _scan_line(first_line, False, False)[0] > 0
+            and _scan_line(first_line, False, False).balance > 0
         ):
             raise ValueError(STORE_BLOCK_ON_FIRST_LINE)
         indices = _section_starts(data)
@@ -112,8 +113,9 @@ def _section_starts(lines: list[str]) -> list[int]:
             raise ValueError(AMBIGUOUS_TRIALS)
         if i == starts[-1]:
             break
-        _, in_string, in_comment, code = _scan_line(line, in_string, in_comment)
-        headers.scan(code)
+        scan = _scan_line(line, in_string, in_comment)
+        in_string, in_comment = scan.in_string, scan.in_comment
+        headers.scan(scan.code)
     return starts
 
 
@@ -143,20 +145,28 @@ def _load_section(lines, *, require_trial):
         loader.dispose()
 
 
-def _scan_line(
-    line: str, in_string: bool, in_comment: bool
-) -> tuple[int, bool, bool, str]:
+class _LineScan(NamedTuple):
+    balance: int
+    in_string: bool
+    in_comment: bool
+    code: str
+    has_comment: bool
+
+
+def _scan_line(line: str, in_string: bool, in_comment: bool) -> _LineScan:
     """Count structural braces and identify text outside quotes and comments.
 
     Returns the number of ``{`` less the number of ``}``, leaving out those in
     quoted strings and in ``/* ... */`` comments, and whether the line ends
     inside a quoted string or a comment. A string or comment can run over
     several lines, so a line starts in the state the previous line ended in.
-    The final item is for recognising headers only. The YAML rewrite still
-    uses the original line.
+    A line can contain a comment and finish outside it. Track both facts
+    so the YAML rewrite resumes on the next line, even after a one-line
+    comment starting in column zero.
     """
     balance = 0
     code = []
+    has_comment = in_comment
     i = 0
     while i < len(line):
         char = line[i]
@@ -171,6 +181,7 @@ def _scan_line(
                 in_string = False
         elif line.startswith("/*", i):
             code.append(" ")
+            has_comment = True
             in_comment = True
             i += 1
         elif char == '"':
@@ -183,7 +194,7 @@ def _scan_line(
             elif char == "}":
                 balance -= 1
         i += 1
-    return balance, in_string, in_comment, "".join(code)
+    return _LineScan(balance, in_string, in_comment, "".join(code), has_comment)
 
 
 class _TrialHeaders:
@@ -234,22 +245,19 @@ def _convert_section(data):
     out = ""
     headers = _TrialHeaders()
     listIndents = []
-    in_comment = False
     store_depth = 0
     store_indent = 0
     in_string = False
     in_block_comment = False
-    c = 0
-    for _, line in enumerate(data, 0):
+    for line in data:
         # Braces count only outside quoted strings and comments, which can run
         # over several lines. A line that starts inside a quoted value, such as
         # a line of a multiline comment field, never starts a Store block.
         line_starts_in_string = in_string
         line_starts_in_comment = in_block_comment
-        balance, in_string, in_block_comment, code = _scan_line(
-            line, in_string, in_block_comment
-        )
-        headers.scan(code)
+        scan = _scan_line(line, in_string, in_block_comment)
+        in_string, in_block_comment = scan.in_string, scan.in_comment
+        headers.scan(scan.code)
 
         # Skip Store blocks ("Store = {" followed by "At .Name = Type {"
         # entries), which the export does not use and which do not convert
@@ -260,7 +268,7 @@ def _convert_section(data):
         # a block is refused. Dropping the start of a continued comment or
         # string would expose its remaining lines as fields in the parent.
         if store_depth > 0:
-            store_depth += balance
+            store_depth += scan.balance
             indent = len(re.match(r"^\s*", line).group())
             if store_depth < 0 or (
                 store_depth == 0
@@ -269,36 +277,32 @@ def _convert_section(data):
                 raise ValueError(STORE_BLOCK_WITHOUT_END)
             continue
 
-        if (
-            not (line_starts_in_string or line_starts_in_comment or in_comment)
-            and not re.search(r"^\/\*", line)
-            and STORE_BLOCK_START.search(line)
-        ):
-            if balance > 0:
-                store_depth = balance
+        if not (
+            line_starts_in_string or line_starts_in_comment
+        ) and STORE_BLOCK_START.search(line):
+            if scan.balance > 0:
+                store_depth = scan.balance
                 store_indent = len(re.match(r"^\s*", line).group())
                 continue
             if in_string or in_block_comment:
                 raise ValueError(STORE_BLOCK_WITHOUT_END)
             # Leave self-contained one-line blocks to the existing rewrite.
 
-        # Remove comment lines
-        if re.search(r"^\/\*", line) or in_comment:
-            in_comment = True
-            continue
-
-        # The rewrite skips comments only from column zero. An indented
-        # or trailing comment can leave its next lines looking like live
-        # prescription fields. A dropped opening quote has the same risk.
-        drops_opening_quote = (
-            in_string and not line_starts_in_string and ("}" in line or "*/" in line)
-        )
-        if headers.count and (in_block_comment or drops_opening_quote):
+        # Dropping a line that also contains a beam header could attach
+        # its fields to the previous beam. Only skip whole comment lines.
+        if headers.count and "*/" in scan.code:
             raise ValueError(AMBIGUOUS_TRIALS)
-
-        if re.search(r"\*\/", line):
-            in_comment = False
+        if scan.has_comment:
+            continued = in_block_comment and not line_starts_in_comment
+            if headers.count and (
+                scan.code.strip() or (continued and not line.startswith("/*"))
+            ):
+                raise ValueError(AMBIGUOUS_TRIALS)
             continue
+
+        # Dropping an opening quote can expose the next line as a field.
+        if headers.count and in_string and not line_starts_in_string and "}" in line:
+            raise ValueError(AMBIGUOUS_TRIALS)
 
         # Get the indentation of this line
         thisIndent = len(re.match(r"^\s*", line).group())
@@ -330,10 +334,11 @@ def _convert_section(data):
         line = re.sub(";$", "", line)
 
         out += "" + line
-        c += 1
 
     if store_depth > 0:
         raise ValueError(STORE_BLOCK_WITHOUT_END)
+    if in_block_comment and headers.count and headers.depth:
+        raise ValueError(AMBIGUOUS_TRIALS)
 
     return out, headers.count
 

@@ -368,7 +368,9 @@ def test_each_selectable_section_needs_a_real_trial(
     _write(path, separator + separator.join(sections), ISSUE_STORE_BLOCK)
     plan = PinnaclePlan(source, tmp_path, {})
     select(plan)
-    assert plan.active_trial["PrescriptionList"][0]["NumberOfFractions"] == real
+    selected = plan.trials[1 if named else 0]
+    assert plan.active_trial is selected
+    assert selected["PrescriptionList"][0]["NumberOfFractions"] == real
 
     sections.insert(1 if named else 0, comment)
     _write(path, separator + separator.join(sections), ISSUE_STORE_BLOCK)
@@ -394,6 +396,54 @@ def test_a_trial_section_uses_the_trial_key_even_after_another_record(tmp_path):
     plan = PinnaclePlan(SimpleNamespace(images=[], logger=Mock()), tmp_path, {})
     assert [trial["Name"] for trial in plan.trials] == ["Trial_1", "Trial_2"]
     assert plan.active_trial is plan.trials[0]
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "/* note */\n",
+        "/* note\n    Beam ={\n    };\n*/\n",
+        "/* first */ /* second */\n",
+        "    /* note */\n",
+    ],
+)
+def test_a_comment_between_beams_preserves_every_beam(tmp_path, comment):
+    second = '    Beam ={\n      Name = "2";'
+    template = TWO_TRIALS_WITH_LISTS.replace(second, comment + second)
+    _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+    plan = PinnaclePlan(SimpleNamespace(images=[], logger=Mock()), tmp_path, {})
+
+    first_trial, second_trial = plan.trials
+    assert plan.active_trial is first_trial
+    assert [(b["Name"], b["PrescriptionName"]) for b in first_trial["BeamList"]] == [
+        ("1", "rx"),
+        ("2", "rx"),
+    ]
+    plan.active_trial = "Trial_2"
+    assert plan.active_trial is second_trial
+    assert [beam["Name"] for beam in second_trial["BeamList"]] == ["3"]
+    assert second_trial["BeamList"][0]["PrescriptionName"] == "rx"
+
+
+@pytest.mark.parametrize(
+    "comment", ["/* note */", "/* note\n*/", "/* nested /* note */\n*/\n", "/* note\n"]
+)
+def test_ambiguous_comment_cannot_hide_a_beam(tmp_path, comment):
+    second = '    Beam ={\n      Name = "2";'
+    first, _ = TWO_TRIALS_WITH_LISTS.split("};\nTrial ={\n")
+    template = first.replace(second, comment + second) + "};\n"
+    _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+    plan = PinnaclePlan(SimpleNamespace(images=[], logger=Mock()), tmp_path, {})
+
+    with pytest.raises(ValueError, match="separate the trials"):
+        _ = plan.trials
+    assert plan.active_trial is None
+
+
+def test_comment_markers_in_a_quoted_beam_name_are_literal(tmp_path):
+    template = TWO_TRIALS_WITH_LISTS.replace('"2"', '"2 /* note */"')
+    path = _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+    assert pinn_to_dict(path)[0]["BeamList"][1]["Name"] == "2 /* note */"
 
 
 @pytest.mark.parametrize(

@@ -61,6 +61,12 @@ comment that continues on another line can expose its contents as
 trial fields. So can a quoted field whose opening line is discarded
 during conversion. The reader stops on these ambiguous layouts.
 
+A whole-line comment between beams can span several lines if it starts
+in the first column. Reading resumes after the closing line. A comment
+that shares a line with a beam field or header raises ``ValueError``.
+Previously a comment could hide the rest of the beams in that trial.
+Recheck the number of beams and their prescription links.
+
 In earlier versions a commented-out trial with the same name as a real
 trial could supply its prescription when selected by name. Check the
 trial order, beam assignments, and fraction counts against the original
