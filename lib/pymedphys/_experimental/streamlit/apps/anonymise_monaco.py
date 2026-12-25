@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020 Cancer Care Associates
 
@@ -18,7 +19,12 @@
 import os
 import pathlib
 import shutil
+import stat
 import tempfile
+import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import BinaryIO
 
 from pymedphys._imports import streamlit as st
 
@@ -54,9 +60,13 @@ def _path_within(directory: str | os.PathLike[str], name: str) -> pathlib.Path:
     inside = os.path.join(root, "")
     path = os.path.normpath(os.path.join(root, name))
     if not path.startswith(inside):
-        raise ValueError(f"The patient ID would place a file outside {root}")
+        raise ValueError(
+            "The patient ID would place a file outside the selected directory."
+        )
     if not os.path.realpath(path).startswith(inside):
-        raise ValueError(f"The patient ID would place a file outside {root}")
+        raise ValueError(
+            "The patient ID would place a file outside the selected directory."
+        )
 
     return pathlib.Path(path)
 
@@ -69,6 +79,77 @@ def _ignore_patient_data_files(_directory, names):
         if name.casefold().endswith((".dcm", ".dicom"))
         or name.casefold().startswith("demographic.")
     ]
+
+
+def _check_source_entry(path: pathlib.Path) -> None:
+    entry = path.lstat()
+    if stat.S_ISLNK(entry.st_mode) or (
+        getattr(entry, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
+        raise ValueError("The patient source contains a symbolic link or junction.")
+
+
+def _raise_walk_error(error: OSError) -> None:
+    # os.walk otherwise skips directories that it cannot read.
+    raise error
+
+
+def _reject_source_links(directory: pathlib.Path) -> None:
+    """Check a stable Monaco source tree before copying any files."""
+    try:
+        _check_source_entry(directory)
+        for parent, directories, files in os.walk(
+            directory, followlinks=False, onerror=_raise_walk_error
+        ):
+            for name in (*directories, *files):
+                _check_source_entry(pathlib.Path(parent) / name)
+    except OSError:
+        raise ValueError("Could not check the Monaco source tree.") from None
+
+
+@contextmanager
+def _reserve_private_export(path: pathlib.Path) -> Iterator[BinaryIO]:
+    """Keep the new ZIP open for writing and clean up a failed export."""
+
+    def private_opener(name, flags):
+        return os.open(name, flags, 0o600)
+
+    created = None
+    complete = False
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with open(path, "xb", opener=private_opener) as output:
+            created = os.fstat(output.fileno())
+            yield output
+        complete = True
+    except FileExistsError:
+        raise FileExistsError("A Monaco export already exists.") from None
+    except OSError:
+        raise OSError("Could not write the Monaco export.") from None
+    finally:
+        if created is not None and not complete:
+            # Close before removing on Windows. If the name has changed
+            # hands, leave the replacement alone.
+            try:
+                if os.path.samestat(created, path.lstat()):
+                    path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                raise OSError("Could not remove an incomplete Monaco export.") from None
+
+
+def _write_archive(source: pathlib.Path, path: pathlib.Path) -> None:
+    """Keep the original folder layout, including empty directories."""
+    with (
+        _reserve_private_export(path) as output,
+        zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive,
+    ):
+        archive.write(source, source.name)
+        for parent, directories, files in os.walk(source, onerror=_raise_walk_error):
+            for name in (*sorted(directories), *files):
+                entry = pathlib.Path(parent) / name
+                archive.write(entry, entry.relative_to(source.parent))
 
 
 def main():
@@ -117,6 +198,7 @@ def main():
 
             st.write("Copying to temp directory, skipping DICOM files...")
 
+            _reject_source_links(patient_directory)
             shutil.copytree(
                 patient_directory,
                 new_temp_location,
@@ -140,11 +222,6 @@ def main():
 
             st.write("Creating zip file...")
 
-            shutil.make_archive(
-                str(zip_path.with_suffix("")),
-                "zip",
-                root_dir=str(pl_temp_dir.resolve()),
-                base_dir=f"{patient_directory.name}",
-            )
+            _write_archive(new_temp_location, zip_path)
 
             st.write("Complete!")

@@ -717,6 +717,13 @@ Runs the Clean Graphics Option on fourteen public instances, and counts what it 
 - **Steps**: installs the project with the `user` and `text-detection` extras and runs `python -m pymedphys._dicom.deidentify.clean_graphics_check check` through `.github/scripts/run_redacted.py`. The command reads each archive's instances over HTTP ranges, refuses an archive unless its size and central directory are those that `text_evaluation_archives` pins, and an instance unless its CRC-32, SHA-256, and SOP Class are those that the check pins, and reads each other instance whole from IDC's public bucket or from GitHub, refusing it unless its size, SHA-256, and SOP Class are those that the check pins. It runs each under Modified Dates, alone and with Clean Graphics, with reviewed annotations lists built from its own annotations where it has any, and the test pattern also with Clean Graphics and Clean Pixel Data, whose text detector downloads its pinned model, and fails unless every expectation is met. Its job can only read the repository
 - **Results**: the job summary shows `clean-graphics-check.md`, and the `clean-graphics-check-results` artefact, kept for 90 days, holds it with `clean-graphics-check.json` and `commit.txt`. They hold only counts, codes, tag numbers, digests, versions, the text detector's method, and the data sets' public identifiers. All the instances but the test pattern are of real people, so every instance is held in memory only and never written, cached, or uploaded, and nothing else read from them leaves the runner
 
+Both Clean Graphics and Text Detector Evaluation refuse a Zenodo record
+catalogue larger than 4 MiB, even if it lists the expected ZIP. They
+discard redirect bodies and check each range response against its requested
+length, reading at most one extra byte. If a run stops at a catalogue or
+range check, verify the record size and the server's range support before
+retrying. Leave the archive pins in place.
+
 #### `face-validation.yml`
 
 Checks the face block that the de-identification engine finds in head CT, and

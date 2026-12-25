@@ -65,6 +65,38 @@ used in earlier comparisons that relied on patterns. A wildcard could
 select files from several patients. Verify each selection against the
 source records and repeat uncertain comparisons.
 
+Exporting a Monaco archive
+--------------------------
+
+In **Anonymising Monaco Backend Files**, use a stable copy of the
+selected folder. A symbolic link or a Windows junction at its root or
+anywhere inside stops the copy. If a folder cannot be checked, verify
+that you can read the whole tree and try again. Check that every file
+belongs to the intended export.
+
+Choose a private destination that you control. The app can create a
+missing folder. On POSIX it requests mode ``0700`` for the destination
+and ``0600`` for the new ZIP. Check the permissions on existing folders,
+the parents of the destination, and any Windows access rules separately.
+If an archive already exists, check it before choosing whether to delete
+it. Wait for the app to report completion before opening the ZIP.
+
+The app skips DICOM files by extension and replaces the demographic
+file. Names and contents can still identify someone. Keep the archive
+private and inspect the whole export before sharing it.
+
+DICOM RT viewer diagnostics
+---------------------------
+
+The separate experimental DICOM RT viewer shows the entered paths.
+Keep them out of shared screenshots. If loading fails, check local
+access to the chosen files and the DICOM attributes named by the
+viewer. An unreadable CT or RT Structure Set clears the display.
+An unreadable RT Dose leaves the CT visible without a dose overlay.
+A file reader's error text and filenames are omitted from these
+messages. Older ``ct_volume.dat`` files are ignored and left in place.
+Protect any existing copies.
+
 Command line options
 --------------------
 
