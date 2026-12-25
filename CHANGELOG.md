@@ -698,6 +698,16 @@ stored as zeros count towards the mean.
   Match a literal question mark with `[?]` in `--roiskip` or
   `PinnacleExport.export_struct`’s `skip_pattern`.
   [PR #2796](https://github.com/pymedphys/pymedphys/pull/2796)
+- **Pinnacle image files.** In 0.41.0 an image identifier or link
+  could send a read or write outside the selected directory. Use a
+  stable copy of the export with ordinary, singly linked files. Unsafe
+  identifiers, linked inputs, and symbolic links or devices at output
+  names stop conversion. Export to an empty, private directory with
+  space for the whole series. Repeating an export replaces each regular
+  image file by name. Other links keep the old contents. Check for an
+  incomplete set if a move fails.
+  [PR #2805](https://github.com/pymedphys/pymedphys/pull/2805),
+  [#2806](https://github.com/pymedphys/pymedphys/pull/2806)
 - **Pinnacle.** CT export requires original DICOM images and uses opaque
   filenames. Confirm demographics and recover missing planes before
   using the output. CT reconstruction from raw pixels is unsupported.
@@ -1274,6 +1284,10 @@ remote catalogue and archive reads.
   those SciPy inferred in 0.41.0 from the data and the test point.
   The initial fit already used these bounds.
   [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255)
+- Jeffrey D. Cooney added checks on the files Pinnacle reads and
+  writes when exporting images.
+  [PR #2805](https://github.com/pymedphys/pymedphys/pull/2805),
+  [#2806](https://github.com/pymedphys/pymedphys/pull/2806)
 - [Jeffrey D. Cooney](https://github.com/jdotc1) disabled disk caching in
   the RT viewer and made the dose summation app stop at the first
   patient ID mismatch. The Monaco archive filter now

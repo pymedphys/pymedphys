@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -39,8 +41,60 @@
 
 
 import os
+import stat
+from pathlib import Path
 
 from .pinn_yaml import pinn_to_dict
+
+
+def is_image_file(path: Path, *, expect_directory: bool | None = None) -> bool:
+    """Check one entry of a stable export before opening it.
+
+    A metadata path or a series directory can be absent. Within the
+    series, skip ordinary subdirectories but reject links and devices.
+    """
+    try:
+        entry = path.lstat()
+    except FileNotFoundError:
+        if expect_directory is not None:
+            return False
+        raise ValueError("Missing Pinnacle image entry") from None
+    except OSError:
+        raise ValueError("Cannot check Pinnacle image set path") from None
+
+    if getattr(entry, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError("Unsafe Pinnacle image set path")
+    if stat.S_ISDIR(entry.st_mode) and expect_directory is not False:
+        return False
+    if (
+        expect_directory is True
+        or not stat.S_ISREG(entry.st_mode)
+        or entry.st_nlink != 1
+    ):
+        raise ValueError("Unsafe Pinnacle image set path")
+    return True
+
+
+def image_set_path(directory: str | Path, identifier: object, extension: str) -> Path:
+    """Keep each image input immediately under the chosen export root."""
+    image_id = str(identifier)
+    forbidden = {"/", "\\", ":", "*", "?", '"', "<", ">", "|"}
+    if (
+        identifier is None
+        or not image_id.strip()
+        or any(
+            character in forbidden or not character.isprintable()
+            for character in image_id
+        )
+    ):
+        raise ValueError("Unsafe Pinnacle image set identifier")
+
+    root = Path(directory)
+    candidate = root / f"ImageSet_{image_id}{extension}"
+    if candidate.parent != root:
+        raise ValueError("Unsafe Pinnacle image set path")
+    is_image_file(candidate, expect_directory=extension == ".DICOM")
+    return candidate
 
 
 class PinnacleImage:
@@ -119,19 +173,24 @@ class PinnacleImage:
         -------
         image_info : dict
             Image info as found in the Pinnacle '.ImageInfo' file.
+
+        Raises
+        ------
+        ValueError
+            If the image identifier or the metadata path is unsafe.
         """
 
         if not self._image_info:
-            path_image_info = os.path.join(
-                self._path, f"ImageSet_{self._image['ImageSetID']}.ImageInfo"
+            path_image_info = image_set_path(
+                self._path, self._image.get("ImageSetID"), ".ImageInfo"
             )
 
             # Make sure the ImageInfo file really exists
             if not os.path.exists(path_image_info):
-                self.logger.warning("ImageInfo path doesn't exist: %s", path_image_info)
+                self.logger.warning("Missing Pinnacle ImageInfo file.")
                 return None
 
-            self.logger.debug("Reading image data from: %s", path_image_info)
+            self.logger.debug("Reading Pinnacle ImageInfo file.")
             self._image_info = pinn_to_dict(path_image_info)
 
         return self._image_info
@@ -149,11 +208,16 @@ class PinnacleImage:
         -------
         image_header : dict
             Image info as found in the Pinnacle '.header' file.
+
+        Raises
+        ------
+        ValueError
+            If the image identifier or the metadata path is unsafe.
         """
 
         if not self._image_header:
-            path_image_header = os.path.join(
-                self._path, f"ImageSet_{self._image['ImageSetID']}.header"
+            path_image_header = image_set_path(
+                self._path, self._image.get("ImageSetID"), ".header"
             )
 
             # Make sure the image header file really exists. Log messages give
@@ -191,19 +255,24 @@ class PinnacleImage:
         -------
         image_set : dict
             Image set as found in the Pinnacle '.ImageSet' file.
+
+        Raises
+        ------
+        ValueError
+            If the image identifier or the metadata path is unsafe.
         """
 
         if not self._image_set:
-            path_image_set = os.path.join(
-                self._path, f"ImageSet_{self._image['ImageSetID']}.ImageSet"
+            path_image_set = image_set_path(
+                self._path, self._image.get("ImageSetID"), ".ImageSet"
             )
 
             # Make sure the ImageInfo file really exists
             if not os.path.exists(path_image_set):
-                self.logger.warning("ImageSet path doesn't exist: %s", path_image_set)
+                self.logger.warning("Missing Pinnacle ImageSet file.")
                 return None
 
-            self.logger.debug("Reading image data from: %s", path_image_set)
+            self.logger.debug("Reading Pinnacle ImageSet file.")
             self._image_set = pinn_to_dict(path_image_set)
 
             parts = self._image_set["ScanTimeFromScanner"].split(" ")
