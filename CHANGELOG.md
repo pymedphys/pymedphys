@@ -1105,6 +1105,13 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   energy of each exported beam.
   [PR #2615](https://github.com/pymedphys/pymedphys/pull/2615)
 
+- **iCOM sequence checks.** Restart `pymedphys icom listen` after
+  upgrading. In 0.41.0 the listener kept every message from each IP
+  address for sequence checks. It now keeps just the last accepted
+  message for these checks. It still collects the whole active delivery
+  separately. Existing archives need no conversion.
+  [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
+
 - **[Privacy]** `get_file_within_data_zip()` no longer prints matching archive
   paths when it finds zero or multiple files. Those paths can include patient
   identifiers.
@@ -1294,6 +1301,9 @@ remote catalogue and archive reads.
   [PR #2683](https://github.com/pymedphys/pymedphys/pull/2683),
   [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
+- Jeffrey D. Cooney reduced the iCOM listener’s sequence history and
+  tested duplicate messages and independent senders.
+  [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
 
 [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
 made the opt-in Anthropic key check independent of the model and the
