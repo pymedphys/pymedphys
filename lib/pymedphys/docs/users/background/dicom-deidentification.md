@@ -49,7 +49,8 @@ These apply to `pymedphys.dicom.anonymise` and the `pymedphys dicom anonymise` c
 - It replaces some reference sequences, such as Referenced Image Sequence, with an empty item, which breaks links between objects.
 - It writes `ANON` into Patient's Sex and other coded values it replaces, which is not a permitted value.
 - `is_anonymised_dataset` can report output as anonymised while the problems above remain.
-- `is_anonymised_directory` checks the literal directory, including dot-prefixed files and folders. A linked child directory, a linked DICOM file, or an inaccessible tree can give `False`. An accessible directory with no matching files gives `True`. Check which files were present and review the contents before sharing.
+- `is_anonymised_directory` checks the literal directory, including dot-prefixed files and folders. A linked child directory, a linked DICOM file, an inaccessible tree, or a missing DICOM file header can give `False`. An accessible directory with no matching files gives `True`.
+- A damaged file can interrupt the directory check. For example, a truncated Deflated Explicit VR Little Endian file can raise a decompression error. Treat an interrupted check as incomplete. Check which files were present and review their contents before sharing.
 
 ### Experimental pseudonymisation
 
