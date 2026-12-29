@@ -362,9 +362,9 @@ def _convert_section(data, *, omitted_line=""):
         if "}" in structure:
             continue
 
-        # If this line is one indentation in from a start of list,
-        # add '-' for YAML sequence
-        if thisIndent - 2 in listIndents:
+        # A quoted name can continue at the same indent as a list item.
+        # Adding a dash to the name could link a beam to another prescription.
+        if thisIndent - 2 in listIndents and not (in_name and line_starts_in_string):
             spaces = " " * thisIndent
             subbed_line = re.sub(r"^\s*", "", line)
             line = f"{spaces}- {subbed_line}"

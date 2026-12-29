@@ -702,6 +702,8 @@ stored as zeros count towards the mean.
   prescription could replace the first one's fraction count when its
   opening shared a line with an empty property. The reader refuses
   joined assignments and keeps braces and equals signs in quoted names.
+  It also keeps list markers out of multiline names so a beam cannot
+  pick up a different prescription from an inserted dash.
   Each trial must have a distinct text name after conversion. If a line
   break becomes a space and two names then match, the reader stops before
   selecting either prescription. Recheck the selected trial, beam counts,
