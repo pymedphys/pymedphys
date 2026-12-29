@@ -628,6 +628,47 @@ def test_quoted_name_continuation_keeps_assignment_text(tmp_path):
     assert pinn_to_dict(path)["Trial"]["Name"] == "first; second = third"
 
 
+@pytest.mark.parametrize("store", ["", ISSUE_STORE_BLOCK], ids=["plain", "store"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("named", [False, True])
+def test_folded_trial_names_cannot_select_the_wrong_prescription(
+    tmp_path, store, reverse, named
+):
+    first, second = TWO_PRESCRIPTIONS.split("};\nTrial ={\n")
+    continued = first.replace("Trial_1", "one;\n    two") + "};\n"
+    single = "Trial ={\n" + second.replace("Trial_2", "one; two")
+    template = single + continued if reverse else continued + single
+    path = _write(tmp_path / "plan.Trial", template, store)
+    plan = PinnaclePlan(SimpleNamespace(images=[], logger=Mock()), tmp_path, {})
+
+    with pytest.raises(ValueError, match="separate the trials"):
+        if named:
+            plan.active_trial = "one; two"
+        else:
+            _ = plan.trials
+    assert plan.active_trial is None
+
+    # A failed read must not cache either trial. Retry on the same plan.
+    _write(path, template.replace("one;\n    two", "one;\n    three"), store)
+    assert [trial["Name"] for trial in plan.trials] == (
+        ["one; two", "one; three"] if reverse else ["one; three", "one; two"]
+    )
+    assert plan.active_trial is plan.trials[0]
+    plan.active_trial = "one; two"
+    assert plan.active_trial["PrescriptionList"][0]["NumberOfFractions"] == 5
+    plan.active_trial = "one; three"
+    assert plan.active_trial["PrescriptionList"][0]["NumberOfFractions"] == 25
+
+
+@pytest.mark.parametrize(
+    "replacement", ['Name = "Trial_1";', "Name = 2;", "Name = [2];", ""]
+)
+def test_each_trial_needs_a_distinct_text_name(tmp_path, replacement):
+    template = TWO_PRESCRIPTIONS.replace('Name = "Trial_2";', replacement)
+    _write(tmp_path / "plan.Trial", template, ISSUE_STORE_BLOCK)
+    _assert_refused_before_selection(tmp_path, named=True)
+
+
 @pytest.mark.parametrize(
     "boundary",
     [

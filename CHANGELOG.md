@@ -701,10 +701,12 @@ stored as zeros count towards the mean.
   including when the opening is on the last line of the file. A second
   prescription could replace the first one's fraction count when its
   opening shared a line with an empty property. The reader refuses
-  joined assignments and keeps braces and equals signs in quoted names
-  so that distinct trials stay distinct. Recheck the selected trial,
-  beam counts, prescription links, and fractions. Obtain a fresh export
-  from Pinnacle if the trial boundaries are unclear.
+  joined assignments and keeps braces and equals signs in quoted names.
+  Each trial must have a distinct text name after conversion. If a line
+  break becomes a space and two names then match, the reader stops before
+  selecting either prescription. Recheck the selected trial, beam counts,
+  prescription links, and fractions. Obtain a fresh export from Pinnacle
+  if the names or trial boundaries are unclear.
   [PR #2814](https://github.com/pymedphys/pymedphys/pull/2814)
 - **Pinnacle text.** Image headers and `plan.roi` now use ISO 8859-1
   (Latin-1) on every platform. A Latin-1 `é` survives export. UTF-8

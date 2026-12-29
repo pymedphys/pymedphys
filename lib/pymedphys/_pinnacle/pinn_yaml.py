@@ -75,6 +75,7 @@ def pinn_to_dict(filename, *, require_trial=False):
         ):
             raise ValueError(STORE_BLOCK_ON_FIRST_LINE)
         indices = _section_starts(data)
+        trial_names = set()
 
         for i, _ in enumerate(indices):
             next_index = -1
@@ -91,6 +92,15 @@ def pinn_to_dict(filename, *, require_trial=False):
                 require_trial=require_trial,
                 omitted_line=data[-1] if next_index == -1 else "",
             )
+
+            if require_trial:
+                # YAML can fold a line break into a space. Check the exact
+                # names used for selection before the plan caches any trial.
+                trial = section["Trial"]
+                name = trial.get("Name") if isinstance(trial, dict) else None
+                if not isinstance(name, str) or name in trial_names:
+                    raise ValueError(AMBIGUOUS_TRIALS)
+                trial_names.add(name)
 
             if isinstance(result, list):
                 key = "Trial" if require_trial else next(iter(section))

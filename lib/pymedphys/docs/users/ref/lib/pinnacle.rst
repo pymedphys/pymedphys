@@ -81,7 +81,13 @@ assign its fraction count to the previous prescription. The reader
 rejects multiple assignments on one line and empty beam, prescription,
 or trial records written on one line. A separate empty property can
 still be skipped. Braces and equals signs inside quoted names are part
-of the name. Recheck the selected trial, its beams, their prescription
+of the name.
+
+Each trial needs a distinct text name. A line break in a quoted name
+can become a space when the file is read. If two names then match,
+the reader raises ``ValueError`` before selecting any trial, even the
+default. Check the names in Pinnacle and export the plan again with
+distinct names. Recheck the selected trial, its beams, their prescription
 links, and the fraction count for each prescription.
 
 In earlier versions a commented-out trial with the same name as a real
