@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -42,6 +43,14 @@ import re
 
 from pymedphys._imports import yaml
 
+STORE_BLOCK_START = re.compile(r"^\s*Store = {")
+STORE_BLOCK_WITHOUT_END = (
+    "Unable to find where a Store block ends in a Pinnacle text file"
+)
+STORE_BLOCK_ON_FIRST_LINE = (
+    "Unable to read a Pinnacle text file whose first line opens a Store block"
+)
+
 
 def pinn_to_dict(filename):
     result = None
@@ -51,6 +60,17 @@ def pinn_to_dict(filename):
         # Split data into smaller chunks, if first line appears more than one
         # Useful for plan.Trial files with more than one Trial
         first_line = data[0]
+        # The file is split at each copy of its first line. A first line that
+        # opens a Store block, which is skipped, would leave a file of several
+        # trials as one section, and YAML would keep only its last trial. A
+        # file of one line, and a first line that opens and closes a Store
+        # block, are read as before.
+        if (
+            len(data) > 1
+            and STORE_BLOCK_START.search(first_line)
+            and _scan_braces(first_line, False, False)[0] > 0
+        ):
+            raise ValueError(STORE_BLOCK_ON_FIRST_LINE)
         indices = [i for i, line in enumerate(data) if line == first_line]
 
         for i, _ in enumerate(indices):
@@ -74,12 +94,86 @@ def pinn_to_dict(filename):
     return result
 
 
+def _scan_braces(
+    line: str, in_string: bool, in_comment: bool
+) -> tuple[int, bool, bool]:
+    """Count the structural braces of one line.
+
+    Returns the number of ``{`` less the number of ``}``, leaving out those in
+    quoted strings and in ``/* ... */`` comments, and whether the line ends
+    inside a quoted string or a comment. A string or comment can run over
+    several lines, so a line starts in the state the previous line ended in.
+    """
+    balance = 0
+    i = 0
+    while i < len(line):
+        char = line[i]
+        if in_comment:
+            if line.startswith("*/", i):
+                in_comment = False
+                i += 1
+        elif in_string:
+            if char == "\\":
+                i += 1
+            elif char == '"':
+                in_string = False
+        elif line.startswith("/*", i):
+            in_comment = True
+            i += 1
+        elif char == '"':
+            in_string = True
+        elif char == "{":
+            balance += 1
+        elif char == "}":
+            balance -= 1
+        i += 1
+    return balance, in_string, in_comment
+
+
 def convert_to_yaml(data):
     out = ""
     listIndents = []
     in_comment = False
+    store_depth = 0
+    store_indent = 0
+    in_string = False
+    in_block_comment = False
     c = 0
     for _, line in enumerate(data, 0):
+        # Braces count only outside quoted strings and comments, which can run
+        # over several lines. A line that starts inside a quoted value, such as
+        # a line of a multiline comment field, never starts a Store block.
+        line_starts_in_string = in_string
+        line_starts_in_comment = in_block_comment
+        balance, in_string, in_block_comment = _scan_braces(
+            line, in_string, in_block_comment
+        )
+
+        # Skip Store blocks ("Store = {" followed by "At .Name = Type {"
+        # entries), which the export does not use and which do not convert
+        # to YAML. A block ends where its braces balance, which a comment on
+        # that line does not change. A block that closes at a smaller indent
+        # than its first line, that never closes, or whose count of "{" less
+        # "}" falls below zero would take the lines around it with it, so such
+        # a block is refused. A Store line that also closes its braces opens no
+        # block: it is dropped below, with every other line that holds a "}".
+        if store_depth > 0:
+            store_depth += balance
+            indent = len(re.match(r"^\s*", line).group())
+            if store_depth < 0 or (store_depth == 0 and indent < store_indent):
+                raise ValueError(STORE_BLOCK_WITHOUT_END)
+            continue
+
+        if (
+            not (line_starts_in_string or line_starts_in_comment or in_comment)
+            and not re.search(r"^\/\*", line)
+            and STORE_BLOCK_START.search(line)
+            and balance > 0
+        ):
+            store_depth = balance
+            store_indent = len(re.match(r"^\s*", line).group())
+            continue
+
         # Remove comment lines
         if re.search(r"^\/\*", line) or in_comment:
             in_comment = True
@@ -120,6 +214,9 @@ def convert_to_yaml(data):
 
         out += "" + line
         c += 1
+
+    if store_depth > 0:
+        raise ValueError(STORE_BLOCK_WITHOUT_END)
 
     return out
 
