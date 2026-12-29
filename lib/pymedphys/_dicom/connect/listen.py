@@ -206,8 +206,12 @@ class DicomListener(DicomConnectBase):
 
         # Close a complete private file before making it visible at its
         # destination. The context removes the staging name even on failure.
+        # Resolve links before tempfile can collapse a following ".." and
+        # select a different directory from the one used for installation.
         with tempfile.NamedTemporaryFile(
-            dir=filepath.parent, prefix=".pymedphys-", delete_on_close=False
+            dir=filepath.parent.resolve(strict=True),
+            prefix=".pymedphys-",
+            delete_on_close=False,
         ) as output:
             file_ds.save_as(output, enforce_file_format=True)
             output.close()
