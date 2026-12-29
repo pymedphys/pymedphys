@@ -1046,6 +1046,19 @@ def test_main_fails_unless_every_expectation_is_met(monkeypatch, tmp_path):
     assert main(["check", "--out", str(tmp_path / "results")]) == 1
 
 
+def test_main_reports_a_refusal_when_opening_the_archive(monkeypatch, tmp_path):
+    def refuse(_archive, _block):
+        raise EvaluationRefused("Zenodo record index exceeds the size limit.")
+
+    monkeypatch.setattr(
+        check_module, "read_members", lambda: read_members(opener=refuse)
+    )
+    out = tmp_path / "results"
+    with pytest.raises(SystemExit, match="Zenodo record index exceeds the size limit"):
+        main(["check", "--out", str(out)])
+    assert not out.exists()
+
+
 def test_main_refuses_an_existing_out(tmp_path):
     with pytest.raises(SystemExit, match="must not exist"):
         main(["check", "--out", str(tmp_path)])

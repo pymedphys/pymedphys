@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Derek Lane
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,7 +23,11 @@ Mosaiq connectivity.
 
 # pylint: disable = redefined-outer-name, import-outside-toplevel
 
+import functools
+import os
 import pathlib
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Iterator, List, Tuple
 
 from pymedphys._imports import pytest
@@ -150,6 +156,11 @@ def _username_label(app_test):
     return label
 
 
+# Python's default on Western European versions of Windows, unless its UTF-8 mode
+# is on, whatever the platform; a call that names an encoding overrides it.
+_open_in_cp1252 = functools.partial(open, encoding="cp1252")
+
+
 def _saved_sites(config_dir):
     path = config_dir / "config.toml"
     if not path.exists():
@@ -258,6 +269,26 @@ def test_saving_writes_to_the_file_config_is_read_from(config_dir, hops):
     [site] = pmp_config.get_config()["site"]
     assert site["name"] == "clinic"
     assert site["mosaiq"]["hostname"] == HOSTNAME
+
+
+def test_saving_keeps_the_config_utf8(config_dir, monkeypatch):
+    """TOML files are UTF-8, whatever the platform's default encoding."""
+    from pymedphys._streamlit.utilities import mosaiq as st_mosaiq
+
+    monkeypatch.setattr(pmp_config, "open", _open_in_cp1252, raising=False)
+
+    root = config_dir / "config.toml"
+    target = config_dir / "José.toml"
+    root.write_text("redirect = 'José.toml'\n", encoding="utf-8-sig")
+    target.write_text("version = 0\n\n[[site]]\nname = 'Ávila'\n", encoding="utf-8-sig")
+
+    assert st_mosaiq.save_mosaiq_config_to_file("Hôpital", HOSTNAME) == target
+
+    assert not target.read_text(encoding="utf-8").startswith("\ufeff")
+    assert [site["name"] for site in pmp_config.get_config()["site"]] == [
+        "Ávila",
+        "Hôpital",
+    ]
 
 
 def test_failed_endpoint_is_not_saved_and_can_be_corrected(
@@ -388,3 +419,162 @@ def test_configured_sql_connection_is_not_shared_between_sessions(
     utl.assert_no_exception(first_session)
     assert _connected(first_session) == [expected]
     assert connections == [expected, expected]
+
+
+def test_failed_replace_keeps_previous_config(config_dir, monkeypatch):
+    from pymedphys._streamlit.utilities import mosaiq as st_mosaiq
+
+    target = config_dir / "shared" / "settings.toml"
+    target.parent.mkdir()
+    original = b"version = 0\n"
+    target.write_bytes(original)
+    (config_dir / "config.toml").write_text(
+        "redirect = 'shared/settings.toml'\n", encoding="utf-8"
+    )
+
+    def fail_replace(source, destination):
+        assert pathlib.Path(source).parent == target.parent
+        assert destination == target
+        assert target.read_bytes() == original
+        update = toml.loads(pathlib.Path(source).read_text(encoding="utf-8"))
+        assert update["site"][0]["name"] == "Ávila"
+        raise PermissionError("replacement failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", fail_replace)
+        with pytest.raises(PermissionError, match="replacement failed"):
+            st_mosaiq.save_mosaiq_config_to_file("Ávila", HOSTNAME)
+
+    assert target.read_bytes() == original
+    assert not list(target.parent.glob("*.tmp"))
+    assert st_mosaiq.save_mosaiq_config_to_file("Ávila", HOSTNAME) == target
+    assert pmp_config.get_config()["site"][0]["name"] == "Ávila"
+
+
+def _overlap_saves(monkeypatch, save_first, save_second):
+    """Hold the first complete file just before replacement while a second writer starts."""
+    replace = os.replace
+    ready = threading.Event()
+    release = threading.Event()
+    started = threading.Event()
+
+    def pause_first(source, destination):
+        if not ready.is_set():
+            ready.set()
+            assert release.wait(timeout=10)
+        replace(source, destination)
+
+    def start_second():
+        started.set()
+        return save_second()
+
+    monkeypatch.setattr(os, "replace", pause_first)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(save_first)
+        try:
+            assert ready.wait(timeout=10)
+            second = pool.submit(start_second)
+            assert started.wait(timeout=10)
+            with pytest.raises(TimeoutError):
+                second.result(timeout=0.5)
+        finally:
+            release.set()
+        return first.result(timeout=10), second.result(timeout=10)
+
+
+def test_concurrent_sites_share_a_redirect_target(config_dir, monkeypatch):
+    from pymedphys._streamlit.utilities.mosaiq import save_mosaiq_config_to_file
+
+    # Two config roots under one account redirect to the same file.
+    user = threading.local()
+    monkeypatch.setattr(pmp_config, "config_dir_path", lambda: user.directory)
+    target = config_dir / "sites.toml"
+    target.write_text("version = 1\n", encoding="utf-8")
+
+    def save(site):
+        user.directory = config_dir / site
+        user.directory.mkdir()
+        (user.directory / "config.toml").write_text(
+            "redirect = '../sites.toml'\n", encoding="utf-8"
+        )
+        return save_mosaiq_config_to_file(site, HOSTNAME)
+
+    _overlap_saves(monkeypatch, lambda: save("Ávila"), lambda: save("Hôpital"))
+    settings = toml.loads(target.read_text(encoding="utf-8"))
+    assert settings["version"] == 1
+    assert [site["name"] for site in settings["site"]] == ["Ávila", "Hôpital"]
+
+
+@pytest.mark.parametrize("site_first", [True, False])
+@pytest.mark.parametrize("intermediate", [False, True], ids=["same-root", "chained"])
+def test_site_and_pseudonymisation_saves_share_a_lock(
+    config_dir, monkeypatch, site_first, intermediate
+):
+    from pymedphys._experimental.pseudonymisation import strategy
+    from pymedphys._streamlit.utilities.mosaiq import save_mosaiq_config_to_file
+
+    # A follows B to C. A first-time pseudonymisation save can replace
+    # B's redirect while Mosaiq is writing the site to C.
+    user = threading.local()
+    monkeypatch.setattr(pmp_config, "config_dir_path", lambda: user.directory)
+    pseudo_dir = config_dir
+    if intermediate:
+        pseudo_dir = config_dir / "B"
+        pseudo_dir.mkdir()
+        (config_dir / "config.toml").write_text(
+            "redirect = 'B/config.toml'\n", encoding="utf-8-sig"
+        )
+
+    target = pseudo_dir / "shared.toml"
+    target.write_text("version = 1\n", encoding="utf-8")
+    (pseudo_dir / "config.toml").write_text(
+        "redirect = 'shared.toml'\n", encoding="utf-8"
+    )
+
+    def save_site():
+        user.directory = config_dir
+        return save_mosaiq_config_to_file("Ávila", HOSTNAME)
+
+    def save_offset():
+        user.directory = pseudo_dir
+        return get_jitter()
+
+    get_jitter = strategy._get_epoch_jitter  # pylint: disable=protected-access
+    get_jitter.cache_clear()
+    try:
+        if site_first:
+            path, jitter = _overlap_saves(monkeypatch, save_site, save_offset)
+            assert path == target
+        else:
+            jitter, path = _overlap_saves(monkeypatch, save_offset, save_site)
+            assert path == pseudo_dir / "config.toml"
+            assert target.read_text(encoding="utf-8") == "version = 1\n"
+    finally:
+        get_jitter.cache_clear()
+
+    assert pmp_config.get_config_path(config_dir) == pseudo_dir / "config.toml"
+    config = pmp_config.get_config(config_dir)
+    assert config["version"] == 1
+    assert config["pseudo"]["epoch_jitter"] == jitter
+    assert config["site"][0]["name"] == "Ávila"
+
+
+def test_editing_a_site_preserves_other_settings(config_dir):
+    from pymedphys._streamlit.utilities.mosaiq import save_mosaiq_config_to_file
+
+    path = config_dir / "config.toml"
+    path.write_text(
+        "[[site]]\nname = 'Ávila'\n[site.mosaiq]\nhostname = 'old'\ntimeout = 10\n",
+        encoding="utf-8",
+    )
+    save_mosaiq_config_to_file("Ávila", HOSTNAME, port=1434, database="test")
+
+    [site] = pmp_config.get_config()["site"]
+    assert site["name"] == "Ávila"
+    assert site["mosaiq"] == {
+        "hostname": HOSTNAME,
+        "port": 1434,
+        "alias": "Ávila Mosaiq SQL Server",
+        "database": "test",
+        "timeout": 10,
+    }

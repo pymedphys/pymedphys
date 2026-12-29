@@ -126,9 +126,11 @@ def export_pinnacle(pinnacle_subparsers):
         "-r",
         "--roiskip",
         help=(
-            "Regular expression defining which ROIs to skip. "
-            "Note that you will probably need to enclose your regular expression in single-quotes. "
-            "For example 'Skin|.*_obj|RadCalc' ."
+            "Skip ROIs whose exported names match this regular expression. "
+            "Quote the pattern, for example 'Skin|.*_obj|RadCalc'. "
+            "PyMedPhys reads plan.roi as ISO 8859-1 (Latin-1) and replaces each "
+            "byte from 0x80 to 0x9F with '?' before matching. "
+            "Use '[?]' to match a literal question mark."
         ),
     )
 

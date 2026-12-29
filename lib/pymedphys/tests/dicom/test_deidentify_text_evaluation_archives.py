@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -396,14 +397,40 @@ class _Served:
     def __init__(self, data, status=206):
         self.data, self.status = data, status
 
-    def read(self):
-        return self.data
+    def read(self, size=-1):
+        return self.data if size < 0 else self.data[:size]
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
         return False
+
+
+def test_range_reader_caps_untrusted_http_body_to_one_byte_above_range(monkeypatch):
+    # A server might ignore Range and return a full, much larger archive.
+    read_limits = []
+
+    class Oversized:
+        status = 206
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self, limit=-1):
+            read_limits.append(limit)
+            return b"x" * (limit if limit >= 0 else 1_000_000)
+
+    monkeypatch.setattr(archives, "_open", lambda _request, **_: Oversized())
+    reader = archives.RangeReader("https://zenodo.org/x", size=8, block=8)
+
+    with pytest.raises(EvaluationRefused, match="served by ranges"):
+        reader.read(8)
+
+    assert read_limits == [9]  # Never request the unbounded HTTP response.
 
 
 def test_a_range_reader_reads_by_cached_blocks(monkeypatch, tmp_path):
@@ -417,7 +444,7 @@ def test_a_range_reader_reads_by_cached_blocks(monkeypatch, tmp_path):
         asked.append(start)
         return _Served(data[start : end + 1])
 
-    monkeypatch.setattr(archives.urllib.request, "urlopen", served)
+    monkeypatch.setattr(archives, "_open", served)
     reader = archives.RangeReader(
         "https://zenodo.org/x", len(data), block=256, blocks=4
     )
@@ -433,8 +460,6 @@ def test_a_range_reader_reads_by_cached_blocks(monkeypatch, tmp_path):
     assert len(asked) == count
     reader.seek(0)
     assert reader.read() == data
-    monkeypatch.setattr(
-        archives.urllib.request, "urlopen", lambda request, **_: _Served(b"", 200)
-    )
+    monkeypatch.setattr(archives, "_open", lambda request, **_: _Served(b"", 200))
     with pytest.raises(EvaluationRefused):
         archives.RangeReader("https://zenodo.org/x", 10).read(4)

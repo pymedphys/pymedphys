@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -60,6 +61,7 @@ import collections
 import dataclasses
 import functools
 import hashlib
+import http.client
 import io
 import json
 import math
@@ -339,6 +341,37 @@ class HostedArchive:
 Archive = ZenodoArchive | HostedArchive
 
 
+class _DiscardRedirectBodies(urllib.request.HTTPRedirectHandler):
+    """Keep urllib's redirect handling without buffering intermediate replies."""
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        fp.close()
+        return super().http_error_302(req, io.BytesIO(), code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+def _open(request, timeout):
+    return urllib.request.build_opener(_DiscardRedirectBodies()).open(
+        request, timeout=timeout
+    )
+
+
+def _bounded_read(response, limit: int) -> bytes:
+    """Read one excess byte and catch short replies that a sized read can hide."""
+    try:
+        data = response.read(limit + 1)
+    except http.client.IncompleteRead:
+        raise EvaluationRefused("An HTTP response was incomplete.") from None
+    if (
+        len(data) <= limit
+        and isinstance(response, http.client.HTTPResponse)
+        and response.length
+    ):
+        raise EvaluationRefused("An HTTP response was incomplete.")
+    return data
+
+
 class RangeReader(io.RawIOBase):
     """A file served over HTTP, read by ranges in blocks of ``block`` bytes,
     the last ``blocks`` of them kept, so that a ZIP's many small reads near
@@ -411,7 +444,7 @@ class RangeReader(io.RawIOBase):
         request = urllib.request.Request(
             self._url, headers={"Range": f"bytes={start}-{end}"}
         )
-        status, data = self._get(request)
+        status, data = self._get(request, end - start + 1)
         if status != 206 or len(data) != end - start + 1:
             raise EvaluationRefused("An archive must be served by ranges.")
         self._cache[index] = data
@@ -419,25 +452,35 @@ class RangeReader(io.RawIOBase):
             self._cache.popitem(last=False)
         return data
 
-    def _get(self, request: urllib.request.Request) -> tuple[int, bytes]:
-        """A response's status and body, tried again after a network error."""
+    def _get(
+        self, request: urllib.request.Request, expected_size: int
+    ) -> tuple[int, bytes]:
+        """Read at most a range's length plus one byte to detect oversized replies."""
         for attempt in range(4):
             try:
-                with urllib.request.urlopen(request, timeout=self._timeout) as response:  # nosec B310
-                    return response.status, response.read()
+                with _open(request, timeout=self._timeout) as response:
+                    # A remote server may ignore Range and send its entire ZIP.
+                    # Never buffer more than the requested range plus one byte.
+                    return response.status, _bounded_read(response, expected_size)
             except OSError:
                 if attempt < 3:
                     time.sleep(10 * 2**attempt)
         raise EvaluationRefused("An archive was not served.")
 
 
+MAX_ZENODO_RECORD_INDEX_BYTES = 4 * 1024 * 1024
+
+
 @functools.lru_cache(maxsize=None)
 def _record_files(record: int) -> Mapping[str, tuple[str, int]]:
     """A record's files as Zenodo's API lists them: each file's name and
-    size by its MD5."""
+    size by its MD5. Cap the remote JSON index before parsing it."""
     url = f"https://zenodo.org/api/records/{record}"
-    with urllib.request.urlopen(url, timeout=120) as response:  # nosec B310
-        found = json.load(response)
+    with _open(url, timeout=120) as response:
+        raw = _bounded_read(response, MAX_ZENODO_RECORD_INDEX_BYTES)
+    if len(raw) > MAX_ZENODO_RECORD_INDEX_BYTES:
+        raise EvaluationRefused("Zenodo record index exceeds the size limit.")
+    found = json.loads(raw)
     return MappingProxyType(
         {
             str(each["checksum"]).removeprefix("md5:"): (
