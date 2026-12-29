@@ -116,6 +116,20 @@ def content_sha256(entries: Sequence[Mapping[str, object]]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+# Institutional nomenclatures are small text indexes. Reject unexpectedly
+# large inputs before decoding CSV/JSON or allocating their parsed rows.
+MAX_ROI_LIST_BYTES = 8 * 1024 * 1024
+
+
+def _read_bounded(path: pathlib.Path) -> bytes:
+    """Read no more than the permitted input size, including during writes."""
+    with path.open("rb") as source:
+        data = source.read(MAX_ROI_LIST_BYTES + 1)
+    if len(data) > MAX_ROI_LIST_BYTES:
+        raise RoiListError("institutional ROI list exceeds the 8 MiB size limit")
+    return data
+
+
 def read_csv(path: pathlib.Path, *, version: str) -> RoiList:
     """Read an institutional list of ROI names from a UTF-8 CSV file.
 
@@ -149,7 +163,7 @@ def read_csv(path: pathlib.Path, *, version: str) -> RoiList:
         )
     if not _is_version(version):
         raise RoiListError("the version must be non-empty text on one line")
-    data = path.read_bytes()
+    data = _read_bounded(path)
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as error:
@@ -222,7 +236,7 @@ def load_json(path: pathlib.Path) -> RoiList:
     path = pathlib.Path(path)
     try:
         document = json.loads(
-            path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys
+            _read_bounded(path).decode("utf-8"), object_pairs_hook=_unique_keys
         )
     except _RepeatedKey as error:
         raise RoiListError(f"{path.name} repeats the key {error.key!r}") from error
