@@ -14,6 +14,7 @@
 
 """Check SQL Server restore input validation and SQL literal handling."""
 
+from pathlib import PurePosixPath
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -55,6 +56,10 @@ def test_restore_quotes_identifiers_and_backup_path(
 ):
     docker_call = Mock(return_value=0)
     connection = Mock()
+    # The backup is on the host, but SQL Server reads from a Linux container.
+    monkeypatch.setattr(
+        server_from_bak, "DATA_DIR_IN_DOCKER_IMAGE", PurePosixPath("/mosaiq-data")
+    )
     monkeypatch.setattr(server_from_bak.subprocess, "call", docker_call)
     monkeypatch.setattr(
         server_from_bak,

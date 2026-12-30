@@ -15,6 +15,26 @@
 from pymedphys._imports import pydicom, pytest
 
 
+@pytest.fixture(name="read_with_ds_mode", params=["default", "decimal", "numpy"])
+def fixture_read_with_ds_mode(request):
+    """Switch decimal string readers only after the test has written its data."""
+    original_decimal = pydicom.config.use_DS_decimal
+    original_numpy = pydicom.config.use_DS_numpy
+
+    def read(path):
+        pydicom.config.DS_numpy(False)
+        pydicom.config.DS_decimal(request.param == "decimal")
+        pydicom.config.DS_numpy(request.param == "numpy")
+        return pydicom.dcmread(path)
+
+    try:
+        yield read
+    finally:
+        pydicom.config.DS_numpy(False)
+        pydicom.config.DS_decimal(original_decimal)
+        pydicom.config.DS_numpy(original_numpy)
+
+
 @pytest.fixture(name="pydicom_behaviour", params=["current", "future"])
 def fixture_pydicom_behaviour(request):
     """Run a test with pydicom's current behaviour, then with its future one.

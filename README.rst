@@ -9,7 +9,7 @@
 in Python. We build high quality, transparent software together via peer review
 and open source distribution. Open code is better science.**
 
-|build| |pypi| |python| |license|
+|build| |pypi| |python| `Licences and notices`_
 
 .. |build| image:: https://github.com/pymedphys/pymedphys/actions/workflows/ci.yml/badge.svg?branch=main
    :target: https://github.com/pymedphys/pymedphys/actions/workflows/ci.yml
@@ -19,10 +19,6 @@ and open source distribution. Open code is better science.**
 
 .. |python| image:: https://img.shields.io/pypi/pyversions/pymedphys
     :target: https://pypi.org/project/pymedphys/
-
-.. |license| image:: https://img.shields.io/pypi/l/pymedphys
-    :target: https://choosealicense.com/licenses/apache-2.0/
-
 
 What is PyMedPhys?
 ==================
@@ -42,12 +38,11 @@ PyMedPhys supports three main ways of working:
 Beta level of development
 *************************
 
-PyMedPhys is currently within the ``beta`` stage of its life-cycle. It will
-stay in this stage until the version number leaves ``0.x.x`` and enters
-``1.x.x``. While PyMedPhys is in ``beta`` stage, **no API is guaranteed to be
-stable from one release to the next.** Upgrading ``pymedphys`` can therefore
-break existing scripts or workflows. We try to stay ahead of that by
-documenting breaking changes in the `Release Notes`_.
+PyMedPhys is in beta. Minor releases can change public interfaces. From
+``0.42.0``, the `gamma stability policy`_ covers the documented options,
+result attributes, and point-counting rules. The `gamma migration guide`_
+shows how to update scripts written for ``0.41.0``. The `Release Notes`_
+flag changes to numerical results and identify calculations to repeat.
 
 Start here
 **********
@@ -162,29 +157,26 @@ Run automated tests with:
     uv run -- pymedphys dev tests
 
 
+.. START_OF_TEAM
+
 Our Team
 ========
 
-PyMedPhys is what it is today due to its maintainers and contributors, both
-past and present. Here is our team.
+PyMedPhys is built and supported by its maintainers and contributors, past and
+present.
 
 Maintainers
 ***********
 
-* `Simon Biggs`_
+* `Matthew Jennings`_
+    * `Icon Oncology Group`_, UK
+
+.. _`Matthew Jennings`: https://github.com/Matthew-Jennings
+
+* `Simon Biggs`_ (founder)
     * `Anthropic PBC`_
 
 .. _`Simon Biggs`: https://github.com/SimonBiggs
-
-* `Stuart Swerdloff`_
-    * `SJS Targeted Solutions, LLP`_, New Zealand
-
-.. _`Stuart Swerdloff`: https://github.com/sjswerdloff
-
-* `Matthew Jennings`_
-    * `Icon Group`_, Australia
-
-.. _`Matthew Jennings`: https://github.com/Matthew-Jennings
 
 * `Phillip Chlap`_
     * `Radformation Inc.`_, USA
@@ -192,79 +184,160 @@ Maintainers
 
 .. _`Phillip Chlap`: https://github.com/pchlap
 
+* `Stuart Swerdloff`_
+    * `SJS Targeted Solutions, LLP`_, New Zealand
 
-|sjs| |rah|
+.. _`Stuart Swerdloff`: https://github.com/sjswerdloff
 
-Active contributors
-*******************
 
-* `Derek Lane`_
-    * `ELEKTA AB`_, Houston TX
+|sjs|
 
-.. _`Derek Lane`: https://github.com/dg1an3
+Recent contributors
+********************
 
-* `Marcelo Jordao`_
-    * `ELEKTA AB`_, Hong Kong SAR
+Recent contributions include code, review, testing, documentation, and user
+support.
 
-.. _`Marcelo Jordao`: https://github.com/mguerrajordao
-
-* `Jake Rembish`_
-    * `UT Health San Antonio`_, USA
-
-.. _`Jake Rembish`: https://github.com/rembishj
-
-* `Nicola Lambri`_
-    * `IRCCS Humanitas Research Hospital`_, Italy
-    * `Humanitas University`_, Italy
-
-.. _`Nicola Lambri`: https://github.com/nlambriICH
+* `Jeffrey D. Cooney <https://github.com/jdotc1>`_
 
 * `Cody Crewson`_
     * `Saskatchewan Cancer Agency`_, Canada
 
 .. _`Cody Crewson`: https://github.com/crcrewso
 
-* `Fada Guan`_
-    * `Yale University School of Medicine`_, USA
+* `Derek Lane`_ (`DLaneAtElekta`_)
+    * `ELEKTA AB`_, Houston TX
 
-.. _`Fada Guan`: https://github.com/guanfada
+.. _`Derek Lane`: https://github.com/dg1an3
+.. _`DLaneAtElekta`: https://github.com/DLaneAtElekta
 
-* `Marcus Fisk`_
+* `Chen-Yang Su <https://github.com/chenyangsu>`_
+
+* `Marchant Van der Walt <https://github.com/kkushsyndrome-stack>`_
+
+* `Vishu`_
+    * `Hansraj College`_, India
+
+.. _`Vishu`: https://github.com/httpsVishu
+
+* `Matthew Ward <https://github.com/MattAWard>`_
+
+* `Guopei Zhu`_
+    * Shanghai Ninth People's Hospital, China
+
+.. _`Guopei Zhu`: https://github.com/antica1
+
+Contributor acknowledgements
+****************************
+
+* `Rafael Ayala <https://github.com/ayalalazaro>`_ (QuickCheck tools and tests)
+* `Cedric Belanger <https://github.com/cedricbelanger>`_ (RT Dose pixel spacing)
+* `David Buckle <https://github.com/db72-git>`_ (plan complexity tools)
+* `Matthew Cooper <https://github.com/matthewdeancooper>`_ (auto-contouring)
+* `Marcus Fisk`_ (Streamlit and iCOM)
     * `Cancer Care Riverina`_, Australia
 
 .. _`Marcus Fisk`: https://github.com/laser47-hue
 
-* `Vishu`_
-    * Hansraj College, India
+* `Fada Guan`_ (gamma examples)
+    * `Yale University School of Medicine`_, USA
 
-.. _`Vishu`: https://github.com/httpsVishu
+.. _`Fada Guan`: https://github.com/guanfada
+
+* `Marcelo Jordao`_ (TRF decoding)
+    * `ELEKTA AB`_, Hong Kong SAR
+
+.. _`Marcelo Jordao`: https://github.com/mguerrajordao
+
+* `Paul King <https://github.com/kingrpaul>`_ (sinograms and profiles)
+* `Nicola Lambri`_ (gamma tutorials and development tooling)
+    * `IRCCS Humanitas Research Hospital`_, Italy
+    * `Humanitas University`_, Italy
+
+.. _`Nicola Lambri`: https://github.com/nlambriICH
+
+* `Pedro Martinez <https://github.com/peterg1t>`_ (linac QA tools for
+  graticules, jaws, and light and radiation field alignment, plus Oncentra
+  brachytherapy utilities)
+* `Jacob McAloney <https://github.com/JacobMcAloney>`_ (film comparison)
+* `mfizyczka <https://github.com/mfizyczka>`_ (TRF test data and format investigation)
+* `Jake Rembish`_ (plan transfer, weekly chart checks, plan scoring, and the
+  JOSS paper)
+
+  * `UT Health San Antonio`_, USA
+
+.. _`Jake Rembish`: https://github.com/rembishj
+
+* `Matthew Sobolewski <https://github.com/msobolewski>`_ (early Winston–Lutz
+  development)
+* `Milo Vermeulen <https://github.com/mivermeu>`_ (package path handling)
+* `Philip Yarra <https://github.com/PhilipYarra>`_ (Pinnacle export)
 
 |uth| |ccr|
 
-Past contributors
-*****************
+See the `GitHub contributor history`_ for more contributors.
 
-* `Matthew Cooper <https://github.com/matthewdeancooper>`_
-* `Pedro Martinez <https://github.com/peterg1t>`_
-* `Rafael Ayala <https://github.com/ayalalazaro>`_
-* `Matthew Sobolewski <https://github.com/msobolewski>`_
-* `Paul King <https://github.com/kingrpaul>`_
-* `Jacob McAloney <https://github.com/JacobMcAloney>`_
+.. _`GitHub contributor history`: https://github.com/pymedphys/pymedphys/graphs/contributors
+
+..
+   Unfortunately :target: being a variable name is no longer supported by
+   GitHub within README.rst files. So... unfortunately we have some duplication
+   below.
+
+.. |uth| image:: https://github.com/pymedphys/pymedphys/raw/3f8d82fc3b53eb636a75336477734e39fa406110/docs/logos/UTHSA_logo.png
+    :target: https://www.uthscsa.edu/academics/biomedical-sciences/programs/radiological-sciences-phd
+
+.. |sjs| image:: https://github.com/pymedphys/pymedphys/raw/7e9204656e0468b0843533472553a03a99387386/logos/swerdloff.png
+    :target: https://github.com/sjswerdloff
+
+.. |ccr| image:: https://github.com/pymedphys/pymedphys/raw/ec61e4e63a8624f4df44a8e90931bd0bca748e20/logos/cancercareriverina_200x200.png
+    :target: https://cancercare.com.au/clinics/cancer-care-riverina/
+
+.. _`Anthropic PBC`: https://www.anthropic.com/
+
+.. _`ELEKTA AB`: https://www.elekta.com/
+
+.. _`Icon Oncology Group`: https://icongroup.global/en/our-services/cancer-services-united-kingdom/
+
+.. _`University of New South Wales`: https://www.unsw.edu.au/
+
+.. _`UT Health San Antonio`: https://www.uthscsa.edu/academics/biomedical-sciences/programs/radiological-sciences-phd
+
+.. _`SJS Targeted Solutions, LLP`: https://github.com/sjswerdloff
+
+.. _`Radformation Inc.`: https://radformation.com/
+
+.. _`IRCCS Humanitas Research Hospital`: https://www.humanitas.net/
+
+.. _`Saskatchewan Cancer Agency`: http://www.saskcancer.ca/
+
+.. _`Humanitas University`: https://www.hunimed.eu/
+
+.. _`Yale University School of Medicine`: https://medicine.yale.edu/
+
+.. _`Cancer Care Riverina`: https://cancercare.com.au/clinics/cancer-care-riverina/
+
+.. _`Hansraj College`: https://hansrajcollege.ac.in/
+
+.. END_OF_TEAM
 
 Third-party content
 *******************
 
-PyMedPhys includes third-party code and data under their own licences, whose
-files the package lists in its metadata.
+PyMedPhys's own code is licensed under Apache-2.0. The distributions also
+include MIT-licensed code, the TCIA Private Tag Dictionary under CC-BY-3.0,
+and LOINC content under its own licence. The `package metadata`_ lists the
+combined licence expression and the licence and notice files shipped with
+the package.
 
 PyMedPhys's DICOM de-identification includes tables generated from the DICOM
-Standard, edition 2026d, and rule files that name its attributes and codes:
+Standard, edition 2026e, and rule files that name its attributes and codes:
 
-* DICOM PS3.3 2026d, © NEMA
-* DICOM PS3.4 2026d, © NEMA
-* DICOM PS3.6 2026d, © NEMA
-* DICOM PS3.15 2026d, © NEMA
-* DICOM PS3.16 2026d, © NEMA
+* DICOM PS3.3 2026e, © NEMA
+* DICOM PS3.4 2026e, © NEMA
+* DICOM PS3.6 2026e, © NEMA
+* DICOM PS3.15 2026e, © NEMA
+* DICOM PS3.16 2026e, © NEMA
 
 The National Electrical Manufacturers Association (NEMA) publishes the DICOM
 Standard at https://www.dicomstandard.org/. The tables were extracted
@@ -285,70 +358,15 @@ Identifiers Names and Codes (LOINC) Committee and is available at no cost
 under the license at http://loinc.org/license. LOINC® is a registered United
 States trademark of Regenstrief Institute, Inc.
 
-..
-   Unfortunately :target: being a variable name is no longer supported by
-   GitHub within README.rst files. So... unfortunately we have some duplication
-   below.
-
-.. |rah| image:: https://github.com/pymedphys/pymedphys/raw/3f8d82fc3b53eb636a75336477734e39fa406110/docs/logos/gosa_200x200.png
-    :target: https://www.rah.sa.gov.au/
-
-.. |uth| image:: https://github.com/pymedphys/pymedphys/raw/3f8d82fc3b53eb636a75336477734e39fa406110/docs/logos/UTHSA_logo.png
-    :target: https://www.uthscsa.edu/academics/biomedical-sciences/programs/radiological-sciences-phd
-
-.. |sjs| image:: https://github.com/pymedphys/pymedphys/raw/7e9204656e0468b0843533472553a03a99387386/logos/swerdloff.png
-    :target: https://github.com/sjswerdloff
-
-.. |ccr| image:: https://github.com/pymedphys/pymedphys/raw/ec61e4e63a8624f4df44a8e90931bd0bca748e20/logos/cancercareriverina_200x200.png
-    :target: https://cancercare.com.au/clinics/cancer-care-riverina/
-
-.. _`Anthropic PBC`: https://www.anthropic.com/
-
-.. _`ELEKTA Pty Ltd`: https://www.elekta.com/
-
-.. _`ELEKTA AB`: https://www.elekta.com/
-
-.. _`Icon Group`: https://icongroup.global/
-
-.. _`University of New South Wales`: https://www.unsw.edu.au/
-
-.. _`South Western Sydney Local Health District`: https://www.swslhd.health.nsw.gov.au/
-
-.. _`Anderson Regional Cancer Center`: https://www.andersonregional.org/services/cancer-care/
-
-.. _`Northern Beaches Cancer Care`: https://www.northernbeachescancercare.com.au/
-
-.. _`University of Calgary`: https://www.ucalgary.ca/
-
-.. _`Tom Baker Cancer Centre`: https://www.ahs.ca/tbcc
-
-.. _`UT Health San Antonio`: https://www.uthscsa.edu/academics/biomedical-sciences/programs/radiological-sciences-phd
-
-.. _`Hospital General Universitario Gregorio Marañón`: https://www.comunidad.madrid/hospital/gregoriomaranon/
-
-.. _`Swerdloff Family`: https://github.com/sjswerdloff
-
-.. _`SJS Targeted Solutions, LLP`: https://github.com/sjswerdloff
-
-.. _`Radformation Inc.`: https://radformation.com/
-
-.. _`IRCCS Humanitas Research Hospital`: https://www.humanitas.net/
-
-.. _`Saskatchewan Cancer Agency`: http://www.saskcancer.ca/
-
-.. _`Humanitas University`: https://www.hunimed.eu/
-
-.. _`Yale University School of Medicine`: https://medicine.yale.edu/
-
-.. _`Cancer Care Riverina`: https://cancercare.com.au/clinics/cancer-care-riverina/
-
-.. _`Hansraj College`: https://hansrajcollege.ac.in/
-
 .. _`Astropy Project`: https://www.astropy.org/
 .. _`PyPI`: https://pypi.org/project/pymedphys/
 .. _`GitHub`: https://github.com/pymedphys/pymedphys
 
 .. _`Release Notes`: https://github.com/pymedphys/pymedphys/blob/main/CHANGELOG.md
+.. _`gamma stability policy`: https://docs.pymedphys.com/en/latest/users/ref/lib/gamma.html#what-is-stable
+.. _`gamma migration guide`: https://docs.pymedphys.com/en/latest/users/ref/lib/gamma.html#moving-from-versions-before-0-42-0
+.. _`Licences and notices`: https://github.com/pymedphys/pymedphys#third-party-content
+.. _`package metadata`: https://github.com/pymedphys/pymedphys/blob/main/pyproject.toml
 
 .. _`Statement of Need`: https://docs.pymedphys.com/en/latest/statement-of-need.html
 .. _`What PyMedPhys can do`: https://docs.pymedphys.com/en/latest/users/get-started/what-pymedphys-can-do.html

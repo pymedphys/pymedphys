@@ -88,11 +88,11 @@ OPTION_CODES = {
 # Each preset's claim in its readable value, its codes when every option is
 # satisfied, and its Longitudinal Temporal Information Modified.
 EXPECTED = {
-    "basic": ("PS3.15 2026d", ["113100"], "REMOVED"),
-    "basic-clean-descriptors": ("PS3.15 2026d", ["113100", "113105"], "REMOVED"),
+    "basic": ("PS3.15 2026e", ["113100"], "REMOVED"),
+    "basic-clean-descriptors": ("PS3.15 2026e", ["113100", "113105"], "REMOVED"),
     "tps-import": ("no PS3.15 claim", [], "MODIFIED"),
     "public-release": (
-        "PS3.15 2026d",
+        "PS3.15 2026e",
         ["113100", "113111", "113107", "113105", "113104", "113102"],
         "MODIFIED",
     ),
@@ -238,7 +238,7 @@ def test_basic_clean_descriptors_claims_clean_descriptors_only_where_satisfied()
     assert [code.code_value for code in claimed.method_codes] == ["113100", "113105"]
     assert [code.code_value for code in unclaimed.method_codes] == ["113100"]
     assert claimed.method == unclaimed.method
-    assert unclaimed.method[1].endswith("; PS3.15 2026d; basic-clean-descriptors")
+    assert unclaimed.method[1].endswith("; PS3.15 2026e; basic-clean-descriptors")
 
 
 @pytest.mark.deid_requirement("PS3.15-E.1.1-05")
@@ -251,7 +251,7 @@ def test_a_custom_option_set_is_named_as_one_and_claims_its_satisfied_options():
         markers.markers_for(composed, DIGEST, satisfied=CUSTOM_OPTIONS),
     )
 
-    readable = f"PyMedPhys {version}; PS3.15 2026d; custom option set"
+    readable = f"PyMedPhys {version}; PS3.15 2026e; custom option set"
     expected = _expected(
         readable, DIGEST, ["113100", "113109", "113108"], "REMOVED", version
     )
@@ -291,7 +291,7 @@ def test_each_option_alone_adds_its_code_after_the_profiles(option):
         ("113100", CID_7050["113100"]),
         (OPTION_CODES[option], CID_7050[OPTION_CODES[option]]),
     ]
-    assert found.method[1].endswith("; PS3.15 2026d; custom option set")
+    assert found.method[1].endswith("; PS3.15 2026e; custom option set")
 
 
 def test_codes_follow_the_profile_in_table_e1_1s_order_of_options():
@@ -322,7 +322,7 @@ def test_tps_import_claims_no_ps3_15_conformance_and_adds_no_codes():
 
     readable = found.method[1]
     assert readable == f"PyMedPhys {version}; no PS3.15 claim; tps-import"
-    assert "2026d" not in readable
+    assert "2026e" not in readable
     assert not found.method_codes
     assert found.patient_identity_removed == "YES"
     assert found.temporal_information_modified == "MODIFIED"
@@ -388,7 +388,7 @@ def test_the_first_method_value_is_exactly_the_method_digest():
     found = markers.markers_for(composed, digest, satisfied=())
 
     assert found.method[0] == digest
-    assert found.method[1] == f"PyMedPhys {_version.__version__}; PS3.15 2026d; basic"
+    assert found.method[1] == f"PyMedPhys {_version.__version__}; PS3.15 2026e; basic"
     assert len(found.method) == 2
 
 
@@ -495,7 +495,7 @@ def test_software_versions_and_the_readable_value_give_the_full_version(monkeypa
     found = markers.markers_for(policy.compose_policy("basic"), DIGEST, satisfied=())
 
     assert found.software_versions[0] == version
-    assert found.method[1] == f"PyMedPhys {version}; PS3.15 2026d; basic"
+    assert found.method[1] == f"PyMedPhys {version}; PS3.15 2026e; basic"
     assert found.manufacturer == "PyMedPhys"
 
 
@@ -553,7 +553,7 @@ def test_software_versions_give_pymedphys_then_python_pydicom_and_tomlkit(
     element = equipment["SoftwareVersions"]
     assert (element.VR, element.VM, list(element.value)) == ("LO", 4, expected)
     assert values.values_problem("LO", "1-n", expected) is None
-    assert found.method[1] == "PyMedPhys 0.42.0; PS3.15 2026d; basic"
+    assert found.method[1] == "PyMedPhys 0.42.0; PS3.15 2026e; basic"
 
 
 @pytest.mark.deid_requirement("MIDI-BP-18")
@@ -700,7 +700,7 @@ def test_a_library_version_too_long_for_lo_is_refused_not_shortened(monkeypatch)
     assert too_long not in str(raised.value)
 
 
-# With "PyMedPhys ", "; PS3.15 2026d; ", and "basic-clean-descriptors", 63
+# With "PyMedPhys ", "; PS3.15 2026e; ", and "basic-clean-descriptors", 63
 # characters: one fewer than LO allows, so that the padding that can follow
 # the readable value still fits.
 LONGEST_VERSION = "10.100.10.dev1"  # 14 characters
@@ -723,7 +723,7 @@ def test_every_version_of_up_to_14_characters_fits_every_readable_value(monkeypa
         assert values.value_problem("LO", readable) is None
         lengths[composed.preset] = len(readable)
 
-    # Counted by hand: "PyMedPhys ", the version, then "; PS3.15 2026d; " and
+    # Counted by hand: "PyMedPhys ", the version, then "; PS3.15 2026e; " and
     # the preset, "custom option set" for a custom option set, or
     # "; no PS3.15 claim; tps-import".
     assert lengths == {
@@ -746,10 +746,10 @@ def test_a_readable_value_that_would_not_fit_is_refused_not_shortened(monkeypatc
     assert version not in str(raised.value)
     assert "readable value longer than 63 characters" in str(raised.value)
     # As many characters as LO allows, one more than a readable value may have.
-    assert len(f"PyMedPhys {version}; PS3.15 2026d; basic-clean-descriptors") == 64
+    assert len(f"PyMedPhys {version}; PS3.15 2026e; basic-clean-descriptors") == 64
     # The other presets' readable values are shorter, so they still fit.
     found = markers.markers_for(policy.compose_policy("basic"), DIGEST, satisfied=())
-    assert found.method[1] == f"PyMedPhys {version}; PS3.15 2026d; basic"
+    assert found.method[1] == f"PyMedPhys {version}; PS3.15 2026e; basic"
 
 
 def test_every_value_that_would_not_fit_is_reported(monkeypatch):

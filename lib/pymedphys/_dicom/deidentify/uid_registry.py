@@ -51,15 +51,23 @@ UID_TYPES = frozenset(
         "Application Hosting Model",
         "Coding Scheme",
         "DICOM UIDs as a Coding Scheme",
+        "Image Storage SOP Class",
         "LDAP OID",
         "Mapping Resource",
         "Meta SOP Class",
         "SOP Class",
         "Service Class",
+        "Storage SOP Class",
         "Synchronization Frame of Reference",
         "Transfer Syntax",
         "Well-known SOP Instance",
     }
+)
+# The UID types of Table A-1 that register a SOP Class. From 2026e the table
+# types most Storage SOP Classes as "Storage SOP Class" or "Image Storage SOP
+# Class", which 2026d typed as "SOP Class".
+SOP_CLASS_UID_TYPES = frozenset(
+    {"Image Storage SOP Class", "SOP Class", "Storage SOP Class"}
 )
 # The UID Type column of PS3.6 Table A-4.
 TEMPLATE_UID_TYPES = frozenset(

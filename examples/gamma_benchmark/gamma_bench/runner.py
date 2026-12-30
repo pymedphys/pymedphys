@@ -471,10 +471,7 @@ def save_fixture(case, directory):
     arrays = dict(reference_dose=reference, evaluation_dose=evaluation)
     arrays.update({f"reference_axis_{i}": a for i, a in enumerate(axes_r)})
     arrays.update({f"evaluation_axis_{i}": a for i, a in enumerate(axes_e)})
-    mask = (
-        reference
-        >= kwargs["lower_percent_dose_cutoff"] / 100 * kwargs["global_normalisation"]
-    )
+    mask = reference >= kwargs["lower_percent_dose_cutoff"]
     metadata["analysed_mask_checked"] = case.get("random_subset") is None
     subset = case.get("random_subset")
     metadata["expected_analysed_points"] = (

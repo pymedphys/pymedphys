@@ -16,7 +16,7 @@
 from copy import deepcopy
 
 from .core import (
-    get_fraction_group_beam_sequence_and_meterset,
+    get_beam_indices_of_fraction_group,
     get_fraction_group_index,
 )
 
@@ -24,11 +24,11 @@ from .core import (
 def convert_to_one_fraction_group(dicom_dataset, fraction_group_number):
     created_dicom = deepcopy(dicom_dataset)
 
-    beam_sequence, _ = get_fraction_group_beam_sequence_and_meterset(
+    beam_indices = get_beam_indices_of_fraction_group(
         dicom_dataset, fraction_group_number
     )
 
-    created_dicom.BeamSequence = beam_sequence
+    created_dicom.BeamSequence = [created_dicom.BeamSequence[i] for i in beam_indices]
 
     fraction_group_index = get_fraction_group_index(
         dicom_dataset, fraction_group_number

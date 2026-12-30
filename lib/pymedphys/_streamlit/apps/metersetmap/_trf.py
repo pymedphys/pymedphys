@@ -17,7 +17,12 @@ from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
 
 from pymedphys._mosaiq.delivery import NoMosaiqEntries as _NoMosaiqEntries
-from pymedphys._streamlit.apps.metersetmap import _config, _deliveries, _utilities
+from pymedphys._streamlit.apps.metersetmap import (
+    _config,
+    _deliveries,
+    _utilities,
+    _patient_pattern,
+)
 from pymedphys._streamlit.utilities import exceptions as _exceptions
 from pymedphys._streamlit.utilities import mosaiq as st_mosaiq
 from pymedphys._trf.decode import header as _header
@@ -125,7 +130,10 @@ def _attempt_patient_name_from_mosaiq(config, headers):
     return patient_name
 
 
-def trf_input_method(config, patient_id="", key_namespace="", **_):
+# As in the DICOM picker, reject an invalid ID before looking for any files.
+def trf_input_method(  # pylint: disable = too-many-return-statements
+    config, patient_id="", key_namespace="", **_
+):
     """Streamlit GUI method to facilitate TRF data provision.
 
     Notes
@@ -164,9 +172,8 @@ def trf_input_method(config, patient_id="", key_namespace="", **_):
             return {}
 
         data_paths = []
-        individual_identifiers = ["Uploaded TRF file(s)"]
 
-    if import_method == INDEXED_TRF_SEARCH:
+    elif import_method == INDEXED_TRF_SEARCH:
         try:
             indexed_trf_directory = _config.get_indexed_trf_directory(config)
         except KeyError:
@@ -183,7 +190,15 @@ def trf_input_method(config, patient_id="", key_namespace="", **_):
         )
         st.write(patient_id)
 
-        filepaths = list(indexed_trf_directory.glob(f"*/{patient_id}_*/*/*/*/*.trf"))
+        try:
+            literal_patient_id = _patient_pattern.escape_patient_id(patient_id)
+        except ValueError:
+            st.error("Patient ID must be a single directory component.")
+            return {"patient_id": patient_id}
+
+        filepaths = list(
+            indexed_trf_directory.glob(f"*/{literal_patient_id}_*/*/*/*/*.trf")
+        )
 
         raw_timestamps = [
             "_".join(path.parent.name.split("_")[0:2]) for path in filepaths
@@ -231,12 +246,9 @@ def trf_input_method(config, patient_id="", key_namespace="", **_):
         ]
         st.write([str(path.resolve()) for path in selected_files])
 
-        individual_identifiers = [
-            f"{path.parent.parent.parent.parent.name} {path.parent.name}"
-            for path in selected_files
-        ]
-
         data_paths = selected_files
+    else:
+        return {}
 
     st.write(
         """
@@ -246,13 +258,15 @@ def trf_input_method(config, patient_id="", key_namespace="", **_):
 
     headers = []
     tables = []
+    digests = []
     for path_or_binary in selected_files:
         try:
             path_or_binary.seek(0)
         except AttributeError:
             pass
 
-        header, table = _read_trf(path_or_binary)
+        header, table, digest = _read_trf(path_or_binary)
+        digests.append(digest)
         headers.append(header)
         tables.append(table)
 
@@ -266,7 +280,7 @@ def trf_input_method(config, patient_id="", key_namespace="", **_):
         tables, _deliveries.delivery_from_trf
     )
 
-    identifier = f"TRF ({individual_identifiers[0]})"
+    identifier = _deliveries.recording_label("TRF", digests)
 
     patient_name = _attempt_patient_name_from_mosaiq(config, headers)
 
@@ -280,7 +294,6 @@ def trf_input_method(config, patient_id="", key_namespace="", **_):
     }
 
 
-@st.cache_data()
 def _read_trf(path_or_binary):
     try:
         path_or_binary.seek(0)
@@ -298,4 +311,4 @@ def _read_trf(path_or_binary):
 
     table_dataframe = _table.decode_trf_table(trf_table_contents, header_dataframe)
 
-    return header_dataframe, table_dataframe
+    return header_dataframe, table_dataframe, _deliveries.recording_digest(trf_contents)

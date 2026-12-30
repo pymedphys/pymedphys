@@ -1,17 +1,17 @@
 {
  "schema": "pymedphys-deid-table/1",
  "table": "PS3.6 Table A-3",
- "edition": "2026d",
- "acknowledgement": "DICOM PS3.6 2026d, © NEMA",
+ "edition": "2026e",
+ "acknowledgement": "DICOM PS3.6 2026e, © NEMA",
  "link": "https://www.dicomstandard.org/",
  "notice": "DICOM® is the registered trademark of the National Electrical Manufacturers Association (NEMA) for its standards publications relating to digital communications of medical information. NEMA does not endorse, sponsor, or certify PyMedPhys.",
  "sources": [
   {
    "path": "chtml/part06/chapter_A.html",
-   "sha256": "778ad3e471c81885b828d814e71b9395fd06a5b64abfe43728e903173a461eff"
+   "sha256": "1c6607a84cdd486c7bd7576a4e522e0984daae13ea2e2cf6a1d1412f03ee76a3"
   }
  ],
- "content_sha256": "dc731b87f61fc96d28a8d72ce11f0f27a8999958753b6083c4ea3759e64205dc",
+ "content_sha256": "587729702b751dc460968956e680acb94d1e00ad05271c860fec8ced8de95a2a",
  "rows": [
   {
    "uid": "1.2.840.10008.6.1.1",
@@ -8831,6 +8831,36 @@
    "uid": "1.2.840.10008.6.1.1572",
    "identifier": "CID 10037",
    "name": "Image Quality Reference Parameter",
+   "comment": ""
+  },
+  {
+   "uid": "1.2.840.10008.6.1.1573",
+   "identifier": "CID 9590",
+   "name": "Instance Approval Assertion",
+   "comment": ""
+  },
+  {
+   "uid": "1.2.840.10008.6.1.1574",
+   "identifier": "CID 9591",
+   "name": "ROI Assertion",
+   "comment": ""
+  },
+  {
+   "uid": "1.2.840.10008.6.1.1575",
+   "identifier": "CID 9592",
+   "name": "RT Asserter Role",
+   "comment": ""
+  },
+  {
+   "uid": "1.2.840.10008.6.1.1576",
+   "identifier": "CID 9593",
+   "name": "Automated Assertion Device",
+   "comment": ""
+  },
+  {
+   "uid": "1.2.840.10008.6.1.1577",
+   "identifier": "CID 7599",
+   "name": "Lymph Node Group",
    "comment": ""
   }
  ]
