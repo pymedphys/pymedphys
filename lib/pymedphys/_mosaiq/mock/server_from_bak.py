@@ -77,11 +77,21 @@ def _docker_command():
     return _local_docker_command(endpoint)
 
 
+def _pinned_docker_env():
+    """Keep inherited Docker settings except competing endpoint selectors."""
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"DOCKER_CONTEXT", "DOCKER_HOST"}
+    }
+
+
 def _require_docker_engine_28_or_newer(docker_command):
     """Reject Engine versions with unsafe loopback port publishing."""
     try:
         version = subprocess.check_output(
             [*docker_command, "version", "--format", "{{.Server.Version}}"],
+            env=_pinned_docker_env(),
             text=True,
             stderr=subprocess.DEVNULL,
         ).strip()
@@ -112,6 +122,7 @@ def _stop_previous_restore_containers(docker_command, bak_filepath):
                 "--format",
                 "{{.ID}}",
             ],
+            env=_pinned_docker_env(),
             text=True,
             stderr=subprocess.DEVNULL,
         ).split()
@@ -122,6 +133,7 @@ def _stop_previous_restore_containers(docker_command, bak_filepath):
         try:
             inspected = subprocess.check_output(
                 [*docker_command, "inspect", "--type", "container", container_id],
+                env=_pinned_docker_env(),
                 text=True,
                 stderr=subprocess.DEVNULL,
             )
@@ -157,6 +169,7 @@ def _stop_previous_restore_containers(docker_command, bak_filepath):
         try:
             subprocess.run(
                 [*docker_command, "stop", container_id],
+                env=_pinned_docker_env(),
                 check=True,
                 capture_output=True,
                 text=True,
@@ -188,7 +201,7 @@ def start_mssql_docker_image_with_bak_restore(
                 "-e",
                 "ACCEPT_EULA=Y",
                 "-e",
-                f"MSSQL_SA_PASSWORD={sa_password}",
+                "MSSQL_SA_PASSWORD",
                 "-p",
                 "127.0.0.1:1433:1433",
                 "-d",
@@ -197,9 +210,10 @@ def start_mssql_docker_image_with_bak_restore(
             check=True,
             capture_output=True,
             text=True,
+            env={**_pinned_docker_env(), "MSSQL_SA_PASSWORD": sa_password},
         )
     except (OSError, subprocess.CalledProcessError):
-        # Do not display the failed command: argv still contains the SA password.
+        # Do not display Docker output or the failed command.
         raise RuntimeError(
             "Cannot start the loopback-only Mosaiq SQL Server container; "
             "refusing to connect to an existing service on port 1433."

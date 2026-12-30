@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,6 +16,7 @@
 
 from pymedphys._imports import numpy as np
 
+from pymedphys._mocks import wlutz
 from pymedphys._mocks.profiles import (
     create_profile_function,
     create_square_field_function,
@@ -54,7 +56,7 @@ def test_field_function():
 
     field = create_square_field_function(centre, side_length, penumbra_width, rotation)
 
-    xx, yy = np.meshgrid(np.linspace(3, 7, 10), [4, 5, 6])
+    yy, xx = np.meshgrid([4, 5, 6], np.linspace(3, 7, 10), indexing="ij")
 
     expected_results = [
         [0.0, 0.0, 0.11, 0.29, 0.45, 0.62, 0.64, 0.06, 0.0, 0.0],
@@ -65,3 +67,24 @@ def test_field_function():
     field_values = np.round(field(xx, yy), 2)
 
     assert np.all(field_values == expected_results)
+
+
+def test_off_centre_field_on_square_and_rectangular_images():
+    # Half intensity at an edge, one quarter where two edges meet.
+    # The other samples lie at least 16 standard deviations from an edge.
+    x = [-8, 2, 5, 7]
+    y = [0, 1, 8]
+    expected = np.array([[0, 1, 0.5, 0], [0, 0.5, 0.25, 0], [0, 0, 0, 0]])
+    for width in (3, 4):
+        image = wlutz.create_test_image(
+            x[:width],
+            y,
+            field_centre=(2, 0),
+            field_side_lengths=(6, 2),
+            field_penumbra=0.1,
+            field_rotation=0,
+            bb_centre=(2, 0),
+            bb_diameter=1,
+            bb_max_attenuation=0,
+        )
+        np.testing.assert_array_equal(image, expected[:, :width])

@@ -50,7 +50,7 @@ case $docker_endpoint in
         exit 1
         ;;
 esac
-docker_cmd=(docker --host "$docker_endpoint")
+docker_cmd=(env -u DOCKER_CONTEXT -u DOCKER_HOST docker --host "$docker_endpoint")
 
 engine_version=$("${docker_cmd[@]}" version --format '{{.Server.Version}}') || {
     echo "Cannot verify Docker Engine version; restore aborted" >&2

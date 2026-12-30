@@ -96,7 +96,7 @@ value's length before it removes the padding, so it reads a last value of
 the maximum length as too long: with a warning, or with an error under its
 strict reading. The digest, which has the 64 characters that LO allows,
 therefore comes before the readable value, and the readable value may have
-at most 63 characters, so that output reads cleanly. With edition 2026d,
+at most 63 characters, so that output reads cleanly. With edition 2026e,
 every version of up to 14 characters fits every preset's readable value.
 For the same reason, the markers are refused wherever an attribute that
 :func:`apply_markers` writes would end in a value of its VR's maximum length
@@ -491,7 +491,7 @@ def markers_for(policy: Policy, digest: str, *, satisfied: Iterable[str]) -> Mar
     >>> found.method[0] == digest
     True
     >>> found.method[1].split("; ")[1:]
-    ['PS3.15 2026d', 'basic-clean-descriptors']
+    ['PS3.15 2026e', 'basic-clean-descriptors']
     >>> [(code.code_value, code.code_meaning) for code in found.method_codes]
     [('113100', 'Basic Application Confidentiality Profile'), ('113105', 'Clean Descriptors Option')]
     """

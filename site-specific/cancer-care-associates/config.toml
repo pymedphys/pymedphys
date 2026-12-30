@@ -11,12 +11,11 @@ default_evaluation = "icom"
 png_directory = '\\rccc-pdc\PExIT\Physics\Patient Data\Patient Specific Logfile Fluence'
 
 [gamma]
-dose_percent_threshold = 2
-distance_mm_threshold = 0.5
-local_gamma = true
-quiet = true
-max_gamma = 5
-lower_percent_dose_cutoff = 20
+dose_criterion_percent = 2
+distance_criterion_mm = 0.5
+normalisation = "local"
+gamma_cap = 5
+lower_dose_cutoff_percent = 20
 
 # TODO [v2]: Consider changing from:
 #     {"site": [{"name": "rccc", ...}, {"name": "nbcc", ...}]}

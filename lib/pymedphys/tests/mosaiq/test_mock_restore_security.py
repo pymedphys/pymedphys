@@ -36,7 +36,10 @@ def docker_fixture(monkeypatch, tmp_path):
         "context_endpoint": "unix:///var/run/docker.sock",
     }
 
-    def check_output(command, **_kwargs):
+    def check_output(command, **kwargs):
+        if "--host" in command:
+            assert "DOCKER_CONTEXT" not in kwargs["env"]
+            assert "DOCKER_HOST" not in kwargs["env"]
         records["commands"].append(command)
         if command == ["docker", "context", "show"]:
             return "safe-context\n"
@@ -58,6 +61,8 @@ def docker_fixture(monkeypatch, tmp_path):
         raise AssertionError(f"Unexpected Docker command: {command}")
 
     def run(command, **kwargs):
+        assert "DOCKER_CONTEXT" not in kwargs["env"]
+        assert "DOCKER_HOST" not in kwargs["env"]
         records["runs"].append((command, kwargs))
         if records.get("fail_run") and "run" in command:
             raise subprocess.CalledProcessError(125, command)
@@ -127,6 +132,9 @@ def test_secure_restore_uses_pinned_context_and_loopback(fake_docker, engine_ver
     assert command[command.index("-p") + 1] == "127.0.0.1:1433:1433"
     assert "1433:1433" not in command
     assert kwargs["check"] is True
+    assert command[command.index("MSSQL_SA_PASSWORD") - 1] == "-e"
+    assert not any("synthetic-password" in arg for arg in command)
+    assert kwargs["env"]["MSSQL_SA_PASSWORD"] == "synthetic-password"
     assert fake_docker["connections"][0][0][0] == "127.0.0.1"
 
 

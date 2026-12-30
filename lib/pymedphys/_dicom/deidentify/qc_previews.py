@@ -321,7 +321,7 @@ class _Instance:
     number: int | None
     modality: str
     # An RT Dose grid that dose levels show.
-    grid: qc_surfaces.Grid | qc_surfaces.Stacked | None
+    grid: qc_surfaces.AlignedGrid | qc_surfaces.Stacked | None
     frame: str | None  # Frame of Reference UID
     # Whether its native Pixel Data hold no more than its frames, with at most
     # one byte of padding; the bytes beyond them are in no frame a preview
@@ -1217,7 +1217,7 @@ def _dose_grid(
     frames: int,
     scale: float,
     signed: bool = False,
-) -> qc_surfaces.Grid | qc_surfaces.Stacked | None:
+) -> qc_surfaces.AlignedGrid | qc_surfaces.Stacked | None:
     """The grid of an RT Dose instance of two or more frames, if it is rendered.
 
     Its frames must be evenly spaced. One whose axes do not lie along the
@@ -1785,7 +1785,7 @@ class _Render:
 
     kind: PreviewKind
     shown: tuple[tuple[int, int], ...]
-    grid: qc_surfaces.Grid | qc_surfaces.Stacked
+    grid: qc_surfaces.AlignedGrid | qc_surfaces.Stacked
     planed: bool = False
     places: dict[tuple[int, int], int] = dataclasses.field(init=False)
     size: int = dataclasses.field(init=False)
@@ -1843,7 +1843,7 @@ def _renders(series: list[_Instance], volumes: Sequence[_Volume]) -> list[_Rende
             instance.dose_signed for instance in series
         )
         if volume.stack is None:
-            placed: qc_surfaces.Grid | qc_surfaces.Stacked = qc_surfaces.grid(
+            placed: qc_surfaces.AlignedGrid | qc_surfaces.Stacked = qc_surfaces.grid(
                 volume.directions,
                 volume.positions,
                 volume.spacing,

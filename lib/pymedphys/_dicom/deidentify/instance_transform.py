@@ -323,6 +323,7 @@ from .run_qc import (
     IccProfileMaterial,
     PixelRiskMaterial,
     RedactionMaterial,
+    ReplacedDefinitionMaterial,
     SearchMaterial,
     SeriesEvidence,
 )
@@ -330,6 +331,7 @@ from .release_report import PUBLIC_RELEASE
 from .run_report import ReleaseReporter
 from .scope import SECONDARY_CAPTURE_IODS, Classification, classify
 from .source import SourceEvidence, SourceRefused, read_source
+from .standard import dictionary_attribute
 from .uids import UIDOutcome, normalise_uid
 from .values import value_problem
 from .walker import (
@@ -481,6 +483,31 @@ def icc_profiles_of(edits: InstanceEdits) -> tuple[IccProfileMaterial, ...]:
         for edit in edits.edits
         if edit.path.tag == ICC_PROFILE and edit.kind is EditKind.REPLACE
     )
+
+
+def replaced_definitions_of(
+    edits: InstanceEdits,
+) -> tuple[ReplacedDefinitionMaterial, ...]:
+    """Return each element whose definition UIDs U replaced, and how many (D-003).
+
+    A definition UID that the pinned tables do not register, such as a local
+    coding scheme or a UID that only an earlier edition gave, is replaced
+    like an instance's UID, for the release report to count by attribute.
+    """
+    found = []
+    for edit in edits.edits:
+        replaced = sum(
+            outcome is UIDOutcome.REPLACED_UNREGISTERED_DEFINITION
+            for outcome in edit.uid_outcomes
+        )
+        if replaced:
+            attribute = dictionary_attribute(edit.path.tag)
+            found.append(
+                ReplacedDefinitionMaterial(
+                    attribute.tag if attribute else edit.path.tag, replaced
+                )
+            )
+    return tuple(found)
 
 
 def dropped_of(
@@ -2186,6 +2213,7 @@ class InstanceTransform:
                 **content_items.dummy_texts,
             },
             colour_space_required=iod.name in COLOUR_SPACE_IODS,
+            tracking_labels=content_items.tracking_labels,
         )
         kept_uids = retained_uid_paths(plan.elements, self._retained_uids)
         evidence: Coverage | HeldEvidence = coverage_of(
@@ -2262,6 +2290,7 @@ class InstanceTransform:
                         **actions.dummy_texts,
                     },
                     colour_space_required=iod.name in COLOUR_SPACE_IODS,
+                    tracking_labels=actions.tracking_labels,
                 )
 
             try:
@@ -2336,6 +2365,7 @@ class InstanceTransform:
             *omissions_of(evidence),
             *names,
             *icc_profiles_of(edits),
+            *replaced_definitions_of(edits),
         )
         chosen = {CLEAN_DESCRIPTORS} if satisfied else set()
         try:

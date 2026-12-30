@@ -165,6 +165,29 @@ class IccProfileMaterial:
     refusal: Refusal | None
 
 
+@dataclasses.dataclass(frozen=True)
+class ReplacedDefinitionMaterial:
+    """How many of one element's definition UIDs were replaced (D-003).
+
+    A UID in an attribute that names a published definition, such as Coding
+    Scheme UID (0008,010C), is replaced where the pinned tables do not
+    register it, and reported. The release report counts the replacements
+    by attribute; the QC pack does not list them, since the search for
+    residual identifiers already covers the source values.
+
+    Attributes
+    ----------
+    attribute : str
+        The tag of the element's attribute in the data dictionary, whose UID
+        role is ``definition``.
+    replaced : int
+        How many of the element's values were replaced, at least one.
+    """
+
+    attribute: str
+    replaced: int
+
+
 @dataclasses.dataclass(frozen=True, repr=False)
 class RetainedText:
     """A string that the policy retains, at its place in the instance."""
@@ -633,8 +656,8 @@ def qc_pack_of(
                 )
             elif isinstance(item, RetainedText):
                 retained.append((item.value, position, item.path))
-            elif isinstance(item, IccProfileMaterial):
-                # Only the release report counts it.
+            elif isinstance(item, (IccProfileMaterial, ReplacedDefinitionMaterial)):
+                # Only the release report counts them.
                 continue
             else:
                 raise TypeError("QC material must be of the run's QC material types")

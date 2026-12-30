@@ -164,7 +164,7 @@ def test_a_missing_dependency_names_the_extra_that_provides_it(tmp_path):
 
         errors = {}
         for label, use in [
-            ("numpy", lambda: pymedphys.gamma([0, 1], [0, 1], [0, 1], [0, 1], 1, 1)),
+            ("numpy", lambda: pymedphys.Grid([0, 1], {"x": [0, 1]})),
             ("anthropic", lambda: anthropic.Anthropic),
             ("pytest", lambda: pytest.raises),
         ]:

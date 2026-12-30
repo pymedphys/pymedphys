@@ -132,6 +132,7 @@ _SECTIONS = (
     "descriptors",
     "annotations",
     "icc_profiles",
+    "replaced_definitions",
     "reference_findings",
     "pixel_risks",
     "search_coverage",
@@ -206,6 +207,7 @@ def to_markdown(report: str) -> str:
         *_descriptors(document["descriptors"]),
         *_annotations(document["annotations"]),
         *_icc_profiles(document["icc_profiles"]),
+        *_replaced_definitions(document["replaced_definitions"]),
         *_reference_findings(document["reference_findings"]),
         *_pixel_risks(document["pixel_risks"]),
         *_coverage(document["search_coverage"]),
@@ -855,6 +857,37 @@ def _icc_profiles(section: object) -> list[Block]:
     ]
 
 
+def _replaced_definitions(section: object) -> list[Block]:
+    rows = []
+    for entry in _list("replaced_definitions", section):
+        entry = _fields("replaced_definitions", entry, ("attribute", "count"))
+        rows.append(
+            (
+                _code("replaced_definitions attribute", entry["attribute"]),
+                _count("replaced_definitions count", entry["count"]),
+            )
+        )
+    return [
+        ["## Replaced definition UIDs"],
+        [
+            "How many UIDs of each attribute that names a published definition, "
+            "such as a coding scheme or a SOP Class, the released and held "
+            "instances had replaced, because the pinned edition of the "
+            "standard does not register them. Such a UID may be a local "
+            "definition under an institution's root, which could identify it, "
+            "or one that only an earlier edition gave. A count can come from "
+            "held instances alone. Where an affected instance is released, it "
+            "carries a new UID in place of the original, so software that "
+            "looks the definition up by its UID will not find it, although "
+            "another attribute, such as the Coding Scheme Designator beside a "
+            "Coding Scheme UID, may still name it; check whether the software "
+            "that receives the release relies on the original UIDs. Neither "
+            "file names the UIDs."
+        ],
+        _table(("Attribute", "UIDs"), rows) if rows else [_NONE],
+    ]
+
+
 def _reference_findings(section: object) -> list[Block]:
     rows = []
     for entry in _list("reference_findings", section):
@@ -962,12 +995,16 @@ def _exempted(section: object) -> list[Block]:
             "that Modified Dates shifted, a value that a selected option keeps, "
             "text in a private creator that the run's safe private list keeps, "
             "the method digest that the run writes, which holds no source value, "
+            "the nominal UTC offset that Modified Dates writes, which holds none "
+            "either, "
             "or a standard code's meaning, or a UID that a selected option "
             "keeps, that only instances the run did not write held, a kept code "
             "meaning or technique descriptor made only of the reviewed technique "
             "vocabulary, a removed requested procedure's code equal to the whole "
             "value of the same attribute of a kept code, as where equipment "
-            "copied the request's code into the procedure's, or a finding that a "
+            "copied the request's code into the procedure's, a removed code's "
+            "local coding scheme designator equal to the whole designator of a "
+            "kept code of the same scheme, or a finding that a "
             "reviewer cleared in an earlier run's QC pack. Each is "
             "counted by why it was exempted, the attribute that "
             "held the source value, and the attribute it was found in, each "

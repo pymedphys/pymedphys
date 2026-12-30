@@ -98,8 +98,8 @@ def _exempted(condition):
 def test_the_terms_table_is_generated_from_the_pinned_ps3_3():
     table = load_defined_terms()
 
-    assert table.edition == "2026d"
-    assert table.acknowledgement == "DICOM PS3.3 2026d, © NEMA"
+    assert table.edition == "2026e"
+    assert table.acknowledgement == "DICOM PS3.3 2026e, © NEMA"
 
 
 @pytest.mark.parametrize(
@@ -124,8 +124,8 @@ def test_body_part_examined_takes_its_terms_from_annex_l_of_ps3_16():
     # PS3.3 refers to PS3.16 Annex L for Body Part Examined's Defined Terms.
     table = load_body_part_terms()
 
-    assert table.edition == "2026d"
-    assert table.acknowledgement == "DICOM PS3.16 2026d, © NEMA"
+    assert table.edition == "2026e"
+    assert table.acknowledgement == "DICOM PS3.16 2026e, © NEMA"
     assert {"CHEST", "CHESTABDOMEN", "HEAD"} <= defined_terms()["(0018,0015)"]
     # PS3.3 itself lists only an ophthalmic module's EYE.
     ps3_3 = {row.term for row in load_defined_terms().rows if row.tag == "(0018,0015)"}
