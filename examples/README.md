@@ -1,5 +1,12 @@
 # Example status
 
+Run [the MetersetMap comparison](metersetmap_gamma.py) with
+`python examples/metersetmap_gamma.py` after installing `pymedphys[user]`.
+It combines two synthetic deliveries without reading or moving patient files.
+For dose comparisons see the [gamma guide](../lib/pymedphys/docs/users/ref/lib/gamma.rst).
+The benchmark and scaling scripts retain their versioned input names and
+recorded case formats to compare earlier releases against the current API.
+
 The [reusable gamma benchmark](gamma_benchmark/README.md) compares named
 PyMedPhys versions or checkouts, or both interpolators in one checkout, using
 editable, fixed workload plans. It checks

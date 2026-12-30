@@ -35,6 +35,7 @@ import numpy
 import numpy as np
 import pandas
 import PIL
+import PIL.Image as PILImage
 import plotly
 import plotly.express
 import psutil

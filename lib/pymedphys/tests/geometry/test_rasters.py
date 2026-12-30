@@ -38,7 +38,7 @@ def _square(x, y, half):
 
 def _oracle(polygons, xs, ys):
     """Each point's parity of the polygons that contain it, by Shapely."""
-    grid_x, grid_y = np.meshgrid(xs, ys)
+    grid_y, grid_x = np.meshgrid(ys, xs, indexing="ij")
     points = shapely.points(grid_x, grid_y)
     parity = np.zeros(grid_x.shape, bool)
     for polygon in polygons:

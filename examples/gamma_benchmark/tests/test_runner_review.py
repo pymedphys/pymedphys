@@ -234,15 +234,13 @@ def test_zero_memory_limit_disables_memory_guard_but_keeps_point_limit():
         )
 
 
-def test_fixture_mask_uses_the_same_percent_conversion_as_the_gamma_contract(
-    tmp_path, monkeypatch
-):
-    # Both expressions are mathematically equal but differ by one ulp here.
-    cutoff = 1.8550000000000002
+def test_fixture_mask_excludes_the_float_below_the_cutoff(tmp_path, monkeypatch):
+    # With a normalisation of 100, each percentage point is one dose unit.
+    cutoff = np.nextafter(1.855, np.inf)
     reference = np.full((2, 2), 1.855)
     axes = (np.array([0.0, 1.0]), np.array([0.0, 1.0]))
     kwargs = {"lower_percent_dose_cutoff": cutoff, "global_normalisation": 100.0}
-    metadata = {"eligible_points": 4}
+    metadata = {"eligible_points": 0}
     monkeypatch.setattr(
         workloads,
         "make_inputs",
@@ -250,7 +248,7 @@ def test_fixture_mask_uses_the_same_percent_conversion_as_the_gamma_contract(
     )
     path, _, _ = runner.save_fixture({}, tmp_path)
     with np.load(path, allow_pickle=False) as fixture:
-        expected = reference >= cutoff / 100 * 100.0
+        expected = np.zeros_like(reference, dtype=bool)
         np.testing.assert_array_equal(fixture["eligible_mask"], expected)
 
 

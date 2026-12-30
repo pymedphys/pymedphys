@@ -68,7 +68,7 @@ def test_table_e1_1_has_every_row_of_the_2026d_table():
     # Counts measured from the published 2026d table.
     table = standard.load_table_e1_1()
 
-    assert table.edition == "2026d"
+    assert table.edition == "2026e"
     assert len(table.attributes) == 657
     assert collections.Counter(a.basic_profile for a in table.attributes) == {
         "X": 417,
@@ -307,8 +307,8 @@ def _loaded(path):
 def test_table_e1_1a_defines_every_implemented_action_code():
     table = standard.load_table_e1_1a()
 
-    assert table.edition == "2026d"
-    assert table.acknowledgement == "DICOM PS3.15 2026d, \u00a9 NEMA"
+    assert table.edition == "2026e"
+    assert table.acknowledgement == "DICOM PS3.15 2026e, \u00a9 NEMA"
     assert [action.code for action in table.codes] == [
         "D",
         "Z",
@@ -332,7 +332,7 @@ def test_table_e3_10_1_has_every_row_of_the_2026d_table():
     # Counts measured from the published 2026d table.
     table = standard.load_table_e3_10_1()
 
-    assert table.edition == "2026d"
+    assert table.edition == "2026e"
     assert len(table.attributes) == 479
     assert len({a.private_creator for a in table.attributes}) == 20
     assert sum(1 for a in table.attributes if not a.vr) == 5
@@ -456,13 +456,13 @@ def test_the_recognised_vrs_are_those_pydicom_defines():
 DATA_DICTIONARY = standard.STANDARD_DIR / "data_dictionary.json"
 
 
-def test_the_data_dictionary_has_every_row_of_the_2026d_table():
-    # Counts measured from the published 2026d Table 6-1.
+def test_the_data_dictionary_has_every_row_of_the_2026e_table():
+    # Counts measured from the published 2026e Table 6-1.
     dictionary = standard.load_data_dictionary()
 
-    assert dictionary.edition == "2026d"
-    assert dictionary.acknowledgement == "DICOM PS3.6 2026d, © NEMA"
-    assert len(dictionary.attributes) == 5268
+    assert dictionary.edition == "2026e"
+    assert dictionary.acknowledgement == "DICOM PS3.6 2026e, © NEMA"
+    assert len(dictionary.attributes) == 5269
     assert sum(1 for a in dictionary.attributes if a.retired) == 472
     # Placeholders that are not assigned but will not be reused.
     assert sum(1 for a in dictionary.attributes if not a.keyword) == 7

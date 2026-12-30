@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,6 +16,7 @@
 from pymedphys._imports import numpy as np
 
 import pymedphys._base.delivery
+from pymedphys._utilities.controlpoints import find_relevant_control_points
 
 from . import extract
 
@@ -81,9 +83,27 @@ class DeliveryIcom(
 ):
     @classmethod
     def from_icom(cls, icom_stream):
-        return cls(  # pylint: disable = protected-access
-            *delivery_from_icom_stream(icom_stream)
-        )._filter_cps()
+        """Read iCOM samples, preserving angular waypoints during beam holds.
+
+        Stationary, non-irradiating samples and positioning outside the
+        irradiation record are omitted. Intermediate gantry or collimator
+        readings during a hold can distinguish a long rewind or reversal
+        from a short step between the retained endpoints.
+        """
+        arrays = delivery_from_icom_stream(icom_stream)
+        mu, gantry, collimator, _, _ = arrays
+        keep = find_relevant_control_points(mu)
+        retained = np.flatnonzero(keep)
+        for index in np.flatnonzero(np.diff(retained) > 1):
+            start, end = retained[index : index + 2]
+            interval = slice(start, end + 1)
+            if any(
+                np.any(angles[interval] != angles[start])
+                for angles in (gantry, collimator)
+            ):
+                keep[interval] = True
+
+        return cls(*(values[keep] for values in arrays))
 
 
 def _convert_icom_mlc_to_delivery_coords(raw_mlc):

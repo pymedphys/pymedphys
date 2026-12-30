@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,9 +17,13 @@
 
 import email.message
 import io
+import os
 import pathlib
+import stat
+import threading
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from pymedphys._imports import pytest
 
@@ -49,10 +54,6 @@ def no_sleep(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(retry.time, "sleep", lambda _: None)
 
 
-def _leftovers(directory: pathlib.Path, name: str):
-    return [path for path in directory.iterdir() if name in path.name]
-
-
 def test_file_url_is_copied(tmp_path: pathlib.Path):
     source = tmp_path / "source.bin"
     payload = bytes(range(256)) * 4
@@ -78,13 +79,19 @@ def test_a_download_needs_no_tqdm(tmp_path: pathlib.Path, monkeypatch):
     assert destination.read_bytes() == payload
 
 
-@pytest.mark.parametrize("url", ["ftp://example.invalid/data.zip", "data:,hello"])
+@pytest.mark.parametrize(
+    "url",
+    ["ftp://example.invalid/private-file?token=synthetic-credential", "data:,hello"],
+)
 def test_unsupported_scheme_is_rejected(url: str, tmp_path: pathlib.Path):
     destination = tmp_path / "unused.bin"
 
-    with pytest.raises(ValueError, match="Unsupported URL scheme"):
+    with pytest.raises(ValueError, match="Unsupported URL scheme") as error:
         download.download_with_progress(url, destination)
 
+    assert url.partition(":")[0] in str(error.value)
+    assert "synthetic-credential" not in str(error.value)
+    assert "private-file" not in str(error.value)
     assert not destination.exists()
 
 
@@ -156,24 +163,132 @@ def test_interrupted_download_leaves_nothing_behind(
             "https://example.invalid/interrupted.bin", destination
         )
 
-    assert _leftovers(tmp_path, "interrupted.bin") == []
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.usefixtures("no_sleep")
-def test_truncated_response_is_rejected(tmp_path: pathlib.Path, monkeypatch):
+@pytest.mark.parametrize("cached", [False, True])
+def test_truncated_response_is_rejected(tmp_path, monkeypatch, cached, capsys):
     monkeypatch.setattr(
         urllib.request,
         "urlopen",
         lambda _url, **_kwargs: _FakeResponse(b"short", content_length=100),
     )
+    destination = tmp_path / "cached.bin"
+    if cached:
+        destination.write_bytes(b"previous validated contents")
+    url = "https://example.invalid/private-file?token=synthetic-credential"
 
-    destination = tmp_path / "truncated.bin"
-    with pytest.raises(urllib.error.ContentTooShortError):
+    with pytest.raises(urllib.error.ContentTooShortError) as error:
+        download.download_with_progress(url, destination)
+
+    output = capsys.readouterr()
+    diagnostics = f"{error.value}{output.out}{output.err}"
+    assert "synthetic-credential" not in diagnostics
+    assert "private-file" not in diagnostics
+    assert "5 of 100 bytes" in str(error.value)
+    if cached:
+        assert destination.read_bytes() == b"previous validated contents"
+    assert list(tmp_path.iterdir()) == ([destination] if cached else [])
+
+
+def test_oversized_response_is_rejected_without_replacing_cached_file(
+    tmp_path: pathlib.Path, monkeypatch
+):
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda _url, **_kwargs: _FakeResponse(
+            b"more-than-advertised", content_length=3
+        ),
+    )
+    destination = tmp_path / "cached.bin"
+    destination.write_bytes(b"previous validated contents")
+
+    with pytest.raises(ValueError, match="exceeded the declared Content-Length"):
         download.download_with_progress(
-            "https://example.invalid/truncated.bin", destination
+            "https://example.invalid/cached.bin", destination
         )
 
-    assert _leftovers(tmp_path, "truncated.bin") == []
+    assert destination.read_bytes() == b"previous validated contents"
+    assert list(tmp_path.iterdir()) == [destination]
+
+
+def test_negative_declared_size_is_rejected_before_cache_replacement(
+    tmp_path: pathlib.Path, monkeypatch
+):
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda _url, **_kwargs: _FakeResponse(b"", content_length=-1),
+    )
+    destination = tmp_path / "cached.bin"
+    destination.write_bytes(b"old cached data")
+
+    with pytest.raises(ValueError, match="Negative Content-Length"):
+        download.download_with_progress(
+            "https://example.invalid/cached.bin", destination
+        )
+
+    assert destination.read_bytes() == b"old cached data"
+    assert list(tmp_path.iterdir()) == [destination]
+
+
+@pytest.mark.parametrize(
+    ("content_lengths", "transfer_encodings", "error_message"),
+    [
+        (("3",), ("chunked",), "Conflicting Content-Length"),
+        (("",), ("chunked",), "Conflicting Content-Length"),
+        (("3",), ("",), "Conflicting Content-Length"),
+        (("3", "7"), (), "Multiple Content-Length"),
+        (("3, 7",), (), "Invalid Content-Length"),
+        (("",), (), "Invalid Content-Length"),
+    ],
+)
+def test_invalid_http_framing_is_rejected_before_caching(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    content_lengths: tuple[str, ...],
+    transfer_encodings: tuple[str, ...],
+    error_message: str,
+):
+    # The real urllib HTTPResponse preserves blank and repeated header lines.
+    # Disable proxies so system or CI proxy settings cannot intercept loopback.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    monkeypatch.setattr(urllib.request, "urlopen", opener.open)
+
+    class InvalidResponse(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            for content_length in content_lengths:
+                self.send_header("Content-Length", content_length)
+            for transfer_encoding in transfer_encodings:
+                self.send_header("Transfer-Encoding", transfer_encoding)
+            self.end_headers()
+            self.wfile.write(b"B\r\nhello world\r\n0\r\n\r\n")
+
+        def log_message(self, format: str, *_args: object) -> None:  # pylint: disable = redefined-builtin
+            # Suppress the test-only HTTP server's request logging.
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), InvalidResponse)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    destination = tmp_path / "cache.bin"
+    destination.write_bytes(b"previously cached content")
+    try:
+        with pytest.raises(ValueError, match=error_message):
+            download.download_with_progress(
+                f"http://127.0.0.1:{server.server_port}/bad",
+                destination,
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    assert destination.read_bytes() == b"previously cached content"
+    assert list(tmp_path.iterdir()) == [destination]
 
 
 def test_data_directory_can_be_overridden(tmp_path: pathlib.Path, monkeypatch):
@@ -182,3 +297,125 @@ def test_data_directory_can_be_overridden(tmp_path: pathlib.Path, monkeypatch):
 
     assert download.get_data_dir() == override
     assert override.is_dir()
+
+
+def test_new_data_directory_has_private_permissions(
+    tmp_path: pathlib.Path, monkeypatch
+):
+    if os.name != "posix":
+        pytest.skip("POSIX directory permission semantics")
+
+    override = tmp_path / "nested" / "sensitive-data"
+    monkeypatch.setenv("PYMEDPHYS_DATA_DIR", str(override))
+    # Simulate an ordinary multi-user machine where defaults would be 0755.
+    old_umask = os.umask(0o022)
+    try:
+        assert download.get_data_dir() == override
+    finally:
+        os.umask(old_umask)
+    assert stat.S_IMODE(override.stat().st_mode) == 0o700
+
+
+def test_existing_data_directory_permissions_are_not_changed(
+    tmp_path: pathlib.Path, monkeypatch
+):
+    if os.name != "posix":
+        pytest.skip("POSIX directory permission semantics")
+
+    existing = tmp_path / "existing-data"
+    existing.mkdir()
+    existing.chmod(0o750)  # Deterministic regardless of the test worker umask.
+    monkeypatch.setenv("PYMEDPHYS_DATA_DIR", str(existing))
+
+    assert download.get_data_dir() == existing
+    assert stat.S_IMODE(existing.stat().st_mode) == 0o750
+
+
+@pytest.mark.usefixtures("no_sleep")
+def test_retry_diagnostics_do_not_disclose_exception_details(capsys):
+    """Sensitive URL query parameters from failed downloads never reach stdout."""
+    signed_url = "https://example.invalid/data?token=synthetic-secret-value"
+    attempts = []
+
+    @retry.retry(urllib.error.URLError, tries=2, delay=0)
+    def fail_once():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise urllib.error.URLError(signed_url)
+        return "recovered"
+
+    assert fail_once() == "recovered"
+    assert len(attempts) == 2
+    output = capsys.readouterr().out
+    assert "URLError, Retrying in 0 seconds" in output
+    assert signed_url not in output
+    assert "synthetic-secret-value" not in output
+
+
+@pytest.mark.usefixtures("no_sleep")
+def test_retry_logger_receives_only_safe_exception_metadata():
+    """A supplied logger must not receive sensitive exception text either."""
+    from unittest.mock import Mock
+
+    logger = Mock()
+    secret = "synthetic-password-not-for-logs"
+    attempts = []
+
+    @retry.retry(ConnectionError, tries=2, delay=0, logger=logger)
+    def fail_once():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ConnectionError(secret)
+        return "ok"
+
+    assert fail_once() == "ok"
+    logger.warning.assert_called_once_with("ConnectionError, Retrying in 0 seconds...")
+    assert secret not in str(logger.warning.call_args)
+
+
+@pytest.mark.usefixtures("no_sleep")
+def test_retry_http_status_does_not_disclose_url_or_reason(capsys):
+    """An HTTP retry retains the numeric status but not sensitive text."""
+    signed_url = "https://example.invalid/data?token=synthetic-secret-value"
+    attempts = []
+
+    @retry.retry(urllib.error.URLError, tries=2, delay=0)
+    def fail_once():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise urllib.error.HTTPError(
+                signed_url, 503, "private reason: synthetic-secret-value", None, None
+            )
+        return "recovered"
+
+    assert fail_once() == "recovered"
+    assert len(attempts) == 2
+    output = capsys.readouterr().out
+    assert output == "HTTPError 503, Retrying in 0 seconds...\n"
+    assert signed_url not in output
+    assert "synthetic-secret-value" not in output
+
+
+@pytest.mark.usefixtures("no_sleep")
+def test_retry_http_status_is_safe_with_injected_logger():
+    """The logger receives the HTTP status without an exception message."""
+    from unittest.mock import Mock
+
+    logger = Mock()
+    signed_url = "https://example.invalid/data?token=synthetic-secret-value"
+    attempts = []
+
+    @retry.retry(urllib.error.URLError, tries=2, delay=0, logger=logger)
+    def fail_once():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise urllib.error.HTTPError(
+                signed_url, 429, "private reason: synthetic-secret-value", None, None
+            )
+        return "recovered"
+
+    assert fail_once() == "recovered"
+    assert len(attempts) == 2
+    logger.warning.assert_called_once_with("HTTPError 429, Retrying in 0 seconds...")
+    assert signed_url not in str(logger.warning.call_args)
+    assert "synthetic-secret-value" not in str(logger.warning.call_args)
