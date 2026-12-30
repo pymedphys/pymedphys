@@ -154,12 +154,12 @@ def _removed_with_a_sequence(sequence_action, iod, path):
 def test_the_statement_names_the_edition_preset_and_options(preset, statement_for):
     composed = policy.compose_policy(preset)
     statement = statement_for(preset)
-    assert statement.edition == composed.edition == "2026d"
+    assert statement.edition == composed.edition == "2026e"
     assert statement.preset == preset
     assert statement.options == composed.options
 
     text = conformance_markdown.render_markdown(statement)
-    assert "DICOM PS3.15 2026d" in text
+    assert "DICOM PS3.15 2026e" in text
     assert f"`{preset}`" in text
     meanings = {
         c.code_value: c.code_meaning for c in codes.load_context_group(7050).rows
@@ -263,6 +263,10 @@ def test_institution_name_is_resolved_by_its_type_at_each_place(statement_for):
     found = {(p.iod, p.path): p.action for p in places}
     assert found[("RT Plan", ASSERTER_IDENTIFICATION)] == "Z"
     assert found[("RT Ion Plan", ASSERTER_IDENTIFICATION)] == "Z"
+    # From 2026e, the Structure Set Module and each item of its Structure Set
+    # ROI Sequence can carry RT Assertions Sequence.
+    assert found[("RT Structure Set", ASSERTER_IDENTIFICATION)] == "Z"
+    assert found[("RT Structure Set", ("(3006,0020)", *ASSERTER_IDENTIFICATION))] == "Z"
     assert found[("RT Beams Treatment Record", TREATMENT_MACHINE)] == "Z"
     assert found[("RT Ion Beams Treatment Record", TREATMENT_MACHINE)] == "Z"
     assert found[("RT Brachy Treatment Record", TREATMENT_MACHINE)] == "Z"
@@ -320,9 +324,12 @@ def test_institution_name_is_resolved_by_its_type_at_each_place(statement_for):
         "(300A,0206) in RT Beams Treatment Record, RT Brachy Treatment Record, "
         "and RT Ion Beams Treatment Record; within RT Assertions Sequence "
         "(0044,0110) > Asserter Identification Sequence (0044,0103) in RT Ion "
-        "Plan and RT Plan; within Omitted Radiation Sequence (300A,0787) > "
-        "Asserter Identification Sequence (0044,0103) in RT Radiation Set "
-        "Delivery Instruction. D within Interlock Sequence (300A,0740) > "
+        "Plan, RT Plan, and RT Structure Set; within Omitted Radiation Sequence "
+        "(300A,0787) > Asserter Identification Sequence (0044,0103) in RT "
+        "Radiation Set Delivery Instruction; within Structure Set ROI Sequence "
+        "(3006,0020) > RT Assertions Sequence (0044,0110) > Asserter "
+        "Identification Sequence (0044,0103) in RT Structure Set. D within "
+        "Interlock Sequence (300A,0740) > "
         f"Interlock Resolution User Sequence (300A,0746) in {records}; within "
         "Treatment Session Beam Sequence (3008,0020) "
         "> Interlock Sequence (300A,0740) > Interlock Resolution User Sequence "
@@ -416,7 +423,7 @@ def test_a_place_that_sequesters_the_instance_is_listed_as_such(monkeypatch):
     monkeypatch.setattr(compound_actions, "resolve_in_iod", sequestering)
     statement = _statement("basic")
     places = _entry(statement, INSTITUTION_NAME).places
-    for iod in ("RT Plan", "RT Ion Plan"):
+    for iod in ("RT Plan", "RT Ion Plan", "RT Structure Set"):
         assert conformance.Place(
             iod, ASSERTER_IDENTIFICATION, conformance.SEQUESTER
         ) in (places)
@@ -424,8 +431,8 @@ def test_a_place_that_sequesters_the_instance_is_listed_as_such(monkeypatch):
     row = next(line for line in text.splitlines() if f"| {INSTITUTION_NAME} |" in line)
     assert (
         "instance sequestered within RT Assertions Sequence (0044,0110) > "
-        "Asserter Identification Sequence (0044,0103) in RT Ion Plan and RT "
-        "Plan." in row
+        "Asserter Identification Sequence (0044,0103) in RT Ion Plan, RT "
+        "Plan, and RT Structure Set." in row
     )
 
 
@@ -580,7 +587,7 @@ def test_a_complete_statement_of_an_enabled_preset_claims_conformance(monkeypatc
     assert statement.claims_conformance
     text = conformance_markdown.render_markdown(statement)
     assert (
-        "de-identified in accordance with the DICOM PS3.15 2026d Basic "
+        "de-identified in accordance with the DICOM PS3.15 2026e Basic "
         "Application Level Confidentiality Profile" in text
     )
     assert "Not yet described" not in text
@@ -607,9 +614,12 @@ def test_places_name_their_enclosing_sequences(statement_for):
     row = next(line for line in text.splitlines() if f"| {INSTITUTION_NAME} |" in line)
     assert (
         "within RT Assertions Sequence (0044,0110) > Asserter Identification "
-        "Sequence (0044,0103) in RT Ion Plan and RT Plan; within Omitted "
-        "Radiation Sequence (300A,0787) > Asserter Identification Sequence "
-        "(0044,0103) in RT Radiation Set Delivery Instruction." in row
+        "Sequence (0044,0103) in RT Ion Plan, RT Plan, and RT Structure Set; "
+        "within Omitted Radiation Sequence (300A,0787) > Asserter "
+        "Identification Sequence (0044,0103) in RT Radiation Set Delivery "
+        "Instruction; within Structure Set ROI Sequence (3006,0020) > RT "
+        "Assertions Sequence (0044,0110) > Asserter Identification Sequence "
+        "(0044,0103) in RT Structure Set." in row
     )
     assert row.endswith(". X elsewhere. |")
 
@@ -704,7 +714,7 @@ def test_every_table_in_the_markdown_has_a_cell_for_each_column(preset, statemen
 def test_the_markdown_acknowledges_every_part_of_the_standard_it_quotes(statement_for):
     text = conformance_markdown.render_markdown(statement_for("basic"))
     for part in ("PS3.3", "PS3.4", "PS3.6", "PS3.15", "PS3.16"):
-        assert f"DICOM {part} 2026d, © NEMA" in text
+        assert f"DICOM {part} 2026e, © NEMA" in text
     assert text.endswith(
         "\n\nThe DICOM Standard is published at <https://www.dicomstandard.org/>. "
         "DICOM® is the registered trademark of the National Electrical "

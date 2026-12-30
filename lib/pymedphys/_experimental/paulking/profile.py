@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 Paul King, Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,8 +21,10 @@ from different sources."""
 import copy
 import os
 
-from pymedphys._imports import PIL, matplotlib, plt, scipy
+from pymedphys._imports import PILImage, plt, scipy
 from pymedphys._imports import numpy as np
+
+from pymedphys._experimental.fileformats.profiler import read_prs
 
 # from .._level1.coreobjects import _PyMedPhysBase
 
@@ -216,7 +219,7 @@ class Profile:
         return Profile().from_lists(x_vals, y, meta=meta)
 
     def from_snc_profiler(self, file_name, axis):
-        """import profile form SNC Profiler file
+        """Read a PROFILER 2 line, in cm, with the file's calibration.
 
         Parameters
         ----------
@@ -249,25 +252,11 @@ class Profile:
             munge = [i for i in munge if i[1]]  # DISCARD EMPTY ITEMS
             meta = dict(munge)
 
-        with open(file_name) as profiler_file:
-            for row in profiler_file.readlines():
-                if row[:11] == "Calibration" and "File" not in row:
-                    calibs = np.array(row.split())[1:].astype(float)
-                elif row[:5] == "Data:":
-                    counts = np.array(row.split()[5:145]).astype(float)
-                elif row[:15] == "Dose Per Count:":
-                    dose_per_count = float(row.split()[-1])
-        dose = counts * dose_per_count * calibs
-
-        x_vals = [-11.2 + 0.4 * i for i in range(57)]
-        x_prof = list(zip(x_vals, dose[:57]))
-        y_vals = [-16.4 + 0.4 * i for i in range(83)]
-        y_prof = list(zip(y_vals, dose[57:]))
-
+        profiles = read_prs(file_name)
         if axis == "tvs":
-            return Profile().from_tuples(x_prof, meta=meta)
+            return Profile().from_tuples(profiles.x, meta=meta)
         elif axis == "rad":
-            return Profile().from_tuples(y_prof, meta=meta)
+            return Profile().from_tuples(profiles.y, meta=meta)
         else:
             raise TypeError("axis must be 'tvs' or 'rad'")
 
@@ -295,11 +284,11 @@ class Profile:
             if step_size <= 12.7 over dpi, i.e. small
 
         """
-        image_file = PIL.Image.open(file_name)
-        assert image_file.mode == "RGB"
-        dpi_horiz, dpi_vert = image_file.info["dpi"]
+        with PILImage.open(file_name) as image_file:
+            assert image_file.mode == "RGB"
+            dpi_horiz, dpi_vert = image_file.info["dpi"]
 
-        image_array = matplotlib.image.imread(file_name)
+        image_array = plt.imread(file_name)
 
         # DIMENSIONS TO AVG ACROSS DIFFERENT FOR HORIZ VS VERT IMG
         if image_array.shape[0] > 5 * image_array.shape[1]:  # VERT

@@ -18,8 +18,48 @@ import contextlib
 import hashlib
 import os
 import string
+import sys
 
 # pylint: disable = import-error
+
+
+@contextlib.contextmanager
+def exclusive_lock(lock_path):
+    """Hold an exclusive lock on a lock file, shared by every process.
+
+    Each open of the lock file is a separate owner, so threads in one
+    process also take turns. Keep the file in place between updates so
+    waiters lock the same file. The operating system releases it when the
+    lock file is closed, including when a process dies, so it cannot be left
+    stale.
+    """
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+b") as lock_file:
+        if sys.platform == "win32":
+            import msvcrt  # pylint: disable = import-error
+
+            while True:
+                # Lock the first byte, which may lie beyond the end of the
+                # empty file. LK_LOCK gives up after about ten seconds.
+                lock_file.seek(0)
+                try:
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    continue
+            try:
+                yield
+            finally:
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def get_detached_file_descriptor(filepath):
@@ -106,7 +146,8 @@ def encode_file_name(value: object) -> str:
     basenames (such as ``CON`` or ``LPT1.txt``) are also escaped on Windows,
     but retain their original names on other systems for archive compatibility.
     If full escaping exceeds Windows' 255 UTF-16-code-unit component limit,
-    compact escaping preserves case distinctions and long Unicode suffixes.
+    compact escaping uses fixed-width UTF-8 byte escapes for characters
+    that need encoding, preserving case distinctions and long Unicode suffixes.
     Names still too long use a deterministic SHA-256-derived path component;
     this exceptional fallback is not reversible. Ordinary names are unchanged.
 
@@ -147,7 +188,10 @@ def encode_file_name(value: object) -> str:
                     stem_end = len(name)
                 trailing_start = len(name.rstrip(" ."))
                 escaped = "".join(
-                    f"%{ord(character):02X}"
+                    "".join(
+                        f"%{byte:02X}"
+                        for byte in character.encode("utf-8", errors="surrogatepass")
+                    )
                     if (
                         index < stem_end
                         or character in _ENCODED_NAME_CHARACTERS

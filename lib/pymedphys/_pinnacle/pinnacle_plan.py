@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -43,6 +44,8 @@ import re
 
 from pymedphys._imports import pydicom
 
+from ._geometry import _patient_position, _point_mm
+from ._metadata import _export_digest
 from .pinn_yaml import pinn_to_dict
 from .rtstruct import find_iso_center
 
@@ -78,6 +81,9 @@ class PinnaclePlan:
         self._points = None  # Data found in plan.Points
         self._patient_setup = None  # Data found in PatientSetup file
         self._primary_image = None  # Primary image for this plan
+        self._uid_type = "HASH"
+        self._export_digest = None
+        self._skip_pattern = "^$"
         self._uid_prefix = UID_PREFIX  # The prefix for UIDs generated
 
         self._roi_count = 0  # Store the total number of ROIs
@@ -198,8 +204,10 @@ class PinnaclePlan:
         if isinstance(trial_name, str):
             for trial in self.trials:
                 if trial["Name"] == trial_name:
-                    self._trial_info = trial
-                    self.logger.info("Active Trial set: %s", trial_name)
+                    if self._trial_info is not trial:
+                        self._clear_uids()
+                        self._trial_info = trial
+                    self.logger.info("Active trial selected.")
                     return
 
         raise KeyError
@@ -307,6 +315,23 @@ class PinnaclePlan:
     def iso_center(self, iso_center):
         self._iso_center = iso_center
 
+    def _clear_uids(self):
+        """Invalidate the linked SOP instances as one set."""
+        self._plan_inst_uid = self._dose_inst_uid = self._struct_inst_uid = None
+
+    @property
+    def uid_prefix(self) -> str:
+        """Root UID for generated RT instances and series, with trailing dot."""
+        return self._uid_prefix
+
+    @uid_prefix.setter
+    def uid_prefix(self, prefix: str):
+        if not self.is_prefix_valid(prefix):
+            raise ValueError("Invalid Pinnacle export UID prefix.")
+        if prefix != self._uid_prefix:
+            self._uid_prefix = prefix
+            self._clear_uids()
+
     @staticmethod
     def is_prefix_valid(prefix):
         """Check if a UID prefix is valid.
@@ -320,10 +345,26 @@ class PinnaclePlan:
             True if valid, False otherwise.
         """
 
-        if re.match(pydicom.uid.RE_VALID_UID_PREFIX, prefix):
-            return True
+        # pydicom accepts up to 54 characters including the type suffix.
+        return (
+            isinstance(prefix, str)
+            and len(prefix) + 2 <= 54
+            and re.fullmatch(pydicom.uid.RE_VALID_UID_PREFIX, prefix) is not None
+        )
 
-        return False
+    def prepare_export(self, skip_pattern: str | None = None):
+        """Keep the RT identifiers together when the export inputs change.
+
+        Parameters
+        ----------
+        skip_pattern : str, optional
+            The ROI filter for a new structure export. Subsequent plan
+            and dose exports retain this selection on this plan object.
+        """
+        if skip_pattern is not None:
+            self._skip_pattern = skip_pattern
+        if self._export_digest != _export_digest(self, self._skip_pattern):
+            self._clear_uids()
 
     def generate_uids(self, uid_type="HASH"):
         """Generates UIDs to be used for exporting this plan.
@@ -332,17 +373,13 @@ class PinnaclePlan:
         ----------
             uid_type : str, optional
                 If 'HASH', the entropy will be generated
-                to hash to consistant UIDs. If not then random UIDs will be
+                to hash to consistent UIDs. If not then random UIDs will be
                 generated. Default: 'HASH'
         """
 
-        entropy_srcs = None
-        if uid_type == "HASH":
-            entropy_srcs = []
-            entropy_srcs.append(self._pinnacle.patient_info["MedicalRecordNumber"])
-            entropy_srcs.append(self.plan_info["PlanName"])
-            entropy_srcs.append(self.trial_info["Name"])
-            entropy_srcs.append(self.trial_info["ObjectVersion"]["WriteTimeStamp"])
+        self._uid_type = uid_type
+        self._export_digest = _export_digest(self, self._skip_pattern)
+        entropy_srcs = [self._export_digest] if uid_type == "HASH" else None
 
         RTPLAN_prefix = f"{self._uid_prefix}1."
         self._plan_inst_uid = pydicom.uid.generate_uid(
@@ -357,10 +394,6 @@ class PinnaclePlan:
             prefix=RTSTRUCT_prefix, entropy_srcs=entropy_srcs
         )
 
-        self.logger.debug(f"Plan Instance UID: {self._plan_inst_uid}")
-        self.logger.debug(f"Dose Instance UID: {self._dose_inst_uid}")
-        self.logger.debug(f"Struct Instance UID: {self._struct_inst_uid}")
-
     @property
     def plan_inst_uid(self):
         """Gets the instance UID for RTPLAN.
@@ -372,7 +405,7 @@ class PinnaclePlan:
         """
 
         if not self._plan_inst_uid:
-            self.generate_uids()
+            self.generate_uids(self._uid_type)
 
         return self._plan_inst_uid
 
@@ -387,7 +420,7 @@ class PinnaclePlan:
         """
 
         if not self._dose_inst_uid:
-            self.generate_uids()
+            self.generate_uids(self._uid_type)
 
         return self._dose_inst_uid
 
@@ -402,48 +435,36 @@ class PinnaclePlan:
         """
 
         if not self._struct_inst_uid:
-            self.generate_uids()
+            self.generate_uids(self._uid_type)
 
         return self._struct_inst_uid
 
     # Convert the point from the pinnacle plan format to dicom
-    def convert_point(self, point):
-        """Convert a point from Pinnacle coordinates to DICOM coordinates.
+    def convert_point(self, point: dict) -> list[float]:
+        """Convert a Pinnacle point in cm to DICOM patient coordinates in mm.
 
         Parameters
         ----------
-            point : list
-                The point to convert.
+        point : dict
+            Native XCoord, YCoord, and ZCoord. The result is also stored
+            in the point's ``refpoint`` field.
 
         Returns
         -------
-            The converted point.
+        list of float
+            Patient (x, y, z) in mm. Decimal String rounding is applied
+            only when writing a DICOM attribute.
 
+        Raises
+        ------
+        ValueError
+            If the image position is outside HFS, HFP, FFS, and FFP.
         """
-
-        image_header = self.primary_image.image_header
-
-        refpoint = [point["XCoord"] * 10, point["YCoord"] * 10, point["ZCoord"] * 10]
-        if (
-            image_header["patient_position"] == "HFP"
-            or image_header["patient_position"] == "FFS"
-        ):
-            refpoint[0] = -refpoint[0]
-        if (
-            image_header["patient_position"] == "HFS"
-            or image_header["patient_position"] == "FFS"
-        ):
-            refpoint[1] = -(refpoint[1])
-        if (
-            image_header["patient_position"] == "HFS"
-            or image_header["patient_position"] == "HFP"
-        ):
-            refpoint[2] = -(refpoint[2])
-
+        refpoint = _point_mm(
+            _patient_position(self),
+            float(point["XCoord"]),
+            float(point["YCoord"]),
+            float(point["ZCoord"]),
+        )
         point["refpoint"] = refpoint
-
-        refpoint[0] = round(refpoint[0], 5)
-        refpoint[1] = round(refpoint[1], 5)
-        refpoint[2] = round(refpoint[2], 5)
-
         return refpoint

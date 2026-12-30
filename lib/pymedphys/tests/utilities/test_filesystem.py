@@ -129,6 +129,20 @@ def test_long_windows_reserved_unicode_uses_compact_escape(suffix, monkeypatch):
     assert len(result.encode("utf-16-le")) // 2 <= 255
 
 
+def test_compact_windows_unicode_escapes_use_two_digits_per_byte(monkeypatch, tmp_path):
+    monkeypatch.setattr(filesystem, "_ON_WINDOWS", True)
+    prefix = "CON." + "界" * 58
+    ascii_name = filesystem.encode_file_name(prefix + "A0")
+    cyrillic_name = filesystem.encode_file_name(prefix + "А")
+
+    assert ascii_name.endswith("%410")
+    assert cyrillic_name.endswith("%D0%90")
+    assert pathlib.PureWindowsPath(ascii_name) != pathlib.PureWindowsPath(cyrillic_name)
+    for name in (ascii_name, cyrillic_name):
+        assert len(name.encode("utf-16-le")) // 2 <= 255
+        (tmp_path / name).mkdir()
+
+
 def test_long_windows_reserved_names_keep_case_variants_distinct(monkeypatch):
     monkeypatch.setattr(filesystem, "_ON_WINDOWS", True)
     values = (

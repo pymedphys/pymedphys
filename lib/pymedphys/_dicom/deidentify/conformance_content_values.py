@@ -18,8 +18,9 @@
 :func:`~pymedphys._dicom.deidentify.conformance_values.values_written` the
 paragraphs on the values that D writes in a content tree in place of its
 constant, from :mod:`~pymedphys._dicom.deidentify.content_items`: the ranked
-datetimes of a Procedure Log's entries, and the ranked dummy values of the
-linked identifiers of imaging agents and implant components. Each names
+datetimes of a Procedure Log's entries, the ranked dummy values of the
+linked identifiers of imaging agents and implant components, and the keyed
+tokens of Tracking Identifiers. Each names
 tags, concepts, and the engine's constants, never a value from an instance
 or a key.
 """
@@ -28,7 +29,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from . import dummy_values
+from . import dummy_values, tracking_ids
 from .conformance import ConformanceStatement
 from .content_items import LINK_DUMMY, OBSERVATION_DATETIME, TEXT_VALUE
 from .policy import CLEAN_STRUCTURED_CONTENT, FULL_DATES, MODIFIED_DATES
@@ -48,7 +49,7 @@ def paragraphs(
     lines: tuple[str, ...] = ()
     if _writes_log_datetimes(statement):
         lines += ("", _log_datetimes(named))
-    return lines + ("", _linked_identifiers(named))
+    return lines + ("", _linked_identifiers(named), "", _tracking_identifiers(named))
 
 
 def _writes_log_datetimes(statement: ConformanceStatement) -> bool:
@@ -101,4 +102,17 @@ def _linked_identifiers(named: Callable[[str], str]) -> str:
         "report in which two agents or two components share an identifier, "
         "or a reference names no agent or component that is kept, is "
         "sequestered."
+    )
+
+
+def _tracking_identifiers(named: Callable[[str], str]) -> str:
+    """Return the paragraph on the tokens that D writes in Tracking Identifiers."""
+    return (
+        f"D on {named(TEXT_VALUE)} of a Tracking Identifier (112039, DCM), "
+        "the label by which a report names a tracked finding, which "
+        "Table E.3.4-1 does not list, applies under every option, and writes "
+        f"in place of the constant the token that D writes in "
+        f"{named(tracking_ids.TRACKING_ID)} from the same label, so that a "
+        "report names a finding as the structure set or segmentation that "
+        "tracks it does."
     )

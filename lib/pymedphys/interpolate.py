@@ -1,4 +1,4 @@
-# Copyright (C) 2024 Matthew Jennings
+# Copyright (C) 2024, 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -12,52 +12,32 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""
-Fast linear interpolation for 1D, 2D, and 3D data.
+"""Linear interpolation on one-, two-, and three-dimensional arrays.
 
-This module provides functions for efficient linear interpolation of 1D, 2D, and 3D
-data using NumPy and Numba. It includes both a high-level interface (:func:`interp`) and
-lower-level functions for specific dimensionalities.
+Pass coordinate vectors in the order of the array dimensions. For example,
+a field indexed ``[y, x]`` has one row per ``y`` and one column per ``x``.
 
-Key Features:
-    - Fast linear interpolation for 1D, 2D, and 3D data
-    - Support for both grid-based and point-based interpolation
-    - Numba-accelerated core interpolation functions
-    - Input validation and error checking
-    - Visualization tool for comparing original and interpolated data
+>>> import numpy as np
+>>> from pymedphys.interpolate import interp
+>>> y = np.array([-2.0, 2.0])
+>>> x = np.array([1.0, 3.0, 5.0])
+>>> values = 10 * y[:, None] + x[None, :]
+>>> values.shape
+(2, 3)
 
-Main Functions:
-    - :func:`interp`: High-level interface for linear interpolation
-    - :func:`interp_linear_1d`, :func:`interp_linear_2d`, :func:`interp_linear_3d`: Dimension-specific interpolation
-    - :func:`plot_interp_comparison_heatmap`: Visualize original vs interpolated data
+For two individual points, give one ``(y, x)`` pair per row.
 
-Dependencies:
-    - NumPy
-    - Numba
-    - Matplotlib
-    - SciPy (for comparison function)
+>>> points = np.array([[0.0, 2.0], [1.0, 4.0]])
+>>> interp(coords_known=(y, x), values=values, points_interp=points).tolist()
+[2.0, 14.0]
 
-Example:
-    >>> import numpy as np
-    >>> from pymedphys.interpolate import interp
-    >>>
-    >>> # Define known data
-    >>> x = np.linspace(0, 10, 11)
-    >>> y = np.linspace(0, 10, 11)
-    >>> z = np.linspace(0, 10, 11)
-    >>> values = np.random.rand(11, 11, 11)
-    >>>
-    >>> # Define interpolation points
-    >>> x_interp = np.linspace(0, 10, 21)
-    >>> y_interp = np.linspace(0, 10, 21)
-    >>> z_interp = np.linspace(0, 10, 21)
-    >>>
-    >>> # Perform interpolation
-    >>> interpolated_values = interp(
-    ...     [x, y, z], values, axes_interp=[x_interp, y_interp, z_interp]
-    ... )
+For every combination of two ``y`` and three ``x`` coordinates, give a
+vector for each dimension. Use ``keep_dims=True`` to keep the rows and
+columns. The default returns a flat array.
 
-For more detailed information, refer to the individual function docstrings.
+>>> queries = (np.array([0.0, 1.0]), np.array([2.0, 3.0, 4.0]))
+>>> interp((y, x), values, coords_interp=queries, keep_dims=True).tolist()
+[[2.0, 3.0, 4.0], [12.0, 13.0, 14.0]]
 """
 
 # pylint: disable=unused-import

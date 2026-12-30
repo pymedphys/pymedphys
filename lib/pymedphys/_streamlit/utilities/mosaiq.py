@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,9 +17,8 @@ import pathlib
 from typing import Any, Dict, Literal, Optional, Tuple, cast
 
 from pymedphys._imports import streamlit as st
-from pymedphys._imports import toml
 
-from pymedphys._config import get_config_path
+from pymedphys import _config
 from pymedphys._mosaiq import connect as _connect
 from pymedphys._mosaiq import credentials as _credentials
 
@@ -137,50 +137,22 @@ def save_mosaiq_config_to_file(
         redirects elsewhere, this is the file it redirects to, since that is
         the one the config is read from.
     """
-    config_path = get_config_path()
+    with _config.config_for_update() as (config_path, config):
+        sites = config.setdefault("site", [])
+        for site in sites:
+            if site.get("name") == site_name:
+                break
+        else:
+            site = {"name": site_name}
+            sites.append(site)
 
-    # Load existing config or create new one
-    if config_path.exists():
-        with open(config_path) as f:
-            config = toml.load(f)
-    else:
-        config = {"version": 0}
-
-    # Ensure 'site' key exists as a list
-    if "site" not in config:
-        config["site"] = []
-
-    # Check if site already exists and update it, or add new site
-    site_exists = False
-    for site_config in config["site"]:
-        if site_config.get("name") == site_name:
-            # Update existing site
-            if "mosaiq" not in site_config:
-                site_config["mosaiq"] = {}
-            site_config["mosaiq"]["hostname"] = hostname
-            site_config["mosaiq"]["port"] = port
-            site_config["mosaiq"]["database"] = database
-            site_config["mosaiq"]["alias"] = f"{site_name} Mosaiq SQL Server"
-            site_exists = True
-            break
-
-    if not site_exists:
-        # Add new site configuration
-        new_site = {
-            "name": site_name,
-            "mosaiq": {
-                "hostname": hostname,
-                "port": port,
-                "database": database,
-                "alias": f"{site_name} Mosaiq SQL Server",
-            },
-        }
-        config["site"].append(new_site)
-
-    # Write the updated config back to file
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(config_path, "w") as f:
-        toml.dump(config, f)
+        site.setdefault("mosaiq", {}).update(
+            hostname=hostname,
+            port=port,
+            database=database,
+            alias=f"{site_name} Mosaiq SQL Server",
+        )
+        _config.save_config(config_path, config)
 
     # get_config is memoised, so without this the app keeps reading the
     # config from before the save.
@@ -328,8 +300,7 @@ def get_single_mosaiq_connection_with_config(config) -> _connect.Connection:
         ),
     )
 
-    # Streamlit's @st.cache_resource() decorator erases the wrapped function's
-    # return type to Any; cast at the call boundary so callers see Connection.
+    # Preserve the declared connection type for callers.
     return cast(_connect.Connection, connection)
 
 
@@ -419,11 +390,10 @@ def get_uncached_mosaiq_connection(
     raise RuntimeError("unreachable")  # pylint: disable=unreachable  # st.stop() always raises StopException
 
 
-@st.cache_resource()
 def get_cached_mosaiq_connection(
     hostname: str, port: int = 1433, database: str = "MOSAIQ", alias=None
 ) -> _connect.Connection:
-    """A streamlit cached version of ``get_uncached_mosaiq_connection``.
+    """Reuse a MOSAIQ connection only within the current Streamlit session.
 
     Parameters
     ----------
@@ -443,16 +413,21 @@ def get_cached_mosaiq_connection(
     connection : pymedphys.mosaiq.Connection
         The Mosaiq SQL connection for the database.
     """
-    return get_uncached_mosaiq_connection(
-        hostname=hostname, port=port, database=database, alias=alias
-    )
+    # Streamlit's resource cache is shared across sessions and must not hold
+    # a credential-bearing SQL connection opened by another visitor.
+    cache = st.session_state.setdefault("_mosaiq_connections", {})
+    key = (hostname, port, database, alias)
+    if key not in cache:
+        cache[key] = get_uncached_mosaiq_connection(
+            hostname=hostname, port=port, database=database, alias=alias
+        )
+    return cache[key]
 
 
-@st.cache_resource()
 def get_cached_mosaiq_connection_in_dict(
     hostname: str, port: int = 1433, database: str = "MOSAIQ", alias=None
 ) -> Dict[Literal["connection"], _connect.Connection]:
-    """A streamlit cached version of ``get_uncached_mosaiq_connection`` with mutable output.
+    """Reuse a mutable MOSAIQ connection bucket only within this session.
 
     This is designed so that the cached connection can be mutated as needed
     within the calling code.
@@ -476,8 +451,12 @@ def get_cached_mosaiq_connection_in_dict(
         A dictionary containing the Mosaiq SQL connection for the database.
 
     """
-    return {
-        "connection": get_uncached_mosaiq_connection(
-            hostname=hostname, port=port, database=database, alias=alias
-        )
-    }
+    cache = st.session_state.setdefault("_mosaiq_connection_dicts", {})
+    key = (hostname, port, database, alias)
+    if key not in cache:
+        cache[key] = {
+            "connection": get_uncached_mosaiq_connection(
+                hostname=hostname, port=port, database=database, alias=alias
+            )
+        }
+    return cache[key]
