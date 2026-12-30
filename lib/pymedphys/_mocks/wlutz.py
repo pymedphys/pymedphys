@@ -27,7 +27,7 @@ def create_bb_attenuation_func(diameter, penumbra, max_attenuation):
     image_half_width = penumbra * 2 + radius
 
     x = np.arange(-image_half_width, image_half_width + dx, dx)
-    xx, yy = np.meshgrid(x, x)
+    yy, xx = np.meshgrid(x, x, indexing="ij")
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -70,7 +70,7 @@ def create_test_image(
         bb_max_attenuation,
     )
 
-    xx, yy = np.meshgrid(x, y)
+    yy, xx = np.meshgrid(y, x, indexing="ij")
     img = field(xx, yy)
 
     return img

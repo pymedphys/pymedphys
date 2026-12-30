@@ -2,10 +2,11 @@ Why Open Source?
 ===========================================
 
 The aim of this document is to outline some of the benefits of Medical Physics
-code being released under an open source license.
+code being released under an open source licence.
 
-A summary of the license used by PyMedPhys and what it entails is available at
-`choose a license <https://choosealicense.com/licenses/apache-2.0/>`_.
+PyMedPhys releases its own code under the Apache License 2.0. The project's
+`licences and notices <https://github.com/pymedphys/pymedphys#third-party-content>`_
+describe the terms for the code and data bundled with it.
 
 Software is less dependent on a single software developer
 ---------------------------------------------------------

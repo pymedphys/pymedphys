@@ -130,6 +130,7 @@ def _full_report():
                 icc_cleaning.Refusal.DEVICE_CLASS: 2,
             },
         ),
+        replaced_definitions=(release_report.ReplacedDefinitions("(0008,010C)", 4),),
         findings=(release_report.ReferenceFindings("dangling-reference", 2),),
         pixel=release_report.pixel_risks(
             [
@@ -255,6 +256,7 @@ def test_the_sections_follow_the_documents_order():
         "## Descriptors",
         "## Graphic annotations",
         "## ICC profiles",
+        "## Replaced definition UIDs",
         "## Reference findings",
         "## Pixel data risks",
         "## Values not searched",
@@ -351,7 +353,7 @@ def test_the_pixel_risks_are_counted_by_disposition_risk_and_indicator():
 def test_an_empty_run_says_so_in_each_run_section():
     markdown = to_markdown(release_report.to_json(_report()))
     assert "No QC pack was written for this run." in markdown
-    assert markdown.count("None.") == 16
+    assert markdown.count("None.") == 17
     assert "Cleaned source profiles: `0`." in markdown
     run = markdown.split("## QC review", 1)[1].split("## Structural checks", 1)[0]
     assert "|" not in run
@@ -421,6 +423,15 @@ def _changed(change):
         lambda d: d["icc_profiles"]["replaced"][0].update(extra="x"),
         lambda d: d["icc_profiles"]["replaced"].append(
             {"reason": "`SENTINEL`", "count": 1}
+        ),
+        lambda d: d.pop("replaced_definitions"),
+        lambda d: d.update(replaced_definitions={}),
+        lambda d: d["replaced_definitions"][0].update(count=0),
+        lambda d: d["replaced_definitions"][0].update(count=True),
+        lambda d: d["replaced_definitions"][0].update(extra="x"),
+        lambda d: d["replaced_definitions"][0].pop("attribute"),
+        lambda d: d["replaced_definitions"].append(
+            {"attribute": "`SENTINEL`", "count": 1}
         ),
         lambda d: d.pop("reference_findings"),
         lambda d: d["reference_findings"][0].update(count=0),

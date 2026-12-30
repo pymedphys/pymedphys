@@ -14,7 +14,29 @@
 
 from __future__ import annotations
 
+import math
+
 from pymedphys._imports import pydicom
+
+
+def format_decimal_string(value: float) -> str:
+    """Encode a finite number in the 16 bytes of a DS (PS3.5 Table 6.2-1)."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("DICOM Decimal Strings require finite values.")
+
+    text = pydicom.valuerep.format_number_as_ds(number)
+    # Rounding can carry into another digit. For example, pydicom 3.0.2
+    # formats the float just below 10 as '10.00000000000000' (17 bytes).
+    # Remove only insignificant fractional zeros, preserving the exponent.
+    if len(text) > 16:
+        mantissa, separator, exponent = text.partition("e")
+        if "." in mantissa:
+            text = mantissa.rstrip("0").rstrip(".") + separator + exponent
+
+    if len(text) > 16 or not math.isfinite(float(text)):
+        raise ValueError("Cannot encode a finite 16-byte DICOM Decimal String.")
+    return text
 
 
 def ensure_transfer_syntax(ds: pydicom.dataset.Dataset) -> pydicom.dataset.Dataset:

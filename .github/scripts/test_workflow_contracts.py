@@ -927,6 +927,15 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("unit-tests", needs(jobs("ci.yml")["summary"]))
         self.assertIn("unit-tests", needs(jobs("release.yml")["publish-pypi"]))
 
+    def test_validator_install_uses_the_same_ubuntu_sources_for_both_commands(self):
+        action = WORKFLOWS.parent / "actions/setup-dicom-validators/action.yml"
+        setup = action.read_text(encoding="utf-8")
+        self.assertIn("ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources", setup)
+        self.assertIn("Dir::Etc::sourcelist=${ubuntu_sources}", setup)
+        self.assertIn("Dir::Etc::sourceparts=-", setup)
+        self.assertIn('apt-get "${apt_options[@]}" update', setup)
+        self.assertIn('apt-get "${apt_options[@]}" install', setup)
+
     def test_the_dicom_validators_must_run(self):
         job = jobs("unit-tests.yml")["dicom-validators"]
         # The corpus tests skip without the validators unless required.
@@ -1008,6 +1017,26 @@ class WorkflowContractTests(unittest.TestCase):
             re.findall(r"(?m)^  ([a-z_]+):", triggers), ["workflow_dispatch"]
         )
         self.assertIn("\npermissions:\n  contents: read\n", text)
+        # Runs of different models, variants, or grids go side by side, and
+        # a second run of the same ones waits for the first, never cancels.
+        self.assertIn(
+            "\nconcurrency:\n"
+            "  group: text-detector-evaluation-${{ github.ref }}-"
+            "${{ inputs.model || 'PP-OCRv6 small' }}-${{ inputs.variant }}-"
+            "${{ inputs.grid }}\n"
+            "  cancel-in-progress: false\n",
+            text,
+        )
+        # The model is one of the adapters, by name, so a misspelt name is
+        # refused at dispatch, not after the downloads; the library's tests
+        # check that the options are its adapters.
+        self.assertIn(
+            "\n      model:\n"
+            "        description: The model's adapter, by name.\n"
+            "        type: choice\n"
+            "        options:\n",
+            triggers,
+        )
         # Each of its three jobs can only read.
         self.assertEqual(
             re.findall(r"(?m)^      [a-z-]+: (?:read|write)$", text),
@@ -1065,6 +1094,28 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("\n      max-parallel: 4\n", shards)
         self.assertEqual(shards.count(" idc-measure \\\n"), 2)
         self.assertEqual(shards.count('--shard "${SHARD}/${SHARDS}"'), 2)
+        # Each measurement logs the runner's memory and swap alone, from
+        # free, in a loop started before it measures, and kills that loop,
+        # by its own process number, when the step's shell exits.
+        measurements = re.findall(
+            r"(?ms)^      - name: (Measure the series(?: as converted)?)\n(.*?)(?=^      - |\Z)",
+            shards,
+        )
+        self.assertEqual(
+            [name for name, _ in measurements],
+            ["Measure the series", "Measure the series as converted"],
+        )
+        for name, step in measurements:
+            with self.subTest(step=name):
+                self.assertEqual(step.count("free --mebi | awk"), 1)
+                self.assertEqual(step.count("watcher=$!"), 1)
+                self.assertEqual(step.count("trap 'kill \"${watcher}\"' EXIT"), 1)
+                self.assertRegex(
+                    step,
+                    r"(?s)\(\n *while sleep 300 .*?free --mebi \| awk.*?\n *\) &\n"
+                    r" *watcher=\$!\n *trap 'kill \"\$\{watcher\}\"' EXIT\n"
+                    r".* idc-measure \\\n",
+                )
         # A shard's records are written outside the uploaded results, and
         # only their encrypted copies join them, uploaded only once every
         # record is encrypted.

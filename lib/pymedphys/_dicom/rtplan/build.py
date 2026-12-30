@@ -16,10 +16,12 @@
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from decimal import Decimal
+from itertools import pairwise
 from typing import Any
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom
+from pymedphys._dicom.compat import format_decimal_string
 
 # A Decimal String holds at most 16 characters (PS3.5 6.2).
 _DECIMAL_STRING_MAX_LENGTH = 16
@@ -162,7 +164,35 @@ def build_control_points(
             )
         )
 
+    # The usual six-place encoding can turn a short irradiation into a
+    # hold, changing the interpretation of motion and even the Beam Type.
+    # If necessary re-encode the entire beam, including both ends of each
+    # hold. Mixing the two precisions could invert neighbouring weights.
+    mu = data["monitor_units"]
+    if not _preserves_intervals(cps, mu):
+        final = float(final_cumulative_meterset_weight)
+        for cp, value in zip(cps, mu):
+            cp.CumulativeMetersetWeight = (
+                final_cumulative_meterset_weight
+                if value == mu[-1]
+                else format_decimal_string(final * (value / mu[-1]))
+            )
+        if not _preserves_intervals(cps, mu):
+            raise ValueError(
+                "Cannot preserve every irradiation interval in DICOM "
+                "Cumulative Meterset Weights."
+            )
+
     return cps
+
+
+def _preserves_intervals(points, mu):
+    """Positive MU must still increase and equal MU must stay equal."""
+    weights = (float(point.CumulativeMetersetWeight) for point in points)
+    return all(
+        a < b if start < end else a == b
+        for (a, b), (start, end) in zip(pairwise(weights), pairwise(mu))
+    )
 
 
 def replace_fraction_group(

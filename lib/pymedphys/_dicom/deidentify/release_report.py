@@ -159,6 +159,12 @@ and codes that the engine defines, never by a source value or path:
   but its colorimetry (``cleaned``), and how many with the fixed sRGB
   profile, by why the source could not be cleaned (``replaced``), from
   :class:`IccProfileCounts` (D-021).
+- ``replaced_definitions``: how many values of each definition attribute,
+  such as Coding Scheme UID (0008,010C), the released and held instances
+  had replaced because the pinned tables do not register them, such as a
+  local coding scheme under an institution's root or a UID that an earlier
+  edition of the standard gave, from :class:`ReplacedDefinitions`, without
+  the values (D-003).
 - ``reference_findings``: how many instances have each kind of reference
   finding that the run reports without acting on it, such as a dangling
   reference, from :func:`reference_findings`, each instance once for each
@@ -261,10 +267,11 @@ from .safe_private import SafePrivateList
 from .scope import Disposition, UnsupportedIod, unsupported_iods
 from .source import SourceReason
 from .standard import ALL_OPTIONS, VRS
+from .uid_roles import UIDRole, load_uid_roles
 from .walker import Sequestration, SequesterReason
 
 # The format of the report document. A change to its fields takes a new label.
-FORMAT = "pymedphys-deid-release-report/87"
+FORMAT = "pymedphys-deid-release-report/88"
 # The modes of a redaction review, as qc_attestation.ReviewMode's values
 # name them, in the order that the report gives them (D-059).
 REVIEW_MODES = ("every-frame", "flagged-frames")
@@ -629,6 +636,32 @@ class PixelRegionCounts:
 
 
 @dataclasses.dataclass(frozen=True)
+class ReplacedDefinitions:
+    """How many values of one definition attribute were replaced (D-003).
+
+    A UID in an attribute that names a published definition, such as a
+    coding scheme, is kept where the pinned tables register it, and is
+    otherwise replaced like an instance's UID and reported, since it may be
+    a local definition under an institution's root, or a UID that only an
+    earlier edition of the standard gave. The report counts the values of
+    the released and held instances by attribute, never the values; an
+    identical copy of an input is the same instance, so it is not counted
+    again.
+
+    Attributes
+    ----------
+    attribute : str
+        The attribute's tag, such as ``"(0008,010C)"``, one that the UID
+        roles give the role ``definition``.
+    count : int
+        How many of its values were replaced.
+    """
+
+    attribute: str
+    count: int
+
+
+@dataclasses.dataclass(frozen=True)
 class IccProfileCounts:
     """How many ICC Profiles D replaced in the released and held instances.
 
@@ -903,6 +936,7 @@ class ReleaseReport:
     descriptors : ~pymedphys._dicom.deidentify.reviewed_descriptors.DescriptorCounts
     annotations : ~pymedphys._dicom.deidentify.reviewed_annotations.AnnotationCounts
     icc_profiles : IccProfileCounts
+    replaced_definitions : tuple of ReplacedDefinitions
     reference_findings : tuple of ReferenceFindings
     pixel_risks : tuple of PixelRiskCount
     source_gaps : tuple of SourceGapCount
@@ -940,6 +974,7 @@ class ReleaseReport:
         default_factory=lambda: AnnotationCounts({}, {})
     )
     icc_profiles: IccProfileCounts = dataclasses.field(default_factory=IccProfileCounts)
+    replaced_definitions: tuple[ReplacedDefinitions, ...] = ()
     reference_findings: tuple[ReferenceFindings, ...] = ()
     pixel_risks: tuple[PixelRiskCount, ...] = ()
     source_gaps: tuple[SourceGapCount, ...] = ()
@@ -1398,6 +1433,7 @@ def release_report(
     descriptors: DescriptorCounts | None = None,
     annotations: AnnotationCounts | None = None,
     icc_profiles: IccProfileCounts | None = None,
+    replaced_definitions: Iterable[ReplacedDefinitions] = (),
     findings: Iterable[ReferenceFindings] = (),
     pixel: Iterable[PixelRiskCount] = (),
     gaps: Iterable[SourceGapCount] = (),
@@ -1533,6 +1569,10 @@ def release_report(
     icc_profiles : IccProfileCounts, optional
         What D wrote in place of the ICC Profiles of the run's released and
         held instances; None, the default, counts none.
+    replaced_definitions : iterable of ReplacedDefinitions, optional
+        How many values of each definition attribute of the run's released
+        and held instances were replaced because the pinned tables do not
+        register them; by default, none.
     findings : iterable of ReferenceFindings, optional
         How many of the run's instances have each kind of reference finding
         that the run reports without acting on it, from
@@ -1572,7 +1612,7 @@ def release_report(
     >>> report.policy.preset, report.policy.options
     ('basic', ())
     >>> list(report_document(report))
-    ['format', 'policy', 'method', 'runtime', 'key', 'qc_review', 'face_review', 'redaction_review', 'residual_review', 'pixel_regions', 'readiness', 'released', 'sequestered', 'held_for_review', 'roi_names', 'descriptors', 'annotations', 'icc_profiles', 'reference_findings', 'pixel_risks', 'search_coverage', 'exempted_findings', 'source_gaps', 'structural_checks', 'studies_with_several_patients']
+    ['format', 'policy', 'method', 'runtime', 'key', 'qc_review', 'face_review', 'redaction_review', 'residual_review', 'pixel_regions', 'readiness', 'released', 'sequestered', 'held_for_review', 'roi_names', 'descriptors', 'annotations', 'icc_profiles', 'replaced_definitions', 'reference_findings', 'pixel_risks', 'search_coverage', 'exempted_findings', 'source_gaps', 'structural_checks', 'studies_with_several_patients']
     """
     if not isinstance(policy, Policy):
         raise TypeError("policy must be a Policy")
@@ -1628,6 +1668,7 @@ def release_report(
         descriptors=DescriptorCounts({}, {}) if descriptors is None else descriptors,
         annotations=AnnotationCounts({}, {}) if annotations is None else annotations,
         icc_profiles=IccProfileCounts() if icc_profiles is None else icc_profiles,
+        replaced_definitions=tuple(replaced_definitions),
         reference_findings=tuple(findings),
         pixel_risks=tuple(pixel),
         source_gaps=tuple(gaps),
@@ -2353,6 +2394,33 @@ def _icc_profiles_section(counts: IccProfileCounts) -> dict:
     }
 
 
+def _replaced_definitions_section(counts: tuple[ReplacedDefinitions, ...]) -> list:
+    entries = []
+    for each in counts:
+        if not isinstance(each, ReplacedDefinitions):
+            raise _refuse(
+                "replaced_definitions", "is not a tuple of replaced definition counts"
+            )
+        if type(each.count) is not int:  # pylint: disable = unidiomatic-typecheck
+            raise _refuse("replaced_definitions count", "is not a whole number")
+        if each.count < 1:
+            raise _refuse("replaced_definitions count", "is not positive")
+        rule = (
+            load_uid_roles().rules.get(each.attribute)
+            if isinstance(each.attribute, str)
+            else None
+        )
+        if rule is None or rule.role is not UIDRole.DEFINITION:
+            raise _refuse(
+                "replaced_definitions attribute", "is not a definition attribute"
+            )
+        entries.append({"attribute": each.attribute, "count": each.count})
+    attributes = [entry["attribute"] for entry in entries]
+    if len(set(attributes)) != len(attributes):
+        raise _refuse("replaced_definitions attribute", "is counted more than once")
+    return sorted(entries, key=lambda entry: entry["attribute"])
+
+
 def _reference_findings_section(found: tuple[ReferenceFindings, ...]) -> list:
     entries = []
     for each in found:
@@ -2497,7 +2565,7 @@ def report_document(report: ReleaseReport) -> dict:
     ``policy``, ``method``, ``runtime``, ``key``, ``qc_review``, ``face_review``,
     ``redaction_review``, ``residual_review``, ``pixel_regions``, ``readiness``, ``released``, ``sequestered``, ``held_for_review``, ``roi_names``,
     ``descriptors``, ``annotations``, ``icc_profiles``,
-    ``reference_findings``, ``pixel_risks``, ``search_coverage``,
+    ``replaced_definitions``, ``reference_findings``, ``pixel_risks``, ``search_coverage``,
     ``exempted_findings``, ``source_gaps``, ``structural_checks``, and
     ``studies_with_several_patients``, in that order, each section's
     fields in the order of its class, the digests of tables and files sorted
@@ -2596,6 +2664,9 @@ def report_document(report: ReleaseReport) -> dict:
         "descriptors": _descriptors_section(report.descriptors),
         "annotations": _annotations_section(report.annotations),
         "icc_profiles": _icc_profiles_section(report.icc_profiles),
+        "replaced_definitions": _replaced_definitions_section(
+            report.replaced_definitions
+        ),
         "reference_findings": _reference_findings_section(report.reference_findings),
         "pixel_risks": _pixel_risks_section(report.pixel_risks),
         "search_coverage": _coverage_section(report.search_coverage),

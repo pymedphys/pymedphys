@@ -3,7 +3,10 @@
 This page explains what the different ways of installing PyMedPhys give you.
 For almost everyone, the answer is `pymedphys[user]`.
 
-PyMedPhys currently supports Python 3.12, 3.13, and 3.14.
+The 0.42 development branch supports Python 3.12, 3.13, and 3.14.
+The latest documentation can describe changes ahead of the stable
+release on PyPI. Check your installed version and its Python requirements
+before following the migration examples.
 
 ## Recommended approach
 
@@ -23,9 +26,9 @@ If you cannot install `uv` on your workstation, use the fallback path in the
 
 ## macOS with Python 3.14
 
-The `user` and `all` extras include watchdog. Watchdog 6.0.0 has no macOS wheel
+Installs that include `user` also include watchdog. Watchdog 6.0.0 has no macOS wheel
 for Python 3.14, so building its FSEvents extension needs a C compiler and the
-macOS SDK. Before installing either extra with Python 3.14, install
+macOS SDK. If your installer needs to build watchdog, install
 [Apple's Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools):
 
 ```bash
@@ -66,8 +69,8 @@ ModuleNotFoundError: PyMedPhys could not import "numpy" (needed for "numpy.inf")
 
 Run that command in the same environment, then restart Python, your notebook
 kernel, or `pymedphys gui`. The command keeps your installed version of
-PyMedPhys and adds the missing packages. It suggests the `user` extra because
-that extra covers every feature except the experimental AI chat app. If you
+PyMedPhys and adds the missing packages. For most features the message
+suggests the `user` extra. If you
 manage the environment with `uv`, run the same requirement with
 `uv pip install` instead of `python -m pip install`.
 
@@ -94,9 +97,10 @@ They help on shells that would otherwise interpret square brackets.
 | Extra | Install command | What it adds |
 | --- | --- | --- |
 | none | `uv pip install pymedphys` | Only the core package. Most features stop with an error that says what to install. |
-| `user` | `uv pip install "pymedphys[user]"` | Everything the library, the command line, and the GUI use. **Recommended for most people.** |
+| `user` | `uv pip install "pymedphys[user]"` | The main library, command-line tools, plotting helpers, and GUI. **Recommended for most people.** |
 | `ai` | `uv pip install "pymedphys[user,ai]"` | The experimental Mosaiq AI chat app in the GUI. It sends questions and query results to Anthropic's API. |
-| `tests` | `uv pip install "pymedphys[tests]"` | `user`, plus what you need to run PyMedPhys's own test suite with `pymedphys dev tests`, for example to check an installation. |
+| `text-detection` | `uv pip install "pymedphys[user,text-detection]"` | The experimental detector for burned-in text. It downloads a model on first use and needs ONNX Runtime, which has no wheel on Intel macOS. |
+| `tests` | `uv pip install "pymedphys[tests]"` | `user`, `text-detection` where available, and the tools to run the test suite with `pymedphys dev tests`, for example to check an installation. |
 | `all` | `uv pip install "pymedphys[all]"` | `user`, `ai`, and `tests` together. |
 
 ### Smaller installs for one feature
@@ -115,10 +119,9 @@ DICOM files.
 | `trf` | `pymedphys.trf.read`, `pymedphys.Delivery.from_trf`, and the `pymedphys trf to-csv` and `detect` commands. Identifying TRF files against Mosaiq, with `pymedphys.trf.identify` or `pymedphys trf orchestrate`, needs `"pymedphys[trf,mosaiq]"`. |
 | `cli` | The same as `user`, because the command line spans every feature. |
 
-These extras do not cover plotting helpers, such as
-`pymedphys.metersetmap.display`, which need matplotlib, or the GUI. `user`
-covers everything. If a feature extra is missing a package, the error message
-suggests `user`, which always works.
+Use `user` for the GUI and plotting helpers such as
+`pymedphys.metersetmap.display`, which needs Matplotlib. The smaller
+feature extras omit those dependencies.
 
 Before this release, the `dicom`, `icom`, and `mosaiq` extras did not include
 everything their features needed: for example, `dicom` had no NumPy, which

@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2025-2026 Matthew Ward
 # Copyright (C) 2019 South Western Sydney Local Health District,
@@ -44,30 +45,31 @@
 import os
 import struct
 import tempfile
+from pathlib import Path
+from types import SimpleNamespace
 from zipfile import ZipFile
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 from pymedphys._data import download
+from pymedphys._pinnacle.image import convert_image
 from pymedphys._pinnacle.rtdose import construct_dose_from_binary, read_binary_data
 from pymedphys.pinnacle import PinnacleExport
-
-working_path = tempfile.mkdtemp()
-data_path = os.path.join(working_path, "data")
+from pymedphys.tests.pinnacle.test_image_export import _pixel_centre
+from pymedphys.tests.pinnacle._static_plans import assert_static_plan
 
 
 def get_online_data(filename):
     return download.get_file_within_data_zip("pinnacle_test_data.zip", filename)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def data():
-    zip_ref = ZipFile(get_online_data("pinnacle_16.0_test_data.zip"), "r")
-    zip_ref.extractall(data_path)
-    zip_ref.close()
-
-    return data_path
+    with tempfile.TemporaryDirectory() as directory:
+        with ZipFile(get_online_data("pinnacle_16.0_test_data.zip")) as archive:
+            archive.extractall(directory)
+        yield Path(directory)
 
 
 @pytest.fixture
@@ -89,7 +91,7 @@ def test_pinnacle(pinn):
         assert len(plans) == 1
 
 
-def find_corresponding_dicom(dcm):
+def find_corresponding_dicom(dcm, data_path):
     for root, _, files in os.walk(data_path):
         dicom_files = [f for f in files if f.endswith(".dcm")]
         for f in dicom_files:
@@ -108,63 +110,67 @@ def find_corresponding_dicom(dcm):
 
 @pytest.mark.slow
 @pytest.mark.pydicom
-def test_ct(pinn):
-    for p in pinn:
-        export_path = os.path.join(
-            working_path, "output", p.patient_info["MedicalRecordNumber"], "CT"
-        )
-        os.makedirs(export_path)
+def test_ct(pinn, tmp_path):
+    """Compare all 240 CT planes with the separate vendor reference export."""
+    for i, p in enumerate(pinn):
+        export_path = tmp_path / str(i)
+        export_path.mkdir()
+        image = p.plans[0].primary_image
+        p.export_image(image, export_path=export_path)
 
-        export_plan = p.plans[0]
-
-        p.export_image(export_plan.primary_image, export_path=export_path)
-
-        # Get the exported CT file
-        for f in os.listdir(export_path):
-            if f.startswith("CT"):
-                exported_ct = pydicom.dcmread(os.path.join(export_path, f))
-                assert exported_ct.Modality == "CT"
-
-                # Get the ground truth CT file
-                pinn_ct = find_corresponding_dicom(exported_ct)
-                assert pinn_ct is not None
-
-                # Some (very) basic sanity checks
-                assert pinn_ct.PatientID == exported_ct.PatientID
-                assert pinn_ct.SliceLocation == exported_ct.SliceLocation
-
-                # Get the image data
-                exported_img = exported_ct.pixel_array.astype(np.int16)
-                pinn_img = pinn_ct.pixel_array.astype(np.int16)
-
-                # Ensure images are the same size
-                assert exported_img.shape == pinn_img.shape
-
-                # Make sure the absolute difference is (close to) zero
-                assert np.allclose(exported_img, pinn_img, atol=0.00001)
+        native = Path(image.path).parent
+        references = {}
+        for path in native.parent.rglob("*.dcm"):
+            if native in path.parents:
+                continue
+            ds = pydicom.dcmread(path, stop_before_pixels=True)
+            if ds.Modality == "CT":
+                references[ds.SOPInstanceUID] = path
+        assert len(references) == len(image.image_info)
+        for path in export_path.glob("CT.*.dcm"):
+            saved = pydicom.dcmread(path)
+            original = pydicom.dcmread(references.pop(saved.SOPInstanceUID))
+            assert saved.Modality == "CT"
+            assert saved.PatientID == original.PatientID
+            assert saved.SliceLocation == original.SliceLocation
+            assert saved.ImagePositionPatient == original.ImagePositionPatient
+            assert saved.ImageOrientationPatient == original.ImageOrientationPatient
+            assert saved.FrameOfReferenceUID == original.FrameOfReferenceUID
+            assert saved.PixelSpacing == original.PixelSpacing
+            assert saved.RescaleSlope == original.RescaleSlope
+            assert saved.RescaleIntercept == original.RescaleIntercept
+            np.testing.assert_array_equal(saved.pixel_array, original.pixel_array)
+        assert not references
 
 
 @pytest.mark.slow
 @pytest.mark.pydicom
-def test_struct(pinn):
-    for p in pinn:
-        export_path = os.path.join(
-            working_path, "output", p.patient_info["MedicalRecordNumber"], "RTSTRUCT"
-        )
-        os.makedirs(export_path)
+def test_struct(pinn, data, tmp_path):
+    for index, p in enumerate(pinn):
+        export_path = tmp_path / str(index)
+        export_path.mkdir()
 
         export_plan = p.plans[0]
 
         p.export_struct(export_plan, export_path=export_path)
 
-        # Get the exported struct file
-        for f in os.listdir(export_path):
-            if f.startswith("RS"):
-                exported_struct = pydicom.dcmread(os.path.join(export_path, f))
-                assert exported_struct.Modality == "RTSTRUCT"
+        (path,) = Path(export_path).glob("RS.*.dcm")
+        exported_struct = pydicom.dcmread(path)
+        assert exported_struct.Modality == "RTSTRUCT"
+        _assert_decimal_lengths(exported_struct)
+        (frame,) = exported_struct.ReferencedFrameOfReferenceSequence
+        (study,) = frame.RTReferencedStudySequence
+        (series,) = study.RTReferencedSeriesSequence
+        info = export_plan.primary_image.image_info
+        assert frame.FrameOfReferenceUID == info[0]["FrameUID"]
+        assert study.ReferencedSOPInstanceUID == info[0]["StudyInstanceUID"]
+        assert series.SeriesInstanceUID == info[0]["SeriesUID"]
+        assert {
+            item.ReferencedSOPInstanceUID for item in series.ContourImageSequence
+        } == {entry["InstanceUID"] for entry in info}
 
         # Get the ground truth RTSTRUCT file
-        pinn_struct = find_corresponding_dicom(exported_struct)
+        pinn_struct = find_corresponding_dicom(exported_struct, data)
         assert pinn_struct is not None
 
         assert len(pinn_struct.StructureSetROISequence) == len(
@@ -179,16 +185,30 @@ def test_struct(pinn):
         # TODO: Generate a mask for each contour and do a comparison of these
 
 
+def _assert_decimal_lengths(dataset):
+    """Check every stored DS component, including multi-valued coordinates."""
+    for element in dataset.iterall():
+        if element.VR == "DS" and element.VM:
+            values = [element.value] if element.VM == 1 else element.value
+            assert all(
+                len(value.original_string.encode("ascii")) <= 16 for value in values
+            )
+
+
 def assert_same_dose(dose_a, dose_b):
     # Check the same patient orientation
     assert dose_a.ImageOrientationPatient == dose_b.ImageOrientationPatient
 
     # Get the dose volumes
-    exported_vol = dose_a.pixel_array.astype(np.int16)
-    pinn_vol = dose_b.pixel_array.astype(np.int16)
+    exported_vol = dose_a.pixel_array.astype(float)
+    pinn_vol = dose_b.pixel_array.astype(float)
 
     # Ensure dose volumes are the same size
     assert exported_vol.shape == pinn_vol.shape
+
+    # Check the same voxel positions, which equal pixel data cannot show
+    for attribute in ("ImagePositionPatient", "PixelSpacing", "GridFrameOffsetVector"):
+        assert np.allclose(getattr(dose_a, attribute), getattr(dose_b, attribute))
 
     # Apply dose grid scaling
     exported_vol = exported_vol * dose_a.DoseGridScaling
@@ -203,64 +223,66 @@ def assert_same_dose(dose_a, dose_b):
 
 @pytest.mark.slow
 @pytest.mark.pydicom
-def test_dose(pinn):
-    for p in pinn:
-        export_path = os.path.join(
-            working_path, "output", p.patient_info["MedicalRecordNumber"], "RTDOSE"
-        )
-        os.makedirs(export_path)
+def test_dose(pinn, data, tmp_path):
+    for index, p in enumerate(pinn):
+        export_path = tmp_path / str(index)
+        export_path.mkdir()
 
         export_plan = p.plans[0]
 
         p.export_dose(export_plan, export_path)
 
-        # Get the exported RTDOSE file
-        for f in os.listdir(export_path):
-            if f.startswith("RD"):
-                exported_dose = pydicom.dcmread(os.path.join(export_path, f))
-                assert exported_dose.Modality == "RTDOSE"
-                break
+        (path,) = Path(export_path).glob("RD.*.dcm")
+        exported_dose = pydicom.dcmread(path)
+        assert exported_dose.Modality == "RTDOSE"
 
         # Get the ground truth RTDOSE file
-        pinn_dose = find_corresponding_dicom(exported_dose)
+        pinn_dose = find_corresponding_dicom(exported_dose, data)
         assert pinn_dose is not None
 
+        _assert_decimal_lengths(exported_dose)
         assert_same_dose(pinn_dose, exported_dose)
 
 
 @pytest.mark.slow
 @pytest.mark.pydicom
-def test_plan(pinn):
-    for p in pinn:
-        export_path = os.path.join(
-            working_path, "output", p.patient_info["MedicalRecordNumber"], "RTPLAN"
-        )
-        os.makedirs(export_path)
+def test_plan(pinn, data, tmp_path):
+    for index, p in enumerate(pinn):
+        export_path = tmp_path / str(index)
+        export_path.mkdir()
 
         export_plan = p.plans[0]
 
+        if export_plan.trial_info["BeamList"][0]["SetBeamType"] == "Dynamic Arc":
+            with pytest.raises(ValueError, match="only static photon beams"):
+                p.export_plan(export_plan, export_path)
+            assert not list(Path(export_path).iterdir())
+            continue
         p.export_plan(export_plan, export_path)
-
-        # Get the exported RTPLAN file
-        for f in os.listdir(export_path):
-            if f.startswith("RP"):
-                exported_plan = pydicom.dcmread(os.path.join(export_path, f))
-                assert exported_plan.Modality == "RTPLAN"
-                break
+        (path,) = Path(export_path).glob("RP.*.dcm")
+        exported_plan = pydicom.dcmread(path)
+        assert exported_plan.Modality == "RTPLAN"
 
         # Get the ground truth RTDOSE file
-        pinn_plan = find_corresponding_dicom(exported_plan)
+        pinn_plan = find_corresponding_dicom(exported_plan, data)
         assert pinn_plan is not None
 
+        _assert_decimal_lengths(exported_plan)
+        assert (
+            exported_plan.ReferencedStructureSetSequence[0].ReferencedSOPInstanceUID
+            == export_plan.struct_inst_uid
+        )
         assert pinn_plan.RTPlanName == exported_plan.RTPlanName
         assert pinn_plan.RTPlanLabel == exported_plan.RTPlanLabel
 
-        # TODO The RTPLAN export isn't fully functional yet, so we need
-        # to test more as we add that functionality
+        p.export_struct(export_plan, export_path)
+        structure = pydicom.dcmread(next(export_path.glob("RS.*.dcm")))
+        assert_static_plan(exported_plan, pinn_plan, structure)
 
 
 @pytest.mark.slow
-def test_missing_image():
+def test_missing_image(tmp_path):
+    data_path = tmp_path
     zip_ref = ZipFile(get_online_data("pinnacle_test_data_no_image.zip"), "r")
     zip_ref.extractall(data_path)
     zip_ref.close()
@@ -273,14 +295,12 @@ def test_missing_image():
     pinn.export_image(pinn.plans[0].primary_image, export_path=".")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def orientation_data():
-    zip_ref = ZipFile(get_online_data("pinnacle_orientations_test_data.zip"), "r")
-
-    zip_ref.extractall(data_path)
-    zip_ref.close()
-
-    return data_path
+    with tempfile.TemporaryDirectory() as directory:
+        with ZipFile(get_online_data("pinnacle_orientations_test_data.zip")) as archive:
+            archive.extractall(directory)
+        yield Path(directory)
 
 
 @pytest.fixture
@@ -294,122 +314,60 @@ def orientation_pinn(orientation_data):
 
 @pytest.mark.slow
 @pytest.mark.pydicom
-def test_dose_hfs(orientation_pinn):
-    # Test exporting dose for patients in HFS position
+@pytest.mark.parametrize(
+    "plan_index, position, filename",
+    [
+        (0, "HFS", "1.3.46.670589.13.997910418.20200707132626.548267.dcm"),
+        (1, "HFP", "1.3.46.670589.13.997910418.20200707132247.647011.dcm"),
+        (2, "FFS", "1.3.46.670589.13.997910418.20200707132449.572508.dcm"),
+        (3, "FFP", "1.3.46.670589.13.997910418.20200707132737.923688.dcm"),
+    ],
+    ids=["HFS", "HFP", "FFS", "FFP"],
+)
+def test_native_dose_and_ct_landmarks(
+    orientation_pinn, orientation_data, tmp_path, plan_index, position, filename
+):
+    """Compare each native dose with Pinnacle, including its location relative to CT."""
+    plan = orientation_pinn.plans[plan_index]
+    assert plan.patient_position == position
+    image = plan.primary_image
+    orientation_pinn.export_dose(plan, tmp_path)
+    orientation_pinn.export_image(image, export_path=tmp_path)
 
-    export_path = os.path.join(
-        working_path, "output", "pinn_orientations", "RTDOSE", "HFS"
-    )
-    os.makedirs(export_path)
-
-    export_plan = orientation_pinn.plans[0]
-
-    orientation_pinn.export_dose(export_plan, export_path)
-
-    # Get the exported RTDOSE file
-    for f in os.listdir(export_path):
-        if f.startswith("RD"):
-            exported_dose = pydicom.dcmread(os.path.join(export_path, f))
-            assert exported_dose.Modality == "RTDOSE"
-            break
-
-    # Get the ground truth RTDOSE file
-    gt_dose_file = "1.3.46.670589.13.997910418.20200707132626.548267.dcm"
-    gt_dose_path = os.path.join(data_path, "dicom", "HFS", gt_dose_file)
-    pinn_dose = pydicom.dcmread(gt_dose_path)
-    assert pinn_dose is not None
-
+    (dose_path,) = tmp_path.glob("RD.*.dcm")
+    exported_dose = pydicom.dcmread(dose_path)
+    assert exported_dose.Modality == "RTDOSE"
+    pinn_dose = pydicom.dcmread(orientation_data / "dicom" / position / filename)
+    _assert_decimal_lengths(exported_dose)
     assert_same_dose(exported_dose, pinn_dose)
 
-
-@pytest.mark.slow
-@pytest.mark.pydicom
-def test_dose_hfp(orientation_pinn):
-    # Test exporting dose for patients in HFP position
-
-    export_path = os.path.join(
-        working_path, "output", "pinn_orientations", "RTDOSE", "HFP"
+    # The archive includes the original first CT plane per orientation.
+    (ct_path,) = tmp_path.glob("CT.*.dcm")
+    ct = pydicom.dcmread(ct_path)
+    stem = f"ImageSet_{image.image['ImageSetID']}.DICOM"
+    (original_path,) = (Path(image.path) / stem).glob("*.dcm")
+    original = pydicom.dcmread(original_path)
+    assert ct.FrameOfReferenceUID == exported_dose.FrameOfReferenceUID
+    assert (
+        ct.FrameOfReferenceUID
+        == original.FrameOfReferenceUID
+        == pinn_dose.FrameOfReferenceUID
     )
-    os.makedirs(export_path)
 
-    export_plan = orientation_pinn.plans[1]
+    # Compare two landmarks at the common precision of the native files.
+    # Pinnacle rounds some dose coordinates to 0.001 mm.
+    def displacement(dose, scan, frame):
+        x, y = np.asarray(dose.ImageOrientationPatient, dtype=float).reshape(2, 3)
+        point = _pixel_centre(dose, 7, 12) + float(
+            dose.GridFrameOffsetVector[frame]
+        ) * np.cross(x, y)
+        return point - _pixel_centre(scan, 0, 0)
 
-    orientation_pinn.export_dose(export_plan, export_path)
-
-    # Get the exported RTDOSE file
-    for f in os.listdir(export_path):
-        if f.startswith("RD"):
-            exported_dose = pydicom.dcmread(os.path.join(export_path, f))
-            assert exported_dose.Modality == "RTDOSE"
-            break
-
-    # Get the ground truth RTDOSE file
-    gt_dose_file = "1.3.46.670589.13.997910418.20200707132247.647011.dcm"
-    gt_dose_path = os.path.join(data_path, "dicom", "HFP", gt_dose_file)
-    pinn_dose = pydicom.dcmread(gt_dose_path)
-    assert pinn_dose is not None
-
-    assert_same_dose(exported_dose, pinn_dose)
-
-
-@pytest.mark.slow
-@pytest.mark.pydicom
-def test_dose_ffs(orientation_pinn):
-    # Test exporting dose for patients in FFS position
-
-    export_path = os.path.join(
-        working_path, "output", "pinn_orientations", "RTDOSE", "FFS"
-    )
-    os.makedirs(export_path)
-
-    export_plan = orientation_pinn.plans[2]
-
-    orientation_pinn.export_dose(export_plan, export_path)
-
-    # Get the exported RTDOSE file
-    for f in os.listdir(export_path):
-        if f.startswith("RD"):
-            exported_dose = pydicom.dcmread(os.path.join(export_path, f))
-            assert exported_dose.Modality == "RTDOSE"
-            break
-
-    # Get the ground truth RTDOSE file
-    gt_dose_file = "1.3.46.670589.13.997910418.20200707132449.572508.dcm"
-    gt_dose_path = os.path.join(data_path, "dicom", "FFS", gt_dose_file)
-    pinn_dose = pydicom.dcmread(gt_dose_path)
-    assert pinn_dose is not None
-
-    assert_same_dose(exported_dose, pinn_dose)
-
-
-@pytest.mark.slow
-@pytest.mark.pydicom
-def test_dose_ffp(orientation_pinn):
-    # Test exporting dose for patients in FFP position
-
-    export_path = os.path.join(
-        working_path, "output", "pinn_orientations", "RTDOSE", "FFP"
-    )
-    os.makedirs(export_path)
-
-    export_plan = orientation_pinn.plans[3]
-
-    orientation_pinn.export_dose(export_plan, export_path)
-
-    # Get the exported RTDOSE file
-    for f in os.listdir(export_path):
-        if f.startswith("RD"):
-            exported_dose = pydicom.dcmread(os.path.join(export_path, f))
-            assert exported_dose.Modality == "RTDOSE"
-            break
-
-    # Get the ground truth RTDOSE file
-    gt_dose_file = "1.3.46.670589.13.997910418.20200707132737.923688.dcm"
-    gt_dose_path = os.path.join(data_path, "dicom", "FFP", gt_dose_file)
-    pinn_dose = pydicom.dcmread(gt_dose_path)
-    assert pinn_dose is not None
-
-    assert_same_dose(exported_dose, pinn_dose)
+    for frame in (0, -1):
+        np.testing.assert_array_equal(
+            np.round(displacement(exported_dose, ct, frame), 3),
+            np.round(displacement(pinn_dose, original, frame), 3),
+        )
 
 
 @pytest.fixture
@@ -615,3 +573,167 @@ def test_file_size_check(temp_binary_file):
 
     assert result is not None
     assert len(result) == 400  # 100 floats * 4 bytes
+
+
+@pytest.mark.slow
+@pytest.mark.pydicom
+@pytest.mark.parametrize("plan_index", range(4))
+def test_native_raw_ct_against_original_ct(orientation_pinn, tmp_path, plan_index):
+    """Compare the first available native plane with its original DICOM CT.
+
+    The archive contains one original slice per orientation. Compare the
+    corresponding raw plane without writing a second full volume.
+    """
+    image = orientation_pinn.plans[plan_index].primary_image
+    stem = f"ImageSet_{image.image['ImageSetID']}"
+    (path,) = (Path(image.path) / f"{stem}.DICOM").glob("*.dcm")
+    original = pydicom.dcmread(path)
+    info = image.image_info[0]
+    assert original.SOPInstanceUID == info["InstanceUID"]
+    with (Path(image.path) / f"{stem}.img").open("rb") as stream:
+        first = stream.read(original.Rows * original.Columns * 2)
+    (tmp_path / f"{stem}.img").write_bytes(first)
+    plane = SimpleNamespace(
+        logger=image.logger,
+        pinnacle=image.pinnacle,
+        path=tmp_path,
+        image=image.image,
+        image_header={**image.image_header, "z_dim": "1"},
+        image_info=[info],
+        image_set=image.image_set,
+    )
+    with pytest.raises(ValueError, match="calibration"):
+        convert_image(plane, tmp_path)
+    assert not list(tmp_path.glob("CT.*.dcm"))
+
+    orientation_pinn.export_image(image, export_path=tmp_path)
+    saved = pydicom.dcmread(next(tmp_path.glob("CT.*.dcm")))
+    assert saved.FrameOfReferenceUID == original.FrameOfReferenceUID
+    assert (
+        saved.SOPInstanceUID
+        == saved.file_meta.MediaStorageSOPInstanceUID
+        == original.SOPInstanceUID
+    )
+    assert saved.PixelData == original.PixelData
+    assert saved.RescaleSlope == original.RescaleSlope
+    assert saved.RescaleIntercept == original.RescaleIntercept
+
+    # Native raw CT intensities differ from the original DICOM. Identify
+    # the reflection by the least residual variance across the entire plane.
+    feet_first = original.PatientPosition.startswith("FF")
+    reference = original.pixel_array.astype(float)
+    expected = reference[:, ::-1] if feet_first else reference
+    pixels = np.frombuffer(first, dtype="<i2").reshape(expected.shape)
+    # Even when the raw geometry checks below pass, a single shift of
+    # the rescale intercept cannot recover the original plane.
+    assert np.median(pixels - expected) == -24
+    assert np.ptp(pixels - expected) > 0
+    error = np.var(pixels - expected)
+    for reflected in (expected[::-1], expected[:, ::-1], expected[::-1, ::-1]):
+        assert error < np.var(pixels - reflected)
+
+    # The six-place native header matches single-precision conversion of
+    # the original mm coordinates to cm, including the y shift to the last
+    # row. In the prone data, computing that shift in double precision
+    # instead would give -40.8928125 cm in place of -40.892815 cm.
+    start_column = original.Columns - 1 if feet_first else 0
+    start = _pixel_centre(original, 0, start_column)
+    row_step = np.float32(original.PixelSpacing[0]) / np.float32(10)
+    column_step = np.float32(original.PixelSpacing[1]) / np.float32(10)
+    row_direction = original.ImageOrientationPatient[4]
+    bottom_y = (
+        np.float32(start[1]) / np.float32(10)
+        + np.float32((original.Rows - 1) * row_direction) * row_step
+    )
+    first_x = np.float32(start[0]) / np.float32(10)
+    header = plane.image_header
+    assert abs(float(header["x_start_dicom"])) == abs(float(f"{first_x:.6f}"))
+    assert abs(float(header["y_start_dicom"])) == abs(float(f"{bottom_y:.6f}"))
+    assert float(header["x_pixdim"]) == float(f"{column_step:.6f}")
+    assert float(header["y_pixdim"]) == float(f"{row_step:.6f}")
+
+    # Supplying the original avoids both the reflection and rounding the
+    # geometry via a native header. Require exact saved positions.
+    for row, column in [(0, 0), (47, 139), (saved.Rows - 1, saved.Columns - 1)]:
+        np.testing.assert_array_equal(
+            _pixel_centre(saved, row, column),
+            _pixel_centre(original, row, column),
+        )
+
+
+@pytest.mark.slow
+@pytest.mark.pydicom
+def test_native_plan_and_dose_references(pinn, tmp_path, caplog):
+    for index, p in enumerate(pinn):
+        path = tmp_path / str(index)
+        path.mkdir()
+        source = p.plans[0]
+        if source.trial_info["BeamList"][0]["SetBeamType"] != "Static":
+            continue
+        p.export_plan(source, path)
+        p.export_dose(source, path)
+        assert "Missing referenced RT Plan" not in caplog.text
+        p.export_struct(source, path)
+        (rp, rd, rs) = (
+            pydicom.dcmread(next(path.glob(f"{prefix}.*.dcm")))
+            for prefix in ("RP", "RD", "RS")
+        )
+        assert (
+            len(
+                {ds.SeriesInstanceUID for ds in (rp, rd, rs)}
+                | {ds.SOPInstanceUID for ds in (rp, rd, rs)}
+            )
+            == 6
+        )
+        for ds in (rp, rd, rs):
+            assert ds.file_meta.MediaStorageSOPInstanceUID == ds.SOPInstanceUID
+        assert (
+            rd.ReferencedRTPlanSequence[0].ReferencedSOPInstanceUID == rp.SOPInstanceUID
+        )
+        assert (
+            rp.ReferencedStructureSetSequence[0].ReferencedSOPInstanceUID
+            == rs.SOPInstanceUID
+        )
+        for beam in rp.BeamSequence:
+            for cp in beam.ControlPointSequence:
+                assert "ReferencedDoseReferenceSequence" not in cp
+
+
+@pytest.mark.slow
+@pytest.mark.pydicom
+def test_native_plan_rejects_wrong_machine_version(pinn, tmp_path):
+    for p in pinn:
+        source = p.plans[0]
+        source.machine_info["VersionTimestamp"] = "different"
+        with pytest.raises(ValueError, match="calibration"):
+            p.export_plan(source, tmp_path)
+        assert not list(tmp_path.glob("RP.*.dcm"))
+
+
+@pytest.mark.slow
+@pytest.mark.pydicom
+@pytest.mark.parametrize("index", range(4))
+def test_static_plans_against_vendor(
+    orientation_pinn, orientation_data, tmp_path, index
+):
+    source = orientation_pinn.plans[index]
+    orientation_pinn.export_plan(source, tmp_path)
+    (path,) = tmp_path.glob("RP.*.dcm")
+    actual = pydicom.dcmread(path)
+    (reference,) = (
+        ds
+        for ds in (
+            pydicom.dcmread(file, stop_before_pixels=True)
+            for file in (orientation_data / "dicom" / source.patient_position).glob(
+                "*.dcm"
+            )
+        )
+        if ds.Modality == "RTPLAN"
+    )
+    _assert_decimal_lengths(actual)
+    # The native DICOM BeamDose and the corresponding trial prescription
+    # differ by 1 or 2 microgray for three 16.2 beams. The dose exporter
+    # is normalised to the trial prescription. Check that source exactly.
+    orientation_pinn.export_struct(source, tmp_path)
+    structure = pydicom.dcmread(next(tmp_path.glob("RS.*.dcm")))
+    assert_static_plan(actual, reference, structure, source.trial_info["BeamList"])

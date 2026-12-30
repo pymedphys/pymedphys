@@ -20,7 +20,6 @@ Every DICOM file and answer key is synthetic, as in
 
 import csv
 import json
-import re
 import sqlite3
 import types
 
@@ -609,15 +608,17 @@ def test_a_flip_checks_runs_share_a_key_so_no_pseudonym_changes_a_check(tmp_path
     # short word, such as a two-letter name, can be held by chance in the
     # keyed code of the patient's pseudonymous name under one key and not
     # another.
-    holding, word = next(
-        (deid_key, pair)
-        for deid_key in iter(DeidKey.generate, None)
-        for pair in re.findall("(?=([A-Z]{2}))", _code(deid_key))
-        if pair not in FAMILY_NAME
-    )
-    other = next(
-        each for each in iter(DeidKey.generate, None) if word not in _code(each)
-    )
+    holding = DeidKey(bytes(range(32)))
+    other = DeidKey(bytes(range(1, 33)))
+    word = "QN"
+    assert word in _code(holding)
+    assert word not in _code(other)
+    assert word not in FAMILY_NAME
+
+    # The UID check also looks for a substring. A random replacement can
+    # start with the original UID, hiding the effect of retaining UIDs.
+    assert synthetic.DOSE not in replacement_uid(holding, synthetic.DOSE)
+
     path = _answer_key(
         tmp_path / "key.db",
         [

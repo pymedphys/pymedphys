@@ -23,6 +23,14 @@ runs:
       run: |
         set -euxo pipefail
         apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+        # The pinned package and its dependencies come from Ubuntu. An
+        # unrelated vendor feed can return 403 and block the whole update.
+        # Scope both commands to the runner's signed Ubuntu sources where
+        # available, leaving the host configuration and other steps alone.
+        ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+        if [[ -s "${ubuntu_sources}" ]]; then
+          apt_options+=(-o "Dir::Etc::sourcelist=${ubuntu_sources}" -o Dir::Etc::sourceparts=-)
+        fi
         for attempt in 1 2 3; do
           if sudo timeout 120 apt-get "${apt_options[@]}" update \
             && sudo timeout 180 apt-get "${apt_options[@]}" install --yes --no-install-recommends "dicom3tools=${DICOM3TOOLS}"; then

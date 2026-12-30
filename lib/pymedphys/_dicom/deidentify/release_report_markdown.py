@@ -132,6 +132,7 @@ _SECTIONS = (
     "descriptors",
     "annotations",
     "icc_profiles",
+    "replaced_definitions",
     "reference_findings",
     "pixel_risks",
     "search_coverage",
@@ -206,6 +207,7 @@ def to_markdown(report: str) -> str:
         *_descriptors(document["descriptors"]),
         *_annotations(document["annotations"]),
         *_icc_profiles(document["icc_profiles"]),
+        *_replaced_definitions(document["replaced_definitions"]),
         *_reference_findings(document["reference_findings"]),
         *_pixel_risks(document["pixel_risks"]),
         *_coverage(document["search_coverage"]),
@@ -852,6 +854,37 @@ def _icc_profiles(section: object) -> list[Block]:
         ],
         ["### Fixed sRGB profiles, by why the source could not be cleaned"],
         _table(("Reason", "Profiles"), rows) if rows else [_NONE],
+    ]
+
+
+def _replaced_definitions(section: object) -> list[Block]:
+    rows = []
+    for entry in _list("replaced_definitions", section):
+        entry = _fields("replaced_definitions", entry, ("attribute", "count"))
+        rows.append(
+            (
+                _code("replaced_definitions attribute", entry["attribute"]),
+                _count("replaced_definitions count", entry["count"]),
+            )
+        )
+    return [
+        ["## Replaced definition UIDs"],
+        [
+            "How many UIDs of each attribute that names a published definition, "
+            "such as a coding scheme or a SOP Class, the released and held "
+            "instances had replaced, because the pinned edition of the "
+            "standard does not register them. Such a UID may be a local "
+            "definition under an institution's root, which could identify it, "
+            "or one that only an earlier edition gave. A count can come from "
+            "held instances alone. Where an affected instance is released, it "
+            "carries a new UID in place of the original, so software that "
+            "looks the definition up by its UID will not find it, although "
+            "another attribute, such as the Coding Scheme Designator beside a "
+            "Coding Scheme UID, may still name it; check whether the software "
+            "that receives the release relies on the original UIDs. Neither "
+            "file names the UIDs."
+        ],
+        _table(("Attribute", "UIDs"), rows) if rows else [_NONE],
     ]
 
 

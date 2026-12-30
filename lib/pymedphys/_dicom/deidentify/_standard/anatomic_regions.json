@@ -1,14 +1,14 @@
 {
  "schema": "pymedphys-deid-table/1",
  "table": "PS3.16 Annex L Anatomic Region Codes",
- "edition": "2026d",
- "acknowledgement": "DICOM PS3.16 2026d, © NEMA",
+ "edition": "2026e",
+ "acknowledgement": "DICOM PS3.16 2026e, © NEMA",
  "link": "https://www.dicomstandard.org/",
  "notice": "DICOM® is the registered trademark of the National Electrical Manufacturers Association (NEMA) for its standards publications relating to digital communications of medical information. NEMA does not endorse, sponsor, or certify PyMedPhys.",
  "sources": [
   {
    "path": "chtml/part16/chapter_L.html",
-   "sha256": "961864cd5810868701227bfb751eb4085b40c8fe2d6a9057f92e193f6d6c85a4"
+   "sha256": "51d37d009ccde8af9f605b4ee3f9fcf19ca6a59b7887f6c7ecfa35bc3118865b"
   }
  ],
  "content_sha256": "63c71f15203730f2cab9a69d9e08a12ebc3aa4d8fb5b3dfc9e8736e77b2a4312",

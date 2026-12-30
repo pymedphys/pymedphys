@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -17,20 +18,15 @@ from pymedphys._imports import streamlit as st
 
 import pymedphys
 from pymedphys._dicom.uid import DICOM_PLAN_UID
-from pymedphys._streamlit.apps.metersetmap import _config
+from pymedphys._streamlit.apps.metersetmap import _config, _patient_pattern
 from pymedphys._streamlit.utilities import exceptions as _exceptions
 from pymedphys._streamlit.utilities import misc as st_misc
 from pymedphys._utilities import patient as utl_patient
 
 
-def pydicom_hash_function(dicom):
-    return hash(dicom.SOPInstanceUID)
-
-
-@st.cache_data(hash_funcs={pydicom.dataset.FileDataset: pydicom_hash_function})
 def load_dicom_file_if_plan(filepath):
     dcm = pydicom.dcmread(str(filepath), force=True, stop_before_pixels=True)
-    if dcm.SOPClassUID == DICOM_PLAN_UID:
+    if dcm.get("SOPClassUID") == DICOM_PLAN_UID:
         return dcm
 
     return None
@@ -65,7 +61,7 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
             st.write(_exceptions.WrongFileType("Does not appear to be a DICOM file"))
             return {}
 
-        if dicom_plan.SOPClassUID != DICOM_PLAN_UID:
+        if dicom_plan.get("SOPClassUID") != DICOM_PLAN_UID:
             st.write(
                 _exceptions.WrongFileType(
                     "The DICOM type needs to be an RT DICOM Plan file"
@@ -75,7 +71,7 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
 
         data_paths = []
 
-    if import_method == MONACO_SEARCH:
+    elif import_method == MONACO_SEARCH:
         try:
             dicom_export_locations = _config.get_dicom_export_locations(config)
         except KeyError:
@@ -101,7 +97,15 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
             "Patient ID", patient_id, key=f"{key_namespace}_patient_id"
         )
 
-        found_dicom_files = list(monaco_export_directory.glob(f"{patient_id}_*.dcm"))
+        try:
+            literal_patient_id = _patient_pattern.escape_patient_id(patient_id)
+        except ValueError:
+            st.error("Patient ID must be a single directory component.")
+            return {"patient_id": patient_id}
+
+        found_dicom_files = list(
+            monaco_export_directory.glob(f"{literal_patient_id}_*.dcm")
+        )
 
         dicom_plans = {}
 
@@ -112,7 +116,9 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
 
         dicom_plan_options = list(dicom_plans.keys())
 
-        if len(dicom_plan_options) == 0 and patient_id != "":
+        if not dicom_plan_options:
+            if not patient_id:
+                return {}
             st.write(
                 _exceptions.NoRecordsFound(
                     f"No exported DICOM RT plans found for Patient ID {patient_id} "
@@ -134,12 +140,14 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
 
         dicom_plan = dicom_plans[selected_plan]
         data_paths = [monaco_export_directory.joinpath(selected_plan)]
+    else:
+        return {}
 
     patient_id = str(dicom_plan.PatientID)
     st.write(f"Patient ID: `{patient_id}`")
 
     patient_name = str(dicom_plan.PatientName)
-    patient_name = utl_patient.convert_patient_name(patient_name)
+    patient_name = utl_patient.convert_dicom_patient_name_for_display(patient_name)
 
     st.write(f"Patient Name: `{patient_name}`")
 
@@ -162,6 +170,10 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
 
         st.write(e)
         st.stop()
+
+    if not deliveries_all_fractions:
+        st.warning("No treatment deliveries were found in the uploaded plan.")
+        return {}
 
     fraction_groups = list(deliveries_all_fractions.keys())
     if len(fraction_groups) == 1:

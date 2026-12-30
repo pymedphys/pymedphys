@@ -49,6 +49,5 @@ class MissingTrialBeamsError(Exception):
     pass
 
 
-class MissingBeamDoseError(Exception):
-    # Raised when all plan beams are missing dose
-    pass
+class MissingBeamDoseError(ValueError):
+    """A beam dose grid is empty or zero-filled."""
