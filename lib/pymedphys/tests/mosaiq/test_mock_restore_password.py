@@ -15,6 +15,7 @@
 """Verify the mock Mosaiq Docker invocation does not expose credentials in argv."""
 
 import os
+import subprocess
 import types
 from unittest.mock import Mock
 
@@ -25,12 +26,26 @@ def test_sql_password_passed_via_environment_not_process_arguments(
     monkeypatch, tmp_path
 ):
     captured = []
+    endpoint = "unix:///tmp/synthetic-docker.sock"
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.setenv("DOCKER_HOST", endpoint)
 
-    def fake_docker_call(command, **kwargs):
+    def fake_docker_query(command, **kwargs):
+        assert command[:3] == ["docker", "--host", endpoint]
+        assert "DOCKER_HOST" not in kwargs["env"]
+        if command[3:] == ["version", "--format", "{{.Server.Version}}"]:
+            return "28.0.0"
+        if command[3:] == ["ps", "--filter", "publish=1433/tcp", "--format", "{{.ID}}"]:
+            return ""
+        raise AssertionError(f"Unexpected Docker query: {command}")
+
+    def fake_docker_run(command, **kwargs):
+        assert command[:4] == ["docker", "--host", endpoint, "run"]
         captured.append((command, kwargs))
-        return 0
+        return subprocess.CompletedProcess(command, 0, stdout="synthetic-container\n")
 
-    monkeypatch.setattr(server_from_bak.subprocess, "call", fake_docker_call)
+    monkeypatch.setattr(server_from_bak.subprocess, "check_output", fake_docker_query)
+    monkeypatch.setattr(server_from_bak.subprocess, "run", fake_docker_run)
     connection = types.SimpleNamespace(
         cursor=lambda: types.SimpleNamespace(execute=lambda *_args: None),
         close=lambda: None,
@@ -53,9 +68,11 @@ def test_sql_password_passed_via_environment_not_process_arguments(
         command[command.index("-e", command.index("ACCEPT_EULA=Y")) + 1]
         == "MSSQL_SA_PASSWORD"
     )
+    assert kwargs["check"] is True
+    assert "DOCKER_HOST" not in kwargs["env"]
     assert kwargs["env"]["MSSQL_SA_PASSWORD"] == password
     assert kwargs["env"]["PYMEDPHYS_TEST_INHERITED"] == "sentinel"
     assert os.environ["MSSQL_SA_PASSWORD"] == "synthetic-existing-password"
     connect.assert_called_once_with(
-        "localhost", "sa", password=password, port="1433", autocommit=True
+        "127.0.0.1", "sa", password=password, port="1433", autocommit=True
     )

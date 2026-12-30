@@ -34,6 +34,7 @@ def docker_fixture(monkeypatch, tmp_path):
         "version": "28.0.0",
         "containers": {},
         "context_endpoint": "unix:///var/run/docker.sock",
+        "password": "synthetic-password",
     }
 
     def check_output(command, **kwargs):
@@ -90,7 +91,7 @@ def docker_fixture(monkeypatch, tmp_path):
 
 def restore(fake_docker):
     server_from_bak.start_mssql_docker_image_with_bak_restore(
-        fake_docker["bak_path"], "synthetic-password"
+        fake_docker["bak_path"], fake_docker["password"]
     )
 
 
@@ -133,8 +134,8 @@ def test_secure_restore_uses_pinned_context_and_loopback(fake_docker, engine_ver
     assert "1433:1433" not in command
     assert kwargs["check"] is True
     assert command[command.index("MSSQL_SA_PASSWORD") - 1] == "-e"
-    assert not any("synthetic-password" in arg for arg in command)
-    assert kwargs["env"]["MSSQL_SA_PASSWORD"] == "synthetic-password"
+    assert not any(fake_docker["password"] in arg for arg in command)
+    assert kwargs["env"]["MSSQL_SA_PASSWORD"] == fake_docker["password"]
     assert fake_docker["connections"][0][0][0] == "127.0.0.1"
 
 
@@ -348,4 +349,6 @@ def test_startup_failure_traceback_does_not_disclose_password(fake_docker):
     with pytest.raises(RuntimeError) as error:
         restore(fake_docker)
     rendered_traceback = "".join(traceback.format_exception(error.value))
-    assert "synthetic-password" not in rendered_traceback
+    # Tracebacks can include multiline call-site source.
+    # Keep the synthetic password out of that source, but check the runtime value.
+    assert fake_docker["password"] not in rendered_traceback
