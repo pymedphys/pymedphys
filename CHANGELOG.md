@@ -557,6 +557,8 @@ stored as zeros count towards the mean.
 
 ### (Potentially) breaking changes
 
+- **[Security]** On Windows, DICOM identifiers with reserved device names, such as `CON`, `COM1`, and `LPT9.txt`, now use escaped storage paths. Full encoding is used for shorter names; long Unicode identifiers use compact UTF-8 byte escaping, or a deterministic SHA-256-derived name when needed to satisfy the 255 UTF-16-code-unit filename limit. Case variants and trailing dots or spaces remain distinct. The hash fallback is not reversible. Existing POSIX archive paths are unchanged. [PR #2640](https://github.com/pymedphys/pymedphys/pull/2640)
+
 - **DICOM deletion.** `pymedphys dicom anonymise`,
   `pymedphys experimental dicom anonymise`, and
   `pymedphys experimental dicom pseudonymise` reject trailing `-d`
