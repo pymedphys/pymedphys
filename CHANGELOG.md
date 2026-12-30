@@ -557,6 +557,14 @@ stored as zeros count towards the mean.
 
 ### (Potentially) breaking changes
 
+- **[Security]** The mock Mosaiq database restore helper now rejects invalid
+  SQL Server database identifiers before starting Docker (only ASCII letters,
+  digits and underscores, starting with a letter or underscore, at most 128
+  characters). It also quotes database identifiers, including SQL reserved
+  words, and escapes apostrophes in backup filenames in the restore statement.
+  Invalid names raise `ValueError` without starting the container.
+  [PR #2632](https://github.com/pymedphys/pymedphys/pull/2632)
+
 - **DICOM deletion.** `pymedphys dicom anonymise`,
   `pymedphys experimental dicom anonymise`, and
   `pymedphys experimental dicom pseudonymise` reject trailing `-d`
