@@ -74,6 +74,7 @@ DEPENDENCY_CORPUS_FILES = frozenset(
     {
         "lib/pymedphys/_extras.py",
         ".github/workflows/unit-tests.yml",
+        ".github/scripts/run_test_parts.py",
     }
 )
 COST_GATED = (
@@ -122,6 +123,16 @@ ROOT_DOCS = frozenset(
         "SECURITY.md",
     }
 )
+# Unit tests check the installed description, the DICOM acknowledgements,
+# the design's decision headings, and the requirements matrix's toctree.
+TESTED_DOCS = frozenset(
+    {
+        "README.rst",
+        "lib/pymedphys/docs/users/background/dicom-deidentification.md",
+        "lib/pymedphys/docs/contrib/info/deidentification-design.md",
+        "lib/pymedphys/docs/contrib/info/index.md",
+    }
+)
 # Shared imports, fixtures and data access can affect slow and database tests.
 SHARED_PREFIXES = (
     "lib/pymedphys/_imports/",
@@ -151,23 +162,48 @@ INTEGRATION_FILES = frozenset({".github/workflows/integration-tests.yml"})
 # documentation cache. Unknown tooling still selects every integration job.
 INTEGRATION_SCRIPT_FILES = frozenset(
     {
+        ".github/scripts/cancel_dropped_merge_groups.py",
         ".github/scripts/check_distributions.py",
         ".github/scripts/check_workflow_status.py",
+        ".github/scripts/fetch_idc_series.py",
         ".github/scripts/midi_b_tcia_answer_keys.py",
         ".github/scripts/notebook_cache_key.py",
+        ".github/scripts/pydicom_coverage.py",
+        ".github/scripts/pyrightconfig.json",
         ".github/scripts/run_redacted.py",
+        ".github/scripts/run_test_parts.py",
         ".github/scripts/select_checks.py",
+        ".github/scripts/test_cancel_dropped_merge_groups.py",
         ".github/scripts/test_check_distributions.py",
         ".github/scripts/test_check_workflow_status.py",
+        ".github/scripts/test_fetch_idc_series.py",
         ".github/scripts/test_midi_b_tcia_answer_keys.py",
         ".github/scripts/test_notebook_cache_key.py",
+        ".github/scripts/test_pydicom_coverage.py",
         ".github/scripts/test_run_redacted.py",
+        ".github/scripts/test_run_test_parts.py",
         ".github/scripts/test_select_checks.py",
+        ".github/scripts/test_setup_project.py",
         ".github/scripts/test_workflow_contracts.py",
     }
 )
 # VCS filters affect built archives even when editable imports still work.
 PACKAGING_FILTER_NAMES = frozenset({".gitignore", ".gitattributes", ".hgignore"})
+# Only the packaging job regenerates the exports and verifies the licences
+# bundled in both archives.
+PACKAGING_FILES = frozenset(
+    {
+        ".github/scripts/check_distributions.py",
+        "lib/pymedphys/_dev/paths.py",
+        "lib/pymedphys/_dev/propagate.py",
+        "lib/pymedphys/cli/dev.py",
+        "LICENSE",
+        "lib/pymedphys/_pinnacle/LICENSE-MIT",
+        "lib/pymedphys/_dicom/deidentify/_tcia/LICENSE-CC-BY-3.0.txt",
+        "lib/pymedphys/_dicom/deidentify/_loinc/LICENSE-LOINC.txt",
+        "lib/pymedphys/_dicom/deidentify/_standard/NOTICE-DICOM.txt",
+    }
+)
 # Unit runs skip slow tests and never run doctests, so only integration tests
 # validate these modules. Tests require each list to equal what a scan of the
 # package finds, so adding, removing or renaming a module must update it here.
@@ -339,10 +375,7 @@ def _integration_components(name: str) -> tuple[str, ...]:
         selected.append("run-slow")
     if name in INTEGRATION_SCRIPT_FILES:
         selected.append("run-integration-scripts")
-    if (
-        path.name in PACKAGING_FILTER_NAMES
-        or name == ".github/scripts/check_distributions.py"
-    ):
+    if path.name in PACKAGING_FILTER_NAMES or name in PACKAGING_FILES:
         selected.append("run-packaging")
     return tuple(selected)
 
@@ -408,6 +441,8 @@ def explain_checks(
         kind = classify(change)
         if kind == "docs":
             select(["run-docs"], Reason("documentation", change.name))
+            if change.name in TESTED_DOCS:
+                select(["run-python"], Reason("unit-tested documentation", change.name))
         elif kind == "python":
             reason = Reason("package Python", change.name)
             # Online audits have changing external inputs even when the lockfile
@@ -421,9 +456,15 @@ def explain_checks(
                 ),
                 reason,
             )
-            # Autodoc and notebooks import package modules, never the tests.
+            # Autodoc and notebooks import package modules. The generated
+            # requirements matrix also reads citations from test modules.
             if not change.name.startswith(TESTS_ROOT):
                 select(["run-docs"], reason)
+            elif (
+                change.name.startswith(f"{TESTS_ROOT}dicom/test_deidentify_")
+                or change.name == f"{TESTS_ROOT}dev/test_deid_tables.py"
+            ):
+                select(["run-docs"], Reason("requirements matrix input", change.name))
         elif kind == "unclassified":
             # Dependencies, non-Python fixtures, build/CI configuration and
             # unknown paths can affect any standard check. A deny-list of

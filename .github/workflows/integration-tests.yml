@@ -101,7 +101,7 @@ jobs:
       # cache take turns with each archive, from download to extraction.
       - name: Run slow tests
         run: |
-          uv run -- pymedphys dev tests --slow -v -n auto --durations=15
+          uv run -- pymedphys dev tests --slow -m slow -v -n auto --durations=15
 
   # The distribution checks create venvs, run console scripts, and build from
   # file:// indexes, which differ on Windows and macOS. Ubuntu runs these
