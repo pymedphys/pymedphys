@@ -903,6 +903,10 @@ stored as zeros count towards the mean.
   sessions use that key. Restart shared servers and rotate keys that
   may have been shared before upgrading.
   [PR #2769](https://github.com/pymedphys/pymedphys/pull/2769)
+- **[Privacy]** The MOSAIQ SQL agent behind Claude Chat no longer prints
+  prompts, model responses, or SQL results to standard output. Console
+  logs kept from 0.41.0 can hold patient data, so store or delete them
+  accordingly. [PR #2651](https://github.com/pymedphys/pymedphys/pull/2651)
 - **[Security]** DICOM Pseudonymisation offers a numbered download
   button for each successful part. ZIP names now include a random
   preparation identifier. Save all parts before refreshing and check
@@ -1274,9 +1278,11 @@ We also thank the contributors who made these changes in separate pull requests.
   [PR #2747](https://github.com/pymedphys/pymedphys/pull/2747),
   [PR #2748](https://github.com/pymedphys/pymedphys/pull/2748)
 - [Jeffrey D. Cooney](https://github.com/jdotc1) separated clinical app
-  caches and chat credentials by session, tightened Monaco and iView file
-  selection, checked that revised records are read, and replaced hand-written
-  download links in the DICOM Pseudonymisation app.
+  caches and chat credentials by session, stopped the SQL agent printing
+  conversations, tightened Monaco and iView file selection, checked that
+  revised records are read, and replaced hand-written download links in the
+  DICOM Pseudonymisation app.
+  [PR #2651](https://github.com/pymedphys/pymedphys/pull/2651),
   [PR #2702](https://github.com/pymedphys/pymedphys/pull/2702),
   [PR #2769](https://github.com/pymedphys/pymedphys/pull/2769),
   [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
