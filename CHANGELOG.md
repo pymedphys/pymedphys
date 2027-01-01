@@ -1153,11 +1153,16 @@ Diagnostic ZIP extraction now checks the archive destination and each
 selected TRF path before writing. Use regular ZIP files in the intake
 folder, portable member names, and stable folders only trusted operators
 can change. An archive is refused if two TRF names differ only in case,
-or if one is also used as a folder. Check for unexpected directories,
+or if one is also used as a folder. In 0.41.0 a diagnostic ZIP could
+replace an archived ZIP or a waiting TRF of the same name. On Linux and
+macOS, setting aside a logfile that could not be indexed could replace an
+earlier one of the same name. Both files now stay in place and the command
+stops. Rename one before retrying. Check for unexpected directories,
 links, or invalid names if extraction stops. Inspect any files left by
 earlier attempts.
 [PR #2736](https://github.com/pymedphys/pymedphys/pull/2736),
-[PR #2737](https://github.com/pymedphys/pymedphys/pull/2737)
+[PR #2737](https://github.com/pymedphys/pymedphys/pull/2737),
+[PR #2893](https://github.com/pymedphys/pymedphys/pull/2893)
 
 ### DICOM listener CLI defaults to local-only binding
 

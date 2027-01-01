@@ -41,8 +41,10 @@ any entries pointing outside it before indexing. If a diagnostic ZIP is
 rejected, check the original archive and its destination. Use ordinary
 nested paths, without links, navigation components, or names that Windows
 would rewrite. Names that differ only in case, and a file name also used
-as a folder, are rejected too. The archive is checked before extraction,
-but a failure during extraction can leave partial files.
+as a folder, are rejected too. Extraction also stops if an archived ZIP
+has the same name, or if a different logfile of that name is waiting in
+``to_be_indexed``. The archive is checked before extraction, but a failure
+during extraction can leave partial files.
 
 Use one indexer at a time. A centre called ``Site/North`` now uses the
 single directory ``Site%2FNorth``. Before upgrading, check whether that
@@ -64,7 +66,12 @@ After a failure, check what remains before you run the command again:
   already been extracted and archived.
 - **Extraction failed, or the ZIP could not be archived.** Some or all of
   its logfiles can be in ``to_be_indexed`` while the ZIP remains in the
-  intake folder. Compare them with the ZIP before indexing.
+  intake folder. Compare them with the ZIP before indexing. Delete any
+  incomplete logfile before extracting again.
+- **A logfile could not be set aside.** Logfiles without a field label or a
+  Mosaiq record, and those that cannot be read, move to separate folders. If
+  a different file with the same name is already there, both files remain.
+  Rename one of them before retrying.
 
 If the process is stopped abruptly, hidden temporary files ending in
 ``.tmp`` can also remain beside the index or the CSV files. On Windows

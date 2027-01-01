@@ -197,3 +197,49 @@ def test_diagnostic_zip_accepts_the_same_name_in_different_folders(tmp_path):
     root = tmp_path / "to_be_indexed"
     assert (root / "one" / "a.trf").read_bytes() == b"synthetic log bytes"
     assert (root / "two" / "a.trf").read_bytes() == b"second"
+
+
+def test_diagnostic_zip_rejects_members_that_differ_only_in_unicode_form(tmp_path):
+    # macOS can treat the composed and decomposed forms as one file.
+    archive = _archive(tmp_path, "caf\u00e9.trf")
+    with zipfile.ZipFile(archive, "a") as handle:
+        handle.writestr("cafe\u0301.trf", b"synthetic")
+    with pytest.raises(ValueError, match="Conflicting diagnostic ZIP member"):
+        extract_diagnostic_zips_and_archive(tmp_path)
+    assert not (tmp_path / "to_be_indexed").exists()
+
+
+def test_diagnostic_zip_keeps_an_earlier_archive(tmp_path):
+    archive = _archive(tmp_path, "good.trf")
+    earlier = tmp_path / "diagnostics" / "already_indexed" / "linac-1" / archive.name
+    earlier.parent.mkdir(parents=True)
+    earlier.write_bytes(b"earlier archive")
+    with pytest.raises(FileExistsError, match="already archived"):
+        extract_diagnostic_zips_and_archive(tmp_path)
+    assert earlier.read_bytes() == b"earlier archive"
+    assert archive.exists()
+    assert not (tmp_path / "to_be_indexed").exists()
+
+
+def test_diagnostic_zip_keeps_a_different_waiting_logfile(tmp_path):
+    archive = _archive(tmp_path, "first.trf")
+    with zipfile.ZipFile(archive, "a") as handle:
+        handle.writestr("waiting.trf", b"new")
+    root = tmp_path / "to_be_indexed"
+    root.mkdir()
+    (root / "waiting.trf").write_bytes(b"old")
+    with pytest.raises(FileExistsError, match="already waiting"):
+        extract_diagnostic_zips_and_archive(tmp_path)
+    assert (root / "waiting.trf").read_bytes() == b"old"
+    assert not (root / "first.trf").exists()
+    assert archive.exists()
+
+
+def test_diagnostic_zip_can_repeat_an_extraction(tmp_path):
+    archive = _archive(tmp_path, "good.trf")
+    root = tmp_path / "to_be_indexed"
+    root.mkdir()
+    (root / "good.trf").write_bytes(b"synthetic log bytes")
+    extract_diagnostic_zips_and_archive(tmp_path)
+    assert (root / "good.trf").read_bytes() == b"synthetic log bytes"
+    assert not archive.exists()

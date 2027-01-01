@@ -19,6 +19,7 @@ import os
 import pathlib
 import re
 import shutil
+import unicodedata
 import zipfile
 from glob import escape, glob
 
@@ -137,6 +138,9 @@ def already_indexed_path(current_location, to_be_indexed, already_indexed):
     # shutil.move treats a directory as a request to append a filename.
     if output.is_symlink() or destination.is_dir():
         raise ValueError("Diagnostic ZIP destination must be a file path")
+    # shutil.move would replace the earlier archive.
+    if destination.exists():
+        raise FileExistsError("A diagnostic ZIP with this name is already archived")
 
     return str(destination)
 
@@ -175,13 +179,25 @@ def _check_member(member, root):
 def _check_members_are_distinct(members):
     """Reject members that would share a file or need a file as a folder.
 
-    Names that differ only in case share a file on Windows and macOS.
+    Names that differ only in case share a file on Windows and macOS. Names
+    that differ only in how Unicode composes them share one on macOS.
     """
-    paths = [tuple(member.filename.casefold().split("/")) for member in members]
+    names = [unicodedata.normalize("NFC", member.filename) for member in members]
+    paths = [
+        tuple(unicodedata.normalize("NFC", name.casefold()).split("/"))
+        for name in names
+    ]
     files = set(paths)
     folders = {path[:length] for path in paths for length in range(1, len(path))}
     if len(files) != len(paths) or files & folders:
         raise ValueError("Conflicting diagnostic ZIP member paths")
+
+
+def _check_member_replaces_nothing(zip_file, member, root):
+    """Allow a repeated extraction, but keep a different logfile of that name."""
+    target = root.joinpath(*member.filename.split("/"))
+    if target.exists() and target.read_bytes() != zip_file.read(member):
+        raise FileExistsError("A different logfile is already waiting to be indexed")
 
 
 def extract_diagnostic_zips_and_archive(logfile_data_directory):
@@ -228,6 +244,8 @@ def extract_diagnostic_zips_and_archive(logfile_data_directory):
             for member in members:
                 _check_member(member, root)
             _check_members_are_distinct(members)
+            for member in members:
+                _check_member_replaces_nothing(zip_file, member, root)
 
             for member in members:
                 zip_file.extract(member, root)
