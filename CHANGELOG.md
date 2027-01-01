@@ -341,6 +341,17 @@ positions. Rounding at the limits can still change the largest difference
 and the mean.
 [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
 
+**A symmetric field can still appear asymmetric.** Each detected edge is
+a sample position, so without noise the field centre can be wrong by up
+to half the sample spacing. In synthetic symmetric flat fields with a
+5 mm penumbra (20% to 80%), the worst false symmetry value for a 5 cm
+field was 3.3% at 1 mm spacing and 8.6% at 2.5 mm. For a 10 cm field it
+was below 0.2% at both spacings. 0.41.0 gave the same values for these
+fields. The error is largest in small fields, where the central 80%
+reaches into the penumbra. Use finely spaced samples, and do not
+compare small-field results with a tolerance of a few per cent.
+[PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
+
 ### TRF isocentric table angles
 
 `pymedphys.trf.read` and `pymedphys trf to-csv` again return

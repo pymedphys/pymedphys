@@ -542,7 +542,10 @@ class Profile:
 
         Notes
         -----
-        Points of greatest positive and greatest negative gradient.
+        Points of greatest positive and greatest negative gradient. Each
+        edge is one of the sample positions, so without noise their midpoint
+        can differ from the true field centre by up to half the sample
+        spacing.
 
         Returns
         -------
@@ -733,6 +736,13 @@ class Profile:
         ------
         IndexError
             If the central region contains no samples.
+
+        Notes
+        -----
+        A symmetric field can give a value above zero, because the centre
+        comes from edges at sample positions (see `get_edges`). The error
+        is largest in small fields, where the central 80% reaches into the
+        penumbra.
         """
         centre, _ = self._edge_centre_and_half_width()
         umbra = self.slice_umbra()
