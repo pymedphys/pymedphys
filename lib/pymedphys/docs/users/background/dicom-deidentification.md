@@ -49,6 +49,8 @@ These apply to `pymedphys.dicom.anonymise` and the `pymedphys dicom anonymise` c
 - It replaces some reference sequences, such as Referenced Image Sequence, with an empty item, which breaks links between objects.
 - It writes `ANON` into Patient's Sex and other coded values it replaces, which is not a permitted value.
 - `is_anonymised_dataset` can report output as anonymised while the problems above remain.
+- `is_anonymised_directory` checks the literal directory, including dot-prefixed files and folders. A linked child directory, a linked DICOM file, an inaccessible tree, or a missing DICOM file header can give `False`. The check can skip a directory link if it cannot access the target. An accessible directory with no matching files gives `True`.
+- A damaged file can interrupt the directory check. For example, a truncated Deflated Explicit VR Little Endian file can raise a decompression error. Treat an interrupted check as incomplete. Check which files were present and review their contents before sharing.
 
 ### Experimental pseudonymisation
 
@@ -64,7 +66,7 @@ These apply to `pymedphys.experimental.pseudonymisation`, the `pymedphys experim
 
 ### Both tools
 
-- Directory mode recreates the source folder structure in the output, so folder names such as a patient's name are copied. Without an output directory, output is written beside the originals. Only files matching `*.dcm` are processed; matching follows Python's `glob` rules and is case-insensitive on Windows.
+- Directory mode recreates the source folder structure in the output, so folder names such as a patient's name are copied. Without an output directory, output is written beside the originals. Directory names are taken literally, including square brackets. Only files matching `*.dcm` are processed. Python's recursive `glob` skips dot-prefixed entries, follows directory links, and matches without regard to case on Windows. Review the tree and keep a separate backup before requesting deletion of originals.
 - Overlays are kept, as are unknown or newer attributes nested inside sequences.
 - Neither tool records in its output that de-identification took place.
 - Neither rebuilds the DICOM file preamble or File Meta Information, so the original Media Storage SOP Instance UID and Source Application Entity Title can remain in every output file.

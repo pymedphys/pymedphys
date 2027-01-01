@@ -18,16 +18,20 @@
 # to pick up the batton of doing this while I'm gone :).
 
 import collections
+import logging
 from typing import BinaryIO, Sequence, Union, cast
 
 from pymedphys._imports import pydicom
 from pymedphys._imports import streamlit as st
 
 from pymedphys._dicom import utilities as _dcm_utilities
+from pymedphys._dicom.anonymise.diagnostics import redacted_pydicom_diagnostics
 
 File = BinaryIO
 Files = Sequence[File]
 UploadedFiles = Union[Files, File]
+
+LOGGER = logging.getLogger(__name__)
 
 
 def dicom_file_loader(
@@ -90,26 +94,30 @@ def dicom_file_loader(
     files = cast(Files, files)
 
     datasets = []
+    patient_id_filenames_map = collections.defaultdict(set)
+    patient_id_names_map = collections.defaultdict(set)
     for a_file in files:
         try:
             a_file.seek(0)
-            dataset = pydicom.dcmread(
-                a_file, force=True, stop_before_pixels=stop_before_pixels
+            with redacted_pydicom_diagnostics():
+                dataset = pydicom.dcmread(
+                    a_file, force=True, stop_before_pixels=stop_before_pixels
+                )
+                # Forced reading accepts an empty or unrelated file, so look
+                # up the patient details before treating it as readable.
+                patient_id = dataset.PatientID
+                patient_name = _dcm_utilities.pretty_patient_name(dataset)
+        except Exception as error:  # pylint: disable = broad-exception-caught
+            # Record only the exception class, never the uploaded filename,
+            # exception text, or traceback, which may contain patient details.
+            LOGGER.warning("DICOM upload decoding failed (%s)", type(error).__name__)
+            st.error(
+                "Unable to read the uploaded DICOM file. Decoder details are "
+                "withheld because they may contain patient information."
             )
-        except Exception as e:  # pylint: disable = W0718
-            st.warning(
-                f'Failed reading the file "`{a_file.name}`". The error was the following:'
-            )
-            st.error(e)
             st.stop()
 
         datasets.append(dataset)
-
-    patient_id_filenames_map = collections.defaultdict(set)
-    patient_id_names_map = collections.defaultdict(set)
-    for dataset, a_file in zip(datasets, files):
-        patient_id = dataset.PatientID
-        patient_name = _dcm_utilities.pretty_patient_name(dataset)
         patient_id_filenames_map[patient_id].add(a_file.name)
         patient_id_names_map[patient_id].add(patient_name)
 
