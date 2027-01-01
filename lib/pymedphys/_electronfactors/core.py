@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Vishu
 # Copyright (C) 2015 Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -325,42 +326,20 @@ def shapely_insert(x, y):
 
 
 def search_for_centre_of_largest_bounded_circle(x, y, callback=None):
-    """Find the centre of the largest bounded circle within the insert."""
+    """Find the centre of the largest circle that fits within the insert.
+
+    See `parameterise_insert` for the parameters and the accuracy of the
+    search.
+    """
     insert = shapely_insert(x, y)
-    boundary = insert.boundary
-    centroid = insert.centroid
-
-    # A scalar: basinhopping's temperature and step size must not be arrays.
     min_x, min_y, max_x, max_y = insert.bounds
-    furthest_distance = np.hypot(max_x - min_x, max_y - min_y)
+    extent = np.hypot(max_x - min_x, max_y - min_y)
 
-    def minimising_function(optimiser_input):
-        x, y = optimiser_input
-        point = shapely.geometry.Point(x, y)
+    centre = shapely.ops.polylabel(insert, tolerance=extent * 1e-6)
+    circle_centre = np.array(centre.coords[0])
 
-        if insert.contains(point):
-            edge_distance = point.distance(boundary)
-        else:
-            edge_distance = -point.distance(boundary)
-
-        return -edge_distance
-
-    x0 = np.squeeze(centroid.coords)
-    niter = 200
-    T = furthest_distance / 3
-    stepsize = furthest_distance / 2
-    niter_success = 50
-    output = scipy.optimize.basinhopping(
-        minimising_function,
-        x0,
-        niter=niter,
-        T=T,
-        stepsize=stepsize,
-        niter_success=niter_success,
-        callback=callback,
-    )
-
-    circle_centre = output.x
+    if callback is not None:
+        callback(circle_centre.copy(), -insert.boundary.distance(centre), True)
 
     return circle_centre
 
@@ -387,7 +366,47 @@ def calculate_length(x, y, width):
 
 
 def parameterise_insert(x, y, callback=None):
-    """Return the parameterisation of an insert given x and y coords."""
+    """Describe an insert by its width, equivalent length, and circle centre.
+
+    The width is the diameter of the largest circle that fits inside the
+    insert. The length is that of the ellipse with this width and the area of
+    the insert. The same outline always gives the same result.
+
+    Parameters
+    ----------
+    x, y : array-like, shape (n,)
+        The coordinates of the vertices of the insert outline, in order around
+        it and in the same unit. The outline must be a single polygon that
+        does not cross itself and has an area greater than zero. The last
+        vertex joins to the first. Check this before calling, because the
+        function does not: an invalid outline can give a wrong width and
+        length, or raise an exception.
+    callback : callable, optional
+        Called once, after the search, as ``callback(centre, objective,
+        accepted)``, with a copy of the circle centre, minus the circle
+        radius, and ``True``. Its return value is ignored.
+
+    Returns
+    -------
+    width : float
+        The diameter of the circle, in the unit of the coordinates.
+    length : float
+        The length of the equivalent ellipse, in the same unit.
+    circle_centre : numpy.ndarray, shape (2,)
+        The x and y coordinates of the circle centre, in the same unit.
+
+    Raises
+    ------
+    ValueError
+        If the centre that the search finds is not inside the outline.
+
+    Notes
+    -----
+    `shapely.ops.polylabel` finds the centre. The search aims for a radius
+    within one millionth of the diagonal of the outline's bounding box, but it
+    can stop before reaching that. Circles of almost the same size can fit
+    along much of a long insert, so compare widths rather than centres.
+    """
     circle_centre = search_for_centre_of_largest_bounded_circle(x, y, callback=callback)
     width = calculate_width(x, y, circle_centre)
     length = calculate_length(x, y, width)
