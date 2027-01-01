@@ -19,11 +19,13 @@
 import logging
 import os
 import struct
+import subprocess
 from types import SimpleNamespace
 
 from pymedphys._imports import pydicom, pytest
 
 from pymedphys._pinnacle import pinnacle_image
+from pymedphys._pinnacle.pinn_yaml import pinn_to_dict
 from pymedphys.pinnacle import PinnacleExport
 from pymedphys.tests.dicom.conftest import (  # pylint: disable=unused-import
     fixture_pydicom_behaviour,
@@ -77,6 +79,20 @@ def test_pinnacle_image_input_alias_is_not_followed(tmp_path):
         _ = _image(parent, "7").image_info
 
 
+@pytest.mark.parametrize(
+    "written, selected", [("7", "7"), ('"01"', "01"), ("01", "1"), ("010", "8")]
+)
+def test_patient_file_identifier_selects_the_documented_image_set(
+    tmp_path, written, selected
+):
+    patient = tmp_path / "Patient"
+    # The reader drops the last line, which is a closing line in real files.
+    patient.write_text(f"PatientID = 1;\nImageSetID = {written};\nEnd = 1;\n")
+    identifier = pinn_to_dict(str(patient))["ImageSetID"]
+    path = pinnacle_image.image_set_path(tmp_path, identifier, ".ImageInfo")
+    assert path.name == f"ImageSet_{selected}.ImageInfo"
+
+
 def test_pinnacle_image_normal_names_are_preserved(tmp_path):
     for extension in [".ImageInfo", ".DICOM"]:
         assert pinnacle_image.image_set_path(tmp_path, 7, extension) == (
@@ -117,7 +133,16 @@ def test_image_discovery_never_returns_a_partial_cache(tmp_path, monkeypatch):
 
 def _link(source, target, kind):
     try:
-        if kind == "hard":
+        if kind == "junction":
+            if os.name != "nt":
+                pytest.skip("Junctions need Windows")
+            # Creating a junction needs no extra privilege.
+            subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(target), str(source)],
+                check=True,
+                capture_output=True,
+            )
+        elif kind == "hard":
             target.hardlink_to(source)
         else:
             target.symlink_to(source, target_is_directory=source.is_dir())
@@ -143,13 +168,14 @@ def test_metadata_refuses_pipes(tmp_path):
 
 @pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
-@pytest.mark.parametrize("kind", ["directory", "symbolic", "hard"])
+@pytest.mark.parametrize("kind", ["directory", "junction", "symbolic", "hard"])
 def test_rejected_original_stops_series_before_reading_or_copying(
     tmp_path, kind, monkeypatch
 ):
     image = _make_image_set(tmp_path, 3, 2, pixel_size_cm=(0.1, 0.25))
     originals = _supply_originals(image)
-    target = originals if kind == "directory" else originals / "slice1.dcm"
+    folder = kind in {"directory", "junction"}
+    target = originals if folder else originals / "slice1.dcm"
     source = target.rename(tmp_path / "unrelated")
     _link(source, target, kind)
     dest = tmp_path / "export"

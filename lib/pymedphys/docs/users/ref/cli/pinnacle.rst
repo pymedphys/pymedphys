@@ -40,7 +40,9 @@ and avoid including identifying information in the path.
 A symbolic link or device at an intended image name stops export.
 The command can replace existing files with matching CT or RT output
 names. Other files remain in place. A failure while moving the completed
-files can leave an incomplete set. Check every output before use.
+files can leave an incomplete set, or mix earlier and new files. Repeat a
+failed export in a new, empty directory and check every output against
+its original before use.
 
 To export only RT objects while recovering the original CT, omit
 ``--image`` and explicitly select all three RT modalities. For example::
