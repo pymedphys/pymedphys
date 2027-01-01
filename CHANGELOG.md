@@ -120,6 +120,12 @@ scale of individual changes.**
   recording with the original selection. Repeat uncertain comparisons.
   New iCOM and TRF labels include a count and a short fingerprint of all
   recordings in selection order.
+- **MetersetMap report names.** Check the patient ID and reference
+  plan before filing earlier PNG or PDF reports for names with
+  multiple representations. A label could mix two forms, for example
+  `YAMADA, Tarou=山田`. Regenerate reports with misleading labels.
+  The label does not affect the MetersetMap or gamma calculation.
+  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - **iCOM.** Check for missing deliveries, unexpected folder names, and
   shortened Patient IDs. Verify suspect records against the original ID.
   A 10-byte ID could prevent archiving, and an unsupported character could
@@ -156,6 +162,13 @@ scale of individual changes.**
   even produce negative MU. Treat affected calculations as invalid.
   Recover native DICOM for dynamic beams and unsupported machines.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **TomoTherapy BIN sinograms.** Repeat analyses of files that
+  `read_bin_file` accepted in 0.41.0, including modulation factors
+  and histograms. For complete files with an even projection count
+  it combined adjacent leaves and returned half the rows, for example
+  400 instead of 800. Retry complete odd-count files, which raised
+  `ValueError`. RayStation CSV files are unaffected.
+  [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 - **Measured fields.** Re-read native PROFILER 2 and MapCHECK exports
   before gamma comparison. In `read_prs`, X positions were 5.2 cm too low
   and Y positions 5.2 cm too high. The last 26 Y detectors were missing.
@@ -551,6 +564,16 @@ stored as zeros count towards the mean.
 
 ### (Potentially) breaking changes
 
+- **TomoTherapy BIN sinograms.** The experimental `read_bin_file` in
+  `pymedphys._experimental.paulking.sinogram` now reads 64 little-endian
+  four-byte leaf-open fractions per projection. The returned `float64`
+  array has shape `(number_of_projections, 64)`. Rows follow projection
+  order and columns follow leaf order in the file. Allow at least 512
+  bytes per projection for the result. Complete files with even counts
+  now return twice as many rows with corrected values.
+  Complete files with odd counts now load. A partial 256-byte projection
+  raises `ValueError`. Recover the complete file before retrying.
+  [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 - **DICOM deletion.** `pymedphys dicom anonymise`,
   `pymedphys experimental dicom anonymise`, and
   `pymedphys experimental dicom pseudonymise` reject trailing `-d`
@@ -750,6 +773,14 @@ stored as zeros count towards the mean.
   [#2818](https://github.com/pymedphys/pymedphys/pull/2818),
   [#2857](https://github.com/pymedphys/pymedphys/pull/2857)
 
+- **Patient names.** The MetersetMap and experimental Electrons apps
+  format only the part before the first `=` in a multipart name.
+  The MetersetMap DICOM importer keeps an alphabetic surname alone
+  (`Yamada=山田^太郎` gives `YAMADA`). It skips forms without a family
+  or given name (`=山田=^^ミドル` gives `山田`). If none qualifies, it
+  shows `(no patient name)`. The private `convert_patient_name` raises
+  `ValueError` if the first group lacks a recognised separator.
+  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define exactly one ASYMY and one MLCX device and no other limiting device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
@@ -1327,6 +1358,10 @@ remote catalogue and archive reads.
   Mosaiq to CSV app. Sites still control access to the database.
   [PR #2750](https://github.com/pymedphys/pymedphys/pull/2750),
   [PR #2752](https://github.com/pymedphys/pymedphys/pull/2752)
+- [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+  corrected the width and byte order used to read TomoTherapy BIN data
+  and tested the positions of individual leaves.
+  [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 - Jeffrey made new `~/.pymedphys` directories private on POSIX systems.
   Review existing permissions separately. Diagnostic ZIP copies now skip
   occupied filenames, and the DICOM listener rejects series directories
@@ -1459,9 +1494,11 @@ loading errors.
 - **[Contributor facing only]** Each operating system and Python version
   runs the unit tests in eight parts to limit the time on each runner.
   Four cover CT defacing, two cover the remaining corpus runs, and two
-  cover the other tests. CI combines each cell's reports so downstream
-  checks can still use a single result. The separate DICOM validation job
-  splits its policy checks into two groups by name. [PR #2425](https://github.com/pymedphys/pymedphys/pull/2425), [PR #2438](https://github.com/pymedphys/pymedphys/pull/2438), [PR #2518](https://github.com/pymedphys/pymedphys/pull/2518), [PR #2565](https://github.com/pymedphys/pymedphys/pull/2565), [PR #2589](https://github.com/pymedphys/pymedphys/pull/2589), [PR #2610](https://github.com/pymedphys/pymedphys/pull/2610), [PR #2613](https://github.com/pymedphys/pymedphys/pull/2613), [PR #2521](https://github.com/pymedphys/pymedphys/pull/2521)
+  cover the other tests. On macOS, each job runs four parts in sequence,
+  reducing the full matrix's macOS unit jobs from 24 to six. A retry
+  repeats all four parts. CI combines the eight reports for each environment
+  and rejects missing, empty, or entirely skipped parts. The separate DICOM
+  validation job splits its policy checks into two groups by name. [PR #2425](https://github.com/pymedphys/pymedphys/pull/2425), [PR #2438](https://github.com/pymedphys/pymedphys/pull/2438), [PR #2518](https://github.com/pymedphys/pymedphys/pull/2518), [PR #2565](https://github.com/pymedphys/pymedphys/pull/2565), [PR #2589](https://github.com/pymedphys/pymedphys/pull/2589), [PR #2610](https://github.com/pymedphys/pymedphys/pull/2610), [PR #2613](https://github.com/pymedphys/pymedphys/pull/2613), [PR #2521](https://github.com/pymedphys/pymedphys/pull/2521), [PR #2910](https://github.com/pymedphys/pymedphys/pull/2910)
 - **[Contributor facing only]** The `dicom` extra and minimum dependency
   jobs each run two parts by default. When CI selects the dependency
   corpus, each runs all eight parts. Check the selected parts before

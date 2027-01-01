@@ -74,4 +74,4 @@ jobs:
           set -euxo pipefail
           read -ra paths <<< "${TEST_PATHS}"
           # --no-sync keeps uv from installing anything beyond the matrix entry.
-          uv run --no-sync -- pymedphys dev tests -v --mosaiqdb "${paths[@]}"
+          uv run --no-sync -- pymedphys dev tests -v --mosaiqdb -m mosaiqdb "${paths[@]}"
