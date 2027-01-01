@@ -46,7 +46,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from .image import _preflight_image
+from .image import _preflight_image, _safe_dicom_export_path
 from .pinnacle import PinnacleExport
 
 
@@ -245,7 +245,9 @@ def export_cli(args):
         elif primary not in selected_images:
             selected_images.append(primary)
     for image in selected_images:
-        _preflight_image(image)
+        originals, _ = _preflight_image(image)
+        for name in originals.values():
+            _safe_dicom_export_path(output_directory, name)
     # Later failures (for example an unsupported RT Plan) must not leave
     # a new set of CT or structure files with missing dependent objects.
     with tempfile.TemporaryDirectory(dir=output_directory) as staging:
