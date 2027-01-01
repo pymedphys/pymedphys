@@ -80,6 +80,14 @@ scale of individual changes.**
   in v0.40.0 or v0.41.0. A recorded 359° could appear as 358°. Regenerate
   affected table CSV files too.
   [PR #2830](https://github.com/pymedphys/pymedphys/pull/2830)
+- **Updated delivery records.** Repeat MetersetMap comparisons if
+  someone replaced a file at the same path or corrected a Mosaiq
+  field after it was first loaded. In 0.41.0 cached data could still
+  describe the earlier delivery. For example, a TRF step dose could
+  stay at 1.5 MU after a change to 2 MU. Check the selected revision
+  and monitor units against the source.
+  [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
+  [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
 - **Very small meterset scales.** Check the original Final Cumulative
   Meterset Weight (300A,010E). Below about 2.2 × 10⁻³⁰⁸, rounding could
   turn 70 MU into 50 MU at an intermediate control point and 65 MU
@@ -105,14 +113,6 @@ scale of individual changes.**
   reuse the preceding score. Check beam types and control point order
   against the original plan. The supported geometry requires Millennium
   120 leaf boundaries.
-- **Updated delivery records.** Repeat MetersetMap comparisons if
-  someone replaced a file at the same path or corrected a Mosaiq
-  field after it was first loaded. In 0.41.0 cached data could still
-  describe the earlier delivery. For example, a TRF step dose could
-  stay at 1.5 MU after a change to 2 MU. Check the selected revision
-  and monitor units against the source.
-  [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
-  [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
 - **MetersetMap searches.** Recheck the files selected for comparisons
   that used wildcards or brackets in a patient ID. A search for `PAT*`
   could include another patient’s records. Repeat any uncertain comparison
@@ -128,6 +128,12 @@ scale of individual changes.**
   recording with the original selection. Repeat uncertain comparisons.
   New iCOM and TRF labels include a count and a short fingerprint of all
   recordings in selection order.
+- **MetersetMap report names.** Check the patient ID and reference
+  plan before filing earlier PNG or PDF reports for names with
+  multiple representations. A label could mix two forms, for example
+  `YAMADA, Tarou=山田`. Regenerate reports with misleading labels.
+  The label does not affect the MetersetMap or gamma calculation.
+  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - **iCOM.** Check for missing deliveries, unexpected folder names, and
   shortened Patient IDs. Verify suspect records against the original ID.
   A 10-byte ID could prevent archiving, and an unsupported character could
@@ -164,6 +170,13 @@ scale of individual changes.**
   even produce negative MU. Treat affected calculations as invalid.
   Recover native DICOM for dynamic beams and unsupported machines.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **TomoTherapy BIN sinograms.** Repeat analyses of files that
+  `read_bin_file` accepted in 0.41.0, including modulation factors
+  and histograms. For complete files with an even projection count
+  it combined adjacent leaves and returned half the rows, for example
+  400 instead of 800. Retry complete odd-count files, which raised
+  `ValueError`. RayStation CSV files are unaffected.
+  [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 - **Measured fields.** Re-read native PROFILER 2 and MapCHECK exports
   before gamma comparison. In `read_prs`, X positions were 5.2 cm too low
   and Y positions 5.2 cm too high. The last 26 Y detectors were missing.
@@ -172,6 +185,35 @@ scale of individual changes.**
   table, 1,802 values were at the wrong position. Against the original
   table, global 3%/3 mm with a 10% cutoff passed 216 of 661 points
   instead of all 661. Convert detector coordinates from cm to mm.
+- **Experimental beam profiles.** Recalculate `Profile.get_flatness`,
+  `get_symmetry`, and the profile slices for off-axis fields. In a
+  symmetric test field spanning 0 to 10 cm, flatness changed from
+  51.26% to 1.80% and symmetry from 51.23% to zero. Repeat symmetry
+  for centred fields with unpaired samples or integer doses too.
+  For nine central unsigned byte values from 96 to 104 in steps of
+  one, the reported difference fell from 254% to 8% of the mean.
+  [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
+- **Scaled or shifted beam profiles.** If you scaled an experimental
+  `Profile` with `*`, repeat later results from `interp`, `get_y`,
+  `get_x`, `slice_segment`, `slice_penumbra`, `slice_shoulders`,
+  `slice_tails`, `resample_x`, `resample_y`, `make_normal_y`, and
+  `make_symmetric`. In 0.41.0 these still read the unscaled doses. For
+  example, doubling a profile and then normalising it to 1 gave 2.
+  Repeat the same results, and any `align_to` that used the profile as
+  its target, if you kept using a profile after subtracting a shift from
+  it or calling `make_centered` on it. Its positions moved but its
+  interpolated doses did not. Its edges and central region were also
+  reported at the shifted positions. The profile that those two returned
+  was correct. Scaling and shifting now return a new profile and leave
+  the original unchanged.
+  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
+- **Beam profiles with integer positions.** Repeat results from an
+  experimental `Profile` created with positions in a small or unsigned
+  integer type, such as `int8` or `uint8`. In 0.41.0 sums and differences
+  of positions could wrap. For example, shifting `uint8` positions 0, 1,
+  and 2 by −1 gave 255, 0, and 1. Integer positions are now stored as
+  floating point.
+  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
 - **Grid queries.** Subtract a common integer origin before building a
   grid or querying it when positions exceed the exact range of float64.
   `sel`, `sample`, and `interp` reject integer or extended-precision queries
@@ -296,6 +338,36 @@ before repeating depth doses or profiles. The exporter refuses to rebuild
 beams with a Beam Delivery Duration Limit or planned verification images.
 Have the planning team reassess the protective limit and any acquisition
 instructions. A 20 MU exposure can outlast a revised 5 MU beam.
+
+### Flatness and symmetry of experimental profiles
+
+In 0.41.0, `Profile` in `pymedphys._experimental.paulking.profile`
+selected 0 to 8 cm for a field with edges at 0 and 10 cm. The central
+80% runs from 1 to 9 cm. Including the steep edge could make a
+symmetric field appear asymmetric. **Recalculate flatness, symmetry,
+and the umbra, penumbra, shoulder, and tail slices for off-axis fields.**
+
+**Recalculate symmetry for centred fields too** if samples lack mirror
+partners or doses use integers. Symmetry now compares each selected
+dose with the dose at the same distance across the field centre, using
+linear interpolation between samples. Previously, subtracting unsigned
+doses could turn a small difference into a large one. Check the selected
+positions. Rounding at the limits can still change the largest difference
+and the mean.
+[PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
+
+**A symmetric field can still appear asymmetric.** Each detected edge is
+a sample position, so the field centre can be wrong. With evenly spaced
+samples and no noise, the error is up to half the sample spacing. Uneven
+spacing or other steep gradients can make it larger. In synthetic
+symmetric flat fields with a penumbra of about 5 mm (20% to 80%), the
+worst false symmetry value for a 5 cm field was 3.3% at 1 mm spacing and
+8.6% at 2.5 mm. For a 10 cm field it was below 0.2% at both spacings.
+0.41.0 gave the same values for these fields. The error is largest in
+small fields, where the central 80% reaches into the penumbra. Use
+finely and evenly spaced samples, and do not compare small-field results
+with a tolerance of a few per cent.
+[PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
 
 ### TRF isocentric table angles
 
@@ -559,6 +631,28 @@ stored as zeros count towards the mean.
 
 ### (Potentially) breaking changes
 
+- The experimental `Profile` class can report different flatness and
+  symmetry. The umbra, penumbra, shoulder, and tail slices can each
+  contain a different number of samples. Recheck off-axis profiles,
+  and repeat centred symmetry calculations with unpaired samples or
+  integer doses. See “Flatness and symmetry of experimental profiles”.
+  [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
+- **Scaling and shifting beam profiles.** `*`, `-`, and `make_centered`
+  on the experimental `Profile` no longer change the original. Assign
+  the result, for example `profile = profile.make_centered()`. With `*=`
+  and `-=`, the variable now refers to a new profile, and any other
+  variable that held the old one keeps the original values.
+  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
+- **TomoTherapy BIN sinograms.** The experimental `read_bin_file` in
+  `pymedphys._experimental.paulking.sinogram` now reads 64 little-endian
+  four-byte leaf-open fractions per projection. The returned `float64`
+  array has shape `(number_of_projections, 64)`. Rows follow projection
+  order and columns follow leaf order in the file. Allow at least 512
+  bytes per projection for the result. Complete files with even counts
+  now return twice as many rows with corrected values.
+  Complete files with odd counts now load. A partial 256-byte projection
+  raises `ValueError`. Recover the complete file before retrying.
+  [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 - **DICOM deletion.** `pymedphys dicom anonymise`,
   `pymedphys experimental dicom anonymise`, and
   `pymedphys experimental dicom pseudonymise` reject trailing `-d`
@@ -604,6 +698,15 @@ stored as zeros count towards the mean.
   on a selected `GammaGrid` before deriving other fields.
   [PR #2870](https://github.com/pymedphys/pymedphys/pull/2870),
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **Delivery imports.** MetersetMap and the experimental TRF Explorer
+  accept up to 512 MiB per uploaded or indexed TRF file. Streamlit can
+  set a lower upload limit. If a file is refused, check its size and
+  select a complete record of the fraction. Both apps read TRF headers
+  and tables again. MetersetMap converts the supplied TRF, iCOM, Monaco
+  TEL, and Mosaiq inputs again on each load. Reruns can take longer.
+  MetersetMap and gamma calculations still use shared caches.
+  [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
+  [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
 - **Angles and assignment.** Supply distinct spatial targets. Signed
   ±180° denote one spatial position. Selection uses shortest circular
   distance and keeps a whole positive-MU run together. Splits require
@@ -720,6 +823,18 @@ stored as zeros count towards the mean.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880),
   [#2817](https://github.com/pymedphys/pymedphys/pull/2817),
   [#2819](https://github.com/pymedphys/pymedphys/pull/2819)
+- **Experimental Monaco archives.** In 0.41.0 the app could follow
+  symbolic links in the selected folder, write outside the export
+  directories, or leave a ZIP readable by other local accounts. Use
+  a stable source without symbolic links or junctions. The app checks
+  the tree before copying and refuses an ID that puts a file outside
+  its directory. It creates a new ZIP exclusively and requests
+  owner-only access on POSIX. Check permissions on the destination.
+  The archive name and contents can still identify someone. Review
+  them before sharing.
+  [PR #2146](https://github.com/pymedphys/pymedphys/pull/2146),
+  [#2749](https://github.com/pymedphys/pymedphys/pull/2749),
+  [#2753](https://github.com/pymedphys/pymedphys/pull/2753)
 - **Patient ID searches.** MetersetMap matches one full ID literally in
   Monaco DICOM exports, iCOM archives, and indexed TRF files. `*`, `?`,
   and brackets no longer expand patterns. Directory separators, NUL,
@@ -727,15 +842,6 @@ stored as zeros count towards the mean.
   prefix if export or indexing changed the ID. Platform case rules still
   apply. [PR #2673](https://github.com/pymedphys/pymedphys/pull/2673),
   [PR #2787](https://github.com/pymedphys/pymedphys/pull/2787)
-- **Delivery imports.** MetersetMap and the experimental TRF Explorer
-  accept up to 512 MiB per uploaded or indexed TRF file. Streamlit can
-  set a lower upload limit. If a file is refused, check its size and
-  select a complete record of the fraction. Both apps read TRF headers
-  and tables again. MetersetMap converts the supplied TRF, iCOM, Monaco
-  TEL, and Mosaiq inputs again on each load. Reruns can take longer.
-  MetersetMap and gamma calculations still use shared caches.
-  [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
-  [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
 - **MetersetMap app.** The app identifies which deliveries are missing
   before starting a comparison. Load both to continue. An empty comparison has
   no pass percentage. Reports identify the sample, clipping, and early
@@ -755,6 +861,14 @@ stored as zeros count towards the mean.
   [#2818](https://github.com/pymedphys/pymedphys/pull/2818),
   [#2857](https://github.com/pymedphys/pymedphys/pull/2857)
 
+- **Patient names.** The MetersetMap and experimental Electrons apps
+  format only the part before the first `=` in a multipart name.
+  The MetersetMap DICOM importer keeps an alphabetic surname alone
+  (`Yamada=山田^太郎` gives `YAMADA`). It skips forms without a family
+  or given name (`=山田=^^ミドル` gives `山田`). If none qualifies, it
+  shows `(no patient name)`. The private `convert_patient_name` raises
+  `ValueError` if the first group lacks a recognised separator.
+  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define exactly one ASYMY and one MLCX device and no other limiting device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
@@ -788,6 +902,22 @@ stored as zeros count towards the mean.
 - `pymedphys.gamma` raises `ValueError` for a `gamma_cap` of 1 or less, which could turn failures into passes, and for a non-positive or non-finite normalisation dose, including the default for an all-zero reference. Local normalisation at an analysed point with zero dose also raises `ValueError`. Raise the cutoff to exclude these points. [PR #2119](https://github.com/pymedphys/pymedphys/pull/2119)
 - PyMedPhys now requires Python 3.12 or later; v0.41.0 supported Python 3.10 to 3.12. Upgrade Python to 3.12 or later before upgrading PyMedPhys, or keep v0.41.0 on Python 3.10 or 3.11. Python 3.11 reaches end of life in October 2027, and NumPy 2.5 and SciPy 1.18 already require Python 3.12. [PR #2098](https://github.com/pymedphys/pymedphys/pull/2098), [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
 - PyMedPhys now requires NumPy 2.0 or later and pandas 2.2.2 or later; v0.41.0 required NumPy 1.26 or later and pandas 1.0 or later. Upgrade both before upgrading PyMedPhys, or keep v0.41.0 with NumPy 1. NumPy 1.26.4, released in February 2024, was the last NumPy 1 release; the current releases of SciPy, contourpy, pylibjpeg-openjpeg, and tifffile require NumPy 2; and pandas 2.2.2 is the first pandas release that works with NumPy 2. [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
+- `pymedphys.data_path` and `pymedphys.zip_data_paths` now reject
+  empty, absolute, drive-qualified, and parent paths with `ValueError`.
+  Use a relative cache name such as `nested/data.zip`. A separate
+  `extract_directory` may still point outside the cache.
+  `pymedphys.zenodo_data_paths` checks the record name, every file key,
+  and ZIP extraction names before writing, even for a subset. Check the
+  full listing for non-text keys, backslashes, empty components, trailing
+  spaces or periods, and Windows-reserved names. Give each file a distinct
+  destination after case folding and Unicode normalisation. Keep other
+  files out of ZIP extraction directories and avoid collisions with cache
+  locks or extraction markers. A Zenodo catalogue larger than 8 MiB is
+  refused. Ask the record owner to correct the names or
+  provide a smaller listing. Use a trusted cache directory without links.
+  [PR #2756](https://github.com/pymedphys/pymedphys/pull/2756),
+  [PR #2801](https://github.com/pymedphys/pymedphys/pull/2801),
+  [PR #2740](https://github.com/pymedphys/pymedphys/pull/2740)
 - `pymedphys.data_path`, `pymedphys.zip_data_paths`, and
   `pymedphys.zenodo_data_paths` now raise `NoHashFound` before downloading a
   file without a recorded hash when `check_hash=True` (the default). Downloads
@@ -839,6 +969,16 @@ stored as zeros count towards the mean.
 - Experimental pseudonymisation now writes Person Name values within DICOM's limit of 64 characters per component group (PS3.5 Table 6.2-1). Previously the family, given, and middle names were each replaced with a hash of about 40 characters, even when empty, so every pseudonymised name was about 126 characters long and pydicom warned about it. Each non-empty name is now the first 20 characters of the same hash, and empty names stay empty. A retained name prefix or suffix is cut to the room left in the 64 characters. Pseudonymised names therefore differ from those written by earlier versions. To link earlier output to new output, truncate each of its family, given, and middle names to 20 characters, and treat the hash an empty name produced as empty. This applies to `pymedphys.experimental.pseudonymisation`, the `pymedphys experimental dicom pseudonymise` command, and the DICOM Pseudonymisation app. [PR #1944](https://github.com/pymedphys/pymedphys/pull/1944)
 - `pymedphys dicom listen` stores objects whose Patient ID contains `% / \ : * ? " < > |` or a control character in a folder with those characters encoded, for example `AB%2F123` for the Patient ID `AB/123`, which earlier versions stored in the nested folders `AB/123`. Objects stored before upgrading stay where they are, so move them, or allow for both layouts, if your workflow finds a patient's files by folder name. [PR #2152](https://github.com/pymedphys/pymedphys/pull/2152)
 - On Linux and macOS, `pymedphys icom listen` now names the archive folder of a patient whose ID or name contains a double quote with `%22` in its place, for example `123456_SMITH, JOHN %22JACK%22`, so later deliveries for such a patient go to a new folder. Earlier versions kept the double quote, which Windows does not allow. [PR #2154](https://github.com/pymedphys/pymedphys/pull/2154)
+- **iCOM archive access.** On POSIX systems `pymedphys icom listen` now
+  creates compressed patient archives with mode `0600` and requests
+  `0700` for new archive folders. In 0.41.0 other local users could
+  have access through the process defaults. Before upgrading, use one
+  recording account per archive root or give each account a separate
+  root. A second account may be unable to save deliveries in a private
+  folder. Check access for each reader. Review permissions on existing archives,
+  directories, and the live capture separately. If an archive name is a
+  symbolic link, check `archive_path_collision` for the new recording.
+  [PR #2768](https://github.com/pymedphys/pymedphys/pull/2768)
 - iCOM now reads 10-byte fields. The listener archives deliveries and patient
   names it previously missed, and `pymedphys.Delivery.from_icom` returns
   previously missing angles. The listener sets aside records with unreadable
@@ -885,7 +1025,11 @@ stored as zeros count towards the mean.
   [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042)
 - The `PYMEDPHYS_DATA_DIR` environment variable overrides the location of the
   downloaded data cache, which defaults to `~/.pymedphys/data`.
-  [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042)
+  For a new cache directory PyMedPhys requests mode 0700 on POSIX.
+  Check permissions on existing caches and, for shared use, create the
+  directory with the appropriate permissions before the first download.
+  [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042),
+  [PR #2722](https://github.com/pymedphys/pymedphys/pull/2722)
 - `pymedphys --version` prints the installed version. Previously the option
   was not recognised and the help text was printed instead.
   [PR #2060](https://github.com/pymedphys/pymedphys/pull/2060)
@@ -920,7 +1064,21 @@ stored as zeros count towards the mean.
   `is_anonymised_*` confirms anonymisation, and they state which files and
   attributes are processed. This is not a deprecation.
   [PR #2078](https://github.com/pymedphys/pymedphys/pull/2078), [PR #2086](https://github.com/pymedphys/pymedphys/pull/2086)
-- An experimental DICOM RT viewer displays a CT series with its RT Structure Set and, optionally, its RT Dose, with controls for slice, window level, and window width, and a toggle for each structure. It reads the files from paths on the local file system and stops on unreadable or unsupported CT slices. It requires conventional MONOCHROME2 CT in HU and excludes stored padding from display limits and hover values. Recheck earlier displays against the original units and padding range. It is not part of `pymedphys gui`: run `streamlit run` on `pymedphys/_experimental/dicomrtvisualisation/visualise.py` in the installed package. [PR #1885](https://github.com/pymedphys/pymedphys/pull/1885), [PR #1907](https://github.com/pymedphys/pymedphys/pull/1907)
+- The new experimental DICOM RT viewer displays CT with an RT
+  Structure Set and optionally RT Dose. Select a slice, adjust the
+  window level and width, or toggle individual structures. Run
+  `streamlit run` on `pymedphys/_experimental/dicomrtvisualisation/visualise.py`
+  in the installed package. The viewer requires conventional
+  MONOCHROME2 CT in HU and excludes stored padding from limits and
+  hover values. Recheck earlier displays against the original units
+  and padding range. Unreadable or unsupported CT slices stop the
+  display. If dose loading fails, the CT remains visible without an
+  overlay. Check file access and the attributes named in the message.
+  Loading errors omit filenames and decoder text. The entered paths
+  remain visible. Keep them out of shared screenshots.
+  [PR #1885](https://github.com/pymedphys/pymedphys/pull/1885),
+  [#1907](https://github.com/pymedphys/pymedphys/pull/1907),
+  [#2754](https://github.com/pymedphys/pymedphys/pull/2754)
 
 ### Head & neck DVH constraint library
 
@@ -981,7 +1139,6 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
 
 - `pymedphys trf detect` works again. Since the TRF decoder began reading each file's row layout from its header, in v0.40.0, the command has failed with `TypeError` before decoding anything. It now prints the header, any item parts that have no column name, and which of the known row layouts fit the file's table, and exits with an error when none do. An item part with no name does not hide the layouts that fit, so the command can show when a file from a newer linac software version needs only a new column name. [PR #2155](https://github.com/pymedphys/pymedphys/pull/2155)
 
-- **[Security]** The experimental Monaco anonymisation app now refuses a patient ID that would place the zip file it creates, and offers to delete, or the anonymised demographic file outside their folders, for example an ID containing `../`. Previously it used the patient ID in these paths without checking it. [PR #2146](https://github.com/pymedphys/pymedphys/pull/2146)
 - When PyMedPhys needs an optional dependency that is not installed, its error now names the extra that provides it and a command that works. It used to suggest the smallest extra whose list contained the name the code imported the package under, which was usually wrong: `pymedphys.gamma` suggested `[icom]`, which installs only NumPy, so the next missing package failed straight after, and `pymedphys gui` suggested `[cli]`. It now suggests `user`, which has the dependencies of every feature except the AI app, or `ai` or `tests` for a package only one of those has; for a development tool, it says to run `uv sync` in a source checkout. The command is quoted, so shells such as zsh do not expand the brackets, and it pins the installed release; a development version is told to install the extra from its source checkout instead of from PyPI. The error's `name` is now the missing package. `pymedphys gui` gives the same message when Streamlit is missing, instead of failing in the Streamlit subprocess. The [installation guide](https://docs.pymedphys.com/en/latest/users/get-started/installation-options.html) now explains these messages, and a new contributor page, *Lazy imports and optional dependencies*, describes how optional imports work and the rules for adding them. [PR #2143](https://github.com/pymedphys/pymedphys/pull/2143), [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
 - `inspect`, doctest, and `hasattr` checks of dunder attributes such as `__wrapped__` no longer raise `ModuleNotFoundError` on PyMedPhys modules when an optional dependency is missing; the attribute is reported as absent. Using the missing package still raises `ModuleNotFoundError` with the install instructions. The Mosaiq mock database modules now import `pandas` and `pymssql` only when used, so they can be imported without the `user` extra. [PR #2143](https://github.com/pymedphys/pymedphys/pull/2143)
 - Reading a Monaco file, or an iCOM file watched by the iCOM observer, now raises the error from opening the file when it cannot be opened, for example `FileNotFoundError`. The helper that opens these files without locking them replaced that error with `UnboundLocalError`. On Windows with pywin32 installed, a missing file was already reported by pywin32 before this point. [PR #2135](https://github.com/pymedphys/pymedphys/pull/2135)
@@ -1097,7 +1254,15 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   identifiers.
   [PR #2623](https://github.com/pymedphys/pymedphys/pull/2623)
 
-### iCOM listeners stop reading closed connections
+### iCOM listener buffering and closed connections
+
+While waiting for the first complete timestamp, `pymedphys icom listen`
+now keeps at most 25 bytes between reads. A long stream without a
+timestamp previously kept growing in memory. A header split across
+reads still reaches the listener intact. If data arrive but no messages
+are written, check the source and connection. Once a complete header
+arrives, the listener still keeps the whole message until the next header.
+[PR #2709](https://github.com/pymedphys/pymedphys/pull/2709)
 
 A remote closure of an iCOM connection raises `ConnectionError` and closes
 the local socket. The command-line listener then uses its existing delayed
@@ -1133,14 +1298,16 @@ restrict network access and do not expose it to the public internet. This
 change affects the CLI default, not callers configuring `DicomListener`
 directly. [PR #2645](https://github.com/pymedphys/pymedphys/pull/2645)
 
-### Retry diagnostics do not reveal secrets from exceptions
+### Download diagnostics
 
-Retries of failed data downloads now log the exception type and numeric HTTP
-status (when available), rather than the exception message. HTTP exceptions
-can contain a signed download URL, access token or
-patient identifier; retry diagnostics no longer copy those values to terminal
-output or an application logger. Raised exceptions retain their original
-contents for callers that handle them directly. [PR #2635](https://github.com/pymedphys/pymedphys/pull/2635)
+Download progress now shows a byte count without the source name or URL.
+Retry logs give the exception type and any HTTP status. PyMedPhys reports
+an unsupported scheme or an incomplete download without repeating the URL.
+Missing-hash errors omit the filename and manifest path. Earlier output
+could include signed URLs. Review shared logs and replace exposed tokens.
+Check exceptions from the network library before sharing them.
+[PR #2635](https://github.com/pymedphys/pymedphys/pull/2635),
+[PR #2701](https://github.com/pymedphys/pymedphys/pull/2701)
 
 ### Mosaiq mock-database credential handling
 
@@ -1206,6 +1373,11 @@ Shapely 1.7 or later, and toml.
 
 #### Contributor acknowledgements
 
+Marchant Van der Walt corrected the central region and symmetry
+calculation for experimental beam profiles and tested shifted fields
+against known shapes.
+[PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
+
 We thank the contributors whose work came together in
 [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880).
 
@@ -1242,6 +1414,33 @@ We thank the contributors whose work came together in
 
 We also thank the contributors who made these changes in separate pull requests.
 
+[Jeffrey D. Cooney](https://github.com/jdotc1) protected credentials and
+benchmark output, tightened the checks on downloaded files and listings,
+and made CI catch missing job results. He also restricted which mentions
+can start the Claude job.
+[PR #2706](https://github.com/pymedphys/pymedphys/pull/2706),
+[PR #2710](https://github.com/pymedphys/pymedphys/pull/2710),
+[PR #2711](https://github.com/pymedphys/pymedphys/pull/2711),
+[PR #2716](https://github.com/pymedphys/pymedphys/pull/2716),
+[PR #2723](https://github.com/pymedphys/pymedphys/pull/2723),
+[PR #2725](https://github.com/pymedphys/pymedphys/pull/2725),
+[PR #2727](https://github.com/pymedphys/pymedphys/pull/2727),
+[PR #2728](https://github.com/pymedphys/pymedphys/pull/2728),
+[PR #2729](https://github.com/pymedphys/pymedphys/pull/2729),
+[PR #2755](https://github.com/pymedphys/pymedphys/pull/2755)
+
+[Jeffrey D. Cooney](https://github.com/jdotc1) protected download and
+upload diagnostics, restricted cache names and permissions, and bounded
+remote catalogue and archive reads.
+[PR #2701](https://github.com/pymedphys/pymedphys/pull/2701),
+[PR #2722](https://github.com/pymedphys/pymedphys/pull/2722),
+[PR #2724](https://github.com/pymedphys/pymedphys/pull/2724),
+[PR #2726](https://github.com/pymedphys/pymedphys/pull/2726),
+[PR #2740](https://github.com/pymedphys/pymedphys/pull/2740),
+[PR #2756](https://github.com/pymedphys/pymedphys/pull/2756),
+[PR #2801](https://github.com/pymedphys/pymedphys/pull/2801),
+[PR #2802](https://github.com/pymedphys/pymedphys/pull/2802)
+
 - [Vishu](https://github.com/httpsVishu) made the spline bounds explicit
   for both adjusted fits in `calculate_deformability`. The bounds match
   those SciPy inferred in 0.41.0 from the data and the test point.
@@ -1255,6 +1454,10 @@ We also thank the contributors who made these changes in separate pull requests.
   [PR #2745](https://github.com/pymedphys/pymedphys/pull/2745),
   [PR #2747](https://github.com/pymedphys/pymedphys/pull/2747),
   [PR #2748](https://github.com/pymedphys/pymedphys/pull/2748)
+- Jeffrey D. Cooney bounded how much of an iCOM stream the listener
+  keeps before the first complete timestamp and tested every split
+  within the header.
+  [PR #2709](https://github.com/pymedphys/pymedphys/pull/2709)
 - Jeffrey also limited reuse of Mosaiq connections to the current
   Streamlit session and removed shared caching of query rows in the
   Mosaiq to CSV app. Sites still control access to the database.
@@ -1264,6 +1467,10 @@ We also thank the contributors who made these changes in separate pull requests.
   caching from delivery conversion in MetersetMap.
   [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
   [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
+- [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+  corrected the width and byte order used to read TomoTherapy BIN data
+  and tested the positions of individual leaves.
+  [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 - Jeffrey made new `~/.pymedphys` directories private on POSIX systems.
   Review existing permissions separately. Diagnostic ZIP copies now skip
   occupied filenames, and the DICOM listener rejects series directories
@@ -1271,6 +1478,22 @@ We also thank the contributors who made these changes in separate pull requests.
   [PR #2683](https://github.com/pymedphys/pymedphys/pull/2683),
   [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
+
+[Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+made the opt-in Anthropic key check independent of the model and the
+length of its reply.
+[PR #2833](https://github.com/pymedphys/pymedphys/pull/2833)
+
+Jeffrey D. Cooney restricted access to newly written iCOM archives
+and added tests for file and directory permissions.
+[PR #2768](https://github.com/pymedphys/pymedphys/pull/2768)
+
+Jeffrey D. Cooney protected the Monaco input tree and ZIP creation
+and helped keep filenames and decoder messages out of DICOM RT viewer
+loading errors.
+[PR #2749](https://github.com/pymedphys/pymedphys/pull/2749),
+[#2753](https://github.com/pymedphys/pymedphys/pull/2753),
+[#2754](https://github.com/pymedphys/pymedphys/pull/2754)
 
 #### Project news
 
@@ -1326,15 +1549,40 @@ We also thank the contributors who made these changes in separate pull requests.
 - **[Contributor facing only]** CI and the security scan run no jobs on draft pull requests. Marking a pull request ready for review starts both on its current commit, and converting it back to a draft cancels any run in progress, so work in progress uses no Actions runners. The merge queue still runs every check before a change reaches `main`. [PR #2269](https://github.com/pymedphys/pymedphys/pull/2269)
 - **[Contributor facing only]** Merge-queue validation uses the quick Ubuntu/Python 3.14 unit matrix while retaining every integration, database and security check. Main, releases and PRs labelled `full-test` retain the full OS/Python matrix. This avoids repeating all 12 environments immediately before and after each merge; platform failures discovered on main are corrected or reverted there. [PR #2249](https://github.com/pymedphys/pymedphys/pull/2249)
 - **[Contributor facing only]** CI no longer runs on a push to `main`: the merge queue updates `main` to the commit its merge group already tested, and each merge's run had put the full OS/Python matrix's jobs ahead of the next merge group, which then reached the queue's two-hour limit. The full matrix, with every other CI check, runs on `main` each night at 15:37 UTC instead, and anyone with write access can start the same run on any branch from the **Actions** tab. A failure of the nightly or a manual run on `main` opens or comments on the "CI failed on main" issue, and a later run waits for a running nightly or manual run instead of cancelling it. The security scan still runs on each push to `main`, and no time limit changes. [PR #2591](https://github.com/pymedphys/pymedphys/pull/2591)
-- **[Contributor facing only]** The merge queue no longer loses runners to builds it has abandoned or to a selection step that chooses nothing. When the queue drops a merge group, because a group ahead of it failed or timed out, the new `Merge Queue Cleanup` workflow cancels that group's unfinished CI and security runs; until now they ran on for hours and held runners that the rebuilt groups needed, so those groups reached the queue's time limit in turn. Merge groups also skip the `changes` job of CI and the security scan, which always chose every check there, so their checks start without first waiting for a runner for it; the summaries require every check to run and pass in a merge group. Pull requests choose their checks as before. [PR #2686](https://github.com/pymedphys/pymedphys/pull/2686)
-- **[Contributor facing only]** [Jeffrey D. Cooney](https://github.com/jdotc1)
-  added checks for duplicate filenames in Imaging Data Commons downloads
-  and a 1 MiB limit on the TCIA index page read by the MIDI-B answer key
-  tool. The TCIA tests check that a response at the limit succeeds, an
-  oversized response fails without retrying, and both streams close.
+- **[Contributor facing only]** When a merge group drops out of the queue,
+  Merge Queue Cleanup cancels its unfinished CI and security runs. This
+  frees runners for groups that GitHub has to rebuild. The cleanup
+  credential applies only to the original API request. If a redirect
+  requires authentication, check the configured endpoint. Merge groups
+  skip change selection and run every required check. PRs still select
+  checks from the changed files.
+  [PR #2686](https://github.com/pymedphys/pymedphys/pull/2686),
+  [PR #2716](https://github.com/pymedphys/pymedphys/pull/2716)
+- **[Contributor facing only]** The Imaging Data Commons downloader checks
+  the whole series listing before downloading. Duplicate names, names
+  longer than 255 UTF-8 bytes, and names that Windows cannot safely store
+  stop the download on every platform.
+  It rejects XML listing pages over 8 MiB and retries incomplete replies.
+  A rejected listing leaves no series directory. Check the listing and
+  retry in the same location. Use a fresh destination after a partial download.
+  The MIDI-B answer-key tool limits TCIA index pages to 1 MiB, refuses
+  symbolic links and junctions at the root and inside received packages,
+  and opens SQLite filenames literally. Supply ordinary files in a
+  trusted directory.
   [PR #2680](https://github.com/pymedphys/pymedphys/pull/2680),
   [PR #2681](https://github.com/pymedphys/pymedphys/pull/2681),
-  [PR #2697](https://github.com/pymedphys/pymedphys/pull/2697)
+  [PR #2697](https://github.com/pymedphys/pymedphys/pull/2697),
+  [PR #2711](https://github.com/pymedphys/pymedphys/pull/2711),
+  [PR #2723](https://github.com/pymedphys/pymedphys/pull/2723),
+  [PR #2729](https://github.com/pymedphys/pymedphys/pull/2729)
+- **[Contributor facing only]** Run benchmark tools in a private directory
+  and keep standard error private. On POSIX, `--private-stdout` applies
+  owner-only permissions to new and reused logs. A final symbolic link
+  is refused where `O_NOFOLLOW` is supported. A text refusal during import
+  or execution prints `Command refused; message withheld.` and returns 1. Investigate
+  locally and keep the captured output out of public reports.
+  [PR #2727](https://github.com/pymedphys/pymedphys/pull/2727),
+  [PR #2728](https://github.com/pymedphys/pymedphys/pull/2728)
 - **[Contributor facing only]** Merge-group builds no longer run the de-identification corpus with the `dicom` extra alone or at the NumPy and pandas minimum versions. Those twelve jobs took most of each build's runner time, and the risks they check, a package missing from the extra or a behaviour that differs at the minimum versions, change with dependency inputs, so they now run nightly, on manual runs and releases, with the `full-test` label, and on pull requests that change dependency inputs, CI configuration, `_extras.py`, `_imports/` or `_vendor/`. The Ubuntu/Python 3.14 run still runs every corpus test on every pull request and merge group, and a new static test, run with every unit-test run, fails when DICOM code imports an optional package that neither the `dicom` extra nor the base install provides. The DICOM validation jobs' dicom3tools install now has time limits and three attempts, so a hung package-index download no longer holds the job to its time limit. [PR #2688](https://github.com/pymedphys/pymedphys/pull/2688)
 - **[Contributor facing only]** Merge groups no longer run the Windows and macOS tests of the CI tooling in `.github/scripts`; on 23 Nov 2026 a shortage of GitHub's macOS runners left one such job without a runner and dropped a merge group. Pull requests that change the tooling, main's nightly and manual runs, and releases still run them on both platforms, and Ubuntu's tooling tests still run in every merge group. [PR #2689](https://github.com/pymedphys/pymedphys/pull/2689)
 - **[Contributor facing only]** The unit tests' `ct-defacing-variants` part builds each of its module's runs on one pytest worker. Its tests move, unchanged, into two classes by the runs they share, and the part runs with `--dist loadscope`, which keeps each class on one worker, so only the defaced run that both classes compare with is built on both; with `worksteal`, both workers could build any of the runs, each taking minutes, which took the part past its 30-minute limit at the NumPy and pandas minimum versions. Every other part keeps `worksteal`, and no time limit changes. [PR #2692](https://github.com/pymedphys/pymedphys/pull/2692)
@@ -1355,9 +1603,11 @@ We also thank the contributors who made these changes in separate pull requests.
 - **[Contributor facing only]** Each operating system and Python version
   runs the unit tests in eight parts to limit the time on each runner.
   Four cover CT defacing, two cover the remaining corpus runs, and two
-  cover the other tests. CI combines each cell's reports so downstream
-  checks can still use a single result. The separate DICOM validation job
-  splits its policy checks into two groups by name. [PR #2425](https://github.com/pymedphys/pymedphys/pull/2425), [PR #2438](https://github.com/pymedphys/pymedphys/pull/2438), [PR #2518](https://github.com/pymedphys/pymedphys/pull/2518), [PR #2565](https://github.com/pymedphys/pymedphys/pull/2565), [PR #2589](https://github.com/pymedphys/pymedphys/pull/2589), [PR #2610](https://github.com/pymedphys/pymedphys/pull/2610), [PR #2613](https://github.com/pymedphys/pymedphys/pull/2613), [PR #2521](https://github.com/pymedphys/pymedphys/pull/2521)
+  cover the other tests. On macOS, each job runs four parts in sequence,
+  reducing the full matrix's macOS unit jobs from 24 to six. A retry
+  repeats all four parts. CI combines the eight reports for each environment
+  and rejects missing, empty, or entirely skipped parts. The separate DICOM
+  validation job splits its policy checks into two groups by name. [PR #2425](https://github.com/pymedphys/pymedphys/pull/2425), [PR #2438](https://github.com/pymedphys/pymedphys/pull/2438), [PR #2518](https://github.com/pymedphys/pymedphys/pull/2518), [PR #2565](https://github.com/pymedphys/pymedphys/pull/2565), [PR #2589](https://github.com/pymedphys/pymedphys/pull/2589), [PR #2610](https://github.com/pymedphys/pymedphys/pull/2610), [PR #2613](https://github.com/pymedphys/pymedphys/pull/2613), [PR #2521](https://github.com/pymedphys/pymedphys/pull/2521), [PR #2910](https://github.com/pymedphys/pymedphys/pull/2910)
 - **[Contributor facing only]** The `dicom` extra and minimum dependency
   jobs each run two parts by default. When CI selects the dependency
   corpus, each runs all eight parts. Check the selected parts before
@@ -1436,7 +1686,20 @@ We also thank the contributors who made these changes in separate pull requests.
   clean-imports check no longer ignores the long-removed `pedromartinez`
   module.
   [PR #2089](https://github.com/pymedphys/pymedphys/pull/2089)
-- **[Contributor facing only]** The maintainer helper that uploads test data to Zenodo (`pymedphys._data.upload`) now sends its access token in an `Authorization` header rather than in the request URL, which server logs and exception messages can record. When Zenodo rejects a token, the request is retried with a new one, up to three times; previously the retry always failed with a `TypeError`, and a retried file upload would have sent an empty file. [PR #2094](https://github.com/pymedphys/pymedphys/pull/2094)
+- **[Contributor facing only]** The Zenodo upload helper sends the token
+  in the `Authorization` header and tries up to three tokens. A retry
+  resends the complete file. The helper omits reply bodies and checksums
+  from errors for missing or mismatched checksums, invalid deposition JSON,
+  and missing deposition IDs. Verify the deposition and file integrity
+  before retrying, and keep diagnostics private.
+  [PR #2094](https://github.com/pymedphys/pymedphys/pull/2094),
+  [PR #2726](https://github.com/pymedphys/pymedphys/pull/2726)
+- **[Contributor facing only]** Text Detector Evaluation and Clean Graphics
+  refuse Zenodo catalogues above 4 MiB and incomplete or oversized ZIP
+  ranges. They discard redirect bodies. Check the catalogue size and
+  range support before rerunning these checks. Archive pins are unchanged.
+  [PR #2724](https://github.com/pymedphys/pymedphys/pull/2724),
+  [PR #2802](https://github.com/pymedphys/pymedphys/pull/2802)
 - **[Contributor facing only]** Coding agents have repository guidance. `AGENTS.md` gives every agent the development commands, architecture, conventions, and workflow rules, and points to the pull request rules in `CONTRIBUTING.md`. `CLAUDE.md` points Claude Code to it and adds how the `@claude` workflow runs and how to handle workflow files, which it stages in `claude_created_workflows_preview/` when a push lacks the `workflows` permission. Maintainers' personal preferences stay in their own agent settings, not in the repository. [PR #1928](https://github.com/pymedphys/pymedphys/pull/1928), [PR #2071](https://github.com/pymedphys/pymedphys/pull/2071), [PR #2087](https://github.com/pymedphys/pymedphys/pull/2087)
 - **[Contributor facing only]** A development command,
   `pymedphys dev deid-tables`, generates Tables E.1-1, E.1-1a, and E.3.10-1
@@ -1562,7 +1825,16 @@ We also thank the contributors who made these changes in separate pull requests.
   minimum model and reasoning level.
   [PR #2076](https://github.com/pymedphys/pymedphys/pull/2076), [PR #2095](https://github.com/pymedphys/pymedphys/pull/2095),
   [PR #2844](https://github.com/pymedphys/pymedphys/pull/2844)
-- **[Contributor facing only]** CI now selects Python, documentation, tooling, and security checks from the complete tested pull request diff. Unknown inputs select every standard check; symlinks, submodules, or an unverifiable diff select every check; and the required summaries reject unexpected skips. Integration and database tests are cost-gated: besides running on `main` and on pull requests that carry their labels, they run only for inputs that no standard check validates, such as dependency metadata, CI configuration, packaging filters, slow tests, doctests, shared test data, and the release tooling. Policy tests keep the lists of slow-test and doctest modules equal to what a scan of the package finds. The step summary names the reason for each selected check, including the path behind any fallback. Jobs that need only tools, such as pre-commit, no longer install the scientific stack, and only jobs that use the downloaded test data restore its cache. [PR #2077](https://github.com/pymedphys/pymedphys/pull/2077)
+- **[Contributor facing only]** CI now selects Python, documentation, tooling, and security checks from the complete tested pull request diff. Unknown inputs select every standard check; symlinks, submodules, or an unverifiable diff select every check; and the required summaries reject unexpected skips. Integration and database tests are cost-gated: besides running on `main` and on pull requests that carry their labels, they run only for inputs that no standard check validates, such as dependency metadata, CI configuration, packaging filters, slow tests, doctests, shared test data, and the release tooling. Policy tests keep the lists of slow-test and doctest modules equal to what a scan of the package finds. The step summary names the reason for each selected check, including the
+  path behind any fallback. Tool-only jobs omit the scientific dependencies.
+  Downloaded data are restored only for jobs that use them. CI commits
+  auto-fixes before the push step receives its token and disables Git
+  hooks for both the commit and the push. A fix needs a fresh passing
+  run. An empty dependency mapping now fails the CI, security, or release
+  summary. Check the declared job dependencies if this happens.
+  [PR #2077](https://github.com/pymedphys/pymedphys/pull/2077),
+  [PR #2706](https://github.com/pymedphys/pymedphys/pull/2706),
+  [PR #2710](https://github.com/pymedphys/pymedphys/pull/2710)
 - **[Contributor facing only]** Added the design document for the DICOM
   de-identification engine that will replace `pymedphys.dicom.anonymise` and
   experimental pseudonymisation
@@ -1595,7 +1867,21 @@ We also thank the contributors who made these changes in separate pull requests.
   configuration at startup, so a configured log file is not opened before
   pytest isolates the home directory.
   [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042)
-- **[Contributor facing only]** `--include-slow`, `--include-mosaiqdb`, and `--include-anthropic` add their tests to the default selection. `--slow`, `--mosaiqdb`, `--pydicom`, and the new `--anthropic` (for tests that need an Anthropic API key) run only the marked tests, and combining several of them selects the union instead of skipping every test. [PR #1843](https://github.com/pymedphys/pymedphys/pull/1843), [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042)
+- **[Contributor facing only]** `--include-slow`, `--include-mosaiqdb`,
+  and `--include-anthropic` add tests to the default selection. Use
+  `--slow`, `--mosaiqdb`, `--pydicom`, and the new `--anthropic` to run
+  only the selected groups. Combining them selects their union.
+  With the `ai` extra, `--anthropic` checks that the API key can list a
+  model without generating a reply. The live test skips when
+  `ANTHROPIC_API_KEY` is unset. Older Anthropic SDKs may lack the model
+  list API. On failure, retry in the locked development environment
+  (Anthropic SDK 2.3.0), then check credentials, network access, and
+  model availability locally. The test withholds model identifiers and
+  error responses.
+  [Issue #1902](https://github.com/pymedphys/pymedphys/issues/1902),
+  [PR #1843](https://github.com/pymedphys/pymedphys/pull/1843),
+  [PR #2042](https://github.com/pymedphys/pymedphys/pull/2042),
+  [PR #2833](https://github.com/pymedphys/pymedphys/pull/2833)
 - **[Contributor facing only]** `pymedphys dev tests <path>` now runs only the
   given file, directory, or test ID, relative to `lib/pymedphys` or the current
   directory. Previously the whole suite ran whatever path was given. Values of
@@ -1621,13 +1907,44 @@ We also thank the contributors who made these changes in separate pull requests.
   declared only Apache-2.0. Build with Hatchling 1.27 or later. The
   distribution check verifies the expression, declarations, and files.
   The vendored logging backport for Python 3.7 and earlier is removed. [PR #2063](https://github.com/pymedphys/pymedphys/pull/2063), [PR #2360](https://github.com/pymedphys/pymedphys/pull/2360), [PR #2515](https://github.com/pymedphys/pymedphys/pull/2515), [PR #2611](https://github.com/pymedphys/pymedphys/pull/2611)
-- **[Contributor facing only]** Publishing a GitHub release runs the Release workflow, which is the only way to publish to PyPI. It builds the wheel from the sdist, checks both archives, installs the wheel into a fresh virtual environment to check its imports and `pymedphys --version`, and fails unless the tag is `v` followed by the package version; integration builds run the same distribution check. Release validation runs in parallel with that single build, and publishing waits for every quality gate. After publishing, the workflow checks on Linux, Windows, and macOS that the files PyPI serves match the build and install cleanly, with the sdist built afresh; runs the test suite against the published wheel with dependencies resolved afresh from PyPI; uploads the GitHub release assets once the published files are verified, and reads them back; and fails its `Release Summary` unless every job succeeded. `check_distributions.py` runs the distribution checks locally, and its `--published` mode runs the post-publication checks, with `--tests` to run the test suite and `--summary` to write a report. [PR #1961](https://github.com/pymedphys/pymedphys/pull/1961), [PR #2060](https://github.com/pymedphys/pymedphys/pull/2060), [PR #2064](https://github.com/pymedphys/pymedphys/pull/2064), [PR #2074](https://github.com/pymedphys/pymedphys/pull/2074), [PR #2077](https://github.com/pymedphys/pymedphys/pull/2077)
+- **[Contributor facing only]** Publishing a GitHub release starts the
+  Release workflow, the only route to PyPI. Release validation and one
+  build run in parallel. The tag must be `v` followed by the package
+  version. The build checks the sdist and its wheel, installs the wheel
+  afresh, and checks imports and `pymedphys --version`. Integration
+  builds use the same distribution checks. Publishing waits for all gates.
+  The workflow verifies the published files against the build on Linux,
+  Windows, and macOS, installs both formats, builds from source, tests
+  the wheel with freshly resolved dependencies, and checks the GitHub
+  release assets after uploading them. The summary requires every job to
+  pass. Run `check_distributions.py` locally, adding `--published` for
+  the post-publication checks, `--tests` to run the suite, and `--summary`
+  for a report. If verification refuses a PyPI JSON listing larger than
+  4 MiB or a truncated response, check the index before retrying.
+  [PR #1961](https://github.com/pymedphys/pymedphys/pull/1961),
+  [PR #2060](https://github.com/pymedphys/pymedphys/pull/2060),
+  [PR #2064](https://github.com/pymedphys/pymedphys/pull/2064),
+  [PR #2074](https://github.com/pymedphys/pymedphys/pull/2074),
+  [PR #2077](https://github.com/pymedphys/pymedphys/pull/2077),
+  [PR #2725](https://github.com/pymedphys/pymedphys/pull/2725)
 - **[Contributor facing only]** The `pymedphys dev build` command has been
   removed. It drove a PyOxidizer and Electron desktop build whose Electron
   app, PyOxidizer configuration, and `build` extra had already been removed,
   so it could only fail.
   [PR #2053](https://github.com/pymedphys/pymedphys/pull/2053)
-- **[Contributor facing only]** Mentioning `@claude` in an issue, a pull request comment, or a review, as someone with write access, runs `anthropics/claude-code-action` with Claude Opus 5.5. It replaces the Claude Assistant workflow, which replied through Claude 3 Opus to any issue comment containing "claude". The workflow uses the action's default tools: it cannot run repository code or change `.github/workflows/`, and CI tests the commits it pushes. [PR #1928](https://github.com/pymedphys/pymedphys/pull/1928), [PR #1997](https://github.com/pymedphys/pymedphys/pull/1997), [PR #2071](https://github.com/pymedphys/pymedphys/pull/2071)
+- **[Contributor facing only]** A mention of `@claude` in an issue, comment,
+  or review can start the Claude Code job if the author is an owner,
+  member, or collaborator. On issue assignment the author is the original
+  issue writer. The action checks the human triggering the workflow for
+  write or admin access. A maintainer can request assistance in a new
+  comment. This replaces the Claude 3 Opus assistant that responded to
+  any issue comment containing “claude”. Claude Opus 5.5 uses the action’s
+  default tools. CI tests the commits it pushes. The action cannot run
+  repository code or modify `.github/workflows/`.
+  [PR #1928](https://github.com/pymedphys/pymedphys/pull/1928),
+  [PR #1997](https://github.com/pymedphys/pymedphys/pull/1997),
+  [PR #2071](https://github.com/pymedphys/pymedphys/pull/2071),
+  [PR #2755](https://github.com/pymedphys/pymedphys/pull/2755)
 - **[Contributor facing only]** Development uses uv instead of Poetry: `uv.lock` pins the development environment, `pymedphys dev propagate` exports the requirements files from it, and hatchling builds the package. Separate GitHub Actions workflows for unit and integration tests, linting, type checking, pre-commit, documentation, security scanning with pip-audit, Bandit, and zizmor, dependency updates, and releases replace the single `Library` workflow. [PR #1961](https://github.com/pymedphys/pymedphys/pull/1961), [PR #2034](https://github.com/pymedphys/pymedphys/pull/2034)
 - **[Contributor facing only]** The `lint` dependency group includes `mypy` and the `types-python-dateutil`, `types-PyYAML`, `types-requests`, `types-tabulate`, and `types-toml` stubs, so CI's advisory mypy check uses locked versions. The full unit-test matrix covers every supported Python version on Ubuntu, macOS, and Windows. Dependabot proposes grouped weekly updates of the GitHub Actions, and the weekly Python dependency-update workflow regenerates the derived files and runs the non-slow tests, the documentation build, and the wheel checks before opening its pull request. `SECURITY.md` says how to report a vulnerability. [PR #2037](https://github.com/pymedphys/pymedphys/pull/2037), [PR #2145](https://github.com/pymedphys/pymedphys/pull/2145)
 
