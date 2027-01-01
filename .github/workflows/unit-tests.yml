@@ -38,37 +38,6 @@ env:
   OMP_NUM_THREADS: '1'
   MKL_NUM_THREADS: '1'
   VECLIB_MAXIMUM_THREADS: '1'
-  # Every cell of the unit-test matrix and the run at the dependency floors
-  # run in eight parts on eight runners, as does the dicom extra's run alone,
-  # since on a slow runner the whole suite, or these modules together, can
-  # reach the time limit. These modules run the
-  # synthetic collection through the engine and take about half the suite's
-  # time: the ct-defacing part runs CT_DEFACING_RUN_TEST, the
-  # ct-defacing-variants part runs CT_DEFACING_VARIANT_TEST, the
-  # ct-defacing-reviews part runs CT_DEFACING_REVIEW_TEST, and the
-  # ct-defacing-doses part runs CT_DEFACING_DOSE_TEST, the four shares of
-  # the CT defacing runs; the corpus-end-to-end-p-z part runs
-  # CORPUS_END_TO_END_P_Z_TEST, the policies' end-to-end runs from p to z;
-  # and the corpus-runs part runs the others, with the runs from a to o. The
-  # deidentify-a-o part runs the other test_deidentify_ modules whose names go
-  # on with a letter from a to o, about half of the remaining time, and the
-  # others part ignores all of these, so it runs every other test, including
-  # any module added later outside them.
-  CORPUS_RUN_TESTS: >-
-    lib/pymedphys/tests/dicom/test_deidentify_ct_defacing_run.py
-    lib/pymedphys/tests/dicom/test_deidentify_ct_defacing_variant_runs.py
-    lib/pymedphys/tests/dicom/test_deidentify_ct_defacing_review_runs.py
-    lib/pymedphys/tests/dicom/test_deidentify_ct_defacing_dose_runs.py
-    lib/pymedphys/tests/dicom/test_deidentify_corpus_end_to_end.py
-    lib/pymedphys/tests/dicom/test_deidentify_corpus_end_to_end_p_z.py
-    lib/pymedphys/tests/dicom/test_deidentify_conformance.py
-    lib/pymedphys/tests/dicom/test_deidentify_project_key_runs.py
-    lib/pymedphys/tests/dicom/test_deidentify_redaction_review.py
-  CT_DEFACING_RUN_TEST: lib/pymedphys/tests/dicom/test_deidentify_ct_defacing_run.py
-  CT_DEFACING_VARIANT_TEST: lib/pymedphys/tests/dicom/test_deidentify_ct_defacing_variant_runs.py
-  CT_DEFACING_REVIEW_TEST: lib/pymedphys/tests/dicom/test_deidentify_ct_defacing_review_runs.py
-  CT_DEFACING_DOSE_TEST: lib/pymedphys/tests/dicom/test_deidentify_ct_defacing_dose_runs.py
-  CORPUS_END_TO_END_P_Z_TEST: lib/pymedphys/tests/dicom/test_deidentify_corpus_end_to_end_p_z.py
 
 jobs:
   test:
@@ -78,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ inputs.quick && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        os: ${{ inputs.quick && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
         python-version: ${{ inputs.quick && fromJSON('["3.14"]') || fromJSON(inputs.python-matrix) }}
         # Each cell runs in eight parts, which the combined-report job
         # combines.
@@ -90,17 +59,15 @@ jobs:
       # combination instead.
       REPORT: junit-py${{ matrix.python-version }}-${{ matrix.part }}-${{ matrix.os }}
 
-    steps:
+    steps: &unit-test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: ./.github/actions/setup-project
         with:
-          # The five corpus parts and deidentify-a-o download no data, so
-          # they neither restore nor save the data cache, which the parts
-          # would otherwise share.
-          cache-data: ${{ matrix.part == 'others' }}
+          # Only others (on macOS, in batch-b) uses downloaded data.
+          cache-data: ${{ matrix.part == 'others' || matrix.part == 'batch-b' }}
           python-version: ${{ matrix.python-version }}
           # user is a superset of mosaiq and provides the Streamlit GUI tests
           # with the app dependencies.
@@ -112,94 +79,11 @@ jobs:
         env:
           PYTEST_ADDOPTS: ${{ inputs.extra-pytest-args }}
           PART: ${{ matrix.part }}
+          CELL_OS: ${{ matrix.os }}
+          CELL_PYTHON: ${{ matrix.python-version }}
         run: |
-          set -euxo pipefail
-          mkdir -p test-results
-          # Each part runs its share of the suite: the three CT defacing
-          # modules and the second half of the policies' end-to-end runs each
-          # run alone, corpus-runs runs the other CORPUS_RUN_TESTS modules,
-          # deidentify-a-o runs the other de-identification modules whose
-          # names go on with a letter from a to o, and others ignores the
-          # modules of every other part. Missing paths fail every part. Expand
-          # the selection only when it is set, which bash before 4.4 requires.
-          selection=()
-          # Workers take the next test as each frees up, except in
-          # ct-defacing-variants, whose tests are in two classes by the runs
-          # they share, so that each worker makes only its own class's runs.
-          dist=worksteal
-          if [[ -n "${PART}" ]]; then
-            read -ra listed <<< "${CORPUS_RUN_TESTS}"
-            for path in "${listed[@]}"; do
-              if [[ ! -f "${path}" ]]; then
-                echo "::error::CORPUS_RUN_TESTS lists ${path}, which does not exist."
-                exit 1
-              fi
-            done
-            # The listed modules that each run alone, in a part of their own.
-            alone=("${CT_DEFACING_RUN_TEST}" "${CT_DEFACING_VARIANT_TEST}" "${CT_DEFACING_REVIEW_TEST}" "${CT_DEFACING_DOSE_TEST}" "${CORPUS_END_TO_END_P_Z_TEST}")
-            for module in "${alone[@]}"; do
-              if [[ " ${listed[*]} " != *" ${module} "* ]]; then
-                echo "::error::Each module that runs alone must belong to CORPUS_RUN_TESTS."
-                exit 1
-              fi
-            done
-            if [[ "$(printf '%s\n' "${alone[@]}" | sort -u | wc -l)" -ne ${#alone[@]} ]]; then
-              echo "::error::The parts that run a module alone must run different modules."
-              exit 1
-            fi
-            # One glob, read by both parts that use it, so deidentify-a-o
-            # runs exactly the modules that others ignores. The letters are
-            # listed, since a range can match capitals under some locales.
-            first_half=()
-            for path in lib/pymedphys/tests/dicom/test_deidentify_[abcdefghijklmno]*.py; do
-              if [[ -f "${path}" && " ${listed[*]} " != *" ${path} "* ]]; then
-                first_half+=("${path}")
-              fi
-            done
-            if [[ ${#first_half[@]} -eq 0 ]]; then
-              echo "::error::The deidentify-a-o part must not be empty."
-              exit 1
-            fi
-            case "${PART}" in
-              ct-defacing) selection=("${CT_DEFACING_RUN_TEST}") ;;
-              ct-defacing-variants)
-                selection=("${CT_DEFACING_VARIANT_TEST}")
-                dist=loadscope
-                ;;
-              ct-defacing-reviews) selection=("${CT_DEFACING_REVIEW_TEST}") ;;
-              ct-defacing-doses) selection=("${CT_DEFACING_DOSE_TEST}") ;;
-              corpus-runs)
-                for path in "${listed[@]}"; do
-                  if [[ " ${alone[*]} " != *" ${path} "* ]]; then
-                    selection+=("${path}")
-                  fi
-                done
-                if [[ ${#selection[@]} -eq 0 ]]; then
-                  echo "::error::The remaining corpus part must not be empty."
-                  exit 1
-                fi
-                ;;
-              corpus-end-to-end-p-z) selection=("${CORPUS_END_TO_END_P_Z_TEST}") ;;
-              deidentify-a-o) selection=("${first_half[@]}") ;;
-              others)
-                selection=("${listed[@]/#/--ignore=${GITHUB_WORKSPACE}/}")
-                selection+=("${first_half[@]/#/--ignore=${GITHUB_WORKSPACE}/}")
-                ;;
-              *) echo "::error::Unknown part ${PART}."; exit 1 ;;
-            esac
-          fi
-
-          # Always exclude slow tests in unit test runs.
-          # Extra pytest options come from PYTEST_ADDOPTS, which pytest parses.
-          # `pymedphys dev tests` changes directory to lib/pymedphys before
-          # invoking pytest, so the JUnit path must be absolute for the
-          # upload step (which looks in the workspace root) to find it.
-          # Use a short pytest temporary root, keeping Windows DICOM release
-          # paths inside the 259-character guard on every Python version.
-          uv run -- pymedphys dev tests -m "not slow" ${selection[@]+"${selection[@]}"} \
-            -n 2 --dist "${dist}" --durations=15 \
-            --basetemp="${RUNNER_TEMP}/p" \
-            --junitxml="${GITHUB_WORKSPACE}/test-results/${REPORT}.xml"
+          uv run --no-sync -- python .github/scripts/run_test_parts.py \
+            --part "${PART}" --cell "${CELL_OS}" "${CELL_PYTHON}"
 
       - name: Record the pydicom version this part imported
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.14'
@@ -217,6 +101,25 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Request six macOS runners overall instead of queueing 24 jobs at once.
+  # Each batch runs four separate pytest processes and uploads their four
+  # reports together. The timeout covers the sum of the four part budgets.
+  test-macos:
+    if: ${{ !inputs.quick }}
+    name: ${{ matrix.os }} - py${{ matrix.python-version }} (${{ matrix.part }})
+    timeout-minutes: ${{ matrix.part == 'batch-a' && 150 || 120 }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [macos-latest]
+        python-version: ${{ fromJSON(inputs.python-matrix) }}
+        part: [batch-a, batch-b]
+    runs-on: ${{ matrix.os }}
+    env:
+      REPORT: junit-py${{ matrix.python-version }}-${{ matrix.part }}-${{ matrix.os }}
+    steps: *unit-test-steps
+
   # Combine the eight parts of each cell into that cell's one report, such as
   # junit-ubuntu-latest-3.14: the release's requirements matrix reads each as
   # that environment, and the pydicom-versions job reuses the Ubuntu/Python
@@ -226,7 +129,7 @@ jobs:
   # the same version.
   combined-report:
     name: ${{ matrix.os }} - py${{ matrix.python-version }} (combined report)
-    needs: [test]
+    needs: [test, test-macos]
     if: ${{ !cancelled() }}
     timeout-minutes: 10
     strategy:
@@ -284,10 +187,8 @@ jobs:
   # Install one extra alone, with only the test runner, and run that feature's
   # tests: a missing package fails them. Tests of other features that sit in
   # the same folders skip themselves when their packages are missing. The
-  # dicom extra's tests run in the same eight parts on eight runners, as
-  # CORPUS_RUN_TESTS describes, since its others part alone came within four
-  # minutes of the limit; the other extras' tests take about a minute and run
-  # whole.
+  # dicom extra uses the same partitions as the main suite. Smaller
+  # features run whole with no worker startup cost.
   narrow-extras:
     name: Extra ${{ matrix.extra }} alone${{ matrix.part && format(' ({0})', matrix.part) || '' }}
     # The standalone DICOM corpus needs the main corpus job's budget.
@@ -329,7 +230,7 @@ jobs:
       - uses: ./.github/actions/setup-project
         with:
           # Only others and the extras that run whole read downloaded data:
-          # the five corpus parts and deidentify-a-o do not, as in the test job.
+          # the six corpus parts and deidentify-a-o do not, as in the test job.
           cache-data: ${{ !matrix.part || matrix.part == 'others' }}
           extras: ${{ matrix.extra }}
           groups: 'test-runner'
@@ -342,90 +243,10 @@ jobs:
           PART: ${{ matrix.part }}
           MARKS: ${{ matrix.marks }}
           TEST_PATHS: ${{ matrix.paths }}
-          # DICOM has thousands of cases; the smaller feature suites cost
-          # less to run directly than to start and collect two workers.
-          TEST_WORKERS: ${{ matrix.extra == 'dicom' && '2' || '0' }}
         run: |
-          set -euxo pipefail
-          mkdir -p test-results
-          read -ra selection <<< "${TEST_PATHS}"
-          # A part runs its share of the feature's tests, as in the test job:
-          # the three CT defacing modules and the second half of the
-          # policies' end-to-end runs each run alone, corpus-runs runs the other
-          # CORPUS_RUN_TESTS modules and deidentify-a-o the other
-          # de-identification modules from a to o, both in place of the
-          # feature's paths, and others ignores the modules of every other
-          # part. Missing paths fail every part.
-          # Workers take the next test as each frees up, except in
-          # ct-defacing-variants, whose tests are in two classes by the runs
-          # they share, so that each worker makes only its own class's runs.
-          dist=worksteal
-          if [[ -n "${PART}" ]]; then
-            read -ra listed <<< "${CORPUS_RUN_TESTS}"
-            for path in "${listed[@]}"; do
-              if [[ ! -f "${path}" ]]; then
-                echo "::error::CORPUS_RUN_TESTS lists ${path}, which does not exist."
-                exit 1
-              fi
-            done
-            # The listed modules that each run alone, in a part of their own.
-            alone=("${CT_DEFACING_RUN_TEST}" "${CT_DEFACING_VARIANT_TEST}" "${CT_DEFACING_REVIEW_TEST}" "${CT_DEFACING_DOSE_TEST}" "${CORPUS_END_TO_END_P_Z_TEST}")
-            for module in "${alone[@]}"; do
-              if [[ " ${listed[*]} " != *" ${module} "* ]]; then
-                echo "::error::Each module that runs alone must belong to CORPUS_RUN_TESTS."
-                exit 1
-              fi
-            done
-            if [[ "$(printf '%s\n' "${alone[@]}" | sort -u | wc -l)" -ne ${#alone[@]} ]]; then
-              echo "::error::The parts that run a module alone must run different modules."
-              exit 1
-            fi
-            # One glob, read by both parts that use it, so deidentify-a-o
-            # runs exactly the modules that others ignores. The letters are
-            # listed, since a range can match capitals under some locales.
-            first_half=()
-            for path in lib/pymedphys/tests/dicom/test_deidentify_[abcdefghijklmno]*.py; do
-              if [[ -f "${path}" && " ${listed[*]} " != *" ${path} "* ]]; then
-                first_half+=("${path}")
-              fi
-            done
-            if [[ ${#first_half[@]} -eq 0 ]]; then
-              echo "::error::The deidentify-a-o part must not be empty."
-              exit 1
-            fi
-            case "${PART}" in
-              ct-defacing) selection=("${CT_DEFACING_RUN_TEST}") ;;
-              ct-defacing-variants)
-                selection=("${CT_DEFACING_VARIANT_TEST}")
-                dist=loadscope
-                ;;
-              ct-defacing-reviews) selection=("${CT_DEFACING_REVIEW_TEST}") ;;
-              ct-defacing-doses) selection=("${CT_DEFACING_DOSE_TEST}") ;;
-              corpus-runs)
-                selection=()
-                for path in "${listed[@]}"; do
-                  if [[ " ${alone[*]} " != *" ${path} "* ]]; then
-                    selection+=("${path}")
-                  fi
-                done
-                if [[ ${#selection[@]} -eq 0 ]]; then
-                  echo "::error::The remaining corpus part must not be empty."
-                  exit 1
-                fi
-                ;;
-              corpus-end-to-end-p-z) selection=("${CORPUS_END_TO_END_P_Z_TEST}") ;;
-              deidentify-a-o) selection=("${first_half[@]}") ;;
-              others)
-                selection+=("${listed[@]/#/--ignore=${GITHUB_WORKSPACE}/}")
-                selection+=("${first_half[@]/#/--ignore=${GITHUB_WORKSPACE}/}")
-                ;;
-              *) echo "::error::Unknown part ${PART}."; exit 1 ;;
-            esac
-          fi
-          # --no-sync keeps uv from installing anything beyond the extra.
-          uv run --no-sync -- pymedphys dev tests -m "${MARKS}" "${selection[@]}" \
-            -n "${TEST_WORKERS}" --dist "${dist}" --durations=15 \
-            --junitxml="${GITHUB_WORKSPACE}/test-results/${REPORT}.xml"
+          read -ra paths <<< "${TEST_PATHS}"
+          uv run --no-sync -- python .github/scripts/run_test_parts.py \
+            --part "${PART}" --report "${REPORT}" --marks "${MARKS}" "${paths[@]}"
 
       - name: Upload test results
         if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
@@ -479,7 +300,6 @@ jobs:
           PART: ${{ matrix.part }}
         run: |
           set -euxo pipefail
-          mkdir -p test-results
           # Reuse the locked environment and overlay NumPy and pandas, together
           # with the locked packages that require a newer NumPy, which the
           # overlay resolves to their latest releases that accept the NumPy
@@ -535,82 +355,8 @@ jobs:
           print("\n".join(unmet) or "Every installed package's requirements are met")
           sys.exit(bool(unmet))
           EOF
-          # Each part runs its share of the suite: the three CT defacing
-          # modules and the second half of the policies' end-to-end runs each
-          # run alone, corpus-runs runs the other CORPUS_RUN_TESTS modules,
-          # deidentify-a-o runs the other de-identification modules whose
-          # names go on with a letter from a to o, and others ignores the
-          # modules of every other part. Missing paths fail every part. Expand
-          # the selection only when it is set, which bash before 4.4 requires.
-          selection=()
-          # Workers take the next test as each frees up, except in
-          # ct-defacing-variants, whose tests are in two classes by the runs
-          # they share, so that each worker makes only its own class's runs.
-          dist=worksteal
-          if [[ -n "${PART}" ]]; then
-            read -ra listed <<< "${CORPUS_RUN_TESTS}"
-            for path in "${listed[@]}"; do
-              if [[ ! -f "${path}" ]]; then
-                echo "::error::CORPUS_RUN_TESTS lists ${path}, which does not exist."
-                exit 1
-              fi
-            done
-            # The listed modules that each run alone, in a part of their own.
-            alone=("${CT_DEFACING_RUN_TEST}" "${CT_DEFACING_VARIANT_TEST}" "${CT_DEFACING_REVIEW_TEST}" "${CT_DEFACING_DOSE_TEST}" "${CORPUS_END_TO_END_P_Z_TEST}")
-            for module in "${alone[@]}"; do
-              if [[ " ${listed[*]} " != *" ${module} "* ]]; then
-                echo "::error::Each module that runs alone must belong to CORPUS_RUN_TESTS."
-                exit 1
-              fi
-            done
-            if [[ "$(printf '%s\n' "${alone[@]}" | sort -u | wc -l)" -ne ${#alone[@]} ]]; then
-              echo "::error::The parts that run a module alone must run different modules."
-              exit 1
-            fi
-            # One glob, read by both parts that use it, so deidentify-a-o
-            # runs exactly the modules that others ignores. The letters are
-            # listed, since a range can match capitals under some locales.
-            first_half=()
-            for path in lib/pymedphys/tests/dicom/test_deidentify_[abcdefghijklmno]*.py; do
-              if [[ -f "${path}" && " ${listed[*]} " != *" ${path} "* ]]; then
-                first_half+=("${path}")
-              fi
-            done
-            if [[ ${#first_half[@]} -eq 0 ]]; then
-              echo "::error::The deidentify-a-o part must not be empty."
-              exit 1
-            fi
-            case "${PART}" in
-              ct-defacing) selection=("${CT_DEFACING_RUN_TEST}") ;;
-              ct-defacing-variants)
-                selection=("${CT_DEFACING_VARIANT_TEST}")
-                dist=loadscope
-                ;;
-              ct-defacing-reviews) selection=("${CT_DEFACING_REVIEW_TEST}") ;;
-              ct-defacing-doses) selection=("${CT_DEFACING_DOSE_TEST}") ;;
-              corpus-runs)
-                for path in "${listed[@]}"; do
-                  if [[ " ${alone[*]} " != *" ${path} "* ]]; then
-                    selection+=("${path}")
-                  fi
-                done
-                if [[ ${#selection[@]} -eq 0 ]]; then
-                  echo "::error::The remaining corpus part must not be empty."
-                  exit 1
-                fi
-                ;;
-              corpus-end-to-end-p-z) selection=("${CORPUS_END_TO_END_P_Z_TEST}") ;;
-              deidentify-a-o) selection=("${first_half[@]}") ;;
-              others)
-                selection=("${listed[@]/#/--ignore=${GITHUB_WORKSPACE}/}")
-                selection+=("${first_half[@]/#/--ignore=${GITHUB_WORKSPACE}/}")
-                ;;
-              *) echo "::error::Unknown part ${PART}."; exit 1 ;;
-            esac
-          fi
-          "${overlay[@]}" python -m pymedphys dev tests -m "not slow" ${selection[@]+"${selection[@]}"} \
-            -n 2 --dist "${dist}" --durations=15 \
-            --junitxml="${GITHUB_WORKSPACE}/test-results/junit-dependency-floors-${PART}.xml"
+          "${overlay[@]}" python .github/scripts/run_test_parts.py \
+            --part "${PART}" --report "junit-dependency-floors-${PART}"
 
       - name: Upload test results
         if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
@@ -792,7 +538,7 @@ jobs:
           esac
           # One process: each policy's run and validation is a module-scoped
           # fixture, which workers would each repeat.
-          uv run -- pymedphys dev tests --dicom-validators "${selection[@]}" \
+          uv run -- pymedphys dev tests --dicom-validators -m dicom_validators "${selection[@]}" \
             --durations=15 \
             --junitxml="${GITHUB_WORKSPACE}/test-results/dicom-validation-${POLICIES}.xml"
 
