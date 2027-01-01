@@ -32,6 +32,15 @@ from pymedphys._experimental.fileformats.profiler import read_prs
 # pylint: disable = C0103, C0121, W0102
 
 
+def _positions(x):
+    """Copy positions, storing integers as floats and keeping wider floats.
+
+    Sums and differences of positions in a small integer type can wrap.
+    """
+    x = np.array(x)
+    return x.astype(float) if np.issubdtype(x.dtype, np.integer) else x
+
+
 class Profile:
     """One-dimensional distribution of intensity vs position.
 
@@ -64,6 +73,7 @@ class Profile:
         Parameters
         ----------
         x : np.array, optional
+            Positions. Integers are stored as floating point.
         y : np.array, optional
         meta : dict, optional
 
@@ -73,7 +83,7 @@ class Profile:
         a new Profile.
 
         """
-        self.x = np.array(x)
+        self.x = _positions(x)
         self.y = np.array(y)
         self.meta = meta
 
@@ -87,9 +97,9 @@ class Profile:
         """
         if len(self.x) < 2:
             return None
-        # Small integer types could wrap when the interpolator subtracts positions.
-        x = np.asarray(self.x, dtype=float)
-        return scipy.interpolate.interp1d(x, self.y, bounds_error=False, fill_value=0.0)
+        return scipy.interpolate.interp1d(
+            _positions(self.x), self.y, bounds_error=False, fill_value=0.0
+        )
 
     def __len__(self):
         """# data points"""
@@ -543,9 +553,10 @@ class Profile:
         Notes
         -----
         Points of greatest positive and greatest negative gradient. Each
-        edge is one of the sample positions, so without noise their midpoint
-        can differ from the true field centre by up to half the sample
-        spacing.
+        edge is one of the sample positions, so their midpoint can differ
+        from the true field centre. The difference is up to half the sample
+        spacing for evenly spaced samples without noise. It can be larger
+        with uneven spacing, or if the profile has other steep gradients.
 
         Returns
         -------

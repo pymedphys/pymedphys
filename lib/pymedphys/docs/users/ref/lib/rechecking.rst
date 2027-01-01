@@ -315,12 +315,18 @@ the samples at both limits, since rounding can change which points
 contribute. Verify the measurement convention for your machine.
 
 A symmetric field can still appear asymmetric. Each detected edge is a
-sample position, so without noise the field centre can be wrong by up to
-half the sample spacing. In synthetic symmetric flat fields with a 5 mm
-penumbra (20% to 80%), the worst false symmetry value for a 5 cm field
-was 3.3% at 1 mm spacing and 8.6% at 2.5 mm. For a 10 cm field it was
-below 0.2% at both spacings. Use finely spaced samples, and do not
-compare small-field results with a tolerance of a few per cent.
+sample position, so the field centre can be wrong. With evenly spaced
+samples and no noise, the error is up to half the sample spacing. Uneven
+spacing or other steep gradients can make it larger. In synthetic
+symmetric flat fields with a penumbra of about 5 mm (20% to 80%), the
+worst false symmetry value for a 5 cm field was 3.3% at 1 mm spacing and
+8.6% at 2.5 mm. For a 10 cm field it was below 0.2% at both spacings.
+Use finely and evenly spaced samples, and do not compare small-field
+results with a tolerance of a few per cent.
+
+Repeat results from profiles created with positions in a small or
+unsigned integer type, such as ``int8`` or ``uint8``. In 0.41.0, shifts,
+interpolated doses, and the sample spacing could be wrong.
 
 For Pinnacle, follow the :doc:`export guidance </users/ref/cli/pinnacle>`
 and verify CT, structure, and dose landmarks together before repeating any

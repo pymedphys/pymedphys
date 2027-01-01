@@ -558,7 +558,7 @@ def test_integer_positions_give_the_same_umbra_and_symmetry_as_floats(
 
 
 @pytest.mark.parametrize("step", [1, -1], ids=["ascending", "descending"])
-@pytest.mark.parametrize("dtype", [np.int8, np.int16, np.float64])
+@pytest.mark.parametrize("dtype", [np.int8, np.int16, np.float64, np.longdouble])
 def test_wide_gap_between_integer_positions_does_not_wrap(dtype, step):
     # The gap from -64 to 64 is 128, which wraps to -128 in int8. Every dose
     # in the central 80% (-80 to 80) is 100, so the symmetry is zero.
@@ -568,7 +568,47 @@ def test_wide_gap_between_integer_positions_does_not_wrap(dtype, step):
     assert sorted(profile.get_edges()) == [-100, 100]
     assert profile.get_symmetry() == pytest.approx(0)
     assert profile.get_y(0) == pytest.approx(100)
-    assert profile.x.dtype == dtype
+    np.testing.assert_array_equal(profile.slice_segment().y, profile.y)
+
+
+def test_extended_precision_positions_keep_their_type_and_doses():
+    # On some platforms longdouble is wider than float64.
+    dose = np.array([0, 0, 50, *range(96, 105), 50, 0, 0])
+    profile = Profile(x=np.arange(-7, 8, dtype=np.longdouble), y=dose)
+    assert profile.x.dtype == np.longdouble
+    np.testing.assert_array_equal(profile.slice_segment().y, dose)
+    assert profile.get_symmetry() == pytest.approx(8 / 100)
+
+
+def test_directly_assigned_integer_positions_interpolate_without_wrapping():
+    profile = Profile(x=[0, 1], y=[100, 100])
+    profile.x = np.array([-64, 64], dtype=np.int8)
+    assert profile.get_y(0) == pytest.approx(100)
+
+
+def test_narrow_integer_positions_shift_and_step_like_floats():
+    dose = [0, 0, 50, 100, 100, 100, 100, 100, 100, 100, 100, 50, 0, 0]
+    x = [-110, -105, -100, -95, -75, -70, -64, 64, 70, 75, 95, 100, 105, 110]
+    profile = Profile(x=np.array(x, dtype=np.int8), y=dose)
+    # In int8 the gap of 128 is -128, and 110 + 100 is -46.
+    assert profile.get_increment() == 5
+    np.testing.assert_array_equal((profile + 100).x, np.array(x) + 100.0)
+    np.testing.assert_array_equal(
+        profile.make_symmetric().x, np.arange(-110.0, 110.0, 5)
+    )
+    assert sum(profile.make_centered().get_edges()) == 0
+
+    unsigned = Profile(x=np.arange(3, dtype=np.uint8), y=[0, 10, 30])
+    np.testing.assert_array_equal((unsigned - 1).x, [-1, 0, 1])
+
+
+def test_narrow_integer_positions_normalise_and_align_like_floats():
+    x = np.arange(60, 111, 5)
+    dose = [0, 0, 50, 100, 101, 102, 103, 100, 50, 0, 0]
+    narrow, wide = (Profile(x=x.astype(dtype), y=dose) for dtype in (np.int8, float))
+    np.testing.assert_array_equal(narrow.make_normal_x().x, wide.make_normal_x().x)
+    target = wide - 5
+    np.testing.assert_allclose(narrow.align_to(target).x, wide.align_to(target).x)
 
 
 @pytest.mark.parametrize("shift_cm", [0, -5], ids=["half-beam", "centred"])

@@ -199,6 +199,13 @@ scale of individual changes.**
   was correct. Scaling and shifting now return a new profile and leave
   the original unchanged.
   [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
+- **Beam profiles with integer positions.** Repeat results from an
+  experimental `Profile` created with positions in a small or unsigned
+  integer type, such as `int8` or `uint8`. In 0.41.0 sums and differences
+  of positions could wrap. For example, shifting `uint8` positions 0, 1,
+  and 2 by −1 gave 255, 0, and 1. Integer positions are now stored as
+  floating point.
+  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
 - **Grid queries.** Subtract a common integer origin before building a
   grid or querying it when positions exceed the exact range of float64.
   `sel`, `sample`, and `interp` reject integer or extended-precision queries
@@ -342,14 +349,16 @@ and the mean.
 [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
 
 **A symmetric field can still appear asymmetric.** Each detected edge is
-a sample position, so without noise the field centre can be wrong by up
-to half the sample spacing. In synthetic symmetric flat fields with a
-5 mm penumbra (20% to 80%), the worst false symmetry value for a 5 cm
-field was 3.3% at 1 mm spacing and 8.6% at 2.5 mm. For a 10 cm field it
-was below 0.2% at both spacings. 0.41.0 gave the same values for these
-fields. The error is largest in small fields, where the central 80%
-reaches into the penumbra. Use finely spaced samples, and do not
-compare small-field results with a tolerance of a few per cent.
+a sample position, so the field centre can be wrong. With evenly spaced
+samples and no noise, the error is up to half the sample spacing. Uneven
+spacing or other steep gradients can make it larger. In synthetic
+symmetric flat fields with a penumbra of about 5 mm (20% to 80%), the
+worst false symmetry value for a 5 cm field was 3.3% at 1 mm spacing and
+8.6% at 2.5 mm. For a 10 cm field it was below 0.2% at both spacings.
+0.41.0 gave the same values for these fields. The error is largest in
+small fields, where the central 80% reaches into the penumbra. Use
+finely and evenly spaced samples, and do not compare small-field results
+with a tolerance of a few per cent.
 [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
 
 ### TRF isocentric table angles
