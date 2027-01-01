@@ -6,8 +6,10 @@ Streamlit app selector. See :doc:`the installation guide <../../get-started/quic
 for environment setup. App-specific connections and configuration may also be
 required.
 
-If DICOM Explorer cannot read an upload, or the upload has no patient
-ID or name, it stops with a generic error.
+If DICOM Explorer cannot read an upload, it stops with a generic error.
+It does the same if the upload is missing the Patient ID or Patient's
+Name attribute, or has more than one Patient ID. Empty values are
+accepted.
 The loader records only the exception class in its server warning. The
 file picker can still show the filename, and successful uploads display
 the original DICOM header. Keep screenshots and logs private.

@@ -103,10 +103,13 @@ def dicom_file_loader(
                 dataset = pydicom.dcmread(
                     a_file, force=True, stop_before_pixels=stop_before_pixels
                 )
-                # Forced reading accepts an empty or unrelated file, so look
-                # up the patient details before treating it as readable.
+                # Forced reading accepts an empty or unrelated file, so record
+                # the patient details before treating it as readable. A file
+                # with several patient IDs also fails here.
                 patient_id = dataset.PatientID
                 patient_name = _dcm_utilities.pretty_patient_name(dataset)
+                patient_id_filenames_map[patient_id].add(a_file.name)
+                patient_id_names_map[patient_id].add(patient_name)
         except Exception as error:  # pylint: disable = broad-exception-caught
             # Record only the exception class, never the uploaded filename,
             # exception text, or traceback, which may contain patient details.
@@ -118,8 +121,6 @@ def dicom_file_loader(
             st.stop()
 
         datasets.append(dataset)
-        patient_id_filenames_map[patient_id].add(a_file.name)
-        patient_id_names_map[patient_id].add(patient_name)
 
     with right_column:
         st.write("## Details")

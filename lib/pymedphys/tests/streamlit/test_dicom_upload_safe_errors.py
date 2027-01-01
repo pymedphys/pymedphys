@@ -106,23 +106,17 @@ def test_failed_dicom_upload_omits_patient_details_and_logs_safe_diagnostic(
     assert sensitive_decoder_value not in caplog.text
 
 
-@pytest.mark.parametrize("multiple", [False, True])
-@pytest.mark.parametrize("content", ["empty", "no-patient-id"])
-def test_upload_without_patient_details_stops_with_the_generic_error(
-    caplog, multiple, content
-):
+def _run_upload(multiple, elements):
+    """Upload a dataset holding these elements, or an empty file for None."""
     from streamlit.testing.v1 import AppTest
 
     from pymedphys._imports import pydicom
 
-    from pymedphys._experimental.streamlit.utilities.dicom import loader
-
-    # Forced reading accepts both as datasets, so the error comes later,
-    # when the loader looks up the patient details.
     buffer = io.BytesIO()
-    if content == "no-patient-id":
+    if elements is not None:
         dataset = pydicom.Dataset()
-        dataset.PatientName = "SYNTHETIC^MARKER"
+        for keyword, value in elements.items():
+            setattr(dataset, keyword, value)
         pydicom.dcmwrite(buffer, dataset, implicit_vr=True, little_endian=True)
 
     app = AppTest.from_function(
@@ -130,13 +124,44 @@ def test_upload_without_patient_details_stops_with_the_generic_error(
         kwargs={"accept_multiple_files": multiple},
         default_timeout=30,
     ).run()
+    app.file_uploader[0].upload(
+        "SYNTHETIC-PATIENT-12345.dcm",
+        buffer.getvalue(),
+        mime_type="application/dicom",
+    )
+    return app.run()
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+@pytest.mark.parametrize(
+    "elements, exception_name",
+    [
+        pytest.param(None, "AttributeError", id="empty file"),
+        pytest.param(
+            {"PatientName": "SYNTHETIC^MARKER"}, "AttributeError", id="no patient ID"
+        ),
+        pytest.param(
+            {"PatientID": "SYNTHETIC-12345"}, "AttributeError", id="no patient name"
+        ),
+        pytest.param(
+            {
+                "PatientID": ["SYNTHETIC-12345", "SYNTHETIC-67890"],
+                "PatientName": "SYNTHETIC^MARKER",
+            },
+            "TypeError",
+            id="two patient IDs",
+        ),
+    ],
+)
+def test_upload_without_usable_patient_details_stops_with_the_generic_error(
+    caplog, multiple, elements, exception_name
+):
+    from pymedphys._experimental.streamlit.utilities.dicom import loader
+
+    # Forced reading accepts all of these as datasets, so the error comes
+    # later, when the loader looks up and records the patient details.
     with caplog.at_level(logging.WARNING, logger=loader.__name__):
-        app.file_uploader[0].upload(
-            "SYNTHETIC-PATIENT-12345.dcm",
-            buffer.getvalue(),
-            mime_type="application/dicom",
-        )
-        app.run()
+        app = _run_upload(multiple, elements)
 
     assert not app.exception
     assert [element.value for element in app.error] == [
@@ -148,5 +173,14 @@ def test_upload_without_patient_details_stops_with_the_generic_error(
         record.getMessage()
         for record in caplog.records
         if record.name == loader.__name__
-    ] == ["DICOM upload decoding failed (AttributeError)"]
+    ] == [f"DICOM upload decoding failed ({exception_name})"]
     assert "SYNTHETIC" not in caplog.text
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+def test_upload_with_empty_patient_details_is_accepted(multiple):
+    app = _run_upload(multiple, {"PatientID": "", "PatientName": ""})
+
+    assert not app.exception
+    assert not app.error
+    assert CONTINUATION_MARKER in [element.value for element in app.markdown]
