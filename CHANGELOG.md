@@ -1406,6 +1406,18 @@ loading errors.
 
 ### Contributor facing changes
 
+- **[Contributor facing only] [Security]** The Zenodo upload helper now
+  rejects HTTP, untrusted hosts, URLs containing user information, and non-default
+  TLS ports before looking up a keyring access token. Only HTTPS URLs for
+  `zenodo.org` and `sandbox.zenodo.org` (on port 443) may receive credentials;
+  production and sandbox continue to use their respective keyring entries.
+  Rejected destinations raise `ValueError` rather than sending a credential.
+  Disabling TLS certificate verification raises `ValueError` before keyring
+  access. Custom CA bundles are supported.
+  Authenticated API redirects (3xx) are rejected rather than followed, including
+  HTTPS-to-HTTP downgrades.
+  [PR #2633](https://github.com/pymedphys/pymedphys/pull/2633)
+
 - Grid tests now check public names, explicit meshgrid indexing, and row and column spacing in the planar gamma fixtures. [PR #2876](https://github.com/pymedphys/pymedphys/pull/2876)
 
 - **[Contributor facing only]** PyMedPhys has one written convention for the
