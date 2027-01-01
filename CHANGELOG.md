@@ -1076,10 +1076,13 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   [PR #2615](https://github.com/pymedphys/pymedphys/pull/2615)
 
 - **iCOM sequence checks.** Restart `pymedphys icom listen` after
-  upgrading. In 0.41.0 the listener kept every message from each IP
-  address for sequence checks. It now keeps just the last accepted
-  message for these checks. It still collects the whole active delivery
-  separately. Existing archives need no conversion.
+  upgrading. Do this between deliveries, once the last one has been
+  archived. Stopping the listener during a delivery loses the part of
+  that delivery held in memory, as it also did in 0.41.0. That version
+  kept every message from each IP address for sequence checks. The
+  listener now keeps just the last accepted message for these checks. It
+  still collects the whole active delivery separately. Existing archives
+  need no conversion.
   [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
 
 - **[Privacy]** `get_file_within_data_zip()` no longer prints matching archive
