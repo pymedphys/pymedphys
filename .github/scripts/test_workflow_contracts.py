@@ -283,14 +283,19 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('if [[ "$HAS_BOT" != true ]]', before)
         self.assertIn("git add --update", before)
         self.assertIn("git diff --cached --quiet", before)
+        # Compare whole lines, so that a wrapped, conditional, or second commit
+        # on the protected line also fails.
         commits = [
             line.strip()
             for line in before.splitlines()
-            if re.match(r"\s*git\b.* commit\b", line)
+            if re.search(r"^[^#]*\bgit\b.*\scommit\b", line)
         ]
-        self.assertEqual(len(commits), 1)
-        self.assertTrue(
-            commits[0].startswith("git -c core.hooksPath=/dev/null commit ")
+        self.assertEqual(
+            commits,
+            [
+                "git -c core.hooksPath=/dev/null commit "
+                '-m "style: auto-fix pre-commit issues"'
+            ],
         )
         self.assertNotIn("PUSH_TOKEN", hooks + before)
         self.assertIn("if: steps.prepare.outputs.ready == 'true'", push)
