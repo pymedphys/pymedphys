@@ -1397,13 +1397,17 @@ can change. An archive is refused if two TRF names differ only in case,
 or if one is also used as a folder. In 0.41.0 a diagnostic ZIP could
 replace an archived ZIP or a waiting TRF of the same name. On Linux and
 macOS, setting aside a logfile that could not be indexed could replace an
-earlier one of the same name. Both files now stay in place and the command
-stops. Rename one before retrying. Check for unexpected directories,
+earlier one of the same name. If a different TRF, or any archived ZIP,
+already has the name, both files now stay in place and the command stops.
+Rename one before retrying. A waiting TRF with the same bytes is skipped
+instead. Setting aside a copy of a logfile that is already there deletes
+only the incoming copy. Check for unexpected directories,
 links, or invalid names if extraction stops. Inspect any files left by
 earlier attempts.
 [PR #2736](https://github.com/pymedphys/pymedphys/pull/2736),
 [PR #2737](https://github.com/pymedphys/pymedphys/pull/2737),
-[PR #2893](https://github.com/pymedphys/pymedphys/pull/2893)
+[PR #2893](https://github.com/pymedphys/pymedphys/pull/2893),
+[PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
 
 ### DICOM listener CLI defaults to local-only binding
 

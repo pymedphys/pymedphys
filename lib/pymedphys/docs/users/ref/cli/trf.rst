@@ -74,7 +74,8 @@ After a failure, check what remains before you run the command again:
 - **A logfile could not be set aside.** Logfiles without a field label or a
   Mosaiq record, and those that cannot be read, move to separate folders. If
   a different file with the same name is already there, both files remain.
-  Rename one of them before retrying.
+  Rename one of them before retrying. If the same logfile is already there,
+  only the incoming copy is deleted.
 
 If the process is stopped abruptly, hidden temporary files ending in
 ``.tmp`` can also remain beside the index or the CSV files. On Windows
