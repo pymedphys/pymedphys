@@ -9,8 +9,8 @@
 #
 # pyarrow reads IDC's index from idc-index-data's Parquet file (Apache-2.0);
 # its version and hash are the lock's own, where Streamlit pulls it in.
-pyarrow==26.0.0 \
-    --hash=sha256:ab6914db225d7f399652ae1f08588dfbc9efe617612715701e3d9d5cfa5ca19f
+pyarrow==26.0.1 \
+    --hash=sha256:7ae48ab53610b85e004b03bccff593fbdf22186d0ab48ed42c90797915dac814
 # OpenCV resizes as PaddleOCR's own pipeline does, for a model measured at
 # its publishers' settings (Apache-2.0).
 opencv-python-headless==5.0.0.93 \
