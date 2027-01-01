@@ -31,6 +31,7 @@ from pymedphys._dicom.deidentify import text_evaluation_detector as detector
 from pymedphys._dicom.deidentify import text_evaluation_idc as idc
 from pymedphys._dicom.deidentify import text_evaluation_phantoms as phantoms
 from pymedphys._dicom.deidentify import text_evaluation_search as search
+from pymedphys._dicom.deidentify import text_evaluation_shards as shards
 
 from . import _classic_images as classic
 from .test_deidentify_text_evaluation_idc import UUID, _row, _series_folder
@@ -116,6 +117,55 @@ def test_downloaded_series_are_measured(tmp_path, monkeypatch, stand_in):
     assert not assessed["meets"]
     # Today's detector is its own baseline for the rule of no loss.
     assert criteria.NOT_TODAYS not in assessed["failures"]
+
+
+def test_headers_are_costed_only_for_cases_measured_where_placing(
+    tmp_path, monkeypatch, stand_in
+):
+    del stand_in
+    rows = [_row(number) for number in range(1, 13)]
+    monkeypatch.setattr(command, "index_rows", lambda wheel: rows)
+    selected = tmp_path / "selected"
+    command.main(
+        ["idc-select", "unused.whl", "--per-collection", "12", "--out", str(selected)]
+    )
+    downloads = tmp_path / "downloads"
+    for number in range(1, 13):
+        _series_folder(downloads, number)
+    costed = []
+    heads = []
+    cost, head = command.case_cost, command.case_head
+
+    def counted(case, *arguments):
+        costed.append(case)
+        return cost(case, *arguments)
+
+    def noted(case, settings):
+        found = head(case, settings)
+        heads.append((case, found.evaluated))
+        return found
+
+    monkeypatch.setattr(command, "case_cost", counted)
+    monkeypatch.setattr(command, "case_head", noted)
+    arguments = [str(selected / "series.json"), str(downloads)]
+    # One worker on one runner places nothing, so reads no header to cost.
+    command.main(["idc-measure", *arguments, "--out", str(tmp_path / "one")])
+    assert not costed
+    heads.clear()
+    # Sharded, only the cases measured are costed.
+    command.main(
+        [
+            "idc-measure",
+            *arguments,
+            "--shard",
+            "0/2",
+            "--out",
+            str(tmp_path / "shard"),
+        ]
+    )
+    measured = [case for case, evaluated in heads if evaluated]
+    assert measured and len(measured) < len(heads)
+    assert costed == measured
 
 
 def test_published_settings_are_measured_with_their_own_point(
@@ -426,16 +476,20 @@ def test_a_run_measured_in_shards_merges_to_the_run_measured_whole(
     downloads = tmp_path / "downloads"
     for number in range(1, 6):
         # Classic CT images that convert, three slices of each series but the
-        # fourth, which has nine.
+        # fourth, which has twelve.
         folder = downloads / UUID.format(number)
         folder.mkdir(parents=True)
-        slices = 9 if number == 4 else 3
+        slices = 12 if number == 4 else 3
         series = classic.classic_series("CT", slices, series=number)
         for index, dataset in enumerate(series):
             dataset.SeriesInstanceUID = f"2.25.{number}"
             (folder / f"{index}.dcm").write_bytes(classic.encoded(dataset))
     extra = ["--converted"] if converted else []
     whole = _measured(tmp_path, selected, downloads, "whole", *extra)
+    # These frames, about 1.35 units each, are counted too large for a
+    # runner's workers to share, as a tomosynthesis case's are, so that a
+    # case heavier than a worker's share is split.
+    monkeypatch.setattr(shards, "LARGE_FRAME", 1.0)
     records = [
         _measured(
             tmp_path, selected, downloads, f"shard-{k}", *extra, "--shard", f"{k}/3"
@@ -447,19 +501,31 @@ def test_a_run_measured_in_shards_merges_to_the_run_measured_whole(
         each["subject"] for each in json.loads((selected / "series.json").read_text())
     ]
     held = []
+    split = []
     for record in records:
         assert sorted(each.name for each in record.parent.iterdir()) == ["shard.json"]
         text = record.read_text()
         assert not any(name in text for name in ("INVENTED", *subjects))
         found = json.loads(text)
         held.append(len(found["named"]) + found["withheld"])
-    # Four subjects in three shards, by their frames: the fourth series'
-    # subject, of nine frames, fills the first shard; the patient's two
-    # series, of six, stay together in the second; and the two subjects of
-    # three frames each go to the third. Counted by cases alone, the two
-    # series would fill the first shard instead.
+        split.append([(each["part"], each["parts"]) for each in found["parts"]])
+    # Four subjects in three shards, by their frames' network input: the
+    # fourth series, of twelve frames and its subject's only case, is more
+    # than a shard's share for the one process that measures such frames,
+    # so it is split in two, each part, of six frames measured and six
+    # read, to a shard of its own; the patient's two series, of six frames,
+    # stay together in the third; and the two subjects of three frames go
+    # to the third and the first, the least such work, which leaves the
+    # slowest shard lighter than the series whole.
+    # Read as converted, no case is split: the series of twelve is alone in
+    # the first shard, and the patient's and the others fill the rest.
     assert len(set(subjects)) == 4
-    assert held == [1, 2, 2]
+    if converted:
+        assert held == [1, 2, 2]
+        assert split == [[], [], []]
+    else:
+        assert held == [1, 0, 3]
+        assert split == [[(0, 2)], [(1, 2)], []]
     out = tmp_path / "merged"
     assert command.main(["idc-merge", *map(str, records), "--out", str(out)]) == 0
     names = sorted(each.name for each in whole.iterdir())
@@ -467,8 +533,138 @@ def test_a_run_measured_in_shards_merges_to_the_run_measured_whole(
     for name in names:
         assert (out / name).read_text() == (whole / name).read_text()
     summary = json.loads((out / "summary.json").read_text())
-    assert sum(summary["frames"].values()) == 21
+    assert sum(summary["frames"].values()) == 24
     assert not summary["skipped"]
+
+
+def test_a_sharded_run_skips_a_file_whose_rows_are_not_finite(
+    tmp_path, monkeypatch, stand_in
+):
+    # One slice's Rows is an invented value, not finite, which no image can
+    # have: costing it must not stop the shards, which cost every measured
+    # case before placing any, and the reader skips it while its series'
+    # other slices, and the other series, are measured as in a run whole.
+    del stand_in
+    rows = [_row(number) for number in range(1, 3)]
+    monkeypatch.setattr(command, "index_rows", lambda wheel: rows)
+    selected = tmp_path / "selected"
+    command.main(
+        ["idc-select", "unused.whl", "--per-collection", "9", "--out", str(selected)]
+    )
+    downloads = tmp_path / "downloads"
+    for number in range(1, 3):
+        folder = downloads / UUID.format(number)
+        folder.mkdir(parents=True)
+        for index, dataset in enumerate(classic.classic_series("CT", 3, series=number)):
+            dataset.SeriesInstanceUID = f"2.25.{number}"
+            (folder / f"{index}.dcm").write_bytes(classic.encoded(dataset))
+    path = downloads / UUID.format(1) / "0.dcm"
+    stored = path.read_bytes()
+    found = [
+        each
+        for each in (b"\x28\x00\x10\x00US\x02\x00", b"\x28\x00\x10\x00\x02\x00\x00\x00")
+        if stored.count(each) == 1
+    ]
+    assert len(found) == 1
+    start = stored.index(found[0])
+    explicit = found[0][4:6] == b"US"
+    replacement = (
+        b"\x28\x00\x10\x00DS\x04\x00inf "
+        if explicit
+        else b"\x28\x00\x10\x00\x04\x00\x00\x00inf "
+    )
+    path.write_bytes(stored[:start] + replacement + stored[start + len(found[0]) + 2 :])
+    whole = _measured(tmp_path, selected, downloads, "whole")
+    records = [
+        _measured(tmp_path, selected, downloads, f"shard-{k}", "--shard", f"{k}/2")
+        / "shard.json"
+        for k in range(2)
+    ]
+    out = tmp_path / "merged"
+    assert command.main(["idc-merge", *map(str, records), "--out", str(out)]) == 0
+    for name in sorted(each.name for each in whole.iterdir()):
+        assert (out / name).read_text() == (whole / name).read_text()
+    summary = json.loads((out / "summary.json").read_text())
+    assert sum(summary["frames"].values()) == 5
+    assert sum(summary["skipped"].values()) == 1
+
+
+def test_a_split_refuses_shards_that_read_other_slices(tmp_path, monkeypatch, stand_in):
+    # The run of the test above, but each shard holding a part of the
+    # twelve-slice series downloads a copy missing a different end slice's
+    # Pixel Data, which it skips, so the two parts read as many items, of
+    # different slices; or a copy missing the same slice, whose fifth slice
+    # holds one pixel changed, so the parts read the same items and skips,
+    # of different images.
+    del stand_in
+    rows = [_row(number) for number in range(1, 6)]
+    rows[2]["PatientID"] = rows[0]["PatientID"]
+    monkeypatch.setattr(command, "index_rows", lambda wheel: rows)
+    selected = tmp_path / "selected"
+    command.main(
+        ["idc-select", "unused.whl", "--per-collection", "9", "--out", str(selected)]
+    )
+    copies = {}
+    for name, missing, changed in (
+        ("first", 0, None),
+        ("last", 11, None),
+        ("pixel", 0, 4),
+    ):
+        downloads = tmp_path / f"downloads-{name}"
+        copies[name] = downloads
+        for number in range(1, 6):
+            folder = downloads / UUID.format(number)
+            folder.mkdir(parents=True)
+            slices = 12 if number == 4 else 3
+            series = classic.classic_series("CT", slices, series=number)
+            for index, dataset in enumerate(series):
+                dataset.SeriesInstanceUID = f"2.25.{number}"
+                if number == 4 and index == missing:
+                    del dataset.PixelData
+                if number == 4 and index == changed:
+                    stored = bytearray(dataset.PixelData)
+                    stored[0] ^= 1
+                    dataset.PixelData = bytes(stored)
+                (folder / f"{index}.dcm").write_bytes(classic.encoded(dataset))
+    monkeypatch.setattr(shards, "LARGE_FRAME", 1.0)
+
+    def records(tag, shard_copies):
+        return [
+            _measured(
+                tmp_path,
+                selected,
+                shard_copies[k],
+                f"{tag}-{k}",
+                "--shard",
+                f"{k}/3",
+            )
+            / "shard.json"
+            for k in range(3)
+        ]
+
+    first = records("alike", [copies["first"]] * 3)
+    split = [json.loads(each.read_text())["parts"] for each in first]
+    assert [[(each["part"], each["parts"]) for each in found] for found in split] == [
+        [(0, 2)],
+        [(1, 2)],
+        [],
+    ]
+    streams = [found[0]["stream"].split(",") for found in split[:2]]
+    assert (
+        command.main(["idc-merge", *map(str, first), "--out", str(tmp_path / "a")]) == 0
+    )
+    for name in ("last", "pixel"):
+        mixed = records(name, [copies["first"], copies[name], copies["first"]])
+        other = json.loads(mixed[1].read_text())["parts"][0]["stream"].split(",")
+        # The streams are of one length, yet not alike.
+        assert len(other) == len(streams[1]) and other != streams[1]
+        if name == "pixel":
+            # Alike up to the changed slice, the fifth item, and not after.
+            assert other[:4] == streams[1][:4] and other[4] != streams[1][4]
+        with pytest.raises(SystemExit, match="read it differently"):
+            command.main(
+                ["idc-merge", *map(str, mixed), "--out", str(tmp_path / f"m-{name}")]
+            )
 
 
 def test_a_merge_refuses_records_not_of_idc_measure(tmp_path):

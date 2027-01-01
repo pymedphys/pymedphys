@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# pylint: disable = too-many-lines
+# One module for a case's measure and the summary of the measures, whose
+# counts and their keys the summary reads.
+
 """Measure the text detector's sensitivity and false positives (D-056).
 
 :func:`evaluate` gives each frame of each case
@@ -81,12 +85,10 @@ exception's type and place, never its message, and its frames are dropped.
 
 from __future__ import annotations
 
-import concurrent.futures
 import dataclasses
 import functools
 import hashlib
 import importlib.metadata
-import multiprocessing
 import platform
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -111,6 +113,14 @@ from .text_evaluation_injection import InjectionPlan, inject, zone_of
 from .text_evaluation_intervals import cluster_bootstrap, seed_of, wilson
 from .text_evaluation_benchmarks import tier_of
 from .text_evaluation_models import BoxPoint
+from .text_evaluation_parts import (
+    CaseMeasures,
+    CasePart,
+    PartOf,
+    check_workers,
+    measured_in_workers,
+    measured_part,
+)
 from .text_evaluation_sources import CaseSource, Skipped
 
 FORMAT = "pymedphys-deid-text-detector-evaluation/3"
@@ -348,6 +358,9 @@ class CaseResult:
         bootstrap resamples as one; no summary or report names it.
     namespace : str
         Where its subject is named (:func:`namespace_of`).
+    part : PartOf or None
+        For a part of a case split across shards, which part, and where it
+        raised (:mod:`~.text_evaluation_parts`).
     """
 
     collection: str
@@ -359,6 +372,7 @@ class CaseResult:
     public: dict[str, str] | None = None
     subject: str = dataclasses.field(default="", repr=False)
     namespace: str = dataclasses.field(default="", repr=False)
+    part: PartOf | None = None
 
 
 @dataclasses.dataclass
@@ -371,11 +385,13 @@ class Evaluation:
 
 
 def evaluate(
-    cases: Sequence[CaseSource],
+    cases: Sequence[CaseSource | CasePart],
     detector: Callable[[], MeasuredDetector],
     settings: EvaluationSettings,
     *,
     workers: int = 1,
+    weights: Sequence[float] | None = None,
+    shareable: Sequence[bool] | None = None,
 ) -> Evaluation:
     """Measure the cases, as the module describes.
 
@@ -390,62 +406,41 @@ def evaluate(
     settings : EvaluationSettings
     workers : int
         Processes that measure the cases; one measures them here.
+    weights : sequence of float, optional
+        About how long each case takes, with which workers share the frames
+        of a large case (:mod:`~.text_evaluation_parts`), to the same results.
+    shareable : sequence of bool, optional
+        Whether each case's frames may be shared, where it is large; all
+        may be where None.
     """
-    if workers < 1:
-        raise EvaluationRefused("There must be at least one worker.")
+    check_workers(len(cases), workers, weights, shareable)
     made = detector()
-    method = dict(made.method)
     if workers == 1:
         results = [_case(each, made, settings) for each in cases]
-        return Evaluation(settings, method, results)
-    with concurrent.futures.ProcessPoolExecutor(
-        max_workers=workers,
-        mp_context=multiprocessing.get_context("spawn"),
-        initializer=_start_worker,
-        initargs=(detector,),
-    ) as pool:
-        results = list(pool.map(_case_in_worker, cases, [settings] * len(cases)))
-    return Evaluation(settings, method, results)
-
-
-_WORKER: dict[str, MeasuredDetector] = {}
-
-
-def _start_worker(detector: Callable[[], MeasuredDetector]) -> None:
-    _WORKER["detector"] = detector()
-
-
-def _case_in_worker(source: CaseSource, settings: EvaluationSettings) -> CaseResult:
-    return _case(source, _WORKER["detector"], settings)
+    else:
+        measures = CaseMeasures(_case, case_head, _frame, _crashed)
+        results = measured_in_workers(
+            cases,
+            detector,
+            settings,
+            measures,
+            workers=workers,
+            weights=weights,
+            shareable=shareable,
+        )
+    return Evaluation(settings, dict(made.method), results)
 
 
 def _case(
-    source: CaseSource, detector: MeasuredDetector, settings: EvaluationSettings
+    source: CaseSource | CasePart,
+    detector: MeasuredDetector,
+    settings: EvaluationSettings,
 ) -> CaseResult:
-    subject = subject_of(source)
-    namespace = namespace_of(source)
-    split = split_of(
-        source.collection,
-        subject,
-        settings.held_out_collections,
-        namespace=namespace,
-    )
-    evaluated = settings.evaluated in ("all", split)
-    public = getattr(source, "public", None)
-    public = (
-        {str(key): str(value) for key, value in public.items()}
-        if isinstance(public, Mapping)
-        else None
-    )
-    result = CaseResult(
-        source.collection,
-        split,
-        evaluated,
-        public=public,
-        subject=subject,
-        namespace=namespace,
-    )
-    if not evaluated:
+    if isinstance(source, CasePart):
+        measures = CaseMeasures(_case, case_head, _frame, _crashed)
+        return measured_part(source, detector, settings, measures)
+    result = case_head(source, settings)
+    if not result.evaluated:
         return result
     try:
         for item in source.read():
@@ -456,15 +451,47 @@ def _case(
     # A case that raises is counted by where, and its counts dropped; the
     # message, which could quote a value, is never kept.
     except Exception as error:  # pylint: disable = broad-exception-caught
-        return CaseResult(
-            source.collection,
-            split,
-            evaluated,
-            crashed=crash_site(error),
-            public=public,
-            subject=subject,
-        )
+        return _crashed(result, crash_site(error))
     return result
+
+
+def case_head(source: CaseSource, settings: EvaluationSettings) -> CaseResult:
+    """A case's result before any of its items is counted: its collection,
+    its part of the split, and whether that part is measured."""
+    subject = subject_of(source)
+    namespace = namespace_of(source)
+    split = split_of(
+        source.collection,
+        subject,
+        settings.held_out_collections,
+        namespace=namespace,
+    )
+    public = getattr(source, "public", None)
+    public = (
+        {str(key): str(value) for key, value in public.items()}
+        if isinstance(public, Mapping)
+        else None
+    )
+    return CaseResult(
+        source.collection,
+        split,
+        settings.evaluated in ("all", split),
+        public=public,
+        subject=subject,
+        namespace=namespace,
+    )
+
+
+def _crashed(head: CaseResult, site: str) -> CaseResult:
+    """The result of a case that raised at ``site``, without its counts."""
+    return CaseResult(
+        head.collection,
+        head.split,
+        head.evaluated,
+        crashed=site,
+        public=head.public,
+        subject=head.subject,
+    )
 
 
 def _frame(

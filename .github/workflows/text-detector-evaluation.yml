@@ -28,17 +28,41 @@ name: Text Detector Evaluation
 # own (text_evaluation_shards): every shard selects and downloads the same
 # series and folders, numbers each case's subject by where it first appears
 # in the run's fixed list of cases, and measures the cases of its own
-# subjects alone. Each shard's record holds no identifier, name, path, or
-# value read from a file: the counts of each case that the per-case report
-# names, by its place in the list, and of every other case only the shard's
-# totals, among them its subjects' counts for the bootstrap. Those counts
-# must not leave the runners, which D-056 allows the bootstrap's interval
-# ends alone, so each record is encrypted, with the repository secret
-# TEXT_EVALUATION_SHARD_KEY, before it is uploaded, and read only by the
-# merge job, which adds the records into the summary that one runner
-# measuring every case writes. Without the secret, no record leaves a
-# shard. A shard that did not finish leaves the run unmerged: re-run its
-# job, and then the merge.
+# subjects alone, but for one exception: a case whose frames are too large
+# for a runner's workers to share, that is its subject's only case and is
+# named by the per-case report, and that is read as stored, never as
+# converted, may be split into parts on different shards, where the plan's
+# estimate, which runs each shard's schedule as its run would and allows
+# for each part's reading of the whole case, has the slowest shard end
+# earlier than with the case whole. Each part reads the whole case and
+# measures its own share of the items; the merge adds the parts into the
+# case, one subject for the bootstrap, and refuses the run if the parts
+# read different images, or one failed to read an item that another read.
+# Each shard's record holds no subject or path: the counts of each case
+# that the per-case report names, by its place in the list and the public
+# identifiers that the report gives it, and of a part of a split case also
+# fingerprints of the items it read, which only check that the parts read
+# alike (deterministic, so able to confirm a guessed item, and so kept in
+# plain text on this runner alone), and of every other case only the
+# shard's totals, among them its subjects' counts for the bootstrap.
+# Those counts must not leave the runners, which D-056 allows the bootstrap's interval ends
+# alone, so each record is encrypted, with the repository secret
+# TEXT_EVALUATION_SHARD_KEY, before it is uploaded, kept for a day, and
+# read only by the merge job, which adds the records into the summary that
+# one runner measuring every case writes (shown with stand-in detectors;
+# with the PP-OCRv6 medium model, split run 46351143062 at f431b8e9 merged
+# byte-identical to whole-case run 46149123271 at dee1f262). Without the
+# secret, no record leaves a shard. The series as stored and as converted
+# are merged apart, so one can merge without the other, and each shard
+# uploads its record of the series as stored before it measures the
+# converted series, so that a job that reaches its limit while measuring
+# them still leaves that record. A shard that did
+# not finish leaves the run unmerged: within the day, re-run its job, and
+# then the merge. The merge reads only its own run's records, all of one
+# commit and plan; after a change to the code or the inputs, dispatch a
+# new run of every shard. The pixel text validation guide
+# (lib/pymedphys/docs/contrib/info/deidentification-pixel-text-validation.md)
+# describes the placement, the split, and the merge's checks.
 #
 # phantoms: the synthetic phantoms (T1) and series of IDC's allow-listed
 # phantom collections (T2), which show no patient, reported in full, with
@@ -109,7 +133,7 @@ on:
           The patients' runners, each measuring a shard of the cases, whose
           records one job merges.
         type: choice
-        options: ['1', '2', '3', '4', '6', '8']
+        options: ['1', '2', '3', '4', '6', '8', '12', '16']
         default: '1'
       evaluated:
         description: The part of the split to measure.
@@ -163,7 +187,10 @@ jobs:
       max-parallel: 4
       matrix:
         shard: >-
-          ${{ fromJSON(inputs.shards == '8' && '[0, 1, 2, 3, 4, 5, 6, 7]'
+          ${{ fromJSON(inputs.shards == '16'
+          && '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]'
+          || inputs.shards == '12' && '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]'
+          || inputs.shards == '8' && '[0, 1, 2, 3, 4, 5, 6, 7]'
           || inputs.shards == '6' && '[0, 1, 2, 3, 4, 5]'
           || inputs.shards == '4' && '[0, 1, 2, 3]'
           || inputs.shards == '3' && '[0, 1, 2]'
@@ -265,24 +292,46 @@ jobs:
           cp "${RUNNER_TEMP}/idc/archive-selection/archives.json" "${RUNNER_TEMP}/idc/results/"
           echo "${GITHUB_SHA}" > "${RUNNER_TEMP}/idc/results/commit.txt"
 
+      # The runner's processors alone, since hosted runners differ, so that a
+      # slow shard shows whether it ran on slower ones.
+      - name: Describe the runner
+        run: |
+          echo "$(nproc) processors: $(lscpu | sed -n 's/^Model name: *//p')"
+
       # Writes this shard's record, which stays on the runner until it is
       # encrypted. The command downloads the model's pinned weights on first
       # use.
       - name: Measure the series
         timeout-minutes: 240
         run: |
-          # The runner's memory and swap alone, every five minutes, so that
-          # a slow shard shows whether it was swapping. Nothing of the data.
+          # The runner's memory, swap, and load alone, every five minutes,
+          # with the highest memory usage of the ten-second samples since the
+          # step began (a peak between samples can be higher), and that once
+          # more when the step ends, so that a slow shard shows whether it
+          # was swapping, or measuring on fewer processes than it has, and how
+          # near its memory came to the runner's. Nothing of the data.
           (
-            while sleep 300 >/dev/null 2>&1; do
-              free --mebi | awk -v at="$(date -u +%H:%M)" '
+            peak=0
+            samples=0
+            while sleep 10 >/dev/null 2>&1; do
+              used="$(free --mebi | awk '/^Mem:/ { print $3 }')"
+              if [ "${used:-0}" -gt "${peak}" ]; then
+                peak="${used}"
+                echo "${peak}" > "${RUNNER_TEMP}/memory-peak-$$"
+              fi
+              samples=$((samples + 1))
+              if [ $((samples % 30)) -ne 0 ]; then
+                continue
+              fi
+              free --mebi | awk -v at="$(date -u +%H:%M)" -v peak="${peak}" \
+                -v averages="$(cut -d ' ' -f 1-3 /proc/loadavg)" '
                 /^Mem:/ { memory = $3 " MiB used, " $7 " MiB available" }
                 /^Swap:/ { swap = $3 " of " $2 " MiB" }
-                END { print at " UTC: memory " memory "; swap used " swap }'
+                END { print at " UTC: memory " memory "; highest sampled memory usage " peak " MiB; swap used " swap "; load " averages }'
             done
           ) &
           watcher=$!
-          trap 'kill "${watcher}"' EXIT
+          trap 'kill "${watcher}" 2> /dev/null || true; echo "Highest sampled memory usage: $(cat "${RUNNER_TEMP}/memory-peak-$$" 2> /dev/null || echo "an unknown number of") MiB"' EXIT
           uv run --no-sync python .github/scripts/run_redacted.py \
             --private-stdout "${RUNNER_TEMP}/idc/private/measure-stdout.log" \
             pymedphys._dicom.deidentify.text_evaluation_command idc-measure \
@@ -299,6 +348,40 @@ jobs:
             --out "${RUNNER_TEMP}/idc/private/records/series" \
             2> "${RUNNER_TEMP}/idc/private/measure-stderr.log"
 
+      # The series' record is encrypted and uploaded before the converted
+      # series are measured, so that a job that reaches its own limit while
+      # measuring them still leaves the record of the series as stored.
+      # Only the encrypted record joins the results that are uploaded.
+      - name: Encrypt the shard's record of the series
+        id: encrypt-series
+        if: ${{ !cancelled() }}
+        env:
+          SHARD_RECORD_KEY: ${{ secrets.TEXT_EVALUATION_SHARD_KEY }}
+        run: |
+          if [[ -z "${SHARD_RECORD_KEY}" ]]; then
+            echo "The repository secret TEXT_EVALUATION_SHARD_KEY is not set, so no record leaves the runner."
+            exit 1
+          fi
+          record="${RUNNER_TEMP}/idc/private/records/series/shard.json"
+          if [[ -f "${record}" ]]; then
+            mkdir -p "${RUNNER_TEMP}/idc/results/series"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt \
+              -pass env:SHARD_RECORD_KEY \
+              -in "${record}" -out "${RUNNER_TEMP}/idc/results/series/shard.json.enc"
+          fi
+
+      # Each attempt of each shard uploads its records apart, and the merge
+      # takes the latest of each. The records are kept for a day: the
+      # merged results are kept for 90.
+      - name: Upload the shard's record of the series
+        if: ${{ !cancelled() && steps.encrypt-series.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: text-detector-evaluation-patients-shard-${{ env.SHARD }}-of-${{ env.SHARDS }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/idc/results/
+          if-no-files-found: warn
+          retention-days: 1
+
       # The classic CT, MR, and PET series again, each converted in memory
       # to Legacy Converted Enhanced instances, whose frames hold the same
       # stored values, so that the multi-frame path is measured on real
@@ -307,18 +390,34 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 120
         run: |
-          # The runner's memory and swap alone, every five minutes, so that
-          # a slow shard shows whether it was swapping. Nothing of the data.
+          # The runner's memory, swap, and load alone, every five minutes,
+          # with the highest memory usage of the ten-second samples since the
+          # step began (a peak between samples can be higher), and that once
+          # more when the step ends, so that a slow shard shows whether it
+          # was swapping, or measuring on fewer processes than it has, and how
+          # near its memory came to the runner's. Nothing of the data.
           (
-            while sleep 300 >/dev/null 2>&1; do
-              free --mebi | awk -v at="$(date -u +%H:%M)" '
+            peak=0
+            samples=0
+            while sleep 10 >/dev/null 2>&1; do
+              used="$(free --mebi | awk '/^Mem:/ { print $3 }')"
+              if [ "${used:-0}" -gt "${peak}" ]; then
+                peak="${used}"
+                echo "${peak}" > "${RUNNER_TEMP}/memory-peak-$$"
+              fi
+              samples=$((samples + 1))
+              if [ $((samples % 30)) -ne 0 ]; then
+                continue
+              fi
+              free --mebi | awk -v at="$(date -u +%H:%M)" -v peak="${peak}" \
+                -v averages="$(cut -d ' ' -f 1-3 /proc/loadavg)" '
                 /^Mem:/ { memory = $3 " MiB used, " $7 " MiB available" }
                 /^Swap:/ { swap = $3 " of " $2 " MiB" }
-                END { print at " UTC: memory " memory "; swap used " swap }'
+                END { print at " UTC: memory " memory "; highest sampled memory usage " peak " MiB; swap used " swap "; load " averages }'
             done
           ) &
           watcher=$!
-          trap 'kill "${watcher}"' EXIT
+          trap 'kill "${watcher}" 2> /dev/null || true; echo "Highest sampled memory usage: $(cat "${RUNNER_TEMP}/memory-peak-$$" 2> /dev/null || echo "an unknown number of") MiB"' EXIT
           uv run --no-sync python .github/scripts/run_redacted.py \
             --private-stdout "${RUNNER_TEMP}/idc/private/converted-stdout.log" \
             pymedphys._dicom.deidentify.text_evaluation_command idc-measure \
@@ -352,10 +451,14 @@ jobs:
             --evaluated "${EVALUATED}" \
             --out "${RUNNER_TEMP}/idc/parity" \
             2> "${RUNNER_TEMP}/idc/private/parity-stderr.log"
-          cp "${RUNNER_TEMP}/idc/parity/parity.json" "${RUNNER_TEMP}/idc/results/"
+          mkdir -p "${RUNNER_TEMP}/idc/later"
+          cp "${RUNNER_TEMP}/idc/parity/parity.json" "${RUNNER_TEMP}/idc/later/"
 
-      # Only the encrypted records join the results that are uploaded.
-      - name: Encrypt the shard's records
+      # The converted series' record, and the parity counts where they were
+      # measured, in an artefact of their own, which the merge takes from
+      # the same attempt as the series' record. Only the encrypted record
+      # joins them.
+      - name: Encrypt the shard's record of the converted series
         id: encrypt
         if: ${{ !cancelled() }}
         env:
@@ -365,31 +468,28 @@ jobs:
             echo "The repository secret TEXT_EVALUATION_SHARD_KEY is not set, so no record leaves the runner."
             exit 1
           fi
-          for part in series converted; do
-            record="${RUNNER_TEMP}/idc/private/records/${part}/shard.json"
-            if [[ -f "${record}" ]]; then
-              mkdir -p "${RUNNER_TEMP}/idc/results/${part}"
-              openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt \
-                -pass env:SHARD_RECORD_KEY \
-                -in "${record}" -out "${RUNNER_TEMP}/idc/results/${part}/shard.json.enc"
-            fi
-          done
+          mkdir -p "${RUNNER_TEMP}/idc/later"
+          record="${RUNNER_TEMP}/idc/private/records/converted/shard.json"
+          if [[ -f "${record}" ]]; then
+            mkdir -p "${RUNNER_TEMP}/idc/later/converted"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt \
+              -pass env:SHARD_RECORD_KEY \
+              -in "${record}" -out "${RUNNER_TEMP}/idc/later/converted/shard.json.enc"
+          fi
 
-      # Each attempt of each shard uploads its records apart, and the merge
-      # takes the latest of each. The records are kept for a day: the
-      # merged results are kept for 90.
-      - name: Upload the shard's record
+      - name: Upload the shard's record of the converted series
         if: ${{ !cancelled() && steps.encrypt.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: text-detector-evaluation-patients-shard-${{ env.SHARD }}-of-${{ env.SHARDS }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/idc/results/
+          name: text-detector-evaluation-patients-shard-${{ env.SHARD }}-of-${{ env.SHARDS }}-converted-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/idc/later/
           if-no-files-found: warn
           retention-days: 1
 
   # The patients' shards' records, merged. This job reads only the shards'
-  # artefacts, which hold counts alone, and no series, and decrypts the
-  # records on its runner alone.
+  # artefacts, which hold encrypted records of counts and, for each part
+  # of a split case, fingerprints of the items it read, and no series, and
+  # decrypts the records on its runner alone.
   merge:
     name: Text detector evaluation on patients' series, merged
     needs: patients
@@ -438,6 +538,7 @@ jobs:
             exit 1
           fi
           chosen=()
+          later=()
           missing=()
           for shard in $(seq 0 $((SHARDS - 1))); do
             base="${RUNNER_TEMP}/idc/shards/text-detector-evaluation-patients-shard-${shard}-of-${SHARDS}-attempt-"
@@ -457,6 +558,7 @@ jobs:
             else
               echo "Shard ${shard}: attempt ${latest}."
               chosen+=("${found}")
+              later+=("${RUNNER_TEMP}/idc/shards/text-detector-evaluation-patients-shard-${shard}-of-${SHARDS}-converted-attempt-${latest}")
             fi
           done
           if (( ${#missing[@]} > 0 )); then
@@ -476,8 +578,8 @@ jobs:
             done
             cp "${chosen[0]}/${file}" "${results}/"
           done
-          if [[ -f "${chosen[0]}/parity.json" ]]; then
-            cp "${chosen[0]}/parity.json" "${results}/"
+          if [[ -f "${later[0]}/parity.json" ]]; then
+            cp "${later[0]}/parity.json" "${results}/"
           fi
           # The series measured as they are go to the top of the results, as
           # one runner's measurement writes them, and those read as
@@ -486,7 +588,11 @@ jobs:
           for part in series converted; do
             records=()
             for index in "${!chosen[@]}"; do
-              sealed="${chosen[${index}]}/${part}/shard.json.enc"
+              if [[ "${part}" == series ]]; then
+                sealed="${chosen[${index}]}/series/shard.json.enc"
+              else
+                sealed="${later[${index}]}/converted/shard.json.enc"
+              fi
               record="${RUNNER_TEMP}/idc/private/records/${index}/${part}/shard.json"
               mkdir -p "$(dirname "${record}")"
               if [[ -f "${sealed}" ]] && openssl enc -d -aes-256-cbc -pbkdf2 \

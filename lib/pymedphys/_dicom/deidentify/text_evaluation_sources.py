@@ -179,7 +179,7 @@ def dicom_frames(
                 case=case,
                 iod=iod,
                 modality=modality,
-                pixel_spacing=_spacing(dataset, index),
+                pixel_spacing=frame_spacing(dataset, index),
                 slope=slope,
                 intercept=intercept,
                 stored_range=stored_range,
@@ -281,12 +281,44 @@ def _functional_group(
     return None
 
 
-def _spacing(dataset: pydicom.Dataset, index: int) -> float | None:
+def frame_spacing(dataset: pydicom.Dataset, index: int) -> float | None:
     """The larger spacing between a frame's pixels in millimetres: Pixel
     Spacing, from the Pixel Measures functional group for an enhanced
     image, else Image Plane Pixel Spacing for an RT Image, else Imager Pixel
     Spacing for a projection, or None."""
-    measures = _functional_group(dataset, index, "PixelMeasuresSequence")
+    return _spacing_in(
+        _functional_group(dataset, index, "PixelMeasuresSequence"), dataset
+    )
+
+
+def frame_spacings(dataset: pydicom.Dataset) -> tuple[list[float | None], float | None]:
+    """Each frame's spacing as :func:`frame_spacing` reads it, from the
+    headers alone and traversing the per-frame functional groups once: the
+    spacing of each frame that the Per-Frame Functional Groups Sequence
+    lists, in order, and the spacing of every frame after them."""
+    per_frame = _items(dataset, "PerFrameFunctionalGroupsSequence")
+    shared = _items(dataset, "SharedFunctionalGroupsSequence")[:1]
+    shared_measures = next(
+        (
+            items[0]
+            for items in (_items(each, "PixelMeasuresSequence") for each in shared)
+            if items
+        ),
+        None,
+    )
+    rest = _spacing_in(shared_measures, dataset)
+    listed = []
+    for group in per_frame:
+        measures = _items(group, "PixelMeasuresSequence")
+        listed.append(_spacing_in(measures[0], dataset) if measures else rest)
+    return listed, rest
+
+
+def _spacing_in(
+    measures: pydicom.Dataset | None, dataset: pydicom.Dataset
+) -> float | None:
+    """The spacing of :func:`frame_spacing`, from a frame's Pixel Measures
+    functional group item, if any, and else the top level."""
     for item, keyword in (
         (measures, "PixelSpacing"),
         (dataset, "PixelSpacing"),
