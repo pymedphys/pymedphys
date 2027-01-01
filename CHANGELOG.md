@@ -200,12 +200,14 @@ scale of individual changes.**
   the original unchanged.
   [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
 - **Beam profiles with integer positions.** Repeat results from an
-  experimental `Profile` created with positions in a small or unsigned
-  integer type, such as `int8` or `uint8`. In 0.41.0 sums and differences
-  of positions could wrap. For example, shifting `uint8` positions 0, 1,
-  and 2 by −1 gave 255, 0, and 1. Integer positions are now stored as
-  floating point.
-  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
+  experimental `Profile` given positions in a small or unsigned integer
+  type, such as `int8` or `uint8`, either when it was created or by
+  setting `x` later. In 0.41.0 sums and differences of positions could
+  wrap. For example, shifting `uint8` positions 0, 1, and 2 by −1 gave
+  255, 0, and 1. Both ways now store integer positions as floating
+  point.
+  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905),
+  [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
 - **Grid queries.** Subtract a common integer origin before building a
   grid or querying it when positions exceed the exact range of float64.
   `sel`, `sample`, and `interp` reject integer or extended-precision queries
@@ -364,7 +366,8 @@ and the mean.
 a sample position, so the field centre can be wrong. In tests with evenly
 spaced samples, no noise, and both edges well inside the scan, the error
 was at most half the sample spacing. An edge near the end of the scan,
-uneven spacing, or other steep gradients can make it larger. In synthetic
+uneven spacing, several samples that share the steepest gradient, or
+other steep gradients can make it larger. In synthetic
 symmetric flat fields with a penumbra of about 5 mm (20% to 80%), the
 worst false symmetry value for a 5 cm field was 3.3% at 1 mm spacing and
 8.6% at 2.5 mm. For a 10 cm field it was below 0.2% at both spacings.

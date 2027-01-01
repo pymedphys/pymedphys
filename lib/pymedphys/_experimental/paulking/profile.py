@@ -83,9 +83,18 @@ class Profile:
         a new Profile.
 
         """
-        self.x = _positions(x)
+        self.x = x
         self.y = np.array(y)
         self.meta = meta
+
+    @property
+    def x(self):
+        """Positions in cm. Setting them copies, and stores integers as floats."""
+        return self._x
+
+    @x.setter
+    def x(self, x):
+        self._x = _positions(x)
 
     @property
     def interp(self):
@@ -98,7 +107,7 @@ class Profile:
         if len(self.x) < 2:
             return None
         return scipy.interpolate.interp1d(
-            _positions(self.x), self.y, bounds_error=False, fill_value=0.0
+            self.x, self.y, bounds_error=False, fill_value=0.0
         )
 
     def __len__(self):
@@ -181,7 +190,7 @@ class Profile:
 
         """
 
-        self.x = np.array(x)
+        self.x = x
         self.y = np.array(y)
         self.__init__(x=x, y=y, meta=meta)
         return Profile(x=x, y=y, meta=meta)
@@ -557,8 +566,8 @@ class Profile:
         from the true field centre. In tests with evenly spaced samples, no
         noise, and both edges well inside the profile, the difference was at
         most half the sample spacing. It can be larger if an edge is near the
-        end of the profile, if the spacing is uneven, or if the profile has
-        other steep gradients.
+        end of the profile, if the spacing is uneven, if several samples share
+        the steepest gradient, or if the profile has other steep gradients.
 
         Returns
         -------

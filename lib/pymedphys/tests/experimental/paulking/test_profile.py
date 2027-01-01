@@ -586,6 +586,25 @@ def test_directly_assigned_integer_positions_interpolate_without_wrapping():
     assert profile.get_y(0) == pytest.approx(100)
 
 
+def test_directly_assigned_integer_positions_match_floats():
+    positions = np.arange(-50, 51, 10)
+    dose = [0, 0, 50, 100, 101, 102, 103, 100, 50, 0, 0]
+    wide = Profile(x=positions.astype(float), y=dose)
+    narrow = Profile(x=np.arange(11), y=dose)
+    given = positions.astype(np.int8)
+    narrow.x = given
+    given[:] = 0  # the profile keeps its own copy
+    np.testing.assert_array_equal(narrow.x, positions)
+    np.testing.assert_array_equal((narrow - 100).x, positions - 100.0)
+    assert narrow.get_increment() == 10
+    for method in ("make_flipped", "make_normal_x", "make_symmetric", "make_centered"):
+        np.testing.assert_array_equal(
+            getattr(narrow, method)().x, getattr(wide, method)().x
+        )
+    target = wide - 10
+    np.testing.assert_array_equal(narrow.align_to(target).x, target.x)
+
+
 def test_narrow_integer_positions_shift_and_step_like_floats():
     dose = [0, 0, 50, 100, 100, 100, 100, 100, 100, 100, 100, 50, 0, 0]
     x = [-110, -105, -100, -95, -75, -70, -64, 64, 70, 75, 95, 100, 105, 110]
