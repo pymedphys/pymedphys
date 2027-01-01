@@ -169,11 +169,15 @@ scale of individual changes.**
   early and return a width that was too small, without a warning. In
   20 runs, an L-shaped insert with a true width of 2.34 cm gave
   2.00 to 2.34 cm. A rectangle 20 cm long, tapering from 4.0 to 3.5 cm,
-  gave 3.83 to 3.95 cm instead of 3.95 cm. Circles, ellipses, and plain
-  rectangles gave the right width. In the Electrons app's demo plan the
-  width rises from 2.85 to 3.10 cm, the length falls from 9.18 to
-  8.45 cm, and the predicted factor falls from 1.0618 to 1.0571.
+  gave 3.83 to 3.95 cm instead of 3.95 cm. Openings that are close to a
+  circle can be affected too: an egg-shaped opening 6.85 cm by 6 cm gave
+  5.74 to 5.97 cm instead of 5.97 cm. The exact circles, ellipses, and
+  plain rectangles that were tested gave the right width. In the
+  Electrons app's demo plan the width rises from 2.85 to 3.10 cm, the
+  length falls from 9.18 to 8.45 cm, and the predicted factor falls from
+  1.0618 to 1.0571.
   [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527),
+  [PR #2914](https://github.com/pymedphys/pymedphys/pull/2914),
   [issue #2346](https://github.com/pymedphys/pymedphys/issues/2346)
 - **TomoTherapy BIN sinograms.** Repeat analyses of files that
   `read_bin_file` accepted in 0.41.0, including modulation factors
@@ -581,13 +585,15 @@ stored as zeros count towards the mean.
   returns larger widths and shorter lengths for some outlines, and the
   same result on every run. Predicted factors change with them. In the
   Electrons app's demo plan the width rises by 2.5 mm, the length falls by
-  7.3 mm, and the factor falls by 0.0047. See "Electron inserts" under
-  "Before upgrading from 0.41.0". It calls `callback` once, with the final centre, minus the
-  radius, and `True`, and ignores what the callback returns. Code that used
-  it to report progress or stop the search early no longer does so. The
+  7.3 mm, and the predicted factor falls from 1.0618 to 1.0571. See
+  "Electron inserts" under "Before upgrading from 0.41.0". The function
+  calls `callback` once, with the final centre, minus the radius, and
+  `True`, and ignores what the callback returns. Code that used it to
+  report progress or stop the search early no longer does so. The
   `dicom`, `user`, `cli`, `tests`, and `all` extras now require Shapely 2.1
   or later. 0.41.0 accepted 1.7.
-  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527)
+  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527),
+  [PR #2914](https://github.com/pymedphys/pymedphys/pull/2914)
 - **TomoTherapy BIN sinograms.** The experimental `read_bin_file` in
   `pymedphys._experimental.paulking.sinogram` now reads 64 little-endian
   four-byte leaf-open fractions per projection. The returned `float64`

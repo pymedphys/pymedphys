@@ -378,7 +378,9 @@ def parameterise_insert(x, y, callback=None):
         The coordinates of the vertices of the insert outline, in order around
         it and in the same unit. The outline must be a single polygon that
         does not cross itself and has an area greater than zero. The last
-        vertex joins to the first.
+        vertex joins to the first. Check this before calling, because the
+        function does not: an invalid outline can give a wrong width and
+        length, or raise an exception.
     callback : callable, optional
         Called once, after the search, as ``callback(centre, objective,
         accepted)``, with a copy of the circle centre, minus the circle
