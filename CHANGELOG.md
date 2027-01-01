@@ -1202,6 +1202,14 @@ restrict network access and do not expose it to the public internet. This
 change affects the CLI default, not callers configuring `DicomListener`
 directly. [PR #2645](https://github.com/pymedphys/pymedphys/pull/2645)
 
+### Missing DICOM input files do not disclose their paths
+
+When a DICOM input file disappears before it can be opened, anonymisation
+and experimental pseudonymisation raise a path-free `FileNotFoundError`.
+The ordinary exception traceback no longer prints the missing filename,
+which may contain a patient's identifiers. Other read and write errors are
+unchanged. [PR #2695](https://github.com/pymedphys/pymedphys/pull/2695)
+
 ### Download diagnostics
 
 Download progress now shows a byte count without the source name or URL.
