@@ -299,6 +299,35 @@ Y position. Use a complete TYPE row or a full detector declaration with
 the auxiliary count. For MapCHECK, verify unique coordinates and consecutive
 row numbers. Recover damaged records from the measuring system.
 
+If you used the experimental ``pymedphys._experimental.paulking.profile.Profile``,
+recalculate flatness, symmetry, and the umbra, penumbra, shoulder, and
+tail slices for off-axis fields. With gradient extrema at 0 and 10 cm,
+the central 80% runs from 1 to 9 cm. In 0.41.0 it ran from 0 to 8 cm
+and could include a steep dose fall-off.
+
+Check symmetry again for centred fields too, especially with integer
+doses or uneven spacing. The calculation pairs each selected position
+with its reflection about the field centre, interpolating between samples.
+It divides the largest absolute difference by the absolute mean of the
+selected doses. Flatness divides their range by their mean. Both are
+fractions. Each sample has equal weight. Check the detected edges and
+the samples at both limits, since rounding can change which points
+contribute. Verify the measurement convention for your machine.
+
+A symmetric field can still appear asymmetric. Each detected edge is a
+sample position, so the field centre can be wrong. With evenly spaced
+samples and no noise, the error is up to half the sample spacing. Uneven
+spacing or other steep gradients can make it larger. In synthetic
+symmetric flat fields with a penumbra of about 5 mm (20% to 80%), the
+worst false symmetry value for a 5 cm field was 3.3% at 1 mm spacing and
+8.6% at 2.5 mm. For a 10 cm field it was below 0.2% at both spacings.
+Use finely and evenly spaced samples, and do not compare small-field
+results with a tolerance of a few per cent.
+
+Repeat results from profiles created with positions in a small or
+unsigned integer type, such as ``int8`` or ``uint8``. In 0.41.0, shifts,
+interpolated doses, and the sample spacing could be wrong.
+
 For Pinnacle, follow the :doc:`export guidance </users/ref/cli/pinnacle>`
 and verify CT, structure, and dose landmarks together before repeating any
 analysis. Retain the original source when an export cannot establish the

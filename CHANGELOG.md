@@ -177,6 +177,35 @@ scale of individual changes.**
   table, 1,802 values were at the wrong position. Against the original
   table, global 3%/3 mm with a 10% cutoff passed 216 of 661 points
   instead of all 661. Convert detector coordinates from cm to mm.
+- **Experimental beam profiles.** Recalculate `Profile.get_flatness`,
+  `get_symmetry`, and the profile slices for off-axis fields. In a
+  symmetric test field spanning 0 to 10 cm, flatness changed from
+  51.26% to 1.80% and symmetry from 51.23% to zero. Repeat symmetry
+  for centred fields with unpaired samples or integer doses too.
+  For nine central unsigned byte values from 96 to 104 in steps of
+  one, the reported difference fell from 254% to 8% of the mean.
+  [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
+- **Scaled or shifted beam profiles.** If you scaled an experimental
+  `Profile` with `*`, repeat later results from `interp`, `get_y`,
+  `get_x`, `slice_segment`, `slice_penumbra`, `slice_shoulders`,
+  `slice_tails`, `resample_x`, `resample_y`, `make_normal_y`, and
+  `make_symmetric`. In 0.41.0 these still read the unscaled doses. For
+  example, doubling a profile and then normalising it to 1 gave 2.
+  Repeat the same results, and any `align_to` that used the profile as
+  its target, if you kept using a profile after subtracting a shift from
+  it or calling `make_centered` on it. Its positions moved but its
+  interpolated doses did not. Its edges and central region were also
+  reported at the shifted positions. The profile that those two returned
+  was correct. Scaling and shifting now return a new profile and leave
+  the original unchanged.
+  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
+- **Beam profiles with integer positions.** Repeat results from an
+  experimental `Profile` created with positions in a small or unsigned
+  integer type, such as `int8` or `uint8`. In 0.41.0 sums and differences
+  of positions could wrap. For example, shifting `uint8` positions 0, 1,
+  and 2 by −1 gave 255, 0, and 1. Integer positions are now stored as
+  floating point.
+  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
 - **Grid queries.** Subtract a common integer origin before building a
   grid or querying it when positions exceed the exact range of float64.
   `sel`, `sample`, and `interp` reject integer or extended-precision queries
@@ -313,6 +342,36 @@ before repeating depth doses or profiles. The exporter refuses to rebuild
 beams with a Beam Delivery Duration Limit or planned verification images.
 Have the planning team reassess the protective limit and any acquisition
 instructions. A 20 MU exposure can outlast a revised 5 MU beam.
+
+### Flatness and symmetry of experimental profiles
+
+In 0.41.0, `Profile` in `pymedphys._experimental.paulking.profile`
+selected 0 to 8 cm for a field with edges at 0 and 10 cm. The central
+80% runs from 1 to 9 cm. Including the steep edge could make a
+symmetric field appear asymmetric. **Recalculate flatness, symmetry,
+and the umbra, penumbra, shoulder, and tail slices for off-axis fields.**
+
+**Recalculate symmetry for centred fields too** if samples lack mirror
+partners or doses use integers. Symmetry now compares each selected
+dose with the dose at the same distance across the field centre, using
+linear interpolation between samples. Previously, subtracting unsigned
+doses could turn a small difference into a large one. Check the selected
+positions. Rounding at the limits can still change the largest difference
+and the mean.
+[PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
+
+**A symmetric field can still appear asymmetric.** Each detected edge is
+a sample position, so the field centre can be wrong. With evenly spaced
+samples and no noise, the error is up to half the sample spacing. Uneven
+spacing or other steep gradients can make it larger. In synthetic
+symmetric flat fields with a penumbra of about 5 mm (20% to 80%), the
+worst false symmetry value for a 5 cm field was 3.3% at 1 mm spacing and
+8.6% at 2.5 mm. For a 10 cm field it was below 0.2% at both spacings.
+0.41.0 gave the same values for these fields. The error is largest in
+small fields, where the central 80% reaches into the penumbra. Use
+finely and evenly spaced samples, and do not compare small-field results
+with a tolerance of a few per cent.
+[PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
 
 ### TRF isocentric table angles
 
@@ -576,6 +635,18 @@ stored as zeros count towards the mean.
 
 ### (Potentially) breaking changes
 
+- The experimental `Profile` class can report different flatness and
+  symmetry. The umbra, penumbra, shoulder, and tail slices can each
+  contain a different number of samples. Recheck off-axis profiles,
+  and repeat centred symmetry calculations with unpaired samples or
+  integer doses. See “Flatness and symmetry of experimental profiles”.
+  [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
+- **Scaling and shifting beam profiles.** `*`, `-`, and `make_centered`
+  on the experimental `Profile` no longer change the original. Assign
+  the result, for example `profile = profile.make_centered()`. With `*=`
+  and `-=`, the variable now refers to a new profile, and any other
+  variable that held the old one keeps the original values.
+  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
 - **TomoTherapy BIN sinograms.** The experimental `read_bin_file` in
   `pymedphys._experimental.paulking.sinogram` now reads 64 little-endian
   four-byte leaf-open fractions per projection. The returned `float64`
@@ -1345,6 +1416,11 @@ Shapely 1.7 or later, and toml.
 ### News around this release
 
 #### Contributor acknowledgements
+
+Marchant Van der Walt corrected the central region and symmetry
+calculation for experimental beam profiles and tested shifted fields
+against known shapes.
+[PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
 
 We thank the contributors whose work came together in
 [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880).
