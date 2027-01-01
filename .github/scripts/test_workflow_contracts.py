@@ -67,6 +67,13 @@ def needs(job: str) -> set[str]:
     return set(re.findall(r"[a-z][a-z0-9-]*", match[1])) if match else set()
 
 
+def git_commands(job: str) -> list[str]:
+    """Return each line of shell that runs Git, with continued lines joined."""
+    joined = re.sub(r"\\\n\s*", " ", job)
+    lines = (line.strip() for line in joined.splitlines())
+    return [line for line in lines if re.search(r"\bgit\b", line) and line[0] != "#"]
+
+
 class WorkflowContractTests(unittest.TestCase):
     def test_claude_checks_the_author_of_the_triggering_text(self):
         job = jobs("claude.yml")["claude"]
@@ -283,34 +290,32 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('if [[ "$HAS_BOT" != true ]]', before)
         self.assertIn("git add --update", before)
         self.assertIn("git diff --cached --quiet", before)
-        # Compare whole lines, so that a wrapped, conditional, or second commit
-        # on the protected line also fails.
-        commits = [
-            line.strip()
-            for line in before.splitlines()
-            if re.search(r"^[^#]*\bgit\b.*\scommit\b", line)
-        ]
-        self.assertEqual(
-            commits,
-            [
-                "git -c core.hooksPath=/dev/null commit "
-                '-m "style: auto-fix pre-commit issues"'
-            ],
-        )
         self.assertNotIn("PUSH_TOKEN", hooks + before)
         self.assertIn("if: steps.prepare.outputs.ready == 'true'", push)
         self.assertIn("if: steps.bot-token.outcome == 'success'", push)
         self.assertIn("PUSH_TOKEN: ${{ steps.bot-token.outputs.token }}", push)
         self.assertNotIn("github.token", push)
-        git_commands = [
-            line.strip()
-            for line in push.splitlines()
-            if line.lstrip().startswith("git ")
-        ]
-        self.assertEqual(len(git_commands), 1)
-        self.assertTrue(
-            git_commands[0].startswith("git -c core.hooksPath=/dev/null push ")
+        # Join continued lines, then list every Git command in the job. An added
+        # command fails here wherever it is and however it is wrapped.
+        protected = "git -c core.hooksPath=/dev/null"
+        self.assertEqual(
+            git_commands(before),
+            [
+                "git add --update",
+                "if git diff --cached --quiet; then",
+                'git config user.email "bot@pymedphys.com"',
+                'git config user.name "PyMedPhys Bot"',
+                f'{protected} commit -m "style: auto-fix pre-commit issues"',
+            ],
         )
+        self.assertEqual(
+            git_commands(push),
+            [
+                f'{protected} push "https://x-access-token:${{PUSH_TOKEN}}'
+                '@github.com/${REPOSITORY}.git" "HEAD:refs/heads/${PR_BRANCH}"'
+            ],
+        )
+        self.assertEqual(git_commands(hooks), [])
         self.assertIn("if: steps.pre-commit.outcome == 'failure'", push)
         self.assertIn("exit 1", push)
 
