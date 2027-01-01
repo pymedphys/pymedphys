@@ -68,6 +68,30 @@ def needs(job: str) -> set[str]:
 
 
 class WorkflowContractTests(unittest.TestCase):
+    def test_claude_checks_the_author_of_the_triggering_text(self):
+        job = jobs("claude.yml")["claude"]
+        condition = job.split("    runs-on:", 1)[0]
+        self.assertNotIn("allowed_non_write_users:", job)
+        events = re.findall(
+            r"github\.event_name == '(\w+)' &&.*?contains\(fromJSON\('([^']+)'\), "
+            r"github\.event\.(\w+)\.author_association\)",
+            condition,
+            re.DOTALL,
+        )
+        self.assertCountEqual(
+            [(event, subject) for event, _, subject in events],
+            [
+                ("issue_comment", "comment"),
+                ("pull_request_review_comment", "comment"),
+                ("pull_request_review", "review"),
+                ("issues", "issue"),
+            ],
+        )
+        for _, associations, _ in events:
+            self.assertCountEqual(
+                json.loads(associations), ["OWNER", "MEMBER", "COLLABORATOR"]
+            )
+
     def test_merge_groups_run_both_required_workflows(self):
         for filename, summary_id, name in (
             ("ci.yml", "summary", "CI Summary"),
@@ -259,11 +283,34 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('if [[ "$HAS_BOT" != true ]]', before)
         self.assertIn("git add --update", before)
         self.assertIn("git diff --cached --quiet", before)
-        self.assertIn("git commit ", before)
+        # Compare whole lines, so that a wrapped, conditional, or second commit
+        # on the protected line also fails.
+        commits = [
+            line.strip()
+            for line in before.splitlines()
+            if re.search(r"^[^#]*\bgit\b.*\scommit\b", line)
+        ]
+        self.assertEqual(
+            commits,
+            [
+                "git -c core.hooksPath=/dev/null commit "
+                '-m "style: auto-fix pre-commit issues"'
+            ],
+        )
+        self.assertNotIn("PUSH_TOKEN", hooks + before)
         self.assertIn("if: steps.prepare.outputs.ready == 'true'", push)
         self.assertIn("if: steps.bot-token.outcome == 'success'", push)
         self.assertIn("PUSH_TOKEN: ${{ steps.bot-token.outputs.token }}", push)
         self.assertNotIn("github.token", push)
+        git_commands = [
+            line.strip()
+            for line in push.splitlines()
+            if line.lstrip().startswith("git ")
+        ]
+        self.assertEqual(len(git_commands), 1)
+        self.assertTrue(
+            git_commands[0].startswith("git -c core.hooksPath=/dev/null push ")
+        )
         self.assertIn("if: steps.pre-commit.outcome == 'failure'", push)
         self.assertIn("exit 1", push)
 
