@@ -20,7 +20,7 @@ import re
 import subprocess
 import tempfile
 import unittest
-from collections.abc import Callable, Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -161,15 +161,14 @@ def has_doctest_examples(tree: ast.AST) -> bool:
     return False
 
 
-def scan_package(predicate: Callable[[ast.AST], bool]) -> set[str]:
-    """Return the package modules, tracked or not yet added, matching a predicate."""
+def scan_package() -> Iterator[tuple[str, ast.Module]]:
+    """Parse each package module once, including files not yet added."""
     # -t tags each path; "S" marks one that a sparse checkout left out.
     listed = subprocess.check_output(
         ["git", "ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard"]
         + ["--", PACKAGE],
         cwd=REPOSITORY,
     )
-    found: set[str] = set()
     for entry in filter(None, listed.decode("utf-8").split("\0")):
         tag, name = entry.split(" ", 1)
         if tag == "S":
@@ -177,16 +176,12 @@ def scan_package(predicate: Callable[[ast.AST], bool]) -> set[str]:
         source = REPOSITORY / name
         # Skip files deleted from the working tree but not yet from the index.
         if name.endswith(".py") and source.is_file():
-            tree = ast.parse(source.read_bytes(), filename=name)
-            if predicate(tree):
-                found.add(name)
-    return found
+            yield name, ast.parse(source.read_bytes(), filename=name)
 
 
 class SelectionTests(unittest.TestCase):
     def test_documentation_does_not_run_python(self):
         for path in (
-            "README.rst",
             "CHANGELOG.md",
             "CONTRIBUTING.md",
             "SECURITY.md",
@@ -196,6 +191,34 @@ class SelectionTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertEqual(selected(select_checks([path])), {"run-docs"})
+
+    def test_documents_read_by_unit_tests_select_both_consumers(self):
+        for path in (
+            "README.rst",
+            "lib/pymedphys/docs/contrib/info/index.md",
+            "lib/pymedphys/docs/contrib/info/deidentification-design.md",
+            "lib/pymedphys/docs/users/background/dicom-deidentification.md",
+        ):
+            with self.subTest(path=path):
+                changes = parse_raw_diff(
+                    raw_record(path, new="000000", status="D")
+                    + raw_record("lib/pymedphys/docs/new.md", old="000000", status="A")
+                )
+                self.assertEqual(
+                    selected(select_checks(changes)), {"run-docs", "run-python"}
+                )
+                self.assertEqual(
+                    selected(select_checks([path])), {"run-docs", "run-python"}
+                )
+
+    def test_requirements_matrix_inputs_select_docs_even_on_deletion(self):
+        for path in (
+            "lib/pymedphys/tests/dicom/test_deidentify_removed.py",
+            "lib/pymedphys/tests/dev/test_deid_tables.py",
+        ):
+            with self.subTest(path=path):
+                changes = parse_raw_diff(raw_record(path, new="000000", status="D"))
+                self.assertTrue(select_checks(changes)["run-docs"])
 
     def test_package_code_runs_python_and_generated_docs(self):
         result = select_checks(["lib/pymedphys/_gamma/implementation.py"])
@@ -210,7 +233,7 @@ class SelectionTests(unittest.TestCase):
             },
         )
 
-    def test_tests_do_not_change_rendered_docs(self):
+    def test_unrelated_tests_do_not_change_rendered_docs(self):
         result = select_checks(["lib/pymedphys/tests/dicom/test_dose.py"])
         self.assertTrue(result["run-python"])
         self.assertFalse(result["run-docs"])
@@ -262,6 +285,7 @@ class SelectionTests(unittest.TestCase):
             (".github/workflows/ci.yml", both | corpus),
             (".github/actions/setup-project/action.yml", both | corpus),
             (".github/workflows/unit-tests.yml", corpus),
+            (".github/scripts/run_test_parts.py", {"run-integration"} | corpus),
             ("lib/pymedphys/_imports/imports.py", both | corpus),
             ("lib/pymedphys/_extras.py", both | corpus),
             ("lib/pymedphys/_vendor/apipkg/__init__.py", corpus),
@@ -299,6 +323,13 @@ class SelectionTests(unittest.TestCase):
                 ".github/scripts/check_distributions.py",
                 {"run-integration-scripts", "run-packaging"},
             ),
+            (".github/scripts/run_test_parts.py", {"run-integration-scripts"}),
+            (".github/scripts/test_setup_project.py", {"run-integration-scripts"}),
+            (".github/scripts/pydicom_coverage.py", {"run-integration-scripts"}),
+            (".github/scripts/fetch_idc_series.py", {"run-integration-scripts"}),
+            ("lib/pymedphys/_dev/paths.py", {"run-packaging"}),
+            ("lib/pymedphys/_dev/propagate.py", {"run-packaging"}),
+            ("lib/pymedphys/cli/dev.py", {"run-packaging"}),
             ("examples/stackoverflow/gamma.py", {"run-doctests"}),
             (
                 "lib/pymedphys/_dicom/deidentify/dates.py",
@@ -358,6 +389,13 @@ class SelectionTests(unittest.TestCase):
         )
         self.assertIn("run-integration", result)
         self.assertIn("run-docs", result)
+
+    def test_every_bundled_licence_selects_packaging(self):
+        from check_distributions import EXPECTED_LICENCE_FILES
+
+        for path in EXPECTED_LICENCE_FILES:
+            with self.subTest(path=path):
+                self.assertTrue(select_checks([path])["run-packaging"])
 
     def test_packaging_filters_select_distribution_checks(self):
         for path in (
@@ -537,7 +575,9 @@ class SelectionTests(unittest.TestCase):
         for regular in (True, False):
             with self.subTest(regular=regular):
                 result = select_checks([ChangedPath("README.rst", regular)])
-                expected = {"run-docs"} if regular else set(PATH_SELECTABLE)
+                expected = (
+                    {"run-docs", "run-python"} if regular else set(PATH_SELECTABLE)
+                )
                 self.assertEqual(selected(result), expected)
 
     def test_selected_jobs_cannot_be_skipped_at_the_merge_gate(self):
@@ -547,7 +587,7 @@ class SelectionTests(unittest.TestCase):
             "type-check": "run-python",
             "script-tests": "run-scripts",
         }
-        for paths in (["README.rst"], ["uv.lock"], None):
+        for paths in (["CHANGELOG.md"], ["README.rst"], ["uv.lock"], None):
             selection = {
                 key: str(value).lower() for key, value in select_checks(paths).items()
             }
@@ -556,7 +596,7 @@ class SelectionTests(unittest.TestCase):
                 **{job: {"result": "skipped"} for job in conditional},
             }
             self.assertEqual(
-                not check_jobs(needs, conditional), paths == ["README.rst"]
+                not check_jobs(needs, conditional), paths == ["CHANGELOG.md"]
             )
             del needs["changes"]["outputs"]["run-python"]
             self.assertTrue(check_jobs(needs, conditional))
@@ -569,10 +609,9 @@ class RepositoryScanTests(unittest.TestCase):
         self,
         name: str,
         listed: frozenset[str],
-        predicate: Callable[[ast.AST], bool],
+        found: set[str],
         description: str,
     ) -> None:
-        found = scan_package(predicate)
         missing = sorted(found - listed)
         stale = sorted(listed - found)
         if missing or stale:
@@ -589,18 +628,29 @@ class RepositoryScanTests(unittest.TestCase):
                 )
             )
 
-    def test_slow_test_list_matches_the_package(self):
-        self.assert_list_matches_scan(
-            "SLOW_TEST_FILES",
-            SLOW_TEST_FILES,
-            applies_slow_marker,
-            "apply pytest's slow marker",
-        )
-
-    def test_doctest_list_matches_the_package(self):
-        self.assert_list_matches_scan(
-            "DOCTEST_FILES", DOCTEST_FILES, has_doctest_examples, "hold doctests"
-        )
+    def test_package_inputs_match_the_selector(self):
+        slow, doctests = set(), set()
+        for path, tree in scan_package():
+            if applies_slow_marker(tree):
+                slow.add(path)
+            if has_doctest_examples(tree):
+                doctests.add(path)
+            if path.startswith("lib/pymedphys/tests/") and any(
+                isinstance(node, ast.Attribute) and node.attr == "deid_requirement"
+                for node in ast.walk(tree)
+            ):
+                self.assertTrue(
+                    select_checks([path])["run-docs"],
+                    f"The requirements matrix reads {path}",
+                )
+        with self.subTest(inputs="slow tests"):
+            self.assert_list_matches_scan(
+                "SLOW_TEST_FILES", SLOW_TEST_FILES, slow, "apply pytest's slow marker"
+            )
+        with self.subTest(inputs="doctests"):
+            self.assert_list_matches_scan(
+                "DOCTEST_FILES", DOCTEST_FILES, doctests, "hold doctests"
+            )
 
     def test_listed_modules_select_integration_tests(self):
         for path in sorted(SLOW_TEST_FILES | DOCTEST_FILES):
@@ -662,7 +712,7 @@ class SummaryTests(unittest.TestCase):
         )
         self.assertEqual(reasons["run-docs"], ("documentation", "README.rst"))
         self.assertEqual(
-            reasons["run-python"], ("package Python", "lib/pymedphys/_gamma/core.py")
+            reasons["run-python"], ("unit-tested documentation", "README.rst")
         )
         self.assertEqual(reasons["run-scripts"], ("unclassified input", "uv.lock"))
         self.assertEqual(reasons["run-integration"], ("integration input", "uv.lock"))

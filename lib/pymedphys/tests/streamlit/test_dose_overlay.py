@@ -478,3 +478,60 @@ def test_coded_gray_never_displays_a_dose_rate(tmp_path, code):
     app, overlays = _show_dose(tmp_path, dose)
     assert any("DoseUnits" in error.value for error in app.error)
     assert not overlays
+
+
+@pytest.mark.parametrize(
+    "relative, method, exception",
+    [
+        ("ct/ct-1.dcm", "read_bytes", ValueError),
+        ("structures.dcm", "read_bytes", ValueError),
+        ("dose.dcm", "read_bytes", ValueError),
+        ("ct", "is_dir", PermissionError),
+        ("structures.dcm", "is_file", PermissionError),
+        ("dose.dcm", "exists", PermissionError),
+        ("dose.dcm", "read_bytes", RuntimeError),
+    ],
+)
+def test_loading_error_hides_input_and_removes_stale_data(
+    tmp_path, monkeypatch, relative, method, exception
+):
+    app, [overlay] = _show_dose(tmp_path, _single_frame())
+    # 12 stored counts at 0.25 Gy per count before the replacement.
+    assert overlay.z[0, 2] == 3
+    target = tmp_path / relative
+    original = getattr(pathlib.Path, method)
+
+    def fail_on_selected(path, *args, **kwargs):
+        if path == target:
+            raise exception(f"synthetic-decoder-message {target}")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, method, fail_on_selected)
+    app.run()
+    utl.assert_no_exception(app)
+    [error] = app.error
+    kind = "RTDOSE" if relative == "dose.dcm" else "CT"
+    assert kind in error.value
+    for element in [*app.error, *app.warning, *app.info, *app.success]:
+        assert "synthetic-decoder-message" not in element.value
+        assert str(tmp_path) not in element.value
+        if target.suffix:
+            assert target.name not in element.value
+    if relative == "dose.dcm":
+        assert len(app.get("plotly_chart")) == 1
+        [ct] = app.session_state["base_figure"].data
+        assert ct.name != "Dose Overlay"
+    else:
+        assert not app.get("plotly_chart")
+        assert "base_figure" not in app.session_state
+
+
+def test_viewer_ignores_and_leaves_legacy_pixel_file_unchanged(tmp_path):
+    app, _ = _show_dose(tmp_path, _single_frame())
+    cache = tmp_path / "ct" / "ct_volume.dat"
+    assert not cache.exists()
+    cache.write_bytes(b"unrelated legacy data")
+    app.run()
+    utl.assert_no_exception(app)
+    assert not app.error
+    assert cache.read_bytes() == b"unrelated legacy data"

@@ -33,7 +33,7 @@ BASELINE_OS = "ubuntu-latest"
 BASELINE_PYTHON = "3.14"
 BASELINE_ARTIFACT = "junit-ubuntu-latest-3.14"
 BASELINE_METADATA = "pydicom-ubuntu-latest-3.14.json"
-# Each cell of the unit-test matrix runs in these parts on separate runners,
+# Each cell of the unit-test matrix runs in these parts,
 # and each cell's report is their combination; the Ubuntu/Python 3.14 cell's
 # is the baseline.
 PARTS: tuple[str, ...] = (
@@ -186,6 +186,10 @@ def refuse_dtd(path: Path) -> None:
         parser.ParseFile(file)
 
 
+def _has_executed_case(root: ET.Element) -> bool:
+    return any(case.find("skipped") is None for case in root.iter("testcase"))
+
+
 def check_junit(path: Path) -> None:
     """Require at least one executed test and no failed or errored cases."""
     refuse_dtd(path)
@@ -193,7 +197,7 @@ def check_junit(path: Path) -> None:
     root = ET.parse(path).getroot()  # nosec B314
     if (
         root.tag not in ("testsuite", "testsuites")
-        or not any(case.find("skipped") is None for case in root.iter("testcase"))
+        or not _has_executed_case(root)
         or any(
             item.tag in ("failure", "error")
             or int(item.get("failures", "0")) != 0
@@ -249,14 +253,22 @@ def combine_reports(
 ) -> Path:
     """Write every part's test cases into the cell's one report.
 
-    Failed and skipped cases are kept, so the combined report shows them. A
-    missing part, or a case that two parts both ran, writes no report.
+    Keep failures and skips for diagnosis. Every part must have executed
+    at least one test and no two parts may have run the same test.
     """
     output = results / f"{cell_artifact(os_name, python)}.xml"
     combined = ET.Element("testsuites")
     seen: dict[tuple[str, str], str] = {}
-    for part in PARTS:
-        path = results / f"{part_artifact(part, os_name, python)}.xml"
+    reports = {
+        part: results / f"{part_artifact(part, os_name, python)}.xml" for part in PARTS
+    }
+    missing = [part for part, path in reports.items() if not path.is_file()]
+    if missing:
+        raise FileNotFoundError(
+            f"Missing {os_name} Python {python} reports for {', '.join(missing)}. "
+            "Check the test jobs for cancellations or failed uploads."
+        )
+    for part, path in reports.items():
         refuse_dtd(path)
         # nosemgrep: python.lang.security.use-defused-xml-parse
         root = ET.parse(path).getroot()  # nosec B314
@@ -266,6 +278,8 @@ def combine_reports(
             suites = list(root)
         else:
             raise ValueError(f"{path} is not a JUnit XML report")
+        if not _has_executed_case(root):
+            raise ValueError(f"No executed tests in {path}")
         cases = {
             (case.get("classname", ""), case.get("name", ""))
             for case in root.iter("testcase")
