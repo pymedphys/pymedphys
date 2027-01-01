@@ -747,7 +747,8 @@ Courtesy of the U.S. National Library of Medicine.
   which refuses the set unless each series' file count and digest are those
   that the check pins. Each listing page may contain up to 8 MiB of XML.
   The downloader checks all filenames before it downloads any files of
-  that series. Use a fresh output directory after a failed attempt.
+  that series. A refused listing can be retried with the same output
+  directory. Use a fresh one after a partial download.
   Its job can only read the repository
 - **Results**: the job summary shows `face-validation-vhp.md`, and the
   `face-validation-vhp-results` artefact, kept for 90 days, holds it with
