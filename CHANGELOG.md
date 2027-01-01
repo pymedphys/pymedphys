@@ -162,6 +162,19 @@ scale of individual changes.**
   even produce negative MU. Treat affected calculations as invalid.
   Recover native DICOM for dynamic beams and unsupported machines.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **Electron inserts.** Repeat every insert width, equivalent length, and
+  predicted factor from `pymedphys.electronfactors.parameterise_insert`
+  or the experimental Electrons app, starting from the original outline.
+  The random search for the largest circle inside the insert could stop
+  early and return a width that was too small, without a warning. In
+  20 runs, an L-shaped insert with a true width of 2.34 cm gave
+  2.00 to 2.34 cm. A rectangle 20 cm long, tapering from 4.0 to 3.5 cm,
+  gave 3.83 to 3.95 cm instead of 3.95 cm. Circles, ellipses, and plain
+  rectangles gave the right width. In the Electrons app's demo plan the
+  width rises from 2.85 to 3.10 cm, the length falls from 9.18 to
+  8.45 cm, and the predicted factor falls from 1.0618 to 1.0571.
+  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527),
+  [issue #2346](https://github.com/pymedphys/pymedphys/issues/2346)
 - **TomoTherapy BIN sinograms.** Repeat analyses of files that
   `read_bin_file` accepted in 0.41.0, including modulation factors
   and histograms. For complete files with an even projection count
@@ -564,6 +577,15 @@ stored as zeros count towards the mean.
 
 ### (Potentially) breaking changes
 
+- **Electron inserts.** `pymedphys.electronfactors.parameterise_insert`
+  returns larger widths and shorter lengths for some outlines, and the
+  same result on every run. See "Electron inserts" under "Before upgrading
+  from 0.41.0". It calls `callback` once, with the final centre, minus the
+  radius, and `True`, and ignores what the callback returns. Code that used
+  it to report progress or stop the search early no longer does so. The
+  `dicom`, `user`, `cli`, `tests`, and `all` extras now require Shapely 2.1
+  or later. 0.41.0 accepted 1.7.
+  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527)
 - **TomoTherapy BIN sinograms.** The experimental `read_bin_file` in
   `pymedphys._experimental.paulking.sinogram` now reads 64 little-endian
   four-byte leaf-open fractions per projection. The returned `float64`
@@ -1226,7 +1248,7 @@ URL delimiters, avoiding connection failures or unintended destinations.
 Use Python 3.12 or later. Install `pymedphys[gamma,dicom]` for DICOM
 gamma comparisons. The extras require NumPy 2 or later and SciPy. Gamma
 also needs Numba, and DICOM requires pydicom 3.0.2 or later, pynetdicom,
-Shapely 1.7 or later, and toml.
+Shapely 2.1 or later, and toml.
 
 - Refresh pinned environments to pick up the updated `certifi` CA bundle.
   It restores unaffected emSign roots removed in 2026.10.18. [PR #2424](https://github.com/pymedphys/pymedphys/pull/2424)
@@ -1328,8 +1350,10 @@ remote catalogue and archive reads.
 - [Vishu](https://github.com/httpsVishu) made the spline bounds explicit
   for both adjusted fits in `calculate_deformability`. The bounds match
   those SciPy inferred in 0.41.0 from the data and the test point.
-  The initial fit already used these bounds.
-  [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255)
+  The initial fit already used these bounds. Vishu also reported that
+  electron insert widths could be too small, and replaced the random search.
+  [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255),
+  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527)
 - [Jeffrey D. Cooney](https://github.com/jdotc1) disabled disk caching in
   the RT viewer and made the dose summation app stop at the first
   patient ID mismatch. The Monaco archive filter now
