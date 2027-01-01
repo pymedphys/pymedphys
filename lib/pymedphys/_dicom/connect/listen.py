@@ -43,17 +43,19 @@ def hierarchical_dicom_storage_directory(
     ``pymedphys._utilities.filesystem``), so no value can place the folder
     outside ``storage_directory``.
     """
-    root = pathlib.Path(storage_directory).resolve()
-    series_path = pathlib.Path(storage_directory).joinpath(
-        encode_file_name(ds.PatientID),
-        encode_file_name(ds.StudyInstanceUID),
-        encode_file_name(ds.SeriesInstanceUID),
-    )
-    # Each identifier is encoded, but a pre-existing patient or study
-    # directory can still be a symlink to a destination outside storage.
-    if not series_path.resolve().is_relative_to(root):
-        raise ValueError("DICOM storage path resolves outside the storage directory")
-    return series_path
+    folder = pathlib.Path(storage_directory)
+    root = folder.resolve()
+    for identifier in (ds.PatientID, ds.StudyInstanceUID, ds.SeriesInstanceUID):
+        folder = folder / encode_file_name(identifier)
+        # Each identifier is encoded, but an existing folder can still be a
+        # link to a destination outside storage. Resolve only what exists: on
+        # Windows, resolving a path while another transfer creates it can
+        # return it in a different form, which would not compare as inside.
+        if os.path.lexists(folder) and not folder.resolve().is_relative_to(root):
+            raise ValueError(
+                "DICOM storage path resolves outside the storage directory"
+            )
+    return folder
 
 
 class DicomListener(DicomConnectBase):
@@ -174,6 +176,7 @@ class DicomListener(DicomConnectBase):
         except KeyError:
             mode_prefix = "UN"
 
+        self.storage_directory.mkdir(parents=True, exist_ok=True)
         series_dir = hierarchical_dicom_storage_directory(
             self.storage_directory, dataset
         )
@@ -264,10 +267,11 @@ class DicomListener(DicomConnectBase):
                     return None
 
             orphan = filepath.parent / "orphan"
+            series = filepath.parent.resolve()
             if (
                 orphan.is_symlink()
                 or orphan.is_junction()
-                or not orphan.resolve().is_relative_to(self.storage_directory.resolve())
+                or not series.is_relative_to(self.storage_directory.resolve())
             ):
                 raise ValueError("Unsafe DICOM conflict directory.")
             orphan.mkdir(exist_ok=True)
