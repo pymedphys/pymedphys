@@ -274,6 +274,20 @@ show how to replace the separate coordinates and dose arguments. [PR #2661](http
 
 **Check the environment.** The minimum versions are Python 3.12, NumPy 2.0, pandas 2.2.2, and pydicom 3.0.2 for installations using these dependencies. [PR #2098](https://github.com/pymedphys/pymedphys/pull/2098), [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408), [PR #2067](https://github.com/pymedphys/pymedphys/pull/2067), [PR #2195](https://github.com/pymedphys/pymedphys/pull/2195)
 
+### Local Mosaiq backup restoration now requires a secure Docker Engine
+
+The legacy Mosaiq `.bak` restore helper now publishes SQL Server only on
+`127.0.0.1:1433` rather than all host interfaces. It requires a verifiable
+Docker Engine version 28.0.0 or newer, rejects remote SSH/TCP Docker endpoints
+before any container cleanup, and pins the selected local socket across version
+verification, cleanup, and startup. It stops prior matching restore
+containers that occupy port 1433, but leaves unrelated containers untouched
+and aborts on Docker startup failure rather than reusing an existing service.
+The documented manual restoration commands also enforce this version
+requirement and use a loopback-only binding. **Upgrade Docker Engine to
+28.0.0 or newer before restoring backups.**
+[PR #2630](https://github.com/pymedphys/pymedphys/pull/2630)
+
 ### RT Plans written by `Delivery.to_dicom`
 
 `pymedphys.Delivery.to_dicom` wrote wrong monitor units, without an error, when a template beam's Final Cumulative Meterset Weight (300A,010E) was not 1. It wrote Cumulative Meterset Weights ending at 1 but kept the template's final weight, so every control point's meterset was divided by that final weight: 100 times too small for a template that gives the weights as percentages. When a template's control points listed the MLCX before the ASYMY jaws, it swapped the jaw and leaf positions. The weights now keep the template beam's scale, each to within a millionth of its Final Cumulative Meterset Weight, whatever that weight is, and the last equals it as a decimal number. Positions go to the item of their device type. **Re-export plans written from such templates, and recalculate any dose computed from them**, for example plans made from TRF logfiles. Check weights and positions against the recording after re-export, even for a final weight of 1. Written control points after the first no longer copy the Cumulative Dose Reference Coefficients of the template's last control point, which gave each of them the beam's full dose to the reference. They keep the template's Referenced Dose Reference Sequence with those coefficients left empty, because the coefficients come from the dose calculated for the template. Templates whose later control points list only the devices that move, or none, as PS3.3 specifies, now work instead of raising `IndexError` or `AttributeError`. A template beam without a Final Cumulative Meterset Weight is given one of 1. A template beam that does not define exactly one ASYMY and one MLCX device and no other limiting device raises `ValueError`, and so does one whose Final Cumulative Meterset Weight is not a positive, finite number or is below `sys.float_info.min` (about 2.2e-308), where a float no longer has full precision. `pymedphys.Delivery.from_dicom` now divides each Cumulative Meterset Weight by the Final Cumulative Meterset Weight before multiplying by the Beam Meterset, so a plan whose Beam Meterset times a weight would pass the largest float, such as one with a final weight of 1E308, no longer reads back as non-finite monitor units; for a final weight of 1 its monitor units are unchanged. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
