@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2018 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,6 +20,8 @@
 import logging
 import os
 import pathlib
+import tempfile
+from contextlib import ExitStack, contextmanager
 from glob import glob
 
 from .trf2pandas import trf2pandas
@@ -28,8 +32,49 @@ def _redact_progress_paths():
     return os.environ.get("PYMEDPHYS_REDACT_TRF_PATHS") == "1"
 
 
+@contextmanager
+def _stage_csv(frame, destination):
+    """Write through the original descriptor. Publish only on a clean exit."""
+    with ExitStack() as stack:
+        directory = pathlib.Path(destination).parent
+        if os.name == "nt":
+            # On current Windows Python a newly created mode-0700 directory
+            # restricts access during staging. Sites must also secure the root.
+            directory = stack.enter_context(tempfile.TemporaryDirectory(dir=directory))
+        descriptor, temporary = tempfile.mkstemp(
+            prefix=".pmp-csv-", suffix=".tmp", dir=directory
+        )
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as stream:
+                identity = os.fstat(stream.fileno())
+                frame.to_csv(stream)
+            yield
+
+            current = os.stat(temporary, follow_symlinks=False)
+            if not os.path.samestat(current, identity):
+                raise OSError("Temporary clinical CSV changed during export")
+            os.replace(temporary, destination)
+            temporary = None
+        finally:
+            if temporary is not None:
+                pathlib.Path(temporary).unlink(missing_ok=True)
+
+
+def _write_private_csv(frame, destination, *additional):
+    """Stage both frames before publishing either. Each rename is independent."""
+    with ExitStack() as stack:
+        for data, path in ((frame, destination), *additional):
+            stack.enter_context(_stage_csv(data, path))
+
+
 def trf2csv_by_directory(input_directory, output_directory):
-    filepaths = glob(os.path.join(input_directory, "*.trf"))
+    # The supplied root is a literal directory, not a glob pattern. Brackets
+    # in centre or patient folder names must never select a sibling folder.
+    filepaths = [
+        str(path)
+        for path in pathlib.Path(input_directory).glob("*.trf")
+        if not path.name.startswith(".")
+    ]
 
     for filepath in filepaths:
         filename = os.path.basename(filepath)
@@ -44,8 +89,7 @@ def trf2csv_by_directory(input_directory, output_directory):
             print("Converting {}".format(filepath))
 
         header, table = trf2pandas(filepath)
-        header.to_csv(header_csv_filepath)
-        table.to_csv(table_csv_filepath)
+        _write_private_csv(header, header_csv_filepath, (table, table_csv_filepath))
 
 
 def trf2csv(trf_filepath, output_directory=None):
@@ -69,11 +113,8 @@ def trf2csv(trf_filepath, output_directory=None):
     else:
         logging.info("Converting %(trf_filepath)s", {"trf_filepath": trf_filepath})
 
-    dataframes = dict()
-    dataframes["header"], dataframes["table"] = trf2pandas(trf_filepath)
-
-    for key, df in dataframes.items():
-        df.to_csv(filepaths[key])
+    header, table = trf2pandas(trf_filepath)
+    _write_private_csv(header, filepaths["header"], (table, filepaths["table"]))
 
     return filepaths["header"], filepaths["table"]
 
