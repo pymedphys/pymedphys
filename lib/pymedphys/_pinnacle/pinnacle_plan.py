@@ -176,7 +176,7 @@ class PinnaclePlan:
         if not self._trials:
             path_trial = os.path.join(self._path, "plan.Trial")
             self.logger.debug("Reading trial data from: %s", path_trial)
-            self._trials = pinn_to_dict(path_trial)
+            self._trials = pinn_to_dict(path_trial, require_trial=True)
             if isinstance(self._trials, dict):
                 self._trials = [self._trials["Trial"]]
 

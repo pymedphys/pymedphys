@@ -13,22 +13,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Check Pinnacle header decoding and the labels written to an RT Structure Set."""
+"""Check Pinnacle header decoding, prescription links, and RT Structure Set labels."""
 
 import functools
 import logging
 from types import MethodType, SimpleNamespace
 
+from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 from pymedphys._pinnacle import pinnacle_image, rtstruct
+from pymedphys._pinnacle.pinn_yaml import pinn_to_dict
 from pymedphys._pinnacle.pinnacle_plan import PinnaclePlan
 from pymedphys.pinnacle import PinnacleExport, PinnacleImage
 from pymedphys.tests.dicom.conftest import (  # pylint: disable=unused-import
     fixture_pydicom_behaviour,
 )
 
-from .test_export_edge_cases import _make_plan
+from .test_export_edge_cases import VALID_DOSE, _make_plan
+from .test_pinn_yaml import ISSUE_STORE_BLOCK, _write
 
 pytestmark = pytest.mark.pydicom
 
@@ -242,3 +245,77 @@ def test_struct_export_logs_roi_positions_instead_of_names(tmp_path, caplog):
     assert not _roi_warnings(caplog)
     forbidden = [*roi_names, "Cord?s", "Cord[?]", "unlisted", str(tmp_path / "source")]
     assert not [m for m in messages if any(value in m for value in forbidden)]
+
+
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize("store", ["", ISSUE_STORE_BLOCK], ids=["plain", "store"])
+@pytest.mark.parametrize("joined", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("fractions, other", [(25, 5), (5, 25)])
+def test_list_indent_cannot_redirect_a_beam_to_another_prescription(
+    tmp_path, store, joined, reverse, fractions, other
+):
+    """Export the intended fraction count even when the next name has a dash."""
+    # The continuation lines up with the control point. Adding a YAML
+    # list marker there would give the exact name of the other prescription.
+    entries = [("rx;\n          two", fractions), ("rx; - two", other)]
+    if reverse:
+        entries.reverse()
+    prescriptions = "\n".join(
+        f"""    Prescription ={{
+      Name = "{name}";
+      NumberOfFractions = {count};
+    }};"""
+        for name, count in entries
+    )
+    template = """\
+Trial ={
+  Name = "trial";
+  STORE
+  PrescriptionList ={
+PRESCRIPTIONS
+  };
+  BeamList ={
+    Beam ={
+      Name = "1";
+      CPManager ={
+        ControlPointList ={
+          ControlPoint ={
+            Weight = 1;
+          }; };
+      };
+      PrescriptionName = "rx;
+          two";
+    };
+  };
+};
+"""
+    if not joined:
+        template = template.replace("}; };", "};\n        };")
+    template = template.replace("PRESCRIPTIONS", prescriptions)
+    path = _write(tmp_path / "plan.Trial", template, store)
+    trial = pinn_to_dict(path, require_trial=True)["Trial"]
+    (beam,) = trial["BeamList"]
+    assert beam["PrescriptionName"] == "rx; two"
+    assert {
+        rx["Name"]: rx["NumberOfFractions"] for rx in trial["PrescriptionList"]
+    } == {
+        "rx; two": fractions,
+        "rx; - two": other,
+    }
+
+    # At 100 cGy per fraction the number of fractions is the PLAN dose in Gy.
+    plan = _make_plan(tmp_path, [VALID_DOSE])
+    plan.trial_info["PrescriptionList"] = trial["PrescriptionList"]
+    plan.trial_info["BeamList"][0].update(beam)
+    PinnacleExport.export_dose(plan, tmp_path)
+    dose = pydicom.dcmread(next(tmp_path.glob("RD.*.dcm")))
+    assert dose.DoseUnits == "GY" and dose.DoseSummationType == "PLAN"
+    assert dose.file_meta.TransferSyntaxUID in (
+        pydicom.uid.ImplicitVRLittleEndian,
+        pydicom.uid.ExplicitVRLittleEndian,
+    )
+    assert dose.BitsAllocated == 16 and dose.PixelRepresentation == 0
+    counts = np.frombuffer(dose.PixelData, dtype="<u2")
+    assert counts.size == 8
+    np.testing.assert_array_equal(counts * dose.DoseGridScaling, fractions)

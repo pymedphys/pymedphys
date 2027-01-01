@@ -646,7 +646,7 @@ def _two_trials(path, monkeypatch, orientation="Head First"):
     }
     monkeypatch.setattr(
         "pymedphys._pinnacle.pinnacle_plan.pinn_to_dict",
-        lambda name: files[Path(name).name],
+        lambda name, **_kwargs: files[Path(name).name],
     )
     for number, trial in enumerate(files["plan.Trial"], 1):
         trial["Name"] = f"Trial_{number}"
