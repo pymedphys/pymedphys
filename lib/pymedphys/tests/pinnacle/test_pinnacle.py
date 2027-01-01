@@ -57,6 +57,7 @@ from pymedphys._pinnacle.image import convert_image
 from pymedphys._pinnacle.rtdose import construct_dose_from_binary, read_binary_data
 from pymedphys.pinnacle import PinnacleExport
 from pymedphys.tests.pinnacle.test_image_export import _pixel_centre
+from pymedphys.tests.pinnacle._arc_plans import assert_dynamic_arc_plan
 from pymedphys.tests.pinnacle._static_plans import assert_static_plan
 
 
@@ -253,11 +254,7 @@ def test_plan(pinn, data, tmp_path):
 
         export_plan = p.plans[0]
 
-        if export_plan.trial_info["BeamList"][0]["SetBeamType"] == "Dynamic Arc":
-            with pytest.raises(ValueError, match="only static photon beams"):
-                p.export_plan(export_plan, export_path)
-            assert not list(Path(export_path).iterdir())
-            continue
+        is_arc = export_plan.trial_info["BeamList"][0]["SetBeamType"] == "Dynamic Arc"
         p.export_plan(export_plan, export_path)
         (path,) = Path(export_path).glob("RP.*.dcm")
         exported_plan = pydicom.dcmread(path)
@@ -275,6 +272,9 @@ def test_plan(pinn, data, tmp_path):
         assert pinn_plan.RTPlanName == exported_plan.RTPlanName
         assert pinn_plan.RTPlanLabel == exported_plan.RTPlanLabel
 
+        if is_arc:
+            assert_dynamic_arc_plan(exported_plan, pinn_plan)
+            continue
         p.export_struct(export_plan, export_path)
         structure = pydicom.dcmread(next(export_path.glob("RS.*.dcm")))
         assert_static_plan(exported_plan, pinn_plan, structure)
@@ -668,8 +668,6 @@ def test_native_plan_and_dose_references(pinn, tmp_path, caplog):
         path = tmp_path / str(index)
         path.mkdir()
         source = p.plans[0]
-        if source.trial_info["BeamList"][0]["SetBeamType"] != "Static":
-            continue
         p.export_plan(source, path)
         p.export_dose(source, path)
         assert "Missing referenced RT Plan" not in caplog.text

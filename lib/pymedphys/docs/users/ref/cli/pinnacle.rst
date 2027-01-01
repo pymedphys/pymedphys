@@ -43,11 +43,19 @@ Supported RT Plans
 
 Plan export is limited to static photon beams with one native control
 point per beam, symmetric jaws, and either an open field or the supported
-80-pair MLC with 5 mm leaves. Wedges, dynamic apertures, and unsupported
-modifiers require the original vendor export. Check the machine version,
+80-pair MLC with 5 mm leaves, and to the one Dynamic Arc that has been
+compared with a native DICOM plan: a counterclockwise 6 MV arc of machine
+``Acc9_1`` in the HFS position with a fixed collimator and couch, as in the
+Pinnacle 16.0 test data. For the arc, every control point has its gantry
+angle, jaws and MLC leaves. Jaws are rounded to the nearest millimetre with
+ties to even, and the cumulative meterset weights are rounded to six
+significant digits. Source to Surface Distance is omitted. Any other
+arc, such as a clockwise one, raises ``ValueError``. Wedges, other dynamic
+apertures, and unsupported modifiers require the original vendor export. Check the machine version,
 calibration, and dose grid for every beam. The exporter uses the grid at
 the prescription point to derive MU and the machine precision to round
-it. The second DICOM control point inherits the fixed aperture.
+it. In a static beam the second DICOM control point inherits the fixed
+aperture.
 The RT Structure Set retains the prescription marker at its patient
 coordinates. The RT Plan omits the retired Beam Dose Specification Point.
 A normalisation point alone cannot establish a target volume. Verify the
