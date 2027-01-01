@@ -184,6 +184,63 @@ def test_ambiguous_delivery_stays_together_until_the_next_delimiter(
     assert _decompressed(archive) == b"".join(following)
 
 
+class _Recorder(patients.PatientIcomData):
+    """Expose the sequence history independently of active delivery data."""
+
+    def history(self, ip):
+        return self._data[ip]
+
+
+def test_sequence_validation_keeps_only_the_latest_item(tmp_path):
+    recorder = _Recorder(tmp_path)
+    for sequence in range(1024):
+        recorder.update_data(IP, _icom_item(sequence % 256))
+    last = _icom_item(255)
+
+    # The full active delivery has a separate buffer. Idle sequence checking
+    # must not retain every message ever received by this long-lived service.
+    assert recorder.history(IP) == [last]
+
+    recorder.update_data(IP, last)
+    assert recorder.history(IP) == [last]
+    with pytest.raises(ValueError, match="Duplicate ID, but not duplicate data"):
+        recorder.update_data(IP, last + b"changed")
+    assert recorder.history(IP) == [last]
+    with pytest.raises(ValueError, match="out of order"):
+        recorder.update_data(IP, _icom_item(1))
+
+    other_ip = "192.0.2.2"
+    recorder.update_data(other_ip, _icom_item(42))
+    assert recorder.history(IP) == [last]
+    assert recorder.history(other_ip) == [_icom_item(42)]
+
+
+def test_active_delivery_survives_a_counter_wrap_and_repeat(tmp_path):
+    recorder = _Recorder(tmp_path)
+    points = [
+        _delivery_point(index, b"SYNTHETIC", mu)
+        for index, mu in [(254, b"0.0"), (255, b"10.0"), (0, b"15.0")]
+    ]
+    recorder.update_data(IP, points[0])
+    recorder.update_data(IP, points[1])
+    other_ip = "192.0.2.2"
+    recorder.update_data(other_ip, _icom_item(42))
+    recorder.update_data(IP, points[1])
+    assert recorder.history(IP) == [points[1]]
+
+    recorder.update_data(IP, points[2])
+    assert recorder.history(IP) == [points[2]]
+    idle = _icom_item(1)
+    recorder.update_data(IP, idle)
+
+    (archive,) = tmp_path.rglob("*.xz")
+    saved = _decompressed(archive)
+    assert saved == b"".join(points)
+    assert tuple(patients.validate_data(saved).mu) == (0, 10, 15)
+    assert recorder.history(IP) == [idle]
+    assert recorder.history(other_ip) == [_icom_item(42)]
+
+
 def test_patient_folder_name_is_valid_on_windows(tmp_path):
     """A double quote in a patient's name, which Windows does not allow in
     folder names, is encoded in the name of the patient's archive folder."""
