@@ -22,6 +22,7 @@ import os
 import pathlib
 import tempfile
 import traceback
+import unicodedata
 from glob import escape, glob
 
 from pymedphys._imports import attr
@@ -182,27 +183,29 @@ def get_logfile_mosaiq_info(
     return attr.asdict(delivery_details)
 
 
-def _is_indexed(destination, root, index):
-    """Whether an index entry already points to this destination.
+def _reservation_key(path):
+    """One key for the names that Windows or macOS can treat as the same file."""
+    name = unicodedata.normalize("NFC", str(path)).casefold()
+    return unicodedata.normalize("NFC", name)
 
-    Entries can be relative or absolute, and their files can be missing.
+
+def _reserved_destinations(indexed_directory, index):
+    """The destinations that index entries point to, even if a file is missing.
+
+    Each entry is resolved as it is when the index is read.
     """
-    name = os.path.normcase(destination.name)
+    reserved = set()
     for entry in index.values():
-        # Resolving reads the disk, so compare the file names first.
-        if os.path.normcase(os.path.basename(entry["filepath"])) != name:
-            continue
         try:
-            path = confined_index_path(root, entry["filepath"])
+            path = confined_index_path(indexed_directory, entry["filepath"])
         except ValueError:
-            # An entry outside the archive cannot be this destination.
+            # An entry outside the archive cannot take a place within it.
             continue
-        if pathlib.Path(path) == destination:
-            return True
-    return False
+        reserved.add(_reservation_key(path))
+    return reserved
 
 
-def _prepare_destination(indexed_directory, relative_path, index):
+def _prepare_destination(indexed_directory, relative_path, reserved):
     """Check a new centre path before updating the index in a stable archive."""
     root = pathlib.Path(indexed_directory).resolve()
     destination = root / relative_path
@@ -212,7 +215,7 @@ def _prepare_destination(indexed_directory, relative_path, index):
 
     # A centre containing a literal escape in an older archive can occupy
     # the name now produced by encoding a different centre.
-    if _is_indexed(destination, root, index):
+    if _reservation_key(destination) in reserved:
         raise FileExistsError("The logfile destination is already indexed")
 
     try:
@@ -241,6 +244,7 @@ def file_ready_to_be_indexed(
     indexed_directory,
     index_filepath,
     index,
+    reserved,
     machine_map,
     centre_details,
     centre_server_map,
@@ -289,13 +293,16 @@ def file_ready_to_be_indexed(
         )
 
         new_filepath = os.path.join(logfile_directory_name, logfile_basename)
-        abs_new_filepath = _prepare_destination(indexed_directory, new_filepath, index)
+        abs_new_filepath = _prepare_destination(
+            indexed_directory, new_filepath, reserved
+        )
 
         index[filehash] = create_index_entry(
             new_filepath, delivery_details, header, mosaiq_string_time
         )
 
         write_index(index_filepath, index)
+        reserved.add(_reservation_key(abs_new_filepath))
 
         os.rename(to_be_indexed_dict[filehash], abs_new_filepath)
 
@@ -393,6 +400,7 @@ def index_logfiles(centre_map, machine_map, logfile_data_directory):
         for i in range(0, number_to_be_indexed, chunk_size)
     ]
 
+    reserved = None
     for i, a_to_be_indexed_chunk in enumerate(to_be_indexed_chunked):
         print(
             "\nHashing a chunk of logfiles ({}/{})".format(
@@ -416,9 +424,16 @@ def index_logfiles(centre_map, machine_map, logfile_data_directory):
                 filehash,
             )
 
+        new_hashes = list(hashset.difference(indexset))
+        if not new_hashes:
+            continue
+        if reserved is None:
+            # Resolving every entry reads the disk, so do it once for each run.
+            reserved = _reserved_destinations(indexed_directory, index)
+
         file_ready_to_be_indexed(
             connections,
-            list(hashset.difference(indexset)),
+            new_hashes,
             to_be_indexed_dict,
             unknown_error_in_logfile,
             no_mosaiq_record_found,
@@ -426,6 +441,7 @@ def index_logfiles(centre_map, machine_map, logfile_data_directory):
             indexed_directory,
             index_filepath,
             index,
+            reserved,
             machine_map,
             centre_details,
             centre_server_map,

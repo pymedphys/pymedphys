@@ -51,6 +51,9 @@ single directory ``Site%2FNorth``. Before upgrading, check whether that
 directory already belongs to a centre with a literal percent sign.
 Indexing stops before moving a new file if its destination is already
 indexed, occupied, or reached through a redirected subdirectory.
+Destinations that differ only in letter case count as the same one.
+Before the first move, each run resolves every path in the index. This can
+take longer when a large archive is on a network drive.
 Compare the intake file, the original archive, and the index before
 retrying. Keep both records until you have resolved the conflict.
 

@@ -185,6 +185,61 @@ def test_missing_indexed_file_still_reserves_its_destination(
     assert not destination.exists()
 
 
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "{folder}/sample.trf/",
+        "{folder}/sample.trf/.",
+        "{folder}/unused/../sample.trf",
+        "{folder}/SAMPLE.trf",
+        "{folder_upper}/sample.trf",
+    ],
+)
+def test_other_spellings_of_a_missing_file_reserve_it(tmp_path, intake, spelling):
+    # Windows and macOS can treat names that differ only in case as one file.
+    incoming, destination, run = intake
+    folder = destination.parent.relative_to(tmp_path / "indexed").as_posix()
+    path = spelling.format(folder=folder, folder_upper=folder.upper())
+    catalogue = tmp_path / "index.json"
+    catalogue.write_text(json.dumps({"missing": {"filepath": path}}), encoding="utf-8")
+    before = catalogue.read_bytes()
+    with pytest.raises(FileExistsError, match="already indexed"):
+        run()
+    assert catalogue.read_bytes() == before
+    assert incoming.read_bytes() == b"new"
+    assert not destination.exists()
+
+
+def test_linked_entry_reserves_the_missing_file_it_points_to(tmp_path, intake):
+    incoming, destination, run = intake
+    destination.parent.mkdir(parents=True)
+    alias = tmp_path / "indexed" / "alias.trf"
+    try:
+        alias.symlink_to(destination)
+    except (OSError, NotImplementedError):
+        pytest.skip("File symlinks are unavailable")
+    previous = json.dumps({"missing": {"filepath": alias.name}})
+    (tmp_path / "index.json").write_text(previous, encoding="utf-8")
+    with pytest.raises(FileExistsError, match="already indexed"):
+        run()
+    assert incoming.read_bytes() == b"new"
+    assert not destination.exists()
+
+
+def test_two_new_logfiles_cannot_share_a_destination(tmp_path, intake):
+    # Case-insensitive storage would give these the same file.
+    incoming, _, run = intake
+    other = incoming.parent / "second" / "SAMPLE.trf"
+    other.parent.mkdir()
+    other.write_bytes(b"other")
+    with pytest.raises(FileExistsError, match="already indexed"):
+        run()
+    saved = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))
+    (entry,) = saved.values()
+    assert (tmp_path / "indexed" / entry["filepath"]).is_file()
+    assert incoming.exists() != other.exists()
+
+
 def test_failed_move_keeps_the_logfile_and_its_index_entry(
     tmp_path, intake, monkeypatch
 ):
