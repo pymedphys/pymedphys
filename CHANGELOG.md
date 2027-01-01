@@ -579,8 +579,10 @@ stored as zeros count towards the mean.
 
 - **Electron inserts.** `pymedphys.electronfactors.parameterise_insert`
   returns larger widths and shorter lengths for some outlines, and the
-  same result on every run. See "Electron inserts" under "Before upgrading
-  from 0.41.0". It calls `callback` once, with the final centre, minus the
+  same result on every run. Predicted factors change with them. In the
+  Electrons app's demo plan the width rises by 2.5 mm, the length falls by
+  7.3 mm, and the factor falls by 0.0047. See "Electron inserts" under
+  "Before upgrading from 0.41.0". It calls `callback` once, with the final centre, minus the
   radius, and `True`, and ignores what the callback returns. Code that used
   it to report progress or stop the search early no longer does so. The
   `dicom`, `user`, `cli`, `tests`, and `all` extras now require Shapely 2.1
