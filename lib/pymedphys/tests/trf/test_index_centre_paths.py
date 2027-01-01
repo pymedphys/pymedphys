@@ -21,13 +21,16 @@ from functools import partial
 from pathlib import PurePath
 from types import SimpleNamespace
 
+from pymedphys._imports import numpy as np
 from pymedphys._imports import pytest
 from pymedphys._mosaiq import api
 from pymedphys._mosaiq.delivery import create_ois_delivery_details_class
-from pymedphys._trf.decode.header import Header
+from pymedphys._trf.decode.header import Header, decode_header_from_file
 from pymedphys._trf.manage import index
 from pymedphys._trf.manage.index import create_logfile_directory_name
 from pymedphys._utilities.filehash import hash_file
+
+from .test_decode import _synthetic_trf
 
 
 def _directory(centre):
@@ -78,14 +81,25 @@ def fixture_intake(tmp_path, monkeypatch):
     details = create_ois_delivery_details_class()(
         "P123", "F1", "Sample", "Test", False, "Static", True
     )
+    # The decoder returns the item parts as an int16 array.
+    item_parts = np.array([2224, 129], dtype=np.int16)
     header = Header(
-        "LINAC1", "26/11/26 01:01:01 Z", "+00:00", "Field", "Beam", 10, 3, 0, 0, []
+        "LINAC1",
+        "26/11/26 01:01:01 Z",
+        "+00:00",
+        "Field",
+        "Beam",
+        10,
+        3,
+        1,
+        2,
+        item_parts,
     )
     monkeypatch.setattr(api, "connect", lambda *_: object())
     monkeypatch.setattr(index, "decode_header_from_file", lambda _: header)
     monkeypatch.setattr(index, "get_mosaiq_delivery_details", lambda *_, **__: details)
     centres = {centre: {"mosaiq_sql_server": "example.invalid", "timezone": "UTC"}}
-    machines = {"LINAC1": {"centre": centre}}
+    machines = {name: {"centre": centre} for name in ("LINAC1", "2619")}
     incoming = tmp_path / "to_be_indexed" / "sample.trf"
     incoming.parent.mkdir()
     incoming.write_bytes(b"new")
@@ -109,6 +123,85 @@ def test_new_centre_indexes_the_file_in_one_folder(tmp_path, intake):
     relative = destination.relative_to(tmp_path / "indexed")
     assert relative.parts[0] == "Site%2FNorth"
     assert saved[checksum]["filepath"] == str(relative)
+
+
+def test_decoded_logfile_is_saved_in_the_index(tmp_path, intake, monkeypatch):
+    incoming, _, run = intake
+    monkeypatch.setattr(index, "decode_header_from_file", decode_header_from_file)
+    contents = _synthetic_trf([(2224, 129), (2226, 129)], [(1805, 90)])
+    incoming.write_bytes(contents)
+    run()
+
+    saved = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))
+    ((checksum, entry),) = saved.items()
+    relative = PurePath(
+        "Site%2FNorth",
+        "P123_Sample_Test",
+        "clinical",
+        "F1_1-1_AP-G0_Static",
+        "2020-09-24_062958_2619",
+        "sample.trf",
+    )
+    assert entry["filepath"] == str(relative)
+    assert entry["logfile_header"] == {
+        "machine": "2619",
+        "date": "20/09/24 06:29:58 Z",
+        "timezone": "+02:00",
+        "field_label": "1-1",
+        "field_name": "AP G0",
+        "mu": 100.0,
+        "version": 3,
+        "item_parts_number": 2,
+        "item_parts_length": 4,
+        "item_parts": [2224, 129, 2226, 129],
+    }
+    destination = tmp_path / "indexed" / relative
+    assert destination.read_bytes() == contents
+    assert checksum == hash_file(destination)
+    assert not incoming.exists()
+
+
+@pytest.mark.parametrize("absolute", [True, False])
+def test_missing_indexed_file_still_reserves_its_destination(
+    tmp_path, intake, absolute
+):
+    incoming, destination, run = intake
+    path = destination.parent / ".." / destination.parent.name / destination.name
+    if not absolute:
+        path = path.relative_to(tmp_path / "indexed")
+    previous = {
+        # An entry outside the archive must not hide the conflict.
+        "outside": {"filepath": str(tmp_path / destination.name)},
+        "missing": {"filepath": str(path)},
+    }
+    catalogue = tmp_path / "index.json"
+    catalogue.write_text(json.dumps(previous), encoding="utf-8")
+    before = catalogue.read_bytes()
+    with pytest.raises(FileExistsError, match="already indexed") as raised:
+        run()
+    assert "Site" not in str(raised.value)
+    assert catalogue.read_bytes() == before
+    assert incoming.read_bytes() == b"new"
+    assert not destination.exists()
+
+
+def test_failed_move_keeps_the_logfile_and_its_index_entry(
+    tmp_path, intake, monkeypatch
+):
+    incoming, destination, run = intake
+    checksum = hash_file(incoming)
+
+    def fail_rename(*_):
+        raise OSError("synthetic failed move")
+
+    monkeypatch.setattr(index.os, "rename", fail_rename)
+    with pytest.raises(OSError, match="synthetic failed move"):
+        run()
+    saved = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))
+    relative = destination.relative_to(tmp_path / "indexed")
+    assert saved[checksum]["filepath"] == str(relative)
+    assert incoming.read_bytes() == b"new"
+    assert not destination.exists()
 
 
 @pytest.mark.parametrize("catalogued", [True, False])

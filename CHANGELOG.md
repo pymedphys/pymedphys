@@ -1128,6 +1128,14 @@ Check permissions on earlier files and Windows directory access rules.
 [PR #2779](https://github.com/pymedphys/pymedphys/pull/2779),
 [PR #2741](https://github.com/pymedphys/pymedphys/pull/2741)
 
+TRF indexing now saves logfiles that match a Mosaiq record. In 0.41.0 it
+stopped with a `TypeError` at the first match, before updating the index
+or moving the logfile. Check the `to_be_indexed` folder for logfiles left
+behind. Indexing also treats brackets in the data folder's name
+literally. Previously it could miss every logfile in a folder such as
+`site[1]`, or remove a duplicate from a folder such as `site1`.
+[PR #2893](https://github.com/pymedphys/pymedphys/pull/2893)
+
 TRF indexing checks that paths in imported indexes resolve inside the
 configured `indexed` folder before checking duplicates. Correct outside
 paths or links and retry. New records encode separators and percent signs
@@ -1144,8 +1152,10 @@ before retrying. Use one indexer at a time.
 Diagnostic ZIP extraction now checks the archive destination and each
 selected TRF path before writing. Use regular ZIP files in the intake
 folder, portable member names, and stable folders only trusted operators
-can change. Check for unexpected directories, links, or invalid names
-if extraction stops. Inspect any files left by earlier attempts.
+can change. An archive is refused if two TRF names differ only in case,
+or if one is also used as a folder. Check for unexpected directories,
+links, or invalid names if extraction stops. Inspect any files left by
+earlier attempts.
 [PR #2736](https://github.com/pymedphys/pymedphys/pull/2736),
 [PR #2737](https://github.com/pymedphys/pymedphys/pull/2737)
 

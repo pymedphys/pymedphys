@@ -22,7 +22,7 @@ import os
 import pathlib
 import tempfile
 import traceback
-from glob import glob
+from glob import escape, glob
 
 from pymedphys._imports import attr
 
@@ -110,10 +110,17 @@ def write_index(index_filepath, index):
 def create_index_entry(
     new_filepath, delivery_details, header: Header, mosaiq_string_time
 ):
+    # The decoder returns the item parts as a NumPy array, which JSON cannot
+    # store.
+    logfile_header = {
+        **header._asdict(),
+        "item_parts": [int(part) for part in header.item_parts],
+    }
+
     index_entry = {
         "filepath": new_filepath,
         "delivery_details": {**attr.asdict(delivery_details)},
-        "logfile_header": {**header._asdict()},
+        "logfile_header": logfile_header,
         "local_time": mosaiq_string_time,
     }
 
@@ -176,18 +183,38 @@ def get_logfile_mosaiq_info(
     return attr.asdict(delivery_details)
 
 
+def _is_indexed(destination, root, index):
+    """Whether an index entry already points to this destination.
+
+    Entries can be relative or absolute, and their files can be missing.
+    """
+    name = os.path.normcase(destination.name)
+    for entry in index.values():
+        # Resolving reads the disk, so compare the file names first.
+        if os.path.normcase(os.path.basename(entry["filepath"])) != name:
+            continue
+        try:
+            path = confined_index_path(root, entry["filepath"])
+        except ValueError:
+            # An entry outside the archive cannot be this destination.
+            continue
+        if pathlib.Path(path) == destination:
+            return True
+    return False
+
+
 def _prepare_destination(indexed_directory, relative_path, index):
     """Check a new centre path before updating the index in a stable archive."""
-    # A centre containing a literal escape in an older archive can occupy
-    # the name now produced by encoding a different centre.
-    if any(entry["filepath"] == relative_path for entry in index.values()):
-        raise FileExistsError("The logfile destination is already indexed")
-
     root = pathlib.Path(indexed_directory).resolve()
     destination = root / relative_path
     directory = confined_index_path(root, pathlib.Path(relative_path).parent)
     if pathlib.Path(directory) != destination.parent:
         raise ValueError("The logfile destination directory is redirected")
+
+    # A centre containing a literal escape in an older archive can occupy
+    # the name now produced by encoding a different centre.
+    if _is_indexed(destination, root, index):
+        raise FileExistsError("The logfile destination is already indexed")
 
     try:
         destination.lstat()
@@ -357,7 +384,7 @@ def index_logfiles(centre_map, machine_map, logfile_data_directory):
 
     print("Globbing index directory...")
     to_be_indexed = glob(
-        os.path.join(to_be_indexed_directory, "**/*.trf"), recursive=True
+        os.path.join(escape(to_be_indexed_directory), "**/*.trf"), recursive=True
     )
 
     chunk_size = 50

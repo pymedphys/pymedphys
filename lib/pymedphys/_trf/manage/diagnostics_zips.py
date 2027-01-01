@@ -172,6 +172,18 @@ def _check_member(member, root):
         raise ValueError("Unsafe diagnostic ZIP member path") from None
 
 
+def _check_members_are_distinct(members):
+    """Reject members that would share a file or need a file as a folder.
+
+    Names that differ only in case share a file on Windows and macOS.
+    """
+    paths = [tuple(member.filename.casefold().split("/")) for member in members]
+    files = set(paths)
+    folders = {path[:length] for path in paths for length in range(1, len(path))}
+    if len(files) != len(paths) or files & folders:
+        raise ValueError("Conflicting diagnostic ZIP member paths")
+
+
 def extract_diagnostic_zips_and_archive(logfile_data_directory):
     diagnostics_directory = os.path.join(logfile_data_directory, "diagnostics")
     diagnostics_to_be_indexed = os.path.join(diagnostics_directory, "to_be_indexed")
@@ -215,6 +227,7 @@ def extract_diagnostic_zips_and_archive(logfile_data_directory):
             # directories in the extraction destination.
             for member in members:
                 _check_member(member, root)
+            _check_members_are_distinct(members)
 
             for member in members:
                 zip_file.extract(member, root)

@@ -19,9 +19,14 @@ only by their owner under a standard umask. Check older exports separately.
 
 Allow space for both new files alongside any previous pair. Conversion
 finishes writing both temporary files before replacing either destination.
-The two replacements are separate. Run one conversion at a time for a
-given destination and wait for success before reading the pair. If
-replacement fails, repeat the conversion and check both files.
+The two replacements are separate, with the table first. Run one
+conversion at a time for a given destination and wait for success before
+reading the pair. If a conversion fails, repeat it and check both files.
+
+- If writing either file or replacing the table fails, both previous
+  files remain.
+- If replacing the header fails, the new table remains beside the
+  previous header, or without a header.
 
 Conversion progress can identify local files. Set
 ``PYMEDPHYS_REDACT_TRF_PATHS=1`` before conversion to omit paths from
@@ -35,8 +40,9 @@ imported index paths against the configured ``indexed`` directory. Correct
 any entries pointing outside it before indexing. If a diagnostic ZIP is
 rejected, check the original archive and its destination. Use ordinary
 nested paths, without links, navigation components, or names that Windows
-would rewrite. The archive is checked before extraction, but a failure
-during extraction can leave partial files.
+would rewrite. Names that differ only in case, and a file name also used
+as a folder, are rejected too. The archive is checked before extraction,
+but a failure during extraction can leave partial files.
 
 Use one indexer at a time. A centre called ``Site/North`` now uses the
 single directory ``Site%2FNorth``. Before upgrading, check whether that
@@ -45,6 +51,24 @@ Indexing stops before moving a new file if its destination is already
 indexed, occupied, or reached through a redirected subdirectory.
 Compare the intake file, the original archive, and the index before
 retrying. Keep both records until you have resolved the conflict.
+
+After a failure, check what remains before you run the command again:
+
+- **The index could not be written.** The previous index and the incoming
+  logfile remain. New empty folders can remain under ``indexed``.
+- **The logfile could not be moved after the index was written.** The new
+  index entry points to a missing file, and the incoming logfile remains.
+  Move the logfile to the path in its index entry, or remove the entry.
+- **A diagnostic ZIP was rejected.** The ZIP remains in the intake folder
+  and none of its logfiles are extracted. ZIPs handled before it have
+  already been extracted and archived.
+- **Extraction failed, or the ZIP could not be archived.** Some or all of
+  its logfiles can be in ``to_be_indexed`` while the ZIP remains in the
+  intake folder. Compare them with the ZIP before indexing.
+
+If the process is stopped abruptly, hidden temporary files ending in
+``.tmp`` can also remain beside the index or the CSV files. On Windows
+the CSV ones are inside a temporary folder. They can hold patient details.
 
 Earlier logs stay where they are. The MetersetMap search expects one
 directory level for the centre and can miss earlier records in nested

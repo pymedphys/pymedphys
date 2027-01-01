@@ -16,12 +16,15 @@
 
 """An untrusted diagnostic ZIP must never write outside the TRF intake."""
 
+import json
 import zipfile
 
 from pymedphys._imports import pytest
 from pymedphys._trf.manage.diagnostics_zips import (
     extract_diagnostic_zips_and_archive,
 )
+from pymedphys._trf.manage.index import index_logfiles
+from pymedphys._utilities.filehash import hash_file
 
 
 def _archive(root, name):
@@ -144,3 +147,53 @@ def test_reject_archive_link_before_moving_it(tmp_path):
         extract_diagnostic_zips_and_archive(tmp_path)
     assert archive.is_symlink()
     assert not (tmp_path / "to_be_indexed").exists()
+
+
+def test_extracted_logfiles_are_indexed_from_a_bracketed_folder(tmp_path):
+    # As a pattern, site[1] would match the sibling folder site1 instead.
+    site = tmp_path / "site[1]"
+    _archive(site, "machine/good.trf")
+    extract_diagnostic_zips_and_archive(site)
+    extracted = site / "to_be_indexed" / "machine" / "good.trf"
+    sibling = tmp_path / "site1" / "to_be_indexed" / "machine" / "good.trf"
+    original = site / "indexed" / "good.trf"
+    for path in (sibling, original):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(extracted.read_bytes())
+    catalogue = {hash_file(original): {"filepath": original.name}}
+    (site / "index.json").write_text(json.dumps(catalogue), encoding="utf-8")
+
+    index_logfiles({}, {}, site)
+    assert not extracted.exists()
+    assert sibling.exists()
+    assert original.exists()
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("good.trf", "A.trf", "a.trf"),
+        ("good.trf", "one/a.trf", "ONE/A.trf"),
+        ("good.trf", "a.trf", "a.trf/b.trf"),
+        ("good.trf", "A.trf/one/b.trf", "a.trf"),
+    ],
+)
+def test_diagnostic_zip_rejects_members_that_share_a_path(tmp_path, names):
+    archive = _archive(tmp_path, names[0])
+    with zipfile.ZipFile(archive, "a") as handle:
+        for name in names[1:]:
+            handle.writestr(name, b"synthetic")
+    with pytest.raises(ValueError, match="Conflicting diagnostic ZIP member"):
+        extract_diagnostic_zips_and_archive(tmp_path)
+    assert archive.exists()
+    assert not (tmp_path / "to_be_indexed").exists()
+
+
+def test_diagnostic_zip_accepts_the_same_name_in_different_folders(tmp_path):
+    archive = _archive(tmp_path, "one/a.trf")
+    with zipfile.ZipFile(archive, "a") as handle:
+        handle.writestr("two/a.trf", b"second")
+    extract_diagnostic_zips_and_archive(tmp_path)
+    root = tmp_path / "to_be_indexed"
+    assert (root / "one" / "a.trf").read_bytes() == b"synthetic log bytes"
+    assert (root / "two" / "a.trf").read_bytes() == b"second"

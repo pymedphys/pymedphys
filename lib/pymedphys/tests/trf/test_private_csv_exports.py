@@ -121,3 +121,35 @@ def test_failed_second_frame_keeps_both_existing_files(
     assert header.read_bytes() == b"old header"
     assert table.read_bytes() == b"old table"
     assert set(tmp_path.iterdir()) == {source, header, table}
+
+
+@pytest.mark.parametrize(
+    "failing, expected_header, expected_table",
+    [
+        ("table", b"old header", b"old table"),
+        ("header", b"old header", b"synthetic,record\n"),
+    ],
+)
+def test_failed_replacement_leaves_the_documented_files(
+    tmp_path, monkeypatch, failing, expected_header, expected_table
+):
+    # The table is replaced first, then the header.
+    source = tmp_path / "input.trf"
+    source.touch()
+    paths = {name: tmp_path / f"input_{name}.csv" for name in ("header", "table")}
+    for name, path in paths.items():
+        path.write_bytes(f"old {name}".encode())
+    replace = os.replace
+
+    def fail_one(temporary, destination):
+        if destination == paths[failing]:
+            raise OSError("synthetic replacement failure")
+        replace(temporary, destination)
+
+    monkeypatch.setattr(trf2csv, "trf2pandas", lambda _: (Frame(), Frame()))
+    monkeypatch.setattr(trf2csv.os, "replace", fail_one)
+    with pytest.raises(OSError, match="synthetic replacement failure"):
+        trf2csv.trf2csv(source)
+    assert paths["header"].read_bytes() == expected_header
+    assert paths["table"].read_bytes() == expected_table
+    assert set(tmp_path.iterdir()) == {source, *paths.values()}
