@@ -22,7 +22,7 @@ jobs:
       contents: read
     timeout-minutes: 15
     outputs:
-      autofix-pushed: ${{ steps.autofix.outputs.pushed }}
+      autofix-pushed: ${{ steps.autofix.outputs.pushed || 'false' }}
 
     steps:
       # No credentials stay in the checkout while the hooks run; the auto-fix
@@ -63,7 +63,9 @@ jobs:
           uv run --no-sync pre-commit run --all-files --show-diff-on-failure
 
       # The hooks have already applied their fixes. Commit tracked changes
-      # before minting the token, leaving untracked files on the runner.
+      # before minting the token, leaving untracked files on the runner. Ignore
+      # repository hook settings here and in the push, since earlier steps
+      # shared this checkout.
       - name: Prepare auto-fixes
         id: prepare
         if: |
@@ -84,7 +86,7 @@ jobs:
           fi
           git config user.email "bot@pymedphys.com"
           git config user.name "PyMedPhys Bot"
-          git commit -m "style: auto-fix pre-commit issues"
+          git -c core.hooksPath=/dev/null commit -m "style: auto-fix pre-commit issues"
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Generate bot token
@@ -106,7 +108,7 @@ jobs:
           PUSH_TOKEN: ${{ steps.bot-token.outputs.token }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          git push "https://x-access-token:${PUSH_TOKEN}@github.com/${REPOSITORY}.git" "HEAD:refs/heads/${PR_BRANCH}"
+          git -c core.hooksPath=/dev/null push "https://x-access-token:${PUSH_TOKEN}@github.com/${REPOSITORY}.git" "HEAD:refs/heads/${PR_BRANCH}"
           echo "pushed=true" >> "$GITHUB_OUTPUT"
           echo "::notice::Auto-fix commit pushed. A new CI run will validate the fixes."
 
