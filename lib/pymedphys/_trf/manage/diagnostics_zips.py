@@ -193,11 +193,14 @@ def _check_members_are_distinct(members):
         raise ValueError("Conflicting diagnostic ZIP member paths")
 
 
-def _check_member_replaces_nothing(zip_file, member, root):
-    """Allow a repeated extraction, but keep a different logfile of that name."""
+def _is_already_extracted(zip_file, member, root):
+    """Whether the same logfile is waiting, refusing a different one."""
     target = root.joinpath(*member.filename.split("/"))
-    if target.exists() and target.read_bytes() != zip_file.read(member):
+    if not target.exists():
+        return False
+    if target.read_bytes() != zip_file.read(member):
         raise FileExistsError("A different logfile is already waiting to be indexed")
+    return True
 
 
 def extract_diagnostic_zips_and_archive(logfile_data_directory):
@@ -244,8 +247,11 @@ def extract_diagnostic_zips_and_archive(logfile_data_directory):
             for member in members:
                 _check_member(member, root)
             _check_members_are_distinct(members)
-            for member in members:
-                _check_member_replaces_nothing(zip_file, member, root)
+            members = [
+                member
+                for member in members
+                if not _is_already_extracted(zip_file, member, root)
+            ]
 
             for member in members:
                 zip_file.extract(member, root)

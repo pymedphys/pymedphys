@@ -255,23 +255,26 @@ def file_ready_to_be_indexed(
         try:
             header = decode_header_from_file(to_be_indexed_dict[filehash])
             print("\n{}".format(header))
-            if header.field_label == "":
-                print("No field label in logfile")
-                new_filepath = os.path.join(no_field_label_in_logfile, logfile_basename)
-                rename_and_handle_fileexists(to_be_indexed_dict[filehash], new_filepath)
-                continue
-
-            centre = machine_map[header.machine]["centre"]
-            server = centre_server_map[centre]
-
-            mosaiq_string_time, path_string_time = date_convert(
-                header.date, centre_details[centre]["timezone"]
-            )
+            site = None
+            if header.field_label != "":
+                centre = machine_map[header.machine]["centre"]
+                server = centre_server_map[centre]
+                times = date_convert(header.date, centre_details[centre]["timezone"])
+                site = centre, server, times
         except Exception:  # pylint: disable = broad-except
             traceback.print_exc()
             new_filepath = os.path.join(unknown_error_in_logfile, logfile_basename)
             rename_and_handle_fileexists(to_be_indexed_dict[filehash], new_filepath)
             continue
+
+        # Move the file outside the handler above, which would treat a name
+        # that is already taken as a logfile that cannot be read.
+        if site is None:
+            print("No field label in logfile")
+            new_filepath = os.path.join(no_field_label_in_logfile, logfile_basename)
+            rename_and_handle_fileexists(to_be_indexed_dict[filehash], new_filepath)
+            continue
+        centre, server, (mosaiq_string_time, path_string_time) = site
 
         try:
             delivery_details = get_mosaiq_delivery_details(

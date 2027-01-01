@@ -240,6 +240,52 @@ def test_two_new_logfiles_cannot_share_a_destination(tmp_path, intake):
     assert incoming.exists() != other.exists()
 
 
+@pytest.mark.parametrize(
+    ("folder", "problem"),
+    [
+        ("no_field_label_in_logfile", "no label"),
+        ("no_mosaiq_record_found", "no record"),
+        ("unknown_error_in_logfile", "unreadable"),
+    ],
+)
+def test_set_aside_logfile_cannot_replace_another(
+    tmp_path, intake, monkeypatch, folder, problem
+):
+    incoming, _, run = intake
+
+    def fail(error):
+        def raise_error(*_, **__):
+            raise error
+
+        return raise_error
+
+    if problem == "no label":
+        header = index.decode_header_from_file(incoming)
+        header = header._replace(field_label="")
+        monkeypatch.setattr(index, "decode_header_from_file", lambda _: header)
+    elif problem == "no record":
+        monkeypatch.setattr(
+            index, "get_mosaiq_delivery_details", fail(index.NoMosaiqEntries())
+        )
+    else:
+        monkeypatch.setattr(index, "decode_header_from_file", fail(ValueError()))
+
+    earlier = tmp_path / folder / incoming.name
+    earlier.parent.mkdir()
+    earlier.write_bytes(b"earlier")
+    with pytest.raises(FileExistsError, match="hash does not match"):
+        run()
+    assert incoming.read_bytes() == b"new"
+    assert earlier.read_bytes() == b"earlier"
+    assert len(list(tmp_path.rglob("*.trf"))) == 2
+
+    # With the earlier logfile out of the way, the new one can be set aside.
+    earlier.unlink()
+    run()
+    assert earlier.read_bytes() == b"new"
+    assert not incoming.exists()
+
+
 def test_failed_move_keeps_the_logfile_and_its_index_entry(
     tmp_path, intake, monkeypatch
 ):

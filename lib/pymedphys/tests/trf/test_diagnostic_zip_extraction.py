@@ -17,6 +17,7 @@
 """An untrusted diagnostic ZIP must never write outside the TRF intake."""
 
 import json
+import os
 import zipfile
 
 from pymedphys._imports import pytest
@@ -237,9 +238,16 @@ def test_diagnostic_zip_keeps_a_different_waiting_logfile(tmp_path):
 
 def test_diagnostic_zip_can_repeat_an_extraction(tmp_path):
     archive = _archive(tmp_path, "good.trf")
+    with zipfile.ZipFile(archive, "a") as handle:
+        handle.writestr("new.trf", b"new")
     root = tmp_path / "to_be_indexed"
     root.mkdir()
-    (root / "good.trf").write_bytes(b"synthetic log bytes")
+    waiting = root / "good.trf"
+    waiting.write_bytes(b"synthetic log bytes")
+    # A matching file isn't written again, which an interruption could damage.
+    os.utime(waiting, (0, 0))
     extract_diagnostic_zips_and_archive(tmp_path)
-    assert (root / "good.trf").read_bytes() == b"synthetic log bytes"
+    assert waiting.read_bytes() == b"synthetic log bytes"
+    assert waiting.stat().st_mtime == 0
+    assert (root / "new.trf").read_bytes() == b"new"
     assert not archive.exists()
