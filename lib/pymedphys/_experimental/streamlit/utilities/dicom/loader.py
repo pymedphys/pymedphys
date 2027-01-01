@@ -94,6 +94,8 @@ def dicom_file_loader(
     files = cast(Files, files)
 
     datasets = []
+    patient_id_filenames_map = collections.defaultdict(set)
+    patient_id_names_map = collections.defaultdict(set)
     for a_file in files:
         try:
             a_file.seek(0)
@@ -101,6 +103,10 @@ def dicom_file_loader(
                 dataset = pydicom.dcmread(
                     a_file, force=True, stop_before_pixels=stop_before_pixels
                 )
+                # Forced reading accepts an empty or unrelated file, so look
+                # up the patient details before treating it as readable.
+                patient_id = dataset.PatientID
+                patient_name = _dcm_utilities.pretty_patient_name(dataset)
         except Exception as error:  # pylint: disable = broad-exception-caught
             # Record only the exception class, never the uploaded filename,
             # exception text, or traceback, which may contain patient details.
@@ -112,12 +118,6 @@ def dicom_file_loader(
             st.stop()
 
         datasets.append(dataset)
-
-    patient_id_filenames_map = collections.defaultdict(set)
-    patient_id_names_map = collections.defaultdict(set)
-    for dataset, a_file in zip(datasets, files):
-        patient_id = dataset.PatientID
-        patient_name = _dcm_utilities.pretty_patient_name(dataset)
         patient_id_filenames_map[patient_id].add(a_file.name)
         patient_id_names_map[patient_id].add(patient_name)
 

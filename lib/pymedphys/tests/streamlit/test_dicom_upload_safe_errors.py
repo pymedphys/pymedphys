@@ -14,6 +14,7 @@
 
 """Invalid DICOM uploads must not disclose filenames or decoder details."""
 
+import io
 import logging
 
 from pymedphys._imports import pytest
@@ -103,3 +104,49 @@ def test_failed_dicom_upload_omits_patient_details_and_logs_safe_diagnostic(
     assert diagnostics[0].exc_info is None
     assert sensitive_filename not in caplog.text
     assert sensitive_decoder_value not in caplog.text
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+@pytest.mark.parametrize("content", ["empty", "no-patient-id"])
+def test_upload_without_patient_details_stops_with_the_generic_error(
+    caplog, multiple, content
+):
+    from streamlit.testing.v1 import AppTest
+
+    from pymedphys._imports import pydicom
+
+    from pymedphys._experimental.streamlit.utilities.dicom import loader
+
+    # Forced reading accepts both as datasets, so the error comes later,
+    # when the loader looks up the patient details.
+    buffer = io.BytesIO()
+    if content == "no-patient-id":
+        dataset = pydicom.Dataset()
+        dataset.PatientName = "SYNTHETIC^MARKER"
+        pydicom.dcmwrite(buffer, dataset, implicit_vr=True, little_endian=True)
+
+    app = AppTest.from_function(
+        _dicom_upload_app,
+        kwargs={"accept_multiple_files": multiple},
+        default_timeout=30,
+    ).run()
+    with caplog.at_level(logging.WARNING, logger=loader.__name__):
+        app.file_uploader[0].upload(
+            "SYNTHETIC-PATIENT-12345.dcm",
+            buffer.getvalue(),
+            mime_type="application/dicom",
+        )
+        app.run()
+
+    assert not app.exception
+    assert [element.value for element in app.error] == [
+        "Unable to read the uploaded DICOM file. Decoder details are "
+        "withheld because they may contain patient information."
+    ]
+    assert CONTINUATION_MARKER not in [element.value for element in app.markdown]
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == loader.__name__
+    ] == ["DICOM upload decoding failed (AttributeError)"]
+    assert "SYNTHETIC" not in caplog.text

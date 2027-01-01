@@ -26,6 +26,7 @@ import subprocess
 import tempfile
 import threading
 import types
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
@@ -740,6 +741,23 @@ def test_receiver_retains_incoming_dose_when_stored_encoding_is_uncertain(
     copy = pydicom.dcmread(conflict)
     assert copy.file_meta.TransferSyntaxUID == event.context.transfer_syntax
     assert copy.PixelData == event.dataset.PixelData
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_receiver_reports_failure_when_the_stored_deflated_file_is_damaged(tmp_path):
+    listener = DicomListener(storage_directory=tmp_path)
+    event = _dose_event(pydicom.uid.DeflatedExplicitVRLittleEndian)
+    assert listener.on_c_store(event).Status == 0
+    (target,) = tmp_path.rglob("*.dcm")
+    damaged = target.read_bytes()[:-4]
+    target.write_bytes(damaged)
+    with pytest.raises(zlib.error):
+        pydicom.dcmread(target)
+
+    assert listener.on_c_store(event).Status == 0xA700
+    assert target.read_bytes() == damaged
+    assert list(target.parent.iterdir()) == [target]
 
 
 def _store_event(dataset):

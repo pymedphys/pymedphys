@@ -23,6 +23,7 @@ import sys
 import tempfile
 import time
 import uuid
+import zlib
 
 from pymedphys._imports import pydicom, pynetdicom
 
@@ -149,7 +150,13 @@ class DicomListener(DicomConnectBase):
         try:
             with redacted_pydicom_diagnostics():
                 self._store(event)
-        except (OSError, ValueError, RuntimeError, pydicom.errors.InvalidDicomError):
+        except (
+            OSError,
+            ValueError,
+            RuntimeError,
+            zlib.error,  # A damaged deflated file already at the destination.
+            pydicom.errors.InvalidDicomError,
+        ):
             # Do not pass a filesystem exception with its path to pynetdicom.
             logging.error("Could not store DICOM object. Check the storage directory.")
             status.ErrorComment = "SCP internal error - Unable to store file"
