@@ -80,17 +80,18 @@ any fallback.
 
 | PR changes | Selected checks, in addition to policy checks and pre-commit |
 |------------|-------------------------------------------------------------|
-| Known documentation prose, notebooks and rendered assets only | Documentation |
+| Documentation prose, notebooks, and rendered assets | Documentation. The four files checked by unit tests also select lint, type checks, and unit tests |
 | Package Python modules | Lint, type checks, unit tests, generated documentation and all security scans |
-| Python tests only | Lint, type checks, unit tests and all security scans |
+| Python tests only | Lint, type checks, unit tests, and all security scans. Inputs to the requirements matrix also select documentation |
 | Other CI configuration or any unclassified path | Every standard check: lint, type checks, unit tests, script tests, documentation and all security scans |
 | Dependency or build metadata (`pyproject.toml`, `uv.lock`, the exported requirements, `pyproject.hash`, `dependency-extra.txt`, `_version.py`), `ci.yml` or `.github/actions/` | Standard checks, plus integration and database tests and the dependency corpus |
-| `unit-tests.yml`, `_extras.py`, `_imports/` or `_vendor/` | Adds the dependency corpus (`_imports/` and `_extras.py` also add integration and database tests) |
+| `unit-tests.yml`, `run_test_parts.py`, `_extras.py`, `_imports/` or `_vendor/` | Adds the dependency corpus (`_imports/` and `_extras.py` also add integration and database tests) |
 | Reviewed `.github/scripts/` tooling | Standard checks, plus Windows/macOS tooling tests; `check_distributions.py` also selects packaging |
 | `examples/` | Adds doctests and example tests |
 | Modules with doctests | Adds doctests, example tests and slow regressions |
 | Slow-test modules | Adds slow tests |
-| Packaging filters (`.gitignore`, `.gitattributes`, `.hgignore`, including nested files) | Standard checks, plus packaging |
+| Packaging filters (`.gitignore`, `.gitattributes`, `.hgignore`, including nested files), bundled licences, and the DICOM notice | Standard checks, plus packaging |
+| `_dev/paths.py`, `_dev/propagate.py`, or `cli/dev.py` | Adds packaging and the generated-file check |
 | `integration-tests.yml`, unknown `.github/scripts/` tooling, or non-Python test fixtures | Adds every integration component |
 | Any path naming Mosaiq or a database (except documentation) | Adds database tests |
 | `conftest.py`, top-level package modules, or `_imports/`, `_data/`, `_utilities/` and `_base/` | Adds integration and database tests |
@@ -98,17 +99,23 @@ any fallback.
 | `full-test` label | Every check, the full unit-test matrix and the dependency corpus |
 | `database` label | Adds database tests |
 
-Only recognised documentation inputs under `lib/pymedphys/docs/` are exempt
-from Python checks; a Python file or new configuration format inside the docs
-tree is not exempt. The repository-root `docs` is a symlink to that directory,
+Unit tests check the installed description derived from `README.rst`, the acknowledgements
+in `users/background/dicom-deidentification.md`, the decisions in
+`contrib/info/deidentification-design.md`, and the contents list in
+`contrib/info/index.md`. In the other direction, the requirements matrix
+reads test citations. Changes to `tests/dicom/test_deidentify_*.py` and
+`tests/dev/test_deid_tables.py` therefore build the docs. The policy scan
+checks that every test module using `deid_requirement` selects that build.
+
+Python files and new configuration formats under `lib/pymedphys/docs/`
+keep the Python checks. The repository-root `docs` is a symlink to that directory,
 so git reports only the link itself, which selects every check that a changed
 path can select. A symlink or submodule is never exempt, whatever its name,
 because it can stand in for any content. Package modules still select
 documentation because autodoc and notebooks import them. The full OS/Python
 matrix runs nightly on `main`, on manual runs, on releases and on full-test
-PRs. Merge groups use the quick unit matrix and retain every integration
-check. Read the Docs publishes main documentation independently, as "Read the
-Docs" below describes.
+PRs. Merge groups use the quick unit matrix and leave the Windows and
+macOS tooling checks to PRs that select them and the nightly run. Read the Docs publishes main documentation independently.
 
 Integration tests, database tests and the full unit-test matrix are too costly
 for every PR. Apart from merge groups, nightly and manual runs and the labels,
@@ -123,8 +130,8 @@ The selector chooses the integration components independently and enables the
 `integration-tests` wrapper when any is selected. Shared package and test
 inputs, dependency metadata, shared CI configuration, and unknown tooling keep
 every component. Only an explicit `false` output skips a component; missing
-outputs retain coverage. Merge groups, nightly and manual runs, `full-test`,
-links and unverifiable diffs enable every component.
+outputs retain coverage. Nightly and manual runs, `full-test`, links, and
+unverifiable diffs enable every component.
 
 Unit runs skip the slow tests and never run doctests. `SLOW_TEST_FILES` and
 `DOCTEST_FILES` in `select_checks.py` list the package modules that apply the
@@ -153,7 +160,9 @@ whatever its result, and one run reports every result. The summary waits for
 pre-commit and fails when it fails. An auto-fix pushed with the bot's token
 starts a new run, which cancels the run for the superseded commit; either way,
 the summary fails until a fresh run passes on the new commit. The summaries
-reject any other unexpected skip. Integration jobs run alongside unit tests.
+reject unexpected skips and empty dependency results. If a summary has no
+results, check the dependencies declared for its job. Integration jobs run
+alongside unit tests.
 
 #### Draft pull requests
 
@@ -188,14 +197,18 @@ Runs pre-commit hooks for code formatting and basic checks.
 
 - **Features**:
   - Applies the configured hooks, including Ruff, actionlint, and offline zizmor
-  - Can push fixes on same-repository PRs when bot credentials are available
-  - Fork PR authors must apply and push their fixes themselves
+  - Runs the hooks once with read-only repository access. On a same-repository
+    PR with bot credentials, it commits tracked fixes and then requests an app
+    token to push that commit. CI must pass on the new commit
+  - On forks or without bot credentials, apply and push fixes locally
   - Caches pre-commit environments
   - Installs only the `pre-commit` dependency group, hash-checked from
     `uv.lock`, in its own step, without the project or its scientific
     dependencies. An installation failure therefore fails that step instead
     of being reported as a hook failure
   - Checks out the event's exact head commit before applying auto-fixes
+  - Disables repository hooks for the auto-fix commit and push. The steps
+    still share the runner and checkout
 
 #### `lint.yml`
 Dedicated linting workflow for code quality.
@@ -268,85 +281,52 @@ report as `junit-dependency-floors-<part>`. A
 failure fails the unit-test workflow and therefore the required CI or release
 summary.
 
-Every cell of the unit-test matrix runs in eight parts on eight runners, since
-a slow runner could take the 30-minute limit (60 minutes on Windows and for
-`corpus-runs`) to run the
-whole suite at once, the corpus modules together, or the rest of the suite. The workflow's
-`CORPUS_RUN_TESTS` lists the modules that run the synthetic collection through
-the engine, which take about half the suite's time, and `CT_DEFACING_RUN_TEST`,
-`CT_DEFACING_VARIANT_TEST`, `CT_DEFACING_REVIEW_TEST`, `CT_DEFACING_DOSE_TEST`, and
-`CORPUS_END_TO_END_P_Z_TEST` name the five of them that each run alone. The
-first four share the CT defacing runs, and their helpers in
-`tests/dicom/_ct_defacing_runs.py`: the variants module runs the head CT's
-variants (two defaced series in one Frame of Reference, two time points, a
-multi-frame series, and eyes drawn away from the globes), and compares each
-with the defaced run that the first module also reviews, so both make that
-run; the review module runs a target in the face block, Clean Pixel Data
-reviewed with the option, and an RT Dose that a block whose eyes disagree with
-the ROIs drawn cleaned; and the dose
-module runs an RT Dose with too much dose in the face block to set to zero,
-the reviewer's choice for it, and the RT Doses that cannot be placed or hold
-no grid. Each CT defacing run writes the whole synthetic collection beside the
-head, so each corpus file that is added lengthens all four parts. The fifth is the second half of the policies' end-to-end runs:
-`test_deidentify_corpus_end_to_end.py` runs each policy in
-`tests/dicom/corpus_runs` whose name begins with a letter from `a` to `o`
-through every check of a policy's run, and
-`test_deidentify_corpus_end_to_end_p_z.py` runs the others through the same
-checks. Each test of the second module calls the first module's test of the
-same name and cites the same requirements, so the requirements register names
-both, and a test there fails when a check of the first module has no
-counterpart in the second. The `ct-defacing` part runs
-`test_deidentify_ct_defacing_run.py`, the `ct-defacing-variants` part runs
-`test_deidentify_ct_defacing_variant_runs.py`, the `ct-defacing-reviews` part runs
-`test_deidentify_ct_defacing_review_runs.py`, the `ct-defacing-doses` part runs
-`test_deidentify_ct_defacing_dose_runs.py`, the `corpus-end-to-end-p-z` part
-runs `test_deidentify_corpus_end_to_end_p_z.py`, the `corpus-runs` part runs the
-other listed modules, with the first half of the policies' runs, the `deidentify-a-o` part runs every other
-`tests/dicom/test_deidentify_*.py` module whose name goes on with a letter from
-`a` to `o`, and the `others` part runs every other test by passing each module
-of the other parts to `--ignore`. One glob, `test_deidentify_[abcdefghijklmno]*.py`,
-gives `deidentify-a-o` its modules and `others` its ignores, so a new
-de-identification module runs in the part its name gives it, any other new
-module runs in `others` until it is listed, and every test runs in exactly one
-of the eight parts. The letters are listed rather than written as a range, which
-can match capitals under some locales. The cut at `p` halved the remaining
-time: on 7 November 2026, locally, the remaining modules' summed test time was
-1,133 seconds in `deidentify-a-o` and 1,167 seconds in `others`. A listed
-module that no longer exists, a module named to run alone that is not in the
-list, the same module named for two of the parts that run one alone, or an
-empty remaining corpus
-or `deidentify-a-o` selection fails every part before pytest starts, and a
-contract test checks that each listed module exists and is listed once. The
-five corpus parts and `deidentify-a-o` read no downloaded data, as the
-`pydicom-versions` job's de-identification tests do not, so they skip the data
-cache. Its key ends in the job's ID,
-so every part and cell of a job on one OS shares it, and a part that saved it
-without the data would leave the others re-downloading. Move a module between
-the corpus parts, or a group of runs between the three CT defacing modules,
-when the `--durations` reports show one part taking much longer than another;
-each CT defacing module makes the runs that its own tests review, so that no
-run is made in two, but for the defaced run that the variants are compared
-with. The corpus selection was split this way on 5 November 2026,
-when more Structured Reports in the synthetic corpus took the combined
-corpus part past 30 minutes on Ubuntu, the CT defacing runs were halved on
-6 November 2026, when they alone reached 30 minutes on Ubuntu, and the
-`others` part was halved on 7 November 2026, when it took 23 to 25 minutes on
-Ubuntu, and 29:38 at the dependency floors on a pull request. Move the cut to
-another letter when the `--durations` reports show one of these two parts
-taking much longer than the other. The policies' end-to-end runs take most of
-the corpus modules' time, more than any grouping of whole modules can balance,
-so they are halved by the first letter of each policy's name; change
-`FIRST_LETTERS` in `tests/dicom/corpus_runs/__init__.py` to move the cut when
-the `--durations` reports show `corpus-runs` and `corpus-end-to-end-p-z`
-drifting apart. The same cut halves the policies' runs in the `DICOM
-validation of de-identified output` job.
+Each OS and Python combination runs eight parts. Ubuntu and Windows use one
+job per part. Windows jobs and Ubuntu's `corpus-runs` have a 60-minute limit.
+Other Ubuntu parts have 30 minutes.
 
-The run at the dependency floors runs in the same eight parts. Each part
-retains its job limit (60 minutes for `corpus-runs`, 30 for the others), two
-pytest workers and the 900-second
-per-test limit. Only `others` uses the data cache. Every part that runs must
-upload its JUnit report and pass; the required summary continues to depend
-on the whole reusable unit-test workflow.
+On macOS, each Python version uses two jobs to limit competition for hosted
+runners. Each job runs four parts in sequence, in separate pytest processes
+with separate temporary directories and JUnit reports. Up to four of the six
+jobs run at once. If a test fails, the job runs the remaining parts and reports
+failure. Retrying a job repeats its four parts.
+
+| macOS job | Parts | Time limit |
+| --- | --- | --- |
+| `batch-a` | `corpus-runs`, `ct-defacing`, `ct-defacing-doses`, `ct-defacing-reviews` | 150 minutes |
+| `batch-b` | `corpus-end-to-end-p-z`, `others`, `deidentify-a-o`, `ct-defacing-variants` | 120 minutes |
+
+`.github/scripts/run_test_parts.py` partitions tests for the main matrix,
+the dependency floors, and the `dicom` extra. Its `CORPUS` mapping groups
+the modules that run the synthetic collection through the engine.
+
+- The four CT defacing parts cover the reference head, variants including
+  multi-frame images and multiple time points, review decisions, and RT Dose
+  cases. The helpers in `tests/dicom/_ct_defacing_runs.py` build the runs
+  for each module. Only the reference defaced run used to compare variants
+  is built twice.
+- `corpus-runs` includes the first half of the policies' end-to-end tests.
+  `corpus-end-to-end-p-z` runs the second half. The two modules exercise
+  the same checks and cite the same requirements. A regression test
+  requires a counterpart in the second module for each test in the first.
+- `deidentify-a-o` takes the remaining modules matching the case-sensitive
+  glob `tests/dicom/test_deidentify_[a-o]*.py`.
+- `others` runs the rest of the suite, or the rest of `tests/dicom` for
+  the narrow extra. It passes the files assigned to every other part to
+  `--ignore`, so new modules run automatically. Only this part needs the
+  data cache. On macOS, `batch-b` restores it.
+
+Before pytest starts, the runner rejects missing or duplicate corpus modules
+and empty dedicated parts. To rebalance the parts, compare their
+`--durations` reports. Adjust the glob in `run_test_parts.py` to move
+modules between `deidentify-a-o` and `others`. Change `FIRST_LETTERS` in
+`tests/dicom/corpus_runs/__init__.py` to adjust the policy split. That split
+also divides the DICOM validator jobs.
+
+At the dependency floors, each selected part has two pytest workers and a
+900-second limit per test. The job limit is 60 minutes for `corpus-runs`
+and 30 minutes for the others. Every selected part must pass and upload its
+JUnit report for the required summary to succeed.
 
 #### The dependency corpus
 
@@ -362,7 +342,7 @@ of `unit-tests.yml` (default true) therefore decides whether they run, and
 
 - the nightly and manual runs, releases, `full-test` pull requests, and pull
   requests that change dependency or build metadata, `ci.yml`,
-  `unit-tests.yml`, `.github/actions/`, `_extras.py`, `_imports/` or
+  `unit-tests.yml`, `run_test_parts.py`, `.github/actions/`, `_extras.py`, `_imports/` or
   `_vendor/` run them; so do links and unverifiable diffs;
 - merge groups and other pull requests run only the `deidentify-a-o` and
   `others` parts of both jobs, so the de-identification modules outside the
@@ -379,18 +359,17 @@ it is one of the reviewed packages whose features work without it
 request that changes what is installed runs the whole corpus at the floors and
 with the extra alone before it merges.
 
-Each cell's parts upload their reports as `junit-py<python>-<part>-<os>`, such
-as `junit-py3.14-corpus-runs-ubuntu-latest`, which the release's
-`junit-*-latest-*` pattern leaves out, since `-latest` ends them. Once the
-unit-test matrix has finished, even after failed tests, the `combined-report`
-job combines each cell's parts into `junit-<os>-<python>`, such as
-`junit-ubuntu-latest-3.14`, the report that the release's requirements matrix
-reads for that environment. It writes no report for a cell if one of its
-parts' reports is missing or a test case ran in two parts. Since every cell
-runs eight jobs, a full-matrix run starts twenty-four macOS unit-test jobs, and GitHub
-runs at most five macOS jobs at once on its Free, Pro, and Team plans, so some
-parts may queue for a runner; the queue does not count towards a job's time
-limit.
+Ubuntu and Windows upload one report per artefact, named
+`junit-py<python>-<part>-<os>`. Each macOS artefact, such as
+`junit-py3.14-batch-a-macos-latest`, contains four individually named XML files.
+The release's `junit-*-latest-*` pattern excludes both forms.
+
+The `combined-report` job combines all eight files for each environment,
+including failures and skips, into `junit-<os>-<python>`. The release's
+requirements matrix reads these combined reports. A missing file, a part
+without an executed test, or a test case in two parts fails the job.
+The dependency floors and narrow extras check their own reports for
+executed tests because they have no combined report.
 
 The `pydicom-versions` job runs the de-identification tests (the
 `test_deidentify_*` modules in `tests/dicom` and `tests/dev/test_deid_tables.py`,
@@ -446,6 +425,11 @@ quick and full matrices.
 
 ### Extended Workflows (Conditional)
 
+The slow, database, and DICOM validator jobs pair each opt-in flag with its
+pytest marker expression, for example `--slow -m slow`. The flag enables the
+tests and the expression deselects unrelated cases before workers schedule
+them. An empty selection fails the job.
+
 #### `integration-tests.yml`
 Comprehensive testing beyond unit tests.
 
@@ -494,7 +478,7 @@ SQL Server integration tests for Mosaiq database functionality.
   that the extra holds everything `pymedphys.mosaiq` needs
 
 #### `docs.yml`
-Builds documentation on PRs that change documentation sources, package modules, or any unclassified input. It is the only documentation check on pull requests.
+Builds documentation on PRs that change documentation sources, requirements matrix inputs, package modules, or any unclassified input. It is the only documentation check on pull requests.
 
 - **HTML build**: Sphinx warnings and unexpected notebook errors fail the build.
   The executed-notebook store (`_build/.jupyter_cache`) is cached between runs
@@ -537,7 +521,9 @@ Publishes to PyPI behind quality gates.
 - **After publishing**: `verify-published` installs the wheel and the sdist
   from PyPI, separately on Linux, Windows, and macOS, with
   `check_distributions.py --published`, and requires both to match the files
-  built in the run. `test-published` runs alongside it on each OS: it repeats
+  built in the run. The verifier refuses an incomplete PyPI index reply or
+  a JSON listing over 4 MiB. Check the index before retrying a failed
+  verification. `test-published` runs alongside it on each OS. It repeats
   that verification in its own fresh environments, adds the `user` and `tests`
   extras to the published wheel's environment, and runs the test suite
   (`--tests`), with dependencies resolved afresh from PyPI rather than from
@@ -759,7 +745,12 @@ Courtesy of the U.S. National Library of Medicine.
   `.github/scripts/fetch_idc_series.py`, and runs
   `python -m pymedphys._dicom.deidentify.face_validation_command visible-human`,
   which refuses the set unless each series' file count and digest are those
-  that the check pins. Its job can only read the repository
+  that the check pins. Each listing page may contain up to 8 MiB of XML.
+  The downloader checks all filenames before it downloads any files of
+  that series. A refused series can be retried on its own with the same
+  output directory. Use a fresh one after a partial download, or to
+  restart the whole set, since a series that is already there is refused.
+  Its job can only read the repository
 - **Results**: the job summary shows `face-validation-vhp.md`, and the
   `face-validation-vhp-results` artefact, kept for 90 days, holds it with
   `face-validation-vhp.json`, `commit.txt`, and renders of each head.
@@ -916,12 +907,29 @@ full, with crops.
   report with PNG previews under `phantoms/`, its index and
   `ATTRIBUTION.md`, the selection's counts, and `commit.txt`
 
+### Benchmark output
+
+Run the benchmark wrapper in a private directory and keep standard error
+private. With `--private-stdout`, `run_redacted.py` applies mode `0600` to
+new and reused files on POSIX. On Windows, restrict access to the directory.
+Where the system supports `O_NOFOLLOW`, the output file cannot be a
+symbolic link. A refusal containing text produces a fixed notice and status
+1. Diagnose it locally without posting the private files.
+
 ### AI Assistance
 
 #### `claude.yml`
 Claude Code integration for automated code assistance.
 
-- **Triggers**: Comments with `@claude` mention
+A mention of `@claude` can start the job on an issue being opened or
+assigned, a new issue or review comment, or a submitted review. The author
+of the issue, comment, or review must have the GitHub association `OWNER`,
+`MEMBER`, or `COLLABORATOR`. On assignment this is the original issue
+author, who can differ from the person assigning it. The pinned action
+separately checks that the human triggering the workflow has write or
+admin access before starting a session. A maintainer can make a request
+in a new comment on an outside contributor's issue.
+
 - **Capabilities**: Code review, issue analysis, and commits to a branch with a link to open the pull request; it cannot change `.github/workflows/`
 - **Tools**: The action's defaults: file operations in the workspace, and git commits and pushes through the action's wrapper. It does not run tests or other repository code; CI tests the commits it pushes
 
@@ -1022,7 +1030,8 @@ group, hourly, and on demand, and cancels every queued or in-progress
 `ci.yml` and `security.yml` run of a merge group whose branch no longer
 exists. Its one job holds `actions: write`, which no other workflow has. It
 keeps any run whose branch lookup fails, and cancels nothing if it cannot see
-`main`.
+`main`. Only the initial API request carries the cleanup credential. If a
+redirect needs authentication, check the configured endpoint.
 
 ## Main Branch Workflow
 

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -22,16 +24,68 @@ def convert_patient_name_from_split(last_name, first_name):
 def convert_patient_name(original_patient_name):
     original_patient_name = str(original_patient_name)
 
+    # "=" separates the alphabetic, ideographic, and phonetic component groups
+    # of a DICOM Person Name (DICOM PS3.5 Section 6.2.1.2). Only the
+    # alphabetic group is split into names.
+    original_patient_name = original_patient_name.partition("=")[0]
+
     if "^" in original_patient_name:
         patient_split = original_patient_name.split("^")
     elif ", " in original_patient_name:
         patient_split = original_patient_name.split(", ")
     else:
         raise ValueError(
-            "Expected input to be either LASTNAME^FIRSTNAME or LASTNAME, FIRSTNAME."
+            "Expected input to be either "
+            "LASTNAME^FIRSTNAME or LASTNAME, FIRSTNAME. "
+            "Only the alphabetic component group of a DICOM Person Name, "
+            "before any '=', is used."
         )
 
     # TODO: In the future it would be "nice" to handle multiple names here
     patient_name = convert_patient_name_from_split(*patient_split[0:2])
 
     return patient_name
+
+
+NO_PATIENT_NAME_LABEL = "(no patient name)"
+
+
+def _has_family_or_given_name(group):
+    # A middle name, prefix, or suffix alone would format as just ", ".
+    separator = "^" if "^" in group else ", "
+    return any(part.strip() for part in group.split(separator, 2)[:2])
+
+
+def convert_dicom_patient_name_for_display(person_name):
+    """Format a DICOM Person Name as a label, whatever component groups it has.
+
+    Prefer the alphabetic group, including a family name on its own.
+    DICOM PS3.5 Section 6.2.1.2 permits an absent alphabetic group.
+    Ignore groups with neither a family nor a given name. If the alphabetic
+    group is unusable, prefer a later group with a caret, then the first
+    remaining family name. Use a placeholder if none qualifies.
+
+    Parameters
+    ----------
+    person_name
+        The Person Name value, converted with ``str``.
+
+    Returns
+    -------
+    str
+        The label. It never raises for a Person Name, so that a plan with an
+        unusual name still loads.
+    """
+    alphabetic, *other_groups = str(person_name).split("=")
+    if _has_family_or_given_name(alphabetic):
+        try:
+            return convert_patient_name(alphabetic)
+        except ValueError:
+            return alphabetic.strip().upper()
+
+    groups = [group for group in other_groups if _has_family_or_given_name(group)]
+    for group in groups:
+        if "^" in group:
+            return convert_patient_name(group)
+
+    return groups[0].strip().upper() if groups else NO_PATIENT_NAME_LABEL
