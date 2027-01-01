@@ -602,13 +602,23 @@ def test_narrow_integer_positions_shift_and_step_like_floats():
     np.testing.assert_array_equal((unsigned - 1).x, [-1, 0, 1])
 
 
-def test_narrow_integer_positions_normalise_and_align_like_floats():
+def test_narrow_integer_positions_normalise_like_floats():
     x = np.arange(60, 111, 5)
     dose = [0, 0, 50, 100, 101, 102, 103, 100, 50, 0, 0]
     narrow, wide = (Profile(x=x.astype(dtype), y=dose) for dtype in (np.int8, float))
     np.testing.assert_array_equal(narrow.make_normal_x().x, wide.make_normal_x().x)
-    target = wide - 5
-    np.testing.assert_allclose(narrow.align_to(target).x, wide.align_to(target).x)
+
+
+def test_narrow_integer_positions_align_to_the_shifted_target():
+    x = np.arange(-50, 51, 10)
+    dose = [0, 0, 50, 100, 101, 102, 103, 100, 50, 0, 0]
+    target = Profile(x=x - 10.0, y=dose)
+    aligned = Profile(x=x.astype(np.int8), y=dose).align_to(target)
+    # The search reaches 3 * 50, which is -106 in int8. The best match is
+    # the sum of the squared doses, without flipping.
+    assert np.dot(dose, dose) == 56214
+    np.testing.assert_array_equal(aligned.x, target.x)
+    np.testing.assert_array_equal(aligned.y, dose)
 
 
 @pytest.mark.parametrize("shift_cm", [0, -5], ids=["half-beam", "centred"])

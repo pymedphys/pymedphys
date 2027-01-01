@@ -554,9 +554,11 @@ class Profile:
         -----
         Points of greatest positive and greatest negative gradient. Each
         edge is one of the sample positions, so their midpoint can differ
-        from the true field centre. The difference is up to half the sample
-        spacing for evenly spaced samples without noise. It can be larger
-        with uneven spacing, or if the profile has other steep gradients.
+        from the true field centre. In tests with evenly spaced samples, no
+        noise, and both edges well inside the profile, the difference was at
+        most half the sample spacing. It can be larger if an edge is near the
+        end of the profile, if the spacing is uneven, or if the profile has
+        other steep gradients.
 
         Returns
         -------

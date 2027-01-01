@@ -361,9 +361,10 @@ and the mean.
 [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
 
 **A symmetric field can still appear asymmetric.** Each detected edge is
-a sample position, so the field centre can be wrong. With evenly spaced
-samples and no noise, the error is up to half the sample spacing. Uneven
-spacing or other steep gradients can make it larger. In synthetic
+a sample position, so the field centre can be wrong. In tests with evenly
+spaced samples, no noise, and both edges well inside the scan, the error
+was at most half the sample spacing. An edge near the end of the scan,
+uneven spacing, or other steep gradients can make it larger. In synthetic
 symmetric flat fields with a penumbra of about 5 mm (20% to 80%), the
 worst false symmetry value for a 5 cm field was 3.3% at 1 mm spacing and
 8.6% at 2.5 mm. For a 10 cm field it was below 0.2% at both spacings.
