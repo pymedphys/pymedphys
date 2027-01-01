@@ -1541,9 +1541,6 @@ against known shapes.
 We thank the contributors whose work came together in
 [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880).
 
-- [Vishu](https://github.com/httpsVishu) reported that electron insert
-  widths could be too small, and replaced the random search.
-  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527)
 - [Jeffrey D. Cooney](https://github.com/jdotc1) kept summed RT Dose
   downloads out of shared static files and uploaded filenames out of
   error messages in the dose summation app.
@@ -1632,8 +1629,11 @@ selection and checks, and made exports and upload errors safer.
 - [Vishu](https://github.com/httpsVishu) made the spline bounds explicit
   for both adjusted fits in `calculate_deformability`. The bounds match
   those SciPy inferred in 0.41.0 from the data and the test point.
-  The initial fit already used these bounds.
-  [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255)
+  The initial fit already used these bounds. Vishu also reported that
+  electron insert widths could be too small, and replaced the random search.
+  [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255),
+  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527),
+  [PR #2914](https://github.com/pymedphys/pymedphys/pull/2914)
 - Jeffrey D. Cooney added checks on the files Pinnacle reads and
   writes when exporting images.
   [PR #2805](https://github.com/pymedphys/pymedphys/pull/2805),
