@@ -87,9 +87,9 @@ class Profile:
         """
         if len(self.x) < 2:
             return None
-        return scipy.interpolate.interp1d(
-            self.x, self.y, bounds_error=False, fill_value=0.0
-        )
+        # Small integer types could wrap when the interpolator subtracts positions.
+        x = np.asarray(self.x, dtype=float)
+        return scipy.interpolate.interp1d(x, self.y, bounds_error=False, fill_value=0.0)
 
     def __len__(self):
         """# data points"""

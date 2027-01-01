@@ -557,6 +557,20 @@ def test_integer_positions_give_the_same_umbra_and_symmetry_as_floats(
         assert np.isclose(profile.get_symmetry(), 0, atol=1e-9)
 
 
+@pytest.mark.parametrize("step", [1, -1], ids=["ascending", "descending"])
+@pytest.mark.parametrize("dtype", [np.int8, np.int16, np.float64])
+def test_wide_gap_between_integer_positions_does_not_wrap(dtype, step):
+    # The gap from -64 to 64 is 128, which wraps to -128 in int8. Every dose
+    # in the central 80% (-80 to 80) is 100, so the symmetry is zero.
+    x = [-110, -105, -100, -95, -75, -70, -64, 64, 70, 75, 95, 100, 105, 110]
+    y = [0, 0, 50, 100, 100, 100, 100, 100, 100, 100, 100, 50, 0, 0]
+    profile = Profile(x=np.array(x, dtype=dtype)[::step], y=np.array(y)[::step])
+    assert sorted(profile.get_edges()) == [-100, 100]
+    assert profile.get_symmetry() == pytest.approx(0)
+    assert profile.get_y(0) == pytest.approx(100)
+    assert profile.x.dtype == dtype
+
+
 @pytest.mark.parametrize("shift_cm", [0, -5], ids=["half-beam", "centred"])
 @pytest.mark.parametrize("step", [1, -1], ids=["ascending", "descending"])
 def test_mirror_dose_between_samples(shift_cm, step):
