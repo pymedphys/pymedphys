@@ -76,12 +76,20 @@ class Profile:
         self.x = np.array(x)
         self.y = np.array(y)
         self.meta = meta
+
+    @property
+    def interp(self):
+        """Linear interpolator of the current positions and doses.
+
+        Built on each access, so that it follows any change to the arrays.
+        The dose is zero outside the profile. None if there are fewer than
+        two samples.
+        """
         if len(self.x) < 2:
-            self.interp = None
-        else:
-            self.interp = scipy.interpolate.interp1d(
-                self.x, self.y, bounds_error=False, fill_value=0.0
-            )
+            return None
+        return scipy.interpolate.interp1d(
+            self.x, self.y, bounds_error=False, fill_value=0.0
+        )
 
     def __len__(self):
         """# data points"""
@@ -128,16 +136,16 @@ class Profile:
 
     def __sub__(self, other):
         """shift left"""
-        self.x -= other
-        return Profile(x=self.x, y=self.y, meta=self.meta)
+        new_x = self.x - other
+        return Profile(x=new_x, y=self.y, meta=self.meta)
 
     __rsub__ = __sub__
     __isub__ = __sub__
 
     def __mul__(self, other):
         """scale y"""
-        self.y *= other
-        return self
+        new_y = self.y * other
+        return Profile(x=self.x, y=new_y, meta=self.meta)
 
     __rmul__ = __mul__
     __imul__ = __mul__
@@ -729,9 +737,7 @@ class Profile:
         centre, _ = self._edge_centre_and_half_width()
         umbra = self.slice_umbra()
         dose = umbra.y
-        # A new profile interpolates the current positions and doses, which
-        # an in-place scaling or shift leaves out of step with self.interp.
-        mirrored = Profile(self.x, self.y).get_y(2 * centre - umbra.x)
+        mirrored = self.get_y(2 * centre - umbra.x)
         return max(np.abs(np.subtract(dose, mirrored) / np.average(dose)))
 
     def make_symmetric(self):
@@ -747,12 +753,13 @@ class Profile:
         """
 
         reflected = Profile(x=-self.x[::-1], y=self.y[::-1])
+        interp, reflected_interp = self.interp, reflected.interp
 
         step = self.get_increment()
         new_x = np.arange(min(self.x), max(self.x), step)
         new_y = [self.y[0]]
         for n in new_x[1:-1]:  # AVOID EXTRAPOLATION
-            new_y.append(0.5 * self.interp(n) + 0.5 * reflected.interp(n))
+            new_y.append(0.5 * interp(n) + 0.5 * reflected_interp(n))
         new_y.append(reflected.y[0])
 
         return Profile(x=new_x, y=new_y, meta=self.meta)

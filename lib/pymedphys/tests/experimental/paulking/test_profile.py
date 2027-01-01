@@ -483,7 +483,7 @@ def test_symmetry_pairs_points_about_field_centre():
 
 
 @pytest.mark.parametrize("tilt", [0, 0.1], ids=["symmetric", "tilted"])
-def test_symmetry_is_unchanged_by_scaling_the_dose_in_place(tilt):
+def test_symmetry_is_unchanged_by_scaling_the_dose(tilt):
     # Scaling changes the dose but not the shape, so a symmetric field stays
     # symmetric and a tilted one keeps its symmetry, which is not zero.
     profile = Profile(x=X_CM, y=flat_field(X_CM, -2, 2) * (1 + tilt * X_CM))
@@ -495,12 +495,47 @@ def test_symmetry_is_unchanged_by_scaling_the_dose_in_place(tilt):
 
 
 def test_symmetry_of_a_profile_kept_after_make_centered():
-    # make_centered moves the original's positions as well as returning a
-    # shifted profile, and the original must still compare mirrored points.
+    # make_centered returns a shifted profile. Both it and the original must
+    # compare mirrored points.
     profile = Profile(x=X_CM, y=flat_field(X_CM, -4.5, 5.5))
     centred = profile.make_centered()
     assert np.isclose(centred.get_symmetry(), 0, atol=1e-9)
     assert np.isclose(profile.get_symmetry(), 0, atol=1e-9)
+
+
+def test_scaling_and_shifting_leave_the_source_unchanged():
+    source = Profile(x=[0.0, 1.0, 2.0], y=[0.0, 10.0, 30.0])
+    scaled, shifted = source * 2, source - 1
+
+    # Halfway between 10 and 30 the dose is 20, and doubling gives 40.
+    assert np.isclose(scaled.get_y(1.5), 40)
+    np.testing.assert_allclose(scaled.make_normal_y(x=1).y, [0, 1, 3])
+    np.testing.assert_allclose(shifted.x, [-1, 0, 1])
+    assert np.isclose(shifted.get_y(0.5), 20)
+
+    np.testing.assert_allclose(source.x, [0, 1, 2])
+    np.testing.assert_allclose(source.slice_segment().y, [0, 10, 30])
+    assert np.isclose(source.get_y(1.5), 20)
+
+
+def test_interpolation_follows_assigned_doses():
+    profile = Profile(x=[0.0, 1.0, 2.0], y=[0.0, 10.0, 30.0])
+    profile.y = np.array([0.0, 20.0, 60.0])
+    assert np.isclose(profile.get_y(1.5), 40)
+
+
+@pytest.mark.parametrize("method", ["slice_penumbra", "slice_shoulders", "slice_tails"])
+def test_edge_slices_after_scaling_and_centring(method):
+    x, y = X_CM, flat_field(X_CM, -4.5, 5.5)
+    source = Profile(x=x, y=y)
+    centred = (source * 2).make_centered()
+    # The edges are at -4.5 and 5.5 cm, so centring shifts x by 0.5 cm.
+    for profile, new_x, new_y in ((centred, x - 0.5, 2 * y), (source, x, y)):
+        expected = getattr(Profile(x=new_x, y=new_y), method)()
+        for actual, side in zip(getattr(profile, method)(), expected):
+            assert len(actual) > 0
+            np.testing.assert_allclose(actual.x, side.x, atol=1e-9)
+            np.testing.assert_allclose(actual.y, side.y, atol=1e-9)
 
 
 @pytest.mark.parametrize(

@@ -185,6 +185,19 @@ scale of individual changes.**
   For nine central unsigned byte values from 96 to 104 in steps of
   one, the reported difference fell from 254% to 8% of the mean.
   [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
+- **Scaled or shifted beam profiles.** If you scaled an experimental
+  `Profile` with `*`, repeat later results from `get_y`, `get_x`,
+  `slice_segment`, `slice_penumbra`, `slice_shoulders`, `slice_tails`,
+  `resample_x`, `resample_y`, `make_normal_y`, and `make_symmetric`. In
+  0.41.0 these still read the unscaled doses. For example, doubling a
+  profile and then normalising it to 1 gave 2. Repeat the same results, and
+  any `align_to` that used the profile as its target, if you kept using a
+  profile after subtracting a shift from it or calling `make_centered` on
+  it. Its positions moved but its interpolated doses did not. Its edges and
+  central region were also reported at the shifted positions. The profile
+  that those two returned was correct. Scaling and shifting now return a
+  new profile and leave the original unchanged.
+  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
 - **Grid queries.** Subtract a common integer origin before building a
   grid or querying it when positions exceed the exact range of float64.
   `sel`, `sample`, and `interp` reject integer or extended-precision queries
