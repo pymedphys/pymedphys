@@ -940,6 +940,29 @@ def test_simultaneous_transfers_keep_both_distinct_datasets(
 
 
 @pytest.mark.pydicom
+def test_listener_resolves_only_folders_that_exist(tmp_path, test_dataset, monkeypatch):
+    # On Windows, resolving a path while another transfer creates it can return
+    # it in a different form. The listener then refused one of two transfers
+    # for the same new patient.
+    resolve = pathlib.Path.resolve
+    missing = []
+
+    def record_missing(path, strict=False):
+        if not path.exists():
+            missing.append(path)
+        return resolve(path, strict=strict)
+
+    monkeypatch.setattr(pathlib.Path, "resolve", record_missing)
+    listener = DicomListener(storage_directory=tmp_path / "new" / "storage")
+    changed = deepcopy(test_dataset)
+    changed.Manufacturer = "Changed"
+    for dataset in (test_dataset, changed):
+        assert listener.on_c_store(_store_event(dataset)).Status == 0
+    assert len(list(tmp_path.rglob("orphan/*"))) == 1
+    assert not missing
+
+
+@pytest.mark.pydicom
 @pytest.mark.usefixtures("pydicom_behaviour")
 @pytest.mark.parametrize(
     "condition", ["collision", "unreadable", "disk full", "cannot install"]
