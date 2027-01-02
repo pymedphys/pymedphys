@@ -8,6 +8,38 @@ Pinnacle Export Tool
 
    For the Python library interface, see :doc:`../lib/pinnacle`.
 
+Selecting a plan
+----------------
+
+``--plan`` takes the name of one plan. Without it, the command exports the
+first plan that the ``Patient`` file lists, and says which. If no plan has
+the given name, or several do, it exports nothing and stops with status 1.
+An empty name, ``--plan ""``, selects a plan only if exactly one has no name.
+
+Listing and export check every plan identifier before loading plans,
+including when you request one by name. A missing or empty identifier,
+an unsafe filename character, a trailing period or space, a duplicate
+identifier (ignoring case), or a linked plan directory can stop the
+command with a ``ValueError``. The folder name uses the identifier exactly
+as the ``Patient`` file writes it. The eight public Pinnacle 16.0 exports
+that were checked number their plans 0, 1, 2, and so on. Python reads such
+numbers as integers, as before. Any other
+unquoted spelling, such as ``010`` or ``true``, is kept as text and names a
+folder spelled the same way. Use ordinary
+``Plan_<id>`` directories and keep the export unchanged while reading it.
+The check covers selecting the plan folder. Use a trusted export without
+linked data files inside it. If the layout is uncertain, obtain a fresh
+export and check the plan identity and contents against the original.
+
+Using a TAR archive
+-------------------
+
+The command keeps a temporary copy of the extracted files during listing
+or export. It removes the copy on return, early exit, or exception.
+Protect the temporary directory and check for leftover copies from older
+runs or abrupt termination. Keep the original archive for any repeat
+export.
+
 Selecting image series
 ----------------------
 

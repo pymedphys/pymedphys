@@ -17,6 +17,7 @@
 import io
 import logging
 import tarfile
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock
@@ -32,13 +33,18 @@ PATIENT_CONTENTS = b"Synthetic patient fixture\n"
 @pytest.fixture(name="archive_cli")
 def fixture_archive_cli(tmp_path, monkeypatch):
     """Isolate the extraction directory and the downstream Pinnacle parser."""
-    context = SimpleNamespace(directory=tmp_path / "extracted", exporter=Mock())
-    context.directory.mkdir()
+    context = SimpleNamespace(directory=None, exporter=Mock())
+
+    def temporary_directory(*, prefix):
+        temporary = tempfile.TemporaryDirectory(prefix=prefix, dir=tmp_path)
+        context.directory = Path(temporary.name)
+        return temporary
+
     monkeypatch.setattr(pinnacle_cli, "PinnacleExport", context.exporter)
     monkeypatch.setattr(
         pinnacle_cli,
         "tempfile",
-        SimpleNamespace(mkdtemp=lambda: str(context.directory)),
+        SimpleNamespace(TemporaryDirectory=temporary_directory),
     )
 
     logger = logging.getLogger(pinnacle_cli.__name__)
@@ -71,12 +77,18 @@ def test_tar_patient_directory_reaches_exporter(tmp_path, archive_cli, member_na
     archive = tmp_path / "patient.tar"
     _write_archive(archive, tarfile.TarInfo(member_name))
 
+    def check_extracted_file(path, _logger):
+        assert (Path(path) / "Patient").read_bytes() == PATIENT_CONTENTS
+        return archive_cli.exporter.return_value
+
+    archive_cli.exporter.side_effect = check_extracted_file
+
     with pytest.raises(SystemExit) as exit_info:
         _list_archive(archive)
 
     assert exit_info.value.code is None
     patient_directory = archive_cli.directory / Path(member_name).parent
-    assert (patient_directory / "Patient").read_bytes() == PATIENT_CONTENTS
+    assert not archive_cli.directory.exists()
     archive_cli.exporter.assert_called_once_with(str(patient_directory), ANY)
     archive_cli.exporter.return_value.log_trial_names.assert_called_once_with()
     archive_cli.exporter.return_value.log_images.assert_called_once_with()
@@ -107,4 +119,4 @@ def test_members_outside_destination_are_refused(tmp_path, archive_cli, member_t
 
     assert outside.read_bytes() == b"Keep this file unchanged"
     archive_cli.exporter.assert_not_called()
-    assert not (archive_cli.directory / "patient" / "link").exists()
+    assert not archive_cli.directory.exists()
