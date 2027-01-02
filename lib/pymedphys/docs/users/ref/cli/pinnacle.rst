@@ -8,6 +8,81 @@ Pinnacle Export Tool
 
    For the Python library interface, see :doc:`../lib/pinnacle`.
 
+Selecting a plan
+----------------
+
+``--plan`` takes the name of one plan. Without it, the command exports the
+first plan that the ``Patient`` file lists, and says which. If no plan has
+the given name, or several do, it exports nothing and stops with status 1.
+An empty name, ``--plan ""``, selects the plan whose name is written as an
+empty one. It doesn't select a plan that has no name.
+``--trial`` works in the same way within the selected plan. Without it, the
+command exports the plan's first trial.
+Write each name as ``--list`` shows it. Names are read as the export writes
+them, except that ``\"`` is read as a quote and ``\\`` as one backslash.
+``--list`` shows ``(no name)`` for a missing name and ``(empty name, "")``
+for an empty one, and puts a name that is written like one of these in quotes.
+
+The command reads a file only if its layout is clear. It stops if a line has two
+statements, an object or a text isn't complete, an object other than a list
+repeats a name with another value, or there is other content between two trials.
+
+The plan's name becomes the label of the RT Structure Set and RT Plan. DICOM
+allows these labels 16 characters, two of which the RT Plan uses for ``.0``. If
+the name has more than 14 characters, is empty or missing, or contains a
+backslash or a control character, the label has the number of the plan's folder,
+for example ``Folder 3`` for ``Plan_3``, and a warning says so. The RT Plan Name
+then holds the whole name, if it has up to 64 characters that DICOM allows
+there, and so does the Structure Set Description, with up to 1,024. If the
+number has more than seven characters, the command stops.
+
+Such a label isn't always unique. Another plan can have the name ``Folder 3``, and
+another patient's export can have a ``Plan_3``. If a program shows only labels,
+check the patient and the whole name before you pick a plan.
+
+The patient's comment becomes the Study Description, with up to 64 characters,
+and the RT Plan Description, with up to 1,024. One that DICOM can't hold there is
+left out, and a warning says so.
+
+Other names, identifiers, and descriptions are checked by their kind. A short
+one, such as the patient ID or the machine's name, can't have a backslash, a tab,
+or a line break. A long one, such as a beam's description, can. Each kind has a
+longest length: 16 characters for the machine's name, 64 for the patient ID, and
+64 for each group of a person's name, with the ``=`` that ends it and any space
+that DICOM adds. The type of a structure, such as ``Organ``, is written in
+capitals. If DICOM can't hold one of these, the command stops without writing that
+object, and names the DICOM attribute. Numbers aren't checked in this way.
+
+If the birth date, or the date and time of the trial, isn't written as year,
+month, and day, it is left out, and a warning says so.
+
+A plan can have several machines. If two records have the name and version that a
+beam uses, and they differ, the RT Plan isn't written.
+
+Listing and export check every plan identifier before loading plans,
+including when you request one by name. A missing or empty identifier,
+an unsafe filename character, a trailing period or space, a duplicate
+identifier (ignoring case), or a linked plan directory can stop the
+command with a ``ValueError``. The folder name uses the identifier exactly
+as the ``Patient`` file writes it. The eight public Pinnacle exports
+that were checked number their plans 0, 1, 2, and so on. Python reads such
+numbers as integers, as before. Any other
+unquoted spelling, such as ``010`` or ``true``, is kept as text and names a
+folder spelled the same way. Use ordinary
+``Plan_<id>`` directories and keep the export unchanged while reading it.
+The check covers selecting the plan folder. Use a trusted export without
+linked data files inside it. If the layout is uncertain, obtain a fresh
+export and check the plan identity and contents against the original.
+
+Using a TAR archive
+-------------------
+
+The command keeps a temporary copy of the extracted files during listing
+or export. It removes the copy on return, early exit, or exception.
+Protect the temporary directory and check for leftover copies from older
+runs or abrupt termination. Keep the original archive for any repeat
+export.
+
 Selecting image series
 ----------------------
 

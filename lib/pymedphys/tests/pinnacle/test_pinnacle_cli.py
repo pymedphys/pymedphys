@@ -184,8 +184,11 @@ def test_pinnacle_cli_missing_trial(data, tmp_path):
             + ["-o", output_path, "-t", "nonexistenttrial", pinn_dir.as_posix()]
         )
 
-        cli_output = str(subprocess.check_output(command))
-        assert "No Trial: nonexistenttrial found in Plan" in cli_output
+        result = subprocess.run(
+            command, stdout=subprocess.PIPE, check=False, encoding="utf-8"
+        )
+        assert result.returncode == 1
+        assert "No Trial: nonexistenttrial found in Plan" in result.stdout
 
 
 @pytest.mark.slow

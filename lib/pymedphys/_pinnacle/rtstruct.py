@@ -52,7 +52,15 @@ from pymedphys._pinnacle.pinnacle_exceptions import MissingCTImageError
 from pymedphys._dicom.compat import ensure_transfer_syntax, format_decimal_string
 
 from ._geometry import _patient_position, _point_mm
-from ._metadata import _set_study_attributes, _series_uid
+from ._metadata import (
+    _check_single_values,
+    _date_and_time,
+    _plan_label,
+    _plan_name,
+    _series_uid,
+    _set_description,
+    _set_study_attributes,
+)
 from .constants import (
     GImplementationClassUID,
     GTransferSyntaxUID,
@@ -339,7 +347,7 @@ def read_roi(ds, plan, skip_pattern):
                     plan.roi_count,
                 )
             if "roiinterpretedtype:" in line:
-                roiinterpretedtype = line.split(" ")[-1].replace("\n", "")
+                roiinterpretedtype = line.partition(":")[2].strip().upper()
             if "color:" in line:
                 roi_color = line.split(" ")[-1].replace("\n", "")
 
@@ -462,21 +470,17 @@ def convert_struct(plan, export_path, skip_pattern):
 
     ds.PatientID = patient_info["MedicalRecordNumber"]
     ds.PhysiciansOfRecord = patient_info["RadiationOncologist"]
-    ds.StudyDescription = patient_info["Comment"]
+    _set_description(ds, "StudyDescription", plan)
     _set_study_attributes(ds, patient_info)
     ds.PatientBirthDate = patient_info["DOB"]
-    ds.StructureSetLabel = plan.plan_info["PlanName"]
+    label = _plan_label(plan)
+    ds.StructureSetLabel = label
+    name = _plan_name(plan, "ST")
+    if name and name != label:
+        ds.StructureSetDescription = name
     ds.StudyID = plan.primary_image.image["StudyID"]
 
-    datetimesplit = plan.plan_info["ObjectVersion"]["WriteTimeStamp"].split()
-    # Read more accurate date from trial file if it is available
-    trial_info = plan.trial_info
-    if trial_info:
-        datetimesplit = trial_info["ObjectVersion"]["WriteTimeStamp"].split()
-
-    study_date = datetimesplit[0].replace("-", "")
-    study_time = datetimesplit[1].replace(":", "")
-
+    study_date, study_time = _date_and_time(plan)
     ds.StructureSetDate = study_date
     ds.StructureSetTime = study_time
     ds.StudyDate = study_date
@@ -560,4 +564,5 @@ def convert_struct(plan, export_path, skip_pattern):
     # Save the RT Structure Set.
     output_file = os.path.join(export_path, struct_filename)
     plan.logger.info("Creating RT Structure Set file.")
+    _check_single_values(ds)
     ds.save_as(output_file, enforce_file_format=True)

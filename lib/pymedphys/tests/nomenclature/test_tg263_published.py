@@ -221,8 +221,8 @@ def test_the_bytes_that_were_read_are_the_ones_checked(monkeypatch):
     # The file is replaced between the SHA-256 check and the read.
     real_read = tg263.read_spreadsheet
 
-    def read_replaced(path):
-        nomenclature = real_read(path)
+    def read_replaced(path, *, expected_sha256):
+        nomenclature = real_read(path, expected_sha256=expected_sha256)
         source = dataclasses.replace(nomenclature.source, sha256="1" * 64)
         return dataclasses.replace(nomenclature, source=source)
 
