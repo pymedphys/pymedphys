@@ -52,7 +52,13 @@ from pymedphys._pinnacle.pinnacle_exceptions import (
 from pymedphys._dicom.compat import format_decimal_string
 
 from ._geometry import _patient_position
-from ._metadata import _check_image_uids, _set_study_attributes, _series_uid
+from ._metadata import (
+    _check_image_uids,
+    _check_single_values,
+    _plan_label,
+    _series_uid,
+    _set_study_attributes,
+)
 from .constants import (
     GImplementationClassUID,
     GTransferSyntaxUID,
@@ -369,8 +375,9 @@ def convert_plan(plan, export_path):
     ds.FrameOfReferenceUID = image_info["FrameUID"]
     ds.PositionReferenceIndicator = ""
 
-    ds.RTPlanLabel = f"{plan.plan_info['PlanName']}.0"
-    ds.RTPlanName = plan.plan_info["PlanName"]
+    label = _plan_label(plan)
+    ds.RTPlanLabel = f"{label}.0"
+    ds.RTPlanName = label
     ds.RTPlanDescription = plan.pinnacle.patient_info["Comment"]
     ds.RTPlanDate = ds.StudyDate
     ds.RTPlanTime = ds.StudyTime
@@ -406,4 +413,5 @@ def convert_plan(plan, export_path):
     group.NumberOfBeams = len(beam_list)
     group.NumberOfBrachyApplicationSetups = 0
     plan.logger.info("Creating RT Plan file.")
+    _check_single_values(ds)
     ds.save_as(os.path.join(export_path, RPfilename), enforce_file_format=True)

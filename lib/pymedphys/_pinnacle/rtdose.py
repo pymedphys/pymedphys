@@ -59,7 +59,12 @@ from pymedphys._pinnacle.pinnacle_exceptions import (
 from pymedphys._dicom.compat import format_decimal_string
 
 from ._geometry import _first_pixel_mm, _patient_position
-from ._metadata import _check_image_uids, _set_study_attributes, _series_uid
+from ._metadata import (
+    _check_image_uids,
+    _check_single_values,
+    _series_uid,
+    _set_study_attributes,
+)
 from .constants import (
     GImplementationClassUID,
     GTransferSyntaxUID,
@@ -396,4 +401,5 @@ def convert_dose(plan, export_path):
     # Save the RTDose Dicom File
     output_file = os.path.join(export_path, RDfilename)
     plan.logger.info("Creating RT Dose file.")
+    _check_single_values(ds)
     ds.save_as(output_file, enforce_file_format=True)

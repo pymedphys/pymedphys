@@ -55,7 +55,7 @@ def pinn_to_dict(filename):
         indices = [i for i, line in enumerate(data) if line == first_line]
 
         for i, _ in enumerate(indices):
-            next_index = -1
+            next_index = len(data)
 
             if i + 1 < len(indices):
                 next_index = indices[i + 1]
@@ -81,7 +81,8 @@ def _quote(value):
 
 
 # A quoted text on a line of its own, such as: Name = "Trial_1";
-_QUOTED_TEXT = re.compile(r'^(\s*)(\S+) = "(.*)"\s*;?\s*$')
+# The spacing around the equals sign doesn't matter.
+_QUOTED_TEXT = re.compile(r'^(\s*)([^\s"=](?:[^"=]*[^\s"=])?)\s*=\s*"(.*)"\s*;?\s*$')
 
 
 def _read_text(value):
@@ -100,12 +101,8 @@ def convert_to_yaml(data):
     c = 0
     for _, line in enumerate(data, 0):
         # Remove comment lines
-        if re.search(r"^\/\*", line) or in_comment:
-            in_comment = True
-            continue
-
-        if re.search(r"\*\/", line):
-            in_comment = False
+        if in_comment or line.startswith("/*"):
+            in_comment = "*/" not in line
             continue
 
         # Get the indentation of this line
@@ -119,6 +116,10 @@ def convert_to_yaml(data):
             value = _quote(_read_text(text[3]))
             out += f"{text[1]}{dash}{text[2]} : {value}\n"
             c += 1
+            continue
+
+        # Remove the rest of a line that ends a comment
+        if "*/" in line:
             continue
 
         # Check for start list/array

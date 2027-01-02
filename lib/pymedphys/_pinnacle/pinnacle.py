@@ -54,6 +54,14 @@ from .rtplan import convert_plan
 from .rtstruct import convert_struct
 
 
+def _shown(item, key):
+    """Return a name for display, as distinct from a missing or empty one."""
+    name = item.get(key)
+    if name is None:
+        return "(no name)"
+    return '(empty name, "")' if name == "" else name
+
+
 class PinnacleExport:
     """Handle Pinnacle data to allow export of DICOM objects
 
@@ -420,15 +428,15 @@ class PinnacleExport:
         """Outputs all plans found in the Pinnacle data to the log."""
 
         for p in self.plans:
-            self.logger.info(p.plan_info.get("PlanName"))
+            self.logger.info(_shown(p.plan_info, "PlanName"))
 
     def log_trial_names(self):
         """Outputs all trials found in the Pinnacle data to the log."""
 
         for p in self.plans:
-            self.logger.info("### %s ###", p.plan_info.get("PlanName"))
+            self.logger.info("### %s ###", _shown(p.plan_info, "PlanName"))
             for t in p.trials:
-                self.logger.info("- %s", t.get("Name"))
+                self.logger.info("- %s", _shown(t, "Name"))
 
     def log_trial_names_in_plan(self, plan):
         """Outputs all trials found within a plan to the log.
@@ -439,7 +447,7 @@ class PinnacleExport:
                 The plan for which to log the trials.
         """
 
-        self.logger.info("### %s ###", plan.plan_info.get("PlanName"))
+        self.logger.info("### %s ###", _shown(plan.plan_info, "PlanName"))
         self.logger.info(plan.path)
         for trial in plan.trials:
-            self.logger.info("- %s", trial.get("Name"))
+            self.logger.info("- %s", _shown(trial, "Name"))

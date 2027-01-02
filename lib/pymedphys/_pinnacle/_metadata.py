@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -55,6 +55,37 @@ def _set_study_attributes(ds, patient_info):
     ds.ReferringPhysicianName = patient_info.get("ReferringPhysician", "")
     ds.OperatorsName = ""
     ds.SeriesNumber = ""
+
+
+def _plan_label(plan) -> str:
+    """Return the plan's name, or its folder's if DICOM can't hold the name.
+
+    A label needs a value. A backslash would separate two values, and control
+    characters aren't allowed (PS3.5, 6.2).
+    """
+    name = plan.plan_info.get("PlanName")
+    label = "" if name is None else str(name)
+    if label.strip() and not re.search(r"[\\\x00-\x1f\x7f-\x9f]", label):
+        return label
+    label = f"Folder Plan_{plan.plan_info['PlanID']}"
+    plan.logger.warning(
+        "DICOM can't hold this plan's name as a label, so the label is '%s'.", label
+    )
+    return label
+
+
+def _check_single_values(ds):
+    """Refuse a text that DICOM would read as several values.
+
+    Every text in a Pinnacle file can hold a backslash, which separates
+    the values of most text elements (PS3.5, 6.4).
+    """
+    for element in ds.iterall():
+        if element.VM > 1 and pydicom.datadict.dictionary_VM(element.tag) == "1":
+            raise ValueError(
+                f"DICOM can't hold this plan's {element.keyword}, because it "
+                "contains a backslash."
+            )
 
 
 def _series_uid(plan, instance_uid: str) -> str:

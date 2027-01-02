@@ -48,7 +48,7 @@ import tempfile
 from pathlib import Path
 
 from .image import _preflight_image, _safe_dicom_export_path
-from .pinnacle import PinnacleExport
+from .pinnacle import PinnacleExport, _shown
 
 
 def extract_tar(archive_path, destination):
@@ -205,7 +205,7 @@ def _export_cli(args, scratch):
         plan = plans[0]
         logger.warning(
             "No plan name supplied, selecting first plan: %s",
-            plan.plan_info.get("PlanName"),
+            _shown(plan.plan_info, "PlanName"),
         )
 
     # Set the Trial if it was given
@@ -215,7 +215,7 @@ def _export_cli(args, scratch):
             logger.error(
                 "No Trial: %s found in Plan: %s. Nothing was exported.",
                 trial,
-                plan.plan_info.get("PlanName"),
+                _shown(plan.plan_info, "PlanName"),
             )
             sys.exit(1)
         if count > 1:
@@ -223,7 +223,7 @@ def _export_cli(args, scratch):
                 "%d trials in Plan: %s have this name (%s). Nothing was exported. "
                 "Export a copy of the patient in which each trial has its own name.",
                 count,
-                plan.plan_info.get("PlanName"),
+                _shown(plan.plan_info, "PlanName"),
                 trial,
             )
             sys.exit(1)
