@@ -25,6 +25,7 @@ from unittest import mock
 from pymedphys._imports import pytest
 
 from pymedphys._pinnacle import pinnacle
+from pymedphys.cli import define_parser
 
 
 def _export(tmp_path, plan_ids, monkeypatch):
@@ -224,3 +225,98 @@ def test_reject_sibling_junction(tmp_path, monkeypatch):
     export = _export(tmp_path, ["7"], monkeypatch)
     with pytest.raises(ValueError, match="Unsafe Pinnacle plan directory"):
         _ = export.plans
+
+
+# The name of a plan or trial, and how the file writes it if that's different.
+NAMES = {
+    "A = B": None,
+    "A : B": None,
+    "A}": None,
+    "A": None,
+    "{ List ={": None,
+    "C:\\New\\x41": None,
+    'say "A"': 'say \\"A\\"',
+    "it's #1; ": None,
+    "": None,
+}
+
+
+def _export_by_name(tmp_path, monkeypatch, capsys, *, left_out=None, **requests):
+    """Run the command on native-style files, and report what it selected."""
+    names = [name for name in NAMES if name != left_out]
+    written = [NAMES[name] or name for name in names]
+    plans = "".join(
+        f'  Plan ={{\n    PlanID = {number};\n    PlanName = "{name}";\n  }};\n'
+        for number, name in enumerate(written)
+    )
+    patient = tmp_path / "patient"
+    patient.mkdir()
+    (patient / "Patient").write_text(
+        'LastName = "Synthetic";\nFirstName = "Example";\nMiddleName = "";\n'
+        'DateOfBirth = "2000-01-01";\nImageSetList = [];\n'
+        f"PlanList ={{\n{plans}}};\n"
+    )
+    # Two trials have no name, so that a request never reaches a later one.
+    trials = "Trial ={\n  Number = -1;\n};\n" + "".join(
+        f'Trial ={{\n  Name = "{name}";\n  Number = {number};\n}};\n'
+        for number, name in enumerate(written)
+    )
+    for number in range(len(names)):
+        folder = patient / f"Plan_{number}"
+        folder.mkdir()
+        (folder / "plan.Trial").write_text(trials)
+
+    selected = []
+    monkeypatch.setattr(
+        pinnacle.PinnacleExport,
+        "export_struct",
+        lambda _self, *, plan, export_path: selected.append(
+            (names[plan.plan_info["PlanID"]], plan.active_trial["Number"])
+        ),
+    )
+    arguments = ["pinnacle", "export", str(patient), "-m", "RTSTRUCT"]
+    for option, value in requests.items():
+        arguments += [f"--{option}"] + ([] if value is True else [value])
+    if "list" not in requests:
+        arguments += ["-o", str(tmp_path / "output")]
+    args = define_parser().parse_args(arguments)
+    status = 0
+    try:
+        with pytest.warns(UserWarning, match="research purposes only"):
+            args.func(args)
+    except SystemExit as error:
+        status = error.code
+    captured = capsys.readouterr()
+    return status, selected, names, captured.out + captured.err
+
+
+@pytest.mark.parametrize("name", list(NAMES))
+def test_names_from_real_files_select_only_themselves(
+    tmp_path, monkeypatch, capsys, name
+):
+    status, selected, names, _ = _export_by_name(
+        tmp_path, monkeypatch, capsys, plan=name, trial=name
+    )
+    assert status == 0
+    assert selected == [(name, names.index(name))]
+
+
+@pytest.mark.parametrize("option", ["plan", "trial"])
+@pytest.mark.parametrize("name", list(NAMES))
+def test_an_absent_name_is_never_read_from_another(
+    tmp_path, monkeypatch, capsys, option, name
+):
+    status, selected, _, _ = _export_by_name(
+        tmp_path, monkeypatch, capsys, left_out=name, **{option: name}
+    )
+    assert status == 1
+    assert not selected
+    assert not (tmp_path / "output").exists()
+
+
+def test_listing_shows_names_as_the_files_write_them(tmp_path, monkeypatch, capsys):
+    status, _, names, output = _export_by_name(tmp_path, monkeypatch, capsys, list=True)
+    assert not status
+    for name in names:
+        assert output.count(f"### {name} ###") == 1
+        assert output.count(f"- {name}\n") == len(names)

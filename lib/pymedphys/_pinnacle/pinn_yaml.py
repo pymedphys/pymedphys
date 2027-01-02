@@ -1,3 +1,4 @@
+# Copyright (C) 2027 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -79,6 +80,19 @@ def _quote(value):
     return "'" + value.replace("'", "''") + "'"
 
 
+# A quoted text on a line of its own, such as: Name = "Trial_1";
+_QUOTED_TEXT = re.compile(r'^(\s*)(\S+) = "(.*)"\s*;?\s*$')
+
+
+def _read_text(value):
+    """Return a quoted Pinnacle text, where only a quote or backslash is escaped.
+
+    YAML would read more escapes than that, and turn ``A\\New`` into another
+    name or refuse it.
+    """
+    return re.sub(r'\\(["\\])', r"\1", value)
+
+
 def convert_to_yaml(data):
     out = ""
     listIndents = []
@@ -96,6 +110,16 @@ def convert_to_yaml(data):
 
         # Get the indentation of this line
         thisIndent = len(re.match(r"^\s*", line).group())
+
+        # Keep a quoted text exactly. The rules below are for the structure of
+        # the file, and would change a name such as "A = B" or drop "A}".
+        text = _QUOTED_TEXT.match(line)
+        if text:
+            dash = "- " if thisIndent - 2 in listIndents else ""
+            value = _quote(_read_text(text[3]))
+            out += f"{text[1]}{dash}{text[2]} : {value}\n"
+            c += 1
+            continue
 
         # Check for start list/array
         if re.search("Array ={", line) or re.search("List ={", line):

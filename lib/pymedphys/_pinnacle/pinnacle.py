@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
@@ -420,15 +420,15 @@ class PinnacleExport:
         """Outputs all plans found in the Pinnacle data to the log."""
 
         for p in self.plans:
-            self.logger.info(p.plan_info["PlanName"])
+            self.logger.info(p.plan_info.get("PlanName"))
 
     def log_trial_names(self):
         """Outputs all trials found in the Pinnacle data to the log."""
 
         for p in self.plans:
-            self.logger.info("### %s ###", p.plan_info["PlanName"])
+            self.logger.info("### %s ###", p.plan_info.get("PlanName"))
             for t in p.trials:
-                self.logger.info("- %s", t["Name"])
+                self.logger.info("- %s", t.get("Name"))
 
     def log_trial_names_in_plan(self, plan):
         """Outputs all trials found within a plan to the log.
@@ -439,7 +439,7 @@ class PinnacleExport:
                 The plan for which to log the trials.
         """
 
-        self.logger.info("### %s ###", plan.plan_info["PlanName"])
+        self.logger.info("### %s ###", plan.plan_info.get("PlanName"))
         self.logger.info(plan.path)
         for trial in plan.trials:
-            self.logger.info("- %s", trial["Name"])
+            self.logger.info("- %s", trial.get("Name"))
