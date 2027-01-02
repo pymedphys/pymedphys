@@ -446,8 +446,6 @@ def test_the_sender_says_where_a_lost_connection_stopped_it(monkeypatch, caplog)
     association = Mock(is_established=True)
 
     def send_c_store(_):
-        if not association.is_established:
-            raise RuntimeError("The association must be established")
         association.is_established = False
         return pydicom.Dataset()
 
@@ -456,12 +454,38 @@ def test_the_sender_says_where_a_lost_connection_stopped_it(monkeypatch, caplog)
     ae.associate.return_value = association
     monkeypatch.setattr(pynetdicom, "AE", lambda: ae)
 
-    with pytest.raises(RuntimeError, match="must be established"):
-        DicomSender().send([pydicom.Dataset()] * 3)
+    # The second file doesn't exist, so reading it would raise another error.
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(RuntimeError, match="ended before every object was sent"):
+        DicomSender().send([pydicom.Dataset(), "missing.dcm", "missing.dcm"])
+    association.send_c_store.assert_called_once()
+    association.release.assert_called_once()
 
     messages = [each.message for each in caplog.records]
     assert "No C-STORE status for DICOM object 1: storage not confirmed" in messages
     assert sum("DICOM object 2 and any after" in each for each in messages) == 1
+    assert "Sending DICOM object 2" not in messages
+
+
+def test_the_send_command_does_not_guess_why_storage_could_not_start(
+    monkeypatch, caplog, tmp_path
+):
+    path = tmp_path / "synthetic.dcm"
+    path.touch()
+    monkeypatch.setattr(pydicom, "dcmread", lambda _: pydicom.Dataset())
+    monkeypatch.setattr(DicomSender, "verify", lambda _: True)
+    ae = Mock()
+    ae.associate.return_value = Mock(is_established=False)
+    monkeypatch.setattr(pynetdicom, "AE", lambda: ae)
+    args = Mock(host="127.0.0.1", port=11112, aetitle="A", dcmfiles=[str(path)])
+
+    with pytest.raises(SystemExit) as caught:
+        send.send_cli(args)
+
+    assert caught.value.code == 1
+    assert [each.message for each in caplog.records] == [
+        "Could not establish a DICOM storage association. No files were sent."
+    ]
 
 
 def test_the_send_command_needs_a_file(capsys):
