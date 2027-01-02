@@ -54,6 +54,58 @@ class RunRedactedTests(unittest.TestCase):
         self.assertEqual(_quiet(lambda arguments: 0), (0, ""))
         self.assertEqual(_quiet(lambda arguments: None), (0, ""))
         self.assertEqual(_quiet(lambda arguments: 3), (3, ""))
+        # An operating system keeps the low byte alone, so 256 would read as 0.
+        self.assertEqual(_quiet(lambda arguments: 256), (CRASHED, ""))
+        self.assertEqual(_quiet(lambda arguments: sys.exit(512)), (CRASHED, ""))
+
+    def test_a_status_that_is_not_an_integer_is_a_redacted_crash(self):
+        status, output = _quiet(lambda arguments: SECRET)
+        self.assertEqual(status, CRASHED)
+        self.assertNotIn(SECRET, output)
+        self.assertIn("builtins.TypeError was raised at:", output)
+
+    def test_names_that_are_not_python_names_are_withheld(self):
+        text = f"{SECRET}\n::notice::injected"
+        odd_type = type(text, (Exception,), {"__module__": text})
+
+        def main(_arguments):
+            namespace = {"error": odd_type(SECRET)}
+            exec(compile("raise error", f"<{SECRET}>", "exec"), namespace)
+
+        status, output = _quiet(main)
+        self.assertEqual(status, CRASHED)
+        self.assertNotIn(SECRET, output)
+        self.assertNotIn("::notice::", output)
+        self.assertIn("<name withheld>.<name withheld> was raised at:", output)
+        self.assertIn("<elsewhere>:1 in <module>", output)
+
+    @unittest.skipUnless(os.path.exists("/dev/full"), "requires /dev/full")
+    def test_a_report_that_cannot_be_printed_discloses_nothing(self):
+        script = Path(__file__).with_name("run_redacted.py")
+        cases = (("ValueError", CRASHED), ("SystemExit", 1))
+        for kind, status in cases:
+            with (
+                self.subTest(kind=kind),
+                tempfile.TemporaryDirectory() as directory,
+                open("/dev/full", "w", encoding="utf-8") as full,
+            ):
+                Path(directory, "leaky.py").write_text(
+                    f"def main(arguments):\n    raise {kind}({SECRET!r})\n",
+                    encoding="utf-8",
+                )
+                completed = subprocess.run(
+                    [sys.executable, script, "leaky"],
+                    stdout=full,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    cwd=directory,
+                    env={**os.environ, "PYTHONPATH": directory},
+                    check=False,
+                )
+                self.assertNotIn(SECRET, completed.stderr)
+                self.assertNotIn("Traceback", completed.stderr)
+                # Python returns 120 if it can't flush standard output at exit.
+                self.assertIn(completed.returncode, (status, 120))
 
     def test_passes_the_arguments(self):
         seen = []

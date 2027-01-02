@@ -1579,7 +1579,8 @@ loading errors.
   An unexpected error during import or execution returns 2. The wrapper
   reports exception types and code locations without messages, including
   for long or cyclic chains. If an error can't be described safely, it
-  prints `Command crashed; details withheld.` instead.
+  prints `Command crashed; details withheld.` instead. A status outside 0
+  to 255 also returns 2, because 256 would otherwise read as success.
   Diagnose failures locally and keep the captured output private.
   [PR #2703](https://github.com/pymedphys/pymedphys/pull/2703),
   [PR #2727](https://github.com/pymedphys/pymedphys/pull/2727),

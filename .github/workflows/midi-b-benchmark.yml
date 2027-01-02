@@ -14,12 +14,12 @@ name: MIDI-B Benchmark
 # MIDI-B's files carry synthetic identifiers, which the project treats as
 # real, and this repository's logs and artefacts are public. So the logs and
 # the artefact hold only what the tools print by design (counts, codes,
-# digests, and versions): the standard error and standard output of the
-# benchmark and of the DICOM validation, where libraries log, go to files on
-# the runner, the jobs print the result files instead, and a crash is
-# reported by .github/scripts/run_redacted.py as its type and code locations
-# alone. The
-# data, the release, the QC pack, and the mapping files never leave the
+# digests, and versions): the standard error of every benchmark command, where
+# libraries log, and the standard output of the benchmark and of the DICOM
+# validation go to files on the runner, the jobs print the result files
+# instead, and a crash is reported by .github/scripts/run_redacted.py as its
+# type and code locations alone. The download's standard error stays public,
+# for its progress. The data, the release, the QC pack, and the mapping files never leave the
 # runner.
 on:
   workflow_dispatch:
@@ -551,7 +551,8 @@ jobs:
           # one run's pseudonym and not the other's.
           key_file="${private}/run-key.json"
           if ! uv run --no-sync python .github/scripts/run_redacted.py \
-            pymedphys._dicom.deidentify.midi_benchmark_command new-key "${key_file}"; then
+            pymedphys._dicom.deidentify.midi_benchmark_command new-key "${key_file}" \
+            2> "${private}/new-key-stderr.log"; then
             echo "The job's key could not be written, so the benchmark did not run."
             exit 1
           fi
@@ -607,7 +608,8 @@ jobs:
                 --release "${parts}/${part}" \
                 --uid-mapping "${work}/validation-script/uid_mapping.csv" \
                 --out "${parts}/${part}-answer-key.db" \
-                > "${parts}/${part}-answer-key.json"
+                > "${parts}/${part}-answer-key.json" \
+                2>> "${logs}/answer-key-stderr.log"
               jq -n \
                 --arg name "${part}" \
                 --arg release "${parts}/${part}" \
@@ -646,6 +648,7 @@ jobs:
               uv run --no-sync python .github/scripts/run_redacted.py \
                 pymedphys._dicom.deidentify.midi_benchmark_command script-results \
                 "${databases[@]}" > "${out}/script-results.json" \
+                2> "${logs}/script-results-stderr.log" \
                 || echo "The script's results could not be counted." \
                   | tee "${out}/script-results.txt"
             else
@@ -993,6 +996,7 @@ jobs:
           uv run --no-sync python .github/scripts/run_redacted.py \
             pymedphys._dicom.deidentify.midi_benchmark_command combine \
             "${inputs[@]}" --out "${results}/clean_pixel_data" > /dev/null \
+            2> "${RUNNER_TEMP}/combine-stderr.log" \
             || { echo "The shards' results could not be combined." \
               | tee "${results}/combine-status.txt"; exit 1; }
           echo "Combined ${#inputs[@]} shards." | tee "${results}/combine-status.txt"

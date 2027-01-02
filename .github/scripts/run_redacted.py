@@ -10,24 +10,31 @@ that quote no value, but an unexpected exception's message, or a frame's
 local variables, could quote one. This wrapper handles exceptions during
 import and in ``<module>.main(arguments)``. It reports exception types and
 code locations along the exception chain, stopping at a repeated exception.
-It omits exception messages, source lines, and local values. The caller
-sends standard error, where libraries log, to a private file. A non-integer
-SystemExit message is withheld because a dependency can include sensitive
-details in a refusal.
+It omits exception messages, source lines, and local values, and replaces a
+type, function, or file name that doesn't look like a name in Python code. A
+non-integer SystemExit message is withheld because a dependency can include
+sensitive details in a refusal.
+
+Standard error isn't redacted. Libraries log there, and so does Python for
+warnings and for errors in threads and at exit, so the caller should send it
+to a private file.
 
 A library can also log to standard output, so ``--private-stdout`` sends
 the module's standard output, and that of any process it starts, to a
 private file too, while this script's own report of a refusal or a crash
 still goes to the original standard output.
 
-The wrapper keeps the module's numeric exit status. It returns 1 for a
-refusal with a message and 2 for a crash during import or execution.
+The wrapper keeps an exit status from 0 to 255. It returns 1 for a refusal
+with a message, and 2 for a crash during import or execution or for any other
+status.
 """
 
 from __future__ import annotations
 
 import importlib
+import operator
 import os
+import re
 import sys
 import traceback
 from collections.abc import Callable, Sequence
@@ -36,6 +43,9 @@ from typing import TextIO
 
 CRASHED = 2
 _ROOTS = ("site-packages", "lib")
+_NAME = re.compile(r"[A-Za-z_<][A-Za-z0-9_.<>]{0,199}")
+_SYNTHETIC_FILE = re.compile(r"<(?:string|stdin|frozen [A-Za-z0-9_.]{1,100})>")
+_SOURCE_FILE = re.compile(r"[A-Za-z0-9_./+-]{1,300}\.pyx?")
 
 
 def code_location(filename: str) -> str:
@@ -52,7 +62,7 @@ def code_location(filename: str) -> str:
     >>> code_location("/data/somewhere/else.py")
     '<elsewhere>'
     """
-    if filename.startswith("<") and filename.endswith(">"):
+    if _SYNTHETIC_FILE.fullmatch(filename):
         return filename
     parts = PurePath(filename).parts
     for root in _ROOTS:
@@ -61,9 +71,35 @@ def code_location(filename: str) -> str:
             rest = parts[index + 1 :]
             if rest and rest[0].startswith("python"):
                 rest = rest[1:]  # the standard library
-            if rest:
-                return "/".join(rest)
+            location = "/".join(rest)
+            if _SOURCE_FILE.fullmatch(location):
+                return location
     return "<elsewhere>"
+
+
+def code_name(name: object) -> str:
+    """A name from Python code, or a fixed notice for any other text.
+
+    >>> code_name("run.<locals>.<lambda>")
+    'run.<locals>.<lambda>'
+    >>> code_name("two words")
+    '<name withheld>'
+    """
+    if isinstance(name, str) and _NAME.fullmatch(name):
+        return str(name)
+    return "<name withheld>"
+
+
+def exit_status(value: object) -> int:
+    """The exit status for what ``main`` returned or passed to SystemExit.
+
+    The operating system keeps only part of a status outside 0 to 255, which
+    could turn a failure into a success.
+    """
+    if value is None:
+        return 0
+    status = operator.index(value)  # type: ignore[arg-type]
+    return status if 0 <= status <= 255 else CRASHED
 
 
 def describe(error: BaseException) -> list[str]:
@@ -77,10 +113,14 @@ def describe(error: BaseException) -> list[str]:
             break
         seen.add(id(current))
         kind = type(current)
-        lines.append(f"{kind.__module__}.{kind.__qualname__} was raised at:")
+        lines.append(
+            f"{code_name(kind.__module__)}.{code_name(kind.__qualname__)}"
+            " was raised at:"
+        )
         for frame in traceback.extract_tb(current.__traceback__):
             lines.append(
-                f"  {code_location(frame.filename)}:{frame.lineno} in {frame.name}"
+                f"  {code_location(frame.filename)}:{frame.lineno}"
+                f" in {code_name(frame.name)}"
             )
         # An exception can implement its own truth test, which may raise.
         if current.__cause__ is not None:
@@ -106,27 +146,35 @@ def run(
     output.
     """
     try:
-        status = main(arguments)
-    except SystemExit as error:
-        # A dependency can raise SystemExit with patient text or a file path.
-        # Treat it as untrusted just like every other exception message.
-        if error.code is not None and not isinstance(error.code, int):
-            print(
-                "Command refused; message withheld.",
-                file=report or sys.stdout,
-                flush=True,
-            )
-            return 1
-        return 0 if error.code is None else int(error.code)
+        try:
+            return exit_status(main(arguments))
+        except SystemExit as error:
+            # A dependency can raise SystemExit with patient text or a file path.
+            # Treat it as untrusted just like every other exception message.
+            if error.code is None or isinstance(error.code, int):
+                return exit_status(error.code)
+        _report(["Command refused; message withheld."], report)
+        return 1
     except BaseException as error:  # pylint: disable = broad-exception-caught
         try:
             lines = describe(error)
         except BaseException:  # pylint: disable = broad-exception-caught
             # A metaclass or property on the exception can raise private text.
             lines = ["Command crashed; details withheld."]
-        print("\n".join(lines), file=report or sys.stdout, flush=True)
+        _report(lines, report)
         return CRASHED
-    return 0 if status is None else int(status)
+
+
+def _report(lines: Sequence[str], report: TextIO | None) -> None:
+    """Print ``lines``, or nothing if the stream can't be written.
+
+    An error raised here would carry the withheld exception as its context,
+    and Python would print both.
+    """
+    try:
+        print("\n".join(lines), file=report or sys.stdout, flush=True)
+    except BaseException:  # pylint: disable = broad-exception-caught
+        pass
 
 
 def private_stdout(path: str) -> TextIO:
