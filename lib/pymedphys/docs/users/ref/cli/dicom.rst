@@ -57,13 +57,14 @@ the datasets differ. It does not convert pixels to decide whether two
 images are equivalent. Each conflicting transfer creates a new file,
 including a retry. Check this folder and available space before resending.
 
-The ``dicom send`` command checks communication with C-ECHO on a
-separate connection before reading the files. If verification fails,
-check the host, port, and AE title and confirm that the peer accepts
+The ``dicom send`` command needs at least one file. It checks communication
+with C-ECHO on a separate connection before reading the files. If
+verification fails, check the host, port, and AE title and confirm that the peer accepts
 C-ECHO. Only status ``0x0000`` allows the command to proceed. The command
 exits with status 1 if verification fails, an input isn't a DICOM file, the
-receiver refuses storage, or any object isn't stored. Check the receiver
-even if the command succeeds. A successful echo does not authenticate the destination or guarantee storage. Python
+receiver refuses storage, or the receiver doesn't confirm that it stored
+every object. Check the receiver even if the command succeeds. A successful
+echo does not authenticate the destination or guarantee storage. Python
 calls to ``DicomSender.send`` still negotiate storage directly.
 
 The sender attempts to release an established connection on failure.
@@ -74,8 +75,10 @@ The sender reports each object by its input position and status code, so
 keep track of the order of your input files. A status such as ``0xB000``
 means that the receiver stored the object with a warning, for example after
 changing a value. A status such as ``0xA700`` means that it didn't store the
-object. The log says which. Use ``--verbose`` before ``dicom`` to see
-successful transfers too. A file that isn't DICOM is identified by its
+object. Without a final response, or with a status that DICOM doesn't define
+for storage, the object may have arrived, and the log says ``storage not
+confirmed``. Look for it at the receiver before sending it again. Use
+``--verbose`` before ``dicom`` to see successful transfers too. A file that isn't DICOM is identified by its
 position. Any other error ends the command and is reported by its type
 alone. The listener refuses an object that lacks an identifier it needs, with
 status ``0xC211``. It stores a malformed value as it arrived, and can refuse

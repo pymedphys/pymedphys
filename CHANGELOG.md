@@ -752,8 +752,9 @@ stored as zeros count towards the mean.
   a C-ECHO success response (`0x0000`) before reading the files.
   Check the host, port, AE title, and support for C-ECHO at the
   receiver. The command now exits with status 1, not 0, if verification
-  fails, an input isn't a DICOM file, or an object isn't stored. Scripts that
-  ignored a failure can now stop. Confirm storage at the destination even
+  fails, an input isn't a DICOM file, or the receiver refuses an object or
+  doesn't confirm that it stored it. It exits with status 2 if you give no
+  file. Scripts that ignored a failure can now stop. Confirm storage at the destination even
   when the command succeeds. Verification uses a separate connection and
   cannot authenticate the receiver. Direct Python calls to
   `DicomSender.send` still negotiate storage without an echo.
