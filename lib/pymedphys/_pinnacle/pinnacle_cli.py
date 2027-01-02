@@ -188,7 +188,9 @@ def _export_cli(args, scratch):
     plans = p.plans
     plan = None
 
-    matches = [pl for pl in plans if pl.plan_info["PlanName"] == plan_name]
+    matches = [
+        pl for pl in plans if plan_name and pl.plan_info["PlanName"] == plan_name
+    ]
     if len(matches) > 1:
         logger.error(
             "%d plans have this name (%s). Nothing was exported. Export a copy "

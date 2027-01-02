@@ -154,3 +154,31 @@ def test_export_by_an_ambiguous_plan_name_stops(tmp_path, monkeypatch, capsys):
     assert caught.value.code == 1
     captured = capsys.readouterr()
     assert "2 plans have this name" in captured.out + captured.err
+
+
+@pytest.mark.parametrize("requested", [None, ""])
+def test_unnamed_plans_are_not_ambiguous_without_a_request(
+    tmp_path, monkeypatch, requested
+):
+    args = _args(_archive(tmp_path))
+    args.list = False
+    args.output_directory = str(tmp_path / "output")
+    args.modality = ["RTSTRUCT"]
+    args.plan = requested
+    exported = []
+
+    class MockPinnacle:
+        def __init__(self, _path, _logger):
+            self.plans = [
+                SimpleNamespace(plan_info={"PlanName": requested}, number=number)
+                for number in range(2)
+            ]
+
+        def export_struct(self, *, plan, export_path):
+            del export_path
+            exported.append(plan.number)
+
+    monkeypatch.setattr(pinnacle_cli, "PinnacleExport", MockPinnacle)
+    pinnacle_cli.export_cli(args)
+
+    assert exported == [0]
