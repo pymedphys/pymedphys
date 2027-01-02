@@ -792,6 +792,10 @@ def test_a_text_longer_than_dicom_allows_is_refused(tmp_path, text, longest, fit
         ("N" * 64, None),
         ("N" * 65, "64 characters in a group"),
         ("=".join(["A" * 63, "B" * 63, "C" * 64]), None),
+        # So does the space that gives the whole name an even length.
+        ("AB=" + "C" * 64, "64 characters in a group"),
+        ("AB=" + "C" * 63, None),
+        ("A=" + "C" * 64, None),
         ("=".join(["A" * 64, "B"]), "64 characters in a group"),
         ("=".join(["A", "B" * 64, "C"]), "64 characters in a group"),
         ("=".join(["A", "B", "C" * 65]), "64 characters in a group"),
@@ -808,7 +812,12 @@ def test_names_of_people_fit_dicom(tmp_path, writer, key, name, fault):
     if fault is None:
         writer(plan, export_path=tmp_path)
         (path,) = tmp_path.glob("*.dcm")
-        assert str(pydicom.dcmread(path)[keyword].value) == name
+        saved = pydicom.dcmread(path)
+        written = saved.get_item(keyword).value
+        assert len(written) % 2 == 0
+        *groups, last = written.decode("latin-1").split("=")
+        assert len(last) <= 64 and all(len(group) < 64 for group in groups)
+        assert str(saved[keyword].value) == name
     else:
         with pytest.raises(
             ValueError, match=f"this plan's {keyword}.*{fault}"
@@ -816,6 +825,35 @@ def test_names_of_people_fit_dicom(tmp_path, writer, key, name, fault):
             writer(plan, export_path=tmp_path)
         assert name not in str(error.value)
         assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "written, expected",
+    [
+        ("2019-06-26 07:49:35", ("20190626", "074935")),
+        ("2019-6-6 7:4:5", ("20190606", "070405")),
+        ("2019-06-26 07:49:35.25", ("20190626", "074935.25")),
+        ("2019-13-26 07:49:35", ("", "")),
+        ("26/06/2019 07:49", ("", "")),
+        ("", ("", "")),
+    ],
+)
+def test_saved_dates_and_times_fit_dicom(tmp_path, caplog, written, expected):
+    plan = _plan_with_structures(tmp_path)
+    plan.trial_info["ObjectVersion"] = {"WriteTimeStamp": written}
+    for writer in (
+        PinnacleExport.export_plan,
+        PinnacleExport.export_dose,
+        PinnacleExport.export_struct,
+    ):
+        writer(plan, export_path=tmp_path)
+    paths = list(tmp_path.glob("*.dcm"))
+    assert len(paths) == 3
+    for path in paths:
+        saved = pydicom.dcmread(path)
+        assert (saved.StudyDate, saved.StudyTime) == expected
+    assert ("saved can't be read" in caplog.text) is (expected == ("", ""))
 
 
 @pytest.mark.pydicom

@@ -14,6 +14,7 @@
 
 """Identify the input data and derived objects of a Pinnacle RT export."""
 
+import datetime
 import hashlib
 import json
 import re
@@ -79,6 +80,8 @@ def _fault(vr: str, value) -> str | None:
         return "contains a backslash"
     if vr == "PN":
         return _name_fault(value)
+    if vr == "CS" and not re.fullmatch("[A-Z0-9 _]{0,16}", value):
+        return "isn't a code of up to 16 capital letters, digits, and underscores"
     longest = _LONGEST_TEXTS.get(vr)
     if longest and len(value) > longest:
         return f"has more than {longest} characters"
@@ -90,8 +93,10 @@ def _name_fault(name: str) -> str | None:
     groups = name.split("=")
     if len(groups) > 3 or any(group.count("^") > 4 for group in groups):
         return "has more than three groups, or five parts in a group"
-    # The limit of each group includes the "=" that ends it.
-    if len(groups[-1]) > 64 or any(len(group) > 63 for group in groups[:-1]):
+    # The limit of each group includes the "=" that ends it, or the space that
+    # gives the whole name an even length.
+    padding = len(name) % 2
+    if len(groups[-1]) + padding > 64 or any(len(group) > 63 for group in groups[:-1]):
         return "has more than 64 characters in a group"
     return None
 
@@ -143,6 +148,27 @@ def _set_description(ds, keyword: str, plan):
             keyword,
             fault,
         )
+
+
+def _date_and_time(plan) -> tuple[str, str]:
+    """Return when the trial was saved, as DICOM writes it, or two empty texts."""
+    # The trial has a more accurate time than the plan.
+    source = plan.trial_info or plan.plan_info
+    written = re.fullmatch(
+        r"(\d{4})-(\d\d?)-(\d\d?)\s+(\d\d?):(\d\d?):(\d\d?)(\.\d{1,6})?",
+        str(source["ObjectVersion"]["WriteTimeStamp"]).strip(),
+        flags=re.ASCII,
+    )
+    try:
+        saved = datetime.datetime(*(int(part) for part in written.groups()[:6]))  # type: ignore[union-attr]
+    except (AttributeError, ValueError):
+        plan.logger.warning(
+            "The time when this trial was saved can't be read, so its date and time "
+            "were left out."
+        )
+        return "", ""
+    date, time = re.sub("[-:]", "", saved.isoformat()).split("T")
+    return date, time + (written[7] or "")
 
 
 def _check_single_values(ds):

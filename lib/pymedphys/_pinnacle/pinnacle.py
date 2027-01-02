@@ -159,7 +159,7 @@ class PinnacleExport:
             self._patient_info["FullName"] = f"{last_name}^{first_name}^{middle_name}^"
 
             # gets birthday string with numbers and dashes
-            dobstr = self._patient_info["DateOfBirth"]
+            dobstr = str(self._patient_info["DateOfBirth"])
             if "-" in dobstr:
                 dob_list = dobstr.split("-")
             elif "/" in dobstr:

@@ -422,26 +422,28 @@ def test_a_name_without_quotes_is_kept_as_written(tmp_path, written):
 @pytest.mark.parametrize(
     "written, expected",
     [
+        ('"2000-01-31"', "20000131"),
+        ('"2000/1/3"', "20000103"),
+        # YAML reads these two as a date and a number.
         ("2000-01-31", "20000131"),
-        ("2000/1/3", "20000103"),
-        ("", ""),
+        ("20000103", "20000103"),
+        ('""', ""),
         # DICOM can't hold these, and "1/2/2000" could be either date.
-        ("31/12/1950", ""),
-        ("1/2/2000", ""),
-        ("1950-13-01", ""),
-        ("1950", ""),
+        ('"31/12/1950"', ""),
+        ('"1/2/2000"', ""),
+        ('"1950-13-01"', ""),
+        ('"1950"', ""),
     ],
 )
 def test_a_birth_date_needs_the_year_first(tmp_path, caplog, written, expected):
     (tmp_path / "Patient").write_text(
         f'LastName = "A";\nFirstName = "B";\nMiddleName = "";\n'
-        f'DateOfBirth = "{written}";\n'
+        f"DateOfBirth = {written};\n"
     )
     assert pinnacle.PinnacleExport(tmp_path, None).patient_info["DOB"] == expected
-    left_out = bool(written and not expected)
+    left_out = not expected and written != '""'
     assert ("birth date isn't written" in caplog.text) is left_out
-    if written:
-        assert written not in caplog.text
+    assert not left_out or written.strip('"') not in caplog.text
 
 
 def test_items_of_a_file_can_have_numbers(tmp_path):

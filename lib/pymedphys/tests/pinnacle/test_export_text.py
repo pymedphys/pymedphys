@@ -93,7 +93,9 @@ def test_image_header_logs_file_names_not_paths(tmp_path, caplog):
     ]
 
 
-def _export_struct(path, roi_names, skip_pattern="^$", points=(), color="red"):
+def _export_struct(
+    path, roi_names, skip_pattern="^$", points=(), color="red", kind="ORGAN"
+):
     """Export an RTSTRUCT from an ISO 8859-1 plan.roi with one triangle per ROI.
 
     plan.roi is written to ``path / "source"`` and the RTSTRUCT to
@@ -101,7 +103,7 @@ def _export_struct(path, roi_names, skip_pattern="^$", points=(), color="red"):
     the fields that ``convert_struct`` needs (``ReferringPhysician``,
     ``TablePosition``, ``SeriesUID``, ``InstanceUID`` and a header with
     ``patient_position``), the given points of interest, and the given
-    colour for every ROI.
+    colour and type for every ROI.
     """
     source, export = path / "source", path / "export"
     source.mkdir()
@@ -109,7 +111,7 @@ def _export_struct(path, roi_names, skip_pattern="^$", points=(), color="red"):
     roi_file = "".join(
         f"//  Beginning of ROI: {roi_name}\n"
         "roi={\n"
-        "  roiinterpretedtype: ORGAN\n"
+        f"  roiinterpretedtype: {kind}\n"
         f"  color: {color}\n"
         "//  Curve 1 of 1\n"
         "  curve={\n"
@@ -138,6 +140,23 @@ def _export_struct(path, roi_names, skip_pattern="^$", points=(), color="red"):
 
     (struct_file,) = export.glob("RS.*.dcm")
     return pydicom.dcmread(struct_file)
+
+
+@pytest.mark.parametrize(
+    "written, saved",
+    [("ORGAN", "ORGAN"), ("Organ", "ORGAN"), ("external ", "EXTERNAL"), ("", "")],
+)
+def test_the_type_of_a_structure_is_a_dicom_code(tmp_path, written, saved):
+    ds = _export_struct(tmp_path, ["Synthetic"], kind=written)
+    (observation,) = ds.RTROIObservationsSequence
+    assert observation.RTROIInterpretedType == saved
+
+
+def test_a_type_that_is_not_a_dicom_code_is_refused(tmp_path):
+    with pytest.raises(
+        ValueError, match="RTROIInterpretedType, because it isn't a code"
+    ):
+        _export_struct(tmp_path, ["Synthetic"], kind="organ-1")
 
 
 def _roi_warnings(caplog):
