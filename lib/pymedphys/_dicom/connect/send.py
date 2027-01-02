@@ -126,6 +126,13 @@ class DicomSender(DicomConnectBase):
                             "dcm_files must be  str, pathlib.Path or pydicom.Dataset"
                         )
 
+                    if not assoc.is_established:
+                        logging.error(
+                            "The connection ended, so DICOM object %d and any after "
+                            "it were not sent. Check the receiver before you send "
+                            "an earlier one again.",
+                            number,
+                        )
                     logging.debug("Sending DICOM object %d", number)
                     with redacted_pydicom_diagnostics():
                         if not isinstance(dataset, pydicom.Dataset):

@@ -442,6 +442,28 @@ def test_the_send_command_says_what_is_known_about_storage(
     assert refusals == (0xA700 in statuses)
 
 
+def test_the_sender_says_where_a_lost_connection_stopped_it(monkeypatch, caplog):
+    association = Mock(is_established=True)
+
+    def send_c_store(_):
+        if not association.is_established:
+            raise RuntimeError("The association must be established")
+        association.is_established = False
+        return pydicom.Dataset()
+
+    association.send_c_store.side_effect = send_c_store
+    ae = Mock()
+    ae.associate.return_value = association
+    monkeypatch.setattr(pynetdicom, "AE", lambda: ae)
+
+    with pytest.raises(RuntimeError, match="must be established"):
+        DicomSender().send([pydicom.Dataset()] * 3)
+
+    messages = [each.message for each in caplog.records]
+    assert "No C-STORE status for DICOM object 1: storage not confirmed" in messages
+    assert sum("DICOM object 2 and any after" in each for each in messages) == 1
+
+
 def test_the_send_command_needs_a_file(capsys):
     with pytest.raises(SystemExit) as caught:
         define_parser().parse_args(["dicom", "send", "127.0.0.1", "11112"])
