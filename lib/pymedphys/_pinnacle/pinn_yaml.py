@@ -44,49 +44,100 @@ import re
 from pymedphys._imports import yaml
 
 
-def pinn_to_dict(filename):
-    result = None
-    with open(filename, encoding="ISO-8859-1", errors="ignore") as fp:
-        data = fp.readlines()
-
-        # Split data into smaller chunks, if first line appears more than one
-        # Useful for plan.Trial files with more than one Trial
-        first_line = data[0]
-        indices = [i for i, line in enumerate(data) if line == first_line]
-
-        for i, _ in enumerate(indices):
-            next_index = len(data)
-
-            if i + 1 < len(indices):
-                next_index = indices[i + 1]
-
-                # If there are multiple segments, return list, otherwise just the dict
-                if not isinstance(result, list):
-                    result = []
-
-            split_data = data[indices[i] : next_index]
-
-            if isinstance(result, list):
-                d = yaml.safe_load(convert_to_yaml(split_data))
-                result.append(d[list(d.keys())[0]])
-            else:
-                result = yaml.safe_load(convert_to_yaml(split_data))
-
-    return result
-
-
-def _quote(value):
-    """Quote a value so that YAML reads it as the same text."""
-    return "'" + value.replace("'", "''") + "'"
-
-
 # A quoted text on a line of its own, such as: Name = "Trial_1";
 # The spacing around the equals sign doesn't matter.
 _QUOTED_TEXT = re.compile(r'^(\s*)([^\s"=](?:[^"=]*[^\s"=])?)\s*=\s*"(.*)"\s*;?$')
 # Two assignments on one line aren't one text. YAML refuses such a line.
 _SECOND_ASSIGNMENT = re.compile(r'(?<!\\)"\s*;\s*[^\s"=;][^"=;]*=')
-# A comment after an assignment, such as: Name = "Trial_1"; /* first */
-_TRAILING_COMMENT = re.compile(r'^([^"]*(?:"(?:[^"\\]|\\.)*")?\s*;?)\s*/\*.*\*/\s*$')
+
+# A quoted text that covers several lines, a quoted text, or a comment.
+# The first two are matched so that a comment isn't looked for within them.
+_TEXT_OR_COMMENT = re.compile(
+    r'(?P<long>=[ \t]*"(?:[^"\\\n]|\\.)*\n(?:[^"\\]|\\.)*"[ \t]*;?[ \t]*$)'
+    r'|"(?:[^"\\\n]|\\.)*"'
+    # A path such as /data/* doesn't start a comment.
+    r"|(?<![^\s;{}\"])(?P<comment>/\*(?s:.*?)\*/[ \t]*)",
+    re.MULTILINE,
+)
+# Stands for a line break within a text. ISO-8859-1 doesn't have it.
+_LINE_BREAK = "\u2028"
+
+
+def _read_lines(filename):
+    """Read the lines of a Pinnacle file, without its comments and blank lines.
+
+    A quoted text that covers several lines is returned as one line.
+    """
+    with open(filename, encoding="ISO-8859-1", errors="ignore") as fp:
+        data = fp.read()
+
+    def clean(match):
+        if match["comment"]:
+            return "\n" if "\n" in match["comment"] else ""
+        return match[0].replace("\n", _LINE_BREAK)
+
+    data = _TEXT_OR_COMMENT.sub(clean, data)
+    # Keep a no-break space, which can end a name.
+    lines = (line.rstrip(" \t\f\v") for line in data.split("\n"))
+    return [line + "\n" for line in lines if line]
+
+
+def pinn_to_dict(filename):
+    result = None
+    data = _read_lines(filename)
+    if not data:
+        return None
+
+    # Split data into smaller chunks, if first line appears more than one
+    # Useful for plan.Trial files with more than one Trial
+    first_line = data[0]
+    indices = [i for i, line in enumerate(data) if line == first_line]
+
+    for i, _ in enumerate(indices):
+        next_index = len(data)
+
+        if i + 1 < len(indices):
+            next_index = indices[i + 1]
+
+            # If there are multiple segments, return list, otherwise just the dict
+            if not isinstance(result, list):
+                result = []
+
+        split_data = data[indices[i] : next_index]
+        _check_objects(split_data)
+
+        if isinstance(result, list):
+            d = yaml.safe_load(convert_to_yaml(split_data))
+            result.append(d[list(d.keys())[0]])
+        else:
+            result = yaml.safe_load(convert_to_yaml(split_data))
+
+    return result
+
+
+def _check_objects(lines):
+    """Refuse objects of one name, such as two trials, that weren't split.
+
+    YAML would keep only the last of them, without a message.
+    """
+    names = [
+        line.split("=")[0].strip() for line in lines if re.match(r"\S.*=\s*{$", line)
+    ]
+    if len(set(names)) != len(names):
+        raise ValueError("The Pinnacle file repeats an object after other content.")
+
+
+def _quote(value):
+    """Quote a value so that YAML reads it as the same text."""
+    for character, escaped in (
+        ("\\", "\\\\"),
+        ('"', '\\"'),
+        # YAML would read these two as spaces.
+        (_LINE_BREAK, "\\n"),
+        ("\x85", "\\N"),
+    ):
+        value = value.replace(character, escaped)
+    return f'"{value}"'
 
 
 def _read_text(value):
@@ -101,20 +152,10 @@ def _read_text(value):
 def convert_to_yaml(data):
     out = ""
     listIndents = []
-    in_comment = False
     c = 0
     for _, line in enumerate(data, 0):
-        # Remove comment lines
-        if in_comment or line.startswith("/*"):
-            in_comment = "*/" not in line
-            continue
-
         # Get the indentation of this line
         thisIndent = len(re.match(r"^\s*", line).group())
-
-        # Remove a comment after an assignment on the same line
-        if "*/" in line:
-            line = _TRAILING_COMMENT.sub(lambda m: m[1].rstrip() + "\n", line)
 
         # Keep a quoted text exactly. The rules below are for the structure of
         # the file, and would change a name such as "A = B" or drop "A}".
@@ -124,10 +165,6 @@ def convert_to_yaml(data):
             value = _quote(_read_text(text[3]))
             out += f"{text[1]}{dash}{text[2]} : {value}\n"
             c += 1
-            continue
-
-        # Remove any other line that ends a comment
-        if "*/" in line:
             continue
 
         # Check for start list/array
@@ -174,6 +211,4 @@ def convert_to_yaml(data):
 
 
 def pinn_to_yaml(filename):
-    with open(filename, encoding="ISO-8859-1", errors="ignore") as fp:
-        data = fp.readlines()
-        return convert_to_yaml(data)
+    return convert_to_yaml(_read_lines(filename))

@@ -55,6 +55,7 @@ from ._geometry import _patient_position
 from ._metadata import (
     _check_image_uids,
     _check_single_values,
+    _comment_on_one_line,
     _plan_label,
     _series_uid,
     _set_study_attributes,
@@ -378,7 +379,7 @@ def convert_plan(plan, export_path):
     label = _plan_label(plan)
     ds.RTPlanLabel = f"{label}.0"
     ds.RTPlanName = label
-    ds.RTPlanDescription = plan.pinnacle.patient_info["Comment"]
+    ds.RTPlanDescription = _comment_on_one_line(patient_info)
     ds.RTPlanDate = ds.StudyDate
     ds.RTPlanTime = ds.StudyTime
 

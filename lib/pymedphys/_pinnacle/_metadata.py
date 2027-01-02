@@ -58,29 +58,50 @@ def _set_study_attributes(ds, patient_info):
 
 
 def _plan_label(plan) -> str:
-    """Return the plan's name, or its folder's if DICOM can't hold the name.
+    """Return the plan's name, or its folder's number if DICOM can't hold the name.
 
     A label needs a value. A backslash would separate two values, and control
-    characters aren't allowed (PS3.5, 6.2).
+    characters aren't allowed (PS3.5, 6.2). The RT Plan's label adds ".0", and
+    can't be longer than 16 characters.
     """
     name = plan.plan_info.get("PlanName")
     label = "" if name is None else str(name)
     if label.strip() and not re.search(r"[\\\x00-\x1f\x7f-\x9f]", label):
         return label
-    label = f"Folder Plan_{plan.plan_info['PlanID']}"
+    label = f"Folder {plan.plan_info['PlanID']}"
+    if len(label) > 14:
+        raise ValueError(
+            "DICOM can't hold this plan's name as a label, and its identifier is "
+            "too long to use instead."
+        )
     plan.logger.warning(
         "DICOM can't hold this plan's name as a label, so the label is '%s'.", label
     )
     return label
 
 
+def _comment_on_one_line(patient_info):
+    """Return the patient's comment. The Study Description can't have lines."""
+    comment = patient_info["Comment"]
+    if isinstance(comment, str):
+        comment = re.sub(r"[ \t]*[\n\x85]\s*", " ", comment)
+    return comment
+
+
 def _check_single_values(ds):
-    """Refuse a text that DICOM would read as several values.
+    """Refuse a text that DICOM would read as several values, or as several lines.
 
     Every text in a Pinnacle file can hold a backslash, which separates
-    the values of most text elements (PS3.5, 6.4).
+    the values of most text elements (PS3.5, 6.4). Only some can have lines.
     """
     for element in ds.iterall():
+        if element.VR in ("LO", "PN", "SH") and re.search(
+            r"[\n\x85]", str(element.value)
+        ):
+            raise ValueError(
+                f"DICOM can't hold this plan's {element.keyword}, because it "
+                "contains a line break."
+            )
         if element.VM > 1 and pydicom.datadict.dictionary_VM(element.tag) == "1":
             raise ValueError(
                 f"DICOM can't hold this plan's {element.keyword}, because it "
