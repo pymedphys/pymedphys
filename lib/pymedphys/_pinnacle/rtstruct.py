@@ -467,7 +467,14 @@ def convert_struct(plan, export_path, skip_pattern):
 
     ds.PatientID = patient_info["MedicalRecordNumber"]
     ds.PhysiciansOfRecord = patient_info["RadiationOncologist"]
-    ds.StudyDescription = patient_info["Comment"]
+    comment = patient_info["Comment"]
+    if "\\" in str(comment):
+        plan.logger.warning(
+            "DICOM can't hold the patient's comment as the Study Description, "
+            "because it contains a backslash, so it was left out."
+        )
+    else:
+        ds.StudyDescription = comment
     _set_study_attributes(ds, patient_info)
     ds.PatientBirthDate = patient_info["DOB"]
     ds.StructureSetLabel = _plan_label(plan)

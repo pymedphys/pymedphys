@@ -22,7 +22,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
-from pymedphys._imports import pytest
+from pymedphys._imports import pytest, yaml
 
 from pymedphys._pinnacle import pinnacle, pinnacle_plan
 from pymedphys.cli import define_parser
@@ -329,6 +329,27 @@ def test_listing_shows_names_as_the_files_write_them(tmp_path, monkeypatch, caps
         assert output.count(f"- {shown}\n") == len(names)
     # Each plan also has one trial without a name.
     assert output.count("- (no name)\n") == len(names)
+
+
+def test_a_comment_or_another_assignment_on_the_same_line(tmp_path):
+    source = tmp_path / "plan.Trial"
+    source.write_text(
+        'Name = "A /* B */"; /* say "C" */\n'
+        'Other ="D"/* E */\n'
+        "Number = 3; /* F */\n"
+        'Last = "G";   \n'
+    )
+    assert pinnacle_plan.pinn_to_dict(source) == {
+        "Name": "A /* B */",
+        "Other": "D",
+        "Number": 3,
+        "Last": "G",
+    }
+
+    # Refuse two assignments instead of reading them as one text.
+    source.write_text('Name = "A"; Other = "B";\n')
+    with pytest.raises(yaml.YAMLError):
+        pinnacle_plan.pinn_to_dict(source)
 
 
 def test_names_can_repeat_with_different_spacing(tmp_path):

@@ -25,7 +25,8 @@ for an empty one.
 The plan's name becomes the label of the RT Structure Set and RT Plan. DICOM
 doesn't allow an empty label, a backslash, or a control character there. For
 such a name, and for a plan without one, the label is the plan's folder, for
-example ``Folder Plan_3``, and a warning says so. If another single-valued
+example ``Folder Plan_3``, and a warning says so. A patient comment with a
+backslash is left out of the Study Description. If another single-valued
 text, such as the patient ID, contains a backslash, the command stops
 without exporting anything.
 
