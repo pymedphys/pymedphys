@@ -750,3 +750,24 @@ def test_another_text_that_dicom_cannot_hold_is_refused(tmp_path, writer, separa
 
     assert "SYNTHETIC" not in str(error.value)
     assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.pydicom
+def test_control_characters_follow_the_kind_of_text(tmp_path):
+    plan = _plan_with_structures(tmp_path)
+    beam = plan.trial_info["BeamList"][0]
+    beam["Name"] = "Synthetic\tbeam"
+    PinnacleExport.export_plan(plan, tmp_path)
+    (path,) = tmp_path.glob("RP.*.dcm")
+    (saved,) = pydicom.dcmread(path).BeamSequence
+    assert saved.BeamDescription == "Synthetic\tbeam"
+    path.unlink()
+
+    beam["Name"] = "Synthetic\x85beam"
+    with pytest.raises(ValueError, match="this plan's BeamDescription"):
+        PinnacleExport.export_plan(plan, tmp_path)
+    beam["Name"] = "Synthetic beam"
+    plan.pinnacle.patient_info["DOB"] = "20000101\t"
+    with pytest.raises(ValueError, match="this plan's PatientBirthDate"):
+        PinnacleExport.export_plan(plan, tmp_path)
+    assert not list(tmp_path.glob("*.dcm"))

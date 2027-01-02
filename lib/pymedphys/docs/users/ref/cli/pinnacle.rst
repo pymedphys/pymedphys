@@ -24,7 +24,8 @@ them, except that ``\"`` is read as a quote and ``\\`` as one backslash.
 for an empty one, and puts a name that is written like one of these in quotes.
 
 The command reads a file only if its layout is clear. It stops if a line has two
-statements, an object or a text isn't complete, or an object repeats a name.
+statements, an object or a text isn't complete, or an object other than a list
+repeats a name with another value.
 
 The plan's name becomes the label of the RT Structure Set and RT Plan. DICOM
 doesn't allow an empty label, a backslash, or a control character there. For

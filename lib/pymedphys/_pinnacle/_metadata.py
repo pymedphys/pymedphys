@@ -61,7 +61,10 @@ def _set_study_attributes(ds, patient_info):
 _LONGEST_LABEL = 14
 # DICOM's short texts allow no control character except ESC (PS3.5, 6.2).
 _CONTROL = r"[\x00-\x1a\x1c-\x1f\x7f-\x9f]"
-_SHORT_TEXTS = ("AE", "CS", "LO", "PN", "SH", "UC")
+_SHORT_TEXTS = ("AE", "AS", "CS", "DA", "DT", "LO", "PN", "SH", "TM", "UC", "UI")
+# Its long texts can also have tabs, line breaks, and form feeds.
+_LONG_TEXTS = ("LT", "ST", "UT")
+_NOT_IN_LONG_TEXT = r"[\x00-\x08\x0b\x0e-\x1a\x1c-\x1f\x7f-\x9f]"
 
 
 def _plan_label(plan) -> str:
@@ -70,7 +73,7 @@ def _plan_label(plan) -> str:
     A label needs a value. A backslash would separate two values, and control
     characters aren't allowed (PS3.5, 6.2). The RT Plan's label adds ".0", and
     can't be longer than 16 characters. Long names are still written in full, as
-    before, except those with a closing brace, which couldn't be read before.
+    before, except those with a closing brace, which 0.41.0 never read.
     """
     name = plan.plan_info.get("PlanName")
     label = "" if name is None else str(name)
@@ -109,12 +112,13 @@ def _check_single_values(ds):
     """
     for element in ds.iterall():
         values = element.value if element.VM > 1 else [element.value]
-        if element.VR in _SHORT_TEXTS and any(
-            re.search(_CONTROL, str(value)) for value in values
+        refused = _CONTROL if element.VR in _SHORT_TEXTS else _NOT_IN_LONG_TEXT
+        if element.VR in _SHORT_TEXTS + _LONG_TEXTS and any(
+            re.search(refused, str(value)) for value in values
         ):
             raise ValueError(
                 f"DICOM can't hold this plan's {element.keyword}, because it "
-                "contains a tab, a line break, or another control character."
+                "contains a control character, such as a tab or a line break."
             )
         if element.VM > 1 and pydicom.datadict.dictionary_VM(element.tag) == "1":
             raise ValueError(

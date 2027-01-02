@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -75,6 +75,17 @@ from .rtdose import _normalise_beam, _read_beam_data
 
 def _positive(value) -> bool:
     return isinstance(value, (int, float)) and math.isfinite(value) and value > 0
+
+
+def _beam_machine(machines, beam: dict) -> dict:
+    """Return the beam's machine from a plan that has one machine or several."""
+    if isinstance(machines, dict):
+        return machines
+    for machine in machines:
+        written = f"{machine.get('Name')}: {machine.get('VersionTimestamp')}"
+        if beam["MachineNameAndVersion"] == written:
+            return machine
+    raise ValueError("Missing Pinnacle machine calibration.")
 
 
 def _calibrated_energy(machine: dict, beam: dict) -> float:
@@ -225,6 +236,7 @@ def _beam_meterset(plan, beam, machine):
 
 
 def _add_static_beam(plan, ds, beam, machine, number: int) -> int:
+    machine = _beam_machine(machine, beam)
     energy = _calibrated_energy(machine, beam)
     cp = _static_point(beam)
     devices = _aperture(machine, beam, cp)

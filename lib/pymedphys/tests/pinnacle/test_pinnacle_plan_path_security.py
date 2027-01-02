@@ -364,6 +364,8 @@ def test_a_comment_or_another_assignment_on_the_same_line(tmp_path):
         'Name = "A"; Other = "B";\n',
         "Number = 1; Other = 2;\n",
         'Trial ={ Name = "A"; };\n',
+        'Name = "A"; ; Other = "B";\n',
+        'Name = "A" Other = "B";\n',
         'Trial ={\n  Name = "A"; };\n',
         'Trial ={\n  Name = "A\nB"; };\n',
         "}; Trial ={\n};\n",
@@ -373,6 +375,11 @@ def test_a_comment_or_another_assignment_on_the_same_line(tmp_path):
         'Trial ={\n  Name = "A;\n};\n',
         'Trial ={\n  /* Name = "A";\n};\n',
         'Trial ={\n  Name/* c */ = "A";\n};\n',
+        # Something that YAML would drop, or quote in its error.
+        'Trial ={\n  Name = "A";\n};\n#Trial ={\n  Name = "B";\n};\n',
+        "A ={\n  #0 ={\n    B = 1;\n  };\n  #1 ={\n    C = 2;\n  };\n};\n",
+        "#0 ={\n  Name = 1;\n};\nEnergy = 2;\n",
+        "Trial ={\n  Other = SYNTHETIC: A;\n};\n",
         # A name that an object repeats.
         'Trial ={\n  Name = "A";\n  Name = "B";\n};\n',
         "Trial ={\n  Dose ={\n    A = 1;\n  };\n  Dose ={\n    A = 1;\n  };\n};\n",
@@ -381,19 +388,41 @@ def test_a_comment_or_another_assignment_on_the_same_line(tmp_path):
 def test_a_layout_that_would_lose_something_is_refused(tmp_path, written):
     source = tmp_path / "plan.Trial"
     source.write_text(written)
-    with pytest.raises(ValueError, match="The Pinnacle file|A line of"):
+    with pytest.raises(ValueError, match="The Pinnacle file|A line of") as error:
         pinnacle_plan.pinn_to_dict(source)
+    assert "SYNTHETIC" not in str(error.value)
+    assert error.value.__context__ is None
 
 
 @pytest.mark.parametrize(
-    "written", ["Trial_1", "010", "1.", "true", "A # B", "A = B", "A: B", "'A'", "A\\B"]
+    "written",
+    ["Trial_1", "010", "1.", "true", "A # B", "A = B", "A: B", "'A'", "A\\B", "A\xa0"],
 )
 def test_a_name_without_quotes_is_kept_as_written(tmp_path, written):
     source = tmp_path / "plan.Trial"
-    source.write_text(f"Trial ={{\n  Name = {written} ; \n  Number = 010;\n}};\n")
+    source.write_text(
+        # A byte order mark and a no-break space aren't part of the structure.
+        f"\xef\xbb\xbfTrial ={{\n  Name = {written} ; \n"
+        f"\xa0 PrescriptionName = {written};\n  Number = 010;\n}};\n",
+        encoding="ISO-8859-1",
+    )
     assert pinnacle_plan.pinn_to_dict(source) == {
-        "Trial": {"Name": written, "Number": 8}
+        "Trial": {"Name": written, "PrescriptionName": written, "Number": 8}
     }
+
+
+def test_items_of_a_file_can_have_numbers(tmp_path):
+    """Pinnacle writes machines in this way. Several aren't merged."""
+    source = tmp_path / "plan.Pinnacle.Machines"
+    source.write_text('#0 ={\n  Name = "A";\n  Energy = 6;\n};\n')
+    assert pinnacle_plan.pinn_to_dict(source) == {"Name": "A", "Energy": 6}
+    source.write_text(
+        '#0 ={\n  Name = "A";\n  Energy = 6;\n};\n#1 ={\n  Name = "B";\n};\n'
+    )
+    assert pinnacle_plan.pinn_to_dict(source) == [
+        {"Name": "A", "Energy": 6},
+        {"Name": "B"},
+    ]
 
 
 def test_a_list_can_repeat_a_name(tmp_path):

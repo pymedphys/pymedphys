@@ -48,8 +48,11 @@ from pymedphys._imports import yaml
 # The spacing around the equals sign doesn't matter.
 _QUOTED_TEXT = re.compile(r'^(\s*)([^\s"=](?:[^"=]*[^\s"=])?)\s*=\s*"(.*)"\s*;?$')
 # Two assignments on one line aren't one text.
-_SECOND_ASSIGNMENT = re.compile(r'(?<!\\)"\s*;\s*[^\s"=;][^"=;]*=')
+_SECOND_ASSIGNMENT = re.compile(
+    r'(?<!\\)"(?:\s*;[\s;]*[^\s"=;][^"=;]*=|\s+[^\s"=;][^"=;]*=\s*")'
+)
 _OBJECT = re.compile(r'([^"={}]*[^"={}\s])\s*=\s*\{')
+_NUMBERED_ITEM = re.compile(r"#\d+ =\{$")
 _ASSIGNMENT = re.compile(r'([^"={}]*[^"={}\s])\s*=\s*(.*)')
 
 # A quoted text that covers several lines, a quoted text, or a comment.
@@ -72,7 +75,8 @@ def _read_lines(filename):
     indented by its depth in the file's objects, as Pinnacle does.
     """
     with open(filename, encoding="ISO-8859-1", errors="ignore") as fp:
-        data = fp.read()
+        # A UTF-8 byte order mark isn't part of the first name.
+        data = fp.read().removeprefix("\xef\xbb\xbf")
 
     def clean(match):
         if match["comment"]:
@@ -81,7 +85,7 @@ def _read_lines(filename):
 
     data = _TEXT_OR_COMMENT.sub(clean, data)
     # Keep a no-break space, which can end a name.
-    lines = (line.strip(" \t\f\v") for line in data.split("\n"))
+    lines = (line.lstrip().rstrip(" \t\f\v") for line in data.split("\n"))
     return _indent(line for line in lines if line)
 
 
@@ -110,10 +114,11 @@ def _indent(lines):
             raise ValueError("The Pinnacle file has a line that can't be read.")
         elif not text and (assignment := _ASSIGNMENT.fullmatch(line)):
             name, value = assignment.groups()
-            written = value.removesuffix(";").rstrip()
-            # Keep a name without quotes as written. YAML would read 010 as the
-            # number 8, and drop the end of "A # B".
-            if name in ("Name", "PlanName") and written:
+            written = value.removesuffix(";").rstrip(" \t\f\v")
+            # Keep a name without quotes as written, and one that refers to it,
+            # such as PrescriptionName. YAML would read 010 as the number 8, and
+            # drop the end of "A # B".
+            if name.endswith("Name") and written:
                 value = '"' + re.sub(r'(["\\])', r"\\\1", written) + '"'
             line = f"{name} = {value}"
         if depth < 0:
@@ -135,6 +140,10 @@ def pinn_to_dict(filename):
     # Useful for plan.Trial files with more than one Trial
     first_line = data[0]
     indices = [i for i, line in enumerate(data) if line == first_line]
+    # Items can have numbers instead of a name, as in plan.Pinnacle.Machines
+    numbered = _NUMBERED_ITEM.match(first_line) is not None
+    if numbered:
+        indices = [i for i, line in enumerate(data) if _NUMBERED_ITEM.match(line)]
 
     for i, _ in enumerate(indices):
         next_index = len(data)
@@ -150,18 +159,29 @@ def pinn_to_dict(filename):
         _check_names(split_data)
 
         if isinstance(result, list):
-            d = yaml.safe_load(convert_to_yaml(split_data))
-            result.append(d[list(d.keys())[0]])
+            d = _load(split_data)
+            result.append(d if numbered else d[list(d.keys())[0]])
         else:
-            result = yaml.safe_load(convert_to_yaml(split_data))
+            result = _load(split_data)
 
     return result
+
+
+def _load(lines):
+    """Read the lines through YAML, whose own errors quote the file."""
+    try:
+        return yaml.safe_load(convert_to_yaml(lines))
+    except yaml.YAMLError:
+        message = "The Pinnacle file has a value that can't be read."
+    raise ValueError(message)
 
 
 def _check_names(lines):
     """Refuse a name that an object repeats, such as two trials that weren't split.
 
-    YAML would keep only the last of them, without a message.
+    YAML would keep only the last of them, without a message. It would also drop a
+    name such as ``#1``, the number of an item. That is right in a list, and for an
+    object's only item, but would merge several.
     """
     # The names in each open object and their values, or None for a list.
     objects = [{}]
@@ -174,6 +194,8 @@ def _check_names(lines):
         name, value = match.groups()
         names = objects[-1]
         if names is not None:
+            if names and (name.startswith("#") or any(n[0] == "#" for n in names)):
+                raise ValueError("The Pinnacle file has items outside a list.")
             # A repeated object is refused even if it looks the same here.
             if name in names and (value == "{" or names[name] != value):
                 raise ValueError("The Pinnacle file repeats a name in one object.")

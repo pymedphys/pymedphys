@@ -782,7 +782,8 @@ stored as zeros count towards the mean.
   plan whose name has a closing brace and more than 14 characters. Another
   short text with a tab, such as a patient ID, stops the export. A file is
   refused if a line has two statements, an object isn't complete, or an object
-  repeats a name with another value; some content was lost before. If an earlier
+  repeats a name with another value; some content was lost before. An RT Plan
+  from a plan with several machines takes each beam's own. If an earlier
   export used an unexpected folder, verify the selected plan against the
   original before reusing it.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),

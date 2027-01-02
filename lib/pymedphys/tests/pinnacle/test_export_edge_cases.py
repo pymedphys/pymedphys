@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Marchant Van der Walt
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -781,6 +781,23 @@ def _static_plan(path):
     )
     beam["MonitorUnitInfo"]["NormalizedDose"] = 1
     return plan
+
+
+def test_each_beam_uses_its_own_machine(tmp_path):
+    plan = _static_plan(tmp_path)
+    used = plan.machine_info
+    other = {**used, "Name": "Other", "SAD": 80}
+    plan.machine_info = [other, used]
+    PinnacleExport.export_plan(plan, tmp_path)
+    (path,) = tmp_path.glob("RP.*.dcm")
+    (beam,) = pydicom.dcmread(path).BeamSequence
+    assert beam.TreatmentMachineName == "Synthetic"
+    assert beam.SourceAxisDistance == used["SAD"] * 10
+    path.unlink()
+
+    plan.machine_info = [other, {**used, "VersionTimestamp": "another"}]
+    with pytest.raises(ValueError, match="machine calibration"):
+        PinnacleExport.export_plan(plan, tmp_path)
 
 
 @pytest.mark.usefixtures("pydicom_behaviour")
