@@ -338,7 +338,8 @@ def test_a_comment_or_another_assignment_on_the_same_line(tmp_path):
         'Other ="D"/* E */\n'
         "Number = 3; /* F */\n"
         "Count = 4 /* a */ /* b */;\n"
-        "Date = 1/2; /* c */\n"
+        "Path = /data/*; \n"
+        "Next = 5; /* g\n h = 6;\n */\n"
         'Last = "G";   \n'
     )
     assert pinnacle_plan.pinn_to_dict(source) == {
@@ -346,13 +347,14 @@ def test_a_comment_or_another_assignment_on_the_same_line(tmp_path):
         "Other": "D",
         "Number": 3,
         "Count": 4,
-        "Date": "1/2",
+        "Path": "/data/*",
+        "Next": 5,
         "Last": "G",
     }
 
     # A long run of spaces is read without delay.
-    source.write_text("A = 1;" + " " * 50_000 + "*/\nB = 2;\n")
-    assert pinnacle_plan.pinn_to_dict(source) == {"B": 2}
+    source.write_text("A = 1;" + " " * 50_000 + "*\nB = 2;\n")
+    assert pinnacle_plan.pinn_to_dict(source)["B"] == 2
 
     # Refuse two assignments instead of reading them as one text.
     source.write_text('Name = "A"; Other = "B";\n')
@@ -381,3 +383,57 @@ def test_names_can_repeat_with_different_spacing(tmp_path):
         assert prescription["Name"] == name
         per_fraction = prescription["PrescriptionDose"] / 100
         assert per_fraction * prescription["NumberOfFractions"] == pytest.approx(dose)
+
+
+@pytest.mark.parametrize(
+    "start, between",
+    [
+        ("", ""),
+        ("/* Synthetic */\n", ""),
+        ("\n\n/* Two\n lines */\n\n", "\n/* Next */\n"),
+        ("/* One */ ", "  \n"),
+    ],
+)
+def test_every_trial_is_read_whatever_comments_precede_it(tmp_path, start, between):
+    source = tmp_path / "plan.Trial"
+    trials = ('Trial ={\n  Name = "A";\n};\n', 'Trial ={ \n  Name = "B";\n};\n')
+    source.write_text(start + between.join(trials))
+    assert pinnacle_plan.pinn_to_dict(source) == [{"Name": "A"}, {"Name": "B"}]
+
+
+def test_trials_after_other_content_are_refused(tmp_path):
+    """YAML would keep only the last trial."""
+    source = tmp_path / "plan.Trial"
+    trial = 'Trial ={\n  Name = "A";\n};\n'
+    source.write_text("Version = 1;\n" + trial)
+    assert pinnacle_plan.pinn_to_dict(source) == {"Version": 1, "Trial": {"Name": "A"}}
+    source.write_text("Version = 1;\n" + trial + trial)
+    with pytest.raises(ValueError, match="repeats an object"):
+        pinnacle_plan.pinn_to_dict(source)
+
+
+@pytest.mark.parametrize("equals", [" = ", "="])
+def test_a_line_break_in_a_name_is_not_read_as_a_space(tmp_path, equals):
+    source = tmp_path / "Patient"
+    names = ["A B", "A\nB", "A\x85B", "A\n\n B", "A\xa0B"]
+    plans = "".join(
+        f'  Plan ={{\n    PlanID = 1 ;  \n    PlanName{equals}"{name}";\n  }};\n'
+        for name in names
+    )
+    source.write_text(f"PlanList ={{\n{plans}}};\n", encoding="ISO-8859-1")
+    read = pinnacle_plan.pinn_to_dict(source)["PlanList"]
+    assert [each["PlanName"] for each in read] == names
+    assert [each["PlanID"] for each in read] == [1] * len(names)
+
+
+def test_listing_tells_a_missing_name_from_one_that_reads_like_it():
+    names = [None, "", "(no name)", '"(no name)"', '(empty name, "")', "A"]
+    shown = [pinnacle._shown({"Name": name}, "Name") for name in names]  # pylint: disable=protected-access
+    assert shown == [
+        "(no name)",
+        '(empty name, "")',
+        '"(no name)"',
+        '""(no name)""',
+        '"(empty name, "")"',
+        "A",
+    ]

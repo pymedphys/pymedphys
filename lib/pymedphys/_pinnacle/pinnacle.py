@@ -56,10 +56,13 @@ from .rtstruct import convert_struct
 
 def _shown(item, key):
     """Return a name for display, as distinct from a missing or empty one."""
+    missing, empty = "(no name)", '(empty name, "")'
     name = item.get(key)
     if name is None:
-        return "(no name)"
-    return '(empty name, "")' if name == "" else name
+        return missing
+    # Quote a name that reads like one of these two.
+    quoted = str(name).strip('"') in (missing, empty)
+    return empty if name == "" else f'"{name}"' if quoted else name
 
 
 class PinnacleExport:

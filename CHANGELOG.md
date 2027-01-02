@@ -930,7 +930,9 @@ stored as zeros count towards the mean.
   not 0, when it finds no plan or trial of the given name. `--list` tells a
   missing name from an empty one. An RT Structure Set or RT Plan whose plan
   name can't be a DICOM label, because it is empty, missing, or contains a
-  backslash, takes its folder's name, such as `Folder Plan_3`. If an earlier
+  backslash, takes its folder's number, such as `Folder 3`. A file that
+  repeats an object, such as a trial, after other content is refused; only
+  the last was read. If an earlier
   export used an unexpected folder, verify the selected plan against the
   original before reusing it.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),

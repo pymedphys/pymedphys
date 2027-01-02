@@ -653,11 +653,13 @@ def _plan_with_structures(tmp_path):
     [
         ("A = B", "A = B"),
         # A label needs one value, which a backslash would split.
-        ("A\\B", "Folder Plan_7"),
-        ("A\tB", "Folder Plan_7"),
-        ("", "Folder Plan_7"),
-        (" ", "Folder Plan_7"),
-        (None, "Folder Plan_7"),
+        ("A\\B", "Folder 7"),
+        ("A\tB", "Folder 7"),
+        ("A\nB", "Folder 7"),
+        ("A\x85B", "Folder 7"),
+        ("", "Folder 7"),
+        (" ", "Folder 7"),
+        (None, "Folder 7"),
     ],
 )
 def test_saved_labels_hold_one_value(tmp_path, caplog, name, label):
@@ -677,6 +679,36 @@ def test_saved_labels_hold_one_value(tmp_path, caplog, name, label):
     assert saved.RTPlanLabel == f"{label}.0"
     assert saved.RTPlanName == label
     assert ("so the label is" in caplog.text) is (label != name)
+
+
+@pytest.mark.pydicom
+def test_a_label_from_the_folder_fits_dicom(tmp_path):
+    plan = _plan_with_structures(tmp_path)
+    plan.plan_info.update(PlanName="", PlanID=1234567)
+    PinnacleExport.export_plan(plan, tmp_path)
+    (path,) = tmp_path.glob("RP.*.dcm")
+    assert pydicom.dcmread(path).RTPlanLabel == "Folder 1234567.0"
+    assert len("Folder 1234567.0") == 16
+    path.unlink()
+
+    plan.plan_info["PlanID"] = 12345678
+    for export in (PinnacleExport.export_plan, PinnacleExport.export_struct):
+        with pytest.raises(ValueError, match="identifier is too long"):
+            export(plan, export_path=tmp_path)
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.pydicom
+def test_a_comment_over_several_lines_is_saved_on_one(tmp_path):
+    plan = _plan_with_structures(tmp_path)
+    plan.pinnacle.patient_info["Comment"] = "Synthetic \n\n comment\x85end"
+    PinnacleExport.export_struct(plan, export_path=tmp_path)
+    PinnacleExport.export_plan(plan, tmp_path)
+    (structures,) = tmp_path.glob("RS.*.dcm")
+    (saved,) = tmp_path.glob("RP.*.dcm")
+    expected = "Synthetic comment end"
+    assert pydicom.dcmread(structures).StudyDescription == expected
+    assert pydicom.dcmread(saved).RTPlanDescription == expected
 
 
 @pytest.mark.pydicom
@@ -703,9 +735,12 @@ def test_a_comment_with_a_backslash_is_left_out(tmp_path, caplog):
         PinnacleExport.export_struct,
     ],
 )
-def test_another_text_with_a_backslash_is_refused(tmp_path, writer):
+@pytest.mark.parametrize("separator", ["\\", "\n", "\x85"])
+def test_another_text_with_a_backslash_or_line_break_is_refused(
+    tmp_path, writer, separator
+):
     plan = _plan_with_structures(tmp_path)
-    plan.pinnacle.patient_info["MedicalRecordNumber"] = "SYNTHETIC\\1"
+    plan.pinnacle.patient_info["MedicalRecordNumber"] = f"SYNTHETIC{separator}1"
 
     with pytest.raises(ValueError, match="this plan's PatientID") as error:
         writer(plan, export_path=tmp_path)

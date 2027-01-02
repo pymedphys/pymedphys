@@ -54,6 +54,7 @@ from pymedphys._dicom.compat import ensure_transfer_syntax, format_decimal_strin
 from ._geometry import _patient_position, _point_mm
 from ._metadata import (
     _check_single_values,
+    _comment_on_one_line,
     _plan_label,
     _series_uid,
     _set_study_attributes,
@@ -467,7 +468,7 @@ def convert_struct(plan, export_path, skip_pattern):
 
     ds.PatientID = patient_info["MedicalRecordNumber"]
     ds.PhysiciansOfRecord = patient_info["RadiationOncologist"]
-    comment = patient_info["Comment"]
+    comment = _comment_on_one_line(patient_info)
     if "\\" in str(comment):
         plan.logger.warning(
             "DICOM can't hold the patient's comment as the Study Description, "
