@@ -66,6 +66,8 @@ def read_icom_archive(
             return _decode_archive(source, limit)
     except lzma.LZMAError:
         raise IcomArchiveError("Unsafe or invalid iCOM archive") from None
+    except PermissionError:
+        raise IcomArchiveError("No permission to read iCOM archive") from None
     except OSError:
         raise IcomArchiveError("Cannot read iCOM archive") from None
 

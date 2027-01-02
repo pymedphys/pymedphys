@@ -119,9 +119,18 @@ Checking iCOM recordings
 
 For a fraction recorded in several parts, select every part in delivery
 order. Check the number of recordings on the report and verify the total
-monitor units against the source. If you analysed a file containing
-multiple XZ streams with padding between them in 0.41.0, repeat the
-comparison. The earlier reader could stop after the first stream.
+monitor units against the source.
+
+If a selected iCOM or TRF recording is moved or deleted before the
+comparison runs, MetersetMap clears the whole selection and shows an
+error. Restore the recording or choose another complete record, then
+select every part again.
+
+The iCOM listener writes each file as a single XZ stream. Files joined
+from separately compressed parts can hold several streams with padding
+between them, and the reader in 0.41.0 could stop at the padding.
+``xz -lv recording.xz`` lists the number of streams and any stream
+padding. Repeat comparisons that used a file with padding.
 
 MetersetMap and the experimental iCOM tools accept up to 128 MiB on disk
 and 256 MiB of decompressed data per archive. The XZ decoder can use up
@@ -129,8 +138,10 @@ to 128 MiB per stream. Each MetersetMap selection can contain up to
 256 MiB after decompression across all its files. Parsing, holding the
 deliveries, and comparing them require additional memory.
 
-If a recording fails to load, check the complete archive for damage and
-confirm its size with the person responsible for the server. Restore
+If MetersetMap reports that it has no permission to read a recording,
+ask the person responsible for the server to give the account that runs
+PyMedPhys read access to the file. For any other failure, check the
+complete archive for damage and confirm its size with them. Restore
 the recording from the original capture or choose a different complete
 record of the fraction. Omitting a part can change the result.
 

@@ -13,6 +13,66 @@
 # limitations under the License.
 
 
+from pymedphys._imports import streamlit as st
+
+
+def select_recordings(label, timestamps, *, patient_id, key):
+    """Choose delivery recordings without losing part of a selection.
+
+    The available recordings are found again on every rerun. Streamlit drops
+    a selected option that is no longer available without saying so, which
+    would leave fewer monitor units in the comparison. The selection is
+    therefore also kept outside the widget, per patient and per ``key``. If
+    any selected recording has gone, the widget is emptied and an error is
+    shown until the user changes the selection. A recording that is the only
+    one available starts selected.
+
+    Parameters
+    ----------
+    label : str
+        The widget label.
+    timestamps : sequence of str
+        The recordings that are available now.
+    patient_id : str
+        The patient that the recordings belong to.
+    key : str
+        The widget key, which differs between the reference and evaluation.
+
+    Returns
+    -------
+    list of str
+        The selected timestamps. Empty if a selected recording has gone.
+    """
+    intended = st.session_state.setdefault(f"{key}_intended", {})
+
+    def confirm_selection():
+        intended[patient_id] = list(st.session_state[key])
+
+    missing = [item for item in intended.get(patient_id, ()) if item not in timestamps]
+    if missing:
+        st.session_state[key] = []
+        st.error(
+            f"{len(missing)} of the {len(intended[patient_id])} selected "
+            "recordings can no longer be found, so the whole selection was "
+            "cleared. Restore the missing recording, or choose another complete "
+            "record of the fraction, then select every part again."
+        )
+
+    selected = st.multiselect(
+        label,
+        timestamps,
+        # Streamlit warns about a default beside a value set just above.
+        default=timestamps if len(timestamps) == 1 and not missing else None,
+        key=key,
+        on_change=confirm_selection,
+    )
+
+    if not missing:
+        intended[patient_id] = list(selected)
+
+    return selected
+
+
 def filter_patient_names(patient_names):
     patient_names = list(set(patient_names))
 

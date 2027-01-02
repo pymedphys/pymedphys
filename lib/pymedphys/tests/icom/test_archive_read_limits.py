@@ -143,10 +143,20 @@ def test_malformed_trailer_does_not_return_a_partial_record(tmp_path, trailer):
         read_icom_archive(path)
 
 
-def test_read_failure_hides_path(tmp_path):
+@pytest.mark.parametrize(
+    "failure, message",
+    (
+        (PermissionError, "No permission to read iCOM archive"),
+        (FileNotFoundError, "Cannot read iCOM archive"),
+    ),
+)
+def test_read_failure_hides_path(tmp_path, monkeypatch, failure, message):
     path = tmp_path / "SYNTHETIC-PRIVATE.xz"
+    opener = Mock(side_effect=failure(1, "denied", str(path)))
+    monkeypatch.setattr(archive, "open", opener, raising=False)
     with pytest.raises(ValueError) as error:
         read_icom_archive(path)
+    assert str(error.value) == message
     assert path.name not in str(error.value)
     assert error.value.__cause__ is None and error.value.__suppress_context__
 

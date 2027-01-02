@@ -179,24 +179,14 @@ def icom_input_method(
             )
         return {"patient_id": patient_id}
 
-    if len(timestamps) == 1:
-        default_timestamp = [timestamps[0]]
-    else:
-        default_timestamp = []
-
     timestamps = sorted(timestamps, reverse=True)
 
-    try:
-        selected_icom_deliveries = st.multiselect(
-            "Select iCOM delivery timestamp(s)",
-            timestamps,
-            default=default_timestamp,
-            key=f"{key_namespace}_icom_deliveries",
-        )
-    except st.errors.StreamlitAPIException:
-        st.write(f"Default timestamp = `{default_timestamp}`")
-        st.write(f"All timestamps = `{timestamps}`")
-        raise
+    selected_icom_deliveries = _utilities.select_recordings(
+        "Select iCOM delivery timestamp(s)",
+        timestamps,
+        patient_id=patient_id,
+        key=f"{key_namespace}_icom_deliveries",
+    )
 
     icom_paths = []
     for selected in selected_icom_deliveries:
@@ -225,9 +215,10 @@ def icom_input_method(
         st.error(
             f"{error} Each archive must fit within 128 MiB on disk and "
             "128 MiB of decoder memory. The complete selection must fit "
-            "within 256 MiB after decompression. Check the original archives "
-            "or choose another complete delivery source. Keep all parts of "
-            "the fraction together."
+            "within 256 MiB after decompression. Check that PyMedPhys can read "
+            "the original archives and that they are undamaged, or choose "
+            "another complete delivery source. Keep all parts of the fraction "
+            "together."
         )
         st.stop()
     deliveries = _deliveries.cached_deliveries_loading(

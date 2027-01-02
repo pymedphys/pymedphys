@@ -220,15 +220,10 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
                 )
             return {"patient_id": patient_id}
 
-        if len(timestamps) == 1:
-            default_timestamp = timestamps[0]
-        else:
-            default_timestamp = []
-
-        selected_trf_deliveries = st.multiselect(
+        selected_trf_deliveries = _utilities.select_recordings(
             "Select TRF delivery timestamp(s)",
             timestamps,
-            default=default_timestamp,
+            patient_id=patient_id,
             key=f"{key_namespace}_trf_deliveries",
         )
 
