@@ -110,8 +110,8 @@ down to 10 points. If the name still does not fit, the PNG and PDF show
 and evaluation labels. If those fields cannot fit, or the report's fonts
 cannot draw them, the app stops before saving either report. A font can
 lack a character, or have a letter and its accents but no positions for
-them, so that the accents fall on each other. STIXGeneral does this for
-the Vietnamese "ẫ". Ask the person responsible for the server to choose a
+them, so that the accents fall on each other or beside the letter.
+STIXGeneral does this for the Vietnamese "ẫ". Ask the person responsible for the server to choose a
 font that draws the label, such as DejaVu Sans, or use another label.
 
 Check the ID and plan against the source records before filing the

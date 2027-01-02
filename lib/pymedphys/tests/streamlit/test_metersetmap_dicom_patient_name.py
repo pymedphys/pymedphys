@@ -450,7 +450,7 @@ def test_accents_of_a_letter_are_not_drawn_over_each_other(
 
 @pytest.mark.filterwarnings("error:Glyph .* missing from font")
 @pytest.mark.parametrize("fonttype", [3, 42])
-@pytest.mark.parametrize("label", ["Bụng", "Hạch", "Thuật"])
+@pytest.mark.parametrize("label", ["Bụng", "Thuật", "THẬN"])
 def test_a_label_is_drawn_in_a_spelling_that_the_font_has(
     tmp_path, monkeypatch, label, fonttype
 ):
@@ -480,12 +480,31 @@ def test_a_label_is_drawn_in_a_spelling_that_the_font_has(
         ]
     assert others
     for first, second, *without in zip(*reports, *others):
-        # Later versions place the two accents of "ậ" a little differently.
-        if not places_accents():
-            np.testing.assert_array_equal(first, second)
+        np.testing.assert_array_equal(first, second)
         for other in without:
             assert not np.array_equal(first, other)
-            assert not np.array_equal(second, other)
+
+
+@pytest.mark.parametrize("label", ["Gối", "Cổ tay"])
+def test_an_accent_beside_its_letter_is_refused(label):
+    """DejaVu Sans Mono has no place for a second accent.
+
+    Matplotlib 3.10 would draw it in a space of its own, and 3.11 over the next
+    letter.
+    """
+    with matplotlib.rc_context({"font.family": "DejaVu Sans Mono"}):
+        for form in ("NFC", "NFD"):
+            written = unicodedata.normalize(form, label)
+            assert drawn_text(written, fallback=True) is None
+        assert drawn_text("Gôi Cô tay Gói", fallback=True) == "Gôi Cô tay Gói"
+
+
+@pytest.mark.parametrize("letter", ["\u1ead", "\u1eac", "\u01d8", "\u1fb7", "e\u0341"])
+def test_equal_spellings_are_drawn_alike(letter):
+    spellings = {unicodedata.normalize(form, letter) for form in ("NFC", "NFD")}
+    with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
+        drawn = {drawn_text(each, fallback=True) for each in {letter, *spellings}}
+    assert drawn == {unicodedata.normalize("NFC", letter)}
 
 
 @pytest.mark.parametrize(
