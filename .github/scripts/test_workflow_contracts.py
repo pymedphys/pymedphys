@@ -985,6 +985,32 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn('if [[ "${found}" != "${expected}" ]]; then\n', job)
         self.assertIn("uv run -- pyright --stats", job)
 
+    def test_the_type_check_job_runs_the_tests_that_need_the_ai_extra(self):
+        job = jobs("type-check.yml")["type-check"]
+        self.assertIn("          extras: 'tests ai'\n", job)
+        step = job.split("- name: Run the tests that need the ai extra\n", 1)[1]
+        # A missing package fails here, where pytest would only skip.
+        self.assertIn('python -c "import anthropic, httpx2, streamlit, trio"\n', step)
+        chat = "streamlit/test_mosaiq_claude_chat_security.py"
+        self.assertIn(
+            f"pytest -v lib/pymedphys/tests/claude lib/pymedphys/tests/{chat}\n",
+            step,
+        )
+        self.assertNotIn("continue-on-error", step)
+        # Every module that needs one of the packages is in that command.
+        tests = WORKFLOWS.parents[1] / "lib/pymedphys/tests"
+        needs = re.compile(
+            r"(?:importorskip\(\s*|for module in \([^)]*)\"(?:anthropic|trio)\""
+        )
+        found = {
+            path.relative_to(tests)
+            for path in tests.rglob("test_*.py")
+            if needs.search(path.read_text(encoding="utf-8"))
+        }
+        elsewhere = {path.as_posix() for path in found if path.parts[0] != "claude"}
+        self.assertEqual(elsewhere, {chat})
+        self.assertTrue(len(found) > 1)
+
     def test_the_model_pin_check_reads_only_and_holds_no_secret(self):
         text = (WORKFLOWS / "text-detection-model-pins.yml").read_text(encoding="utf-8")
         triggers = text.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]

@@ -235,7 +235,10 @@ Static type checking for type safety.
     dot-directories below its project root, whatever `exclude` says, so the
     scripts cannot be part of the root project. Each run fails unless it
     checks every Python file in its tree, so a project that stops finding its
-    files cannot pass silently.
+    files cannot pass silently. The job then runs the tests in
+    `lib/pymedphys/tests/claude` and the Claude Chat's tests in
+    `lib/pymedphys/tests/streamlit`. The unit-test jobs skip these because they
+    don't install the `ai` extra.
 - Runs when the selector chooses the Python checks, even if pre-commit fails
 
 #### `unit-tests.yml`
