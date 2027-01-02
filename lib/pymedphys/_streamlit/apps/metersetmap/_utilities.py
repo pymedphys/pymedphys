@@ -55,7 +55,8 @@ def select_recordings(label, recordings, *, patient_id, key):
         The widget label.
     recordings : dict
         The path of each recording that is available now, by its label.
-        A recording that is the only one available starts selected.
+        A recording starts selected if it is the only one the first time
+        the patient's recordings are listed.
     patient_id : str
         The patient that the recordings belong to.
     key : str
@@ -77,8 +78,10 @@ def select_recordings(label, recordings, *, patient_id, key):
         confirmed[patient_id] = [recordings[item] for item in st.session_state[key]]
         lost.discard(patient_id)
 
-    if patient_id not in confirmed and len(recordings) == 1:
-        confirmed[patient_id] = list(labels)
+    # Record an empty choice too. Otherwise a file that goes later could leave
+    # one recording, which would be selected although nobody chose it.
+    if patient_id not in confirmed and recordings:
+        confirmed[patient_id] = list(labels) if len(recordings) == 1 else []
 
     if any(path not in labels for path in confirmed.get(patient_id, ())):
         lost.add(patient_id)

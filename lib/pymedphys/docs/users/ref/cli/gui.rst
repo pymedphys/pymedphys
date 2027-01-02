@@ -121,9 +121,10 @@ For a fraction recorded in several parts, select every part in delivery
 order. Check the number of recordings on the report and verify the total
 monitor units against the source.
 
-If a selected iCOM or indexed TRF recording is moved or deleted before
-the comparison runs, MetersetMap clears the whole selection and shows an
-error until you choose again. Restore the recording or choose another
+MetersetMap looks for iCOM and indexed TRF recordings again each time the
+page updates. If a selected one is missing from that list, it clears the
+whole selection and shows an error until you choose again. If a file goes
+just before it is read, the comparison stops. Restore the recording or choose another
 complete record, then select every part again. Recordings from the same
 second are listed with their paths. If you change patient and come back,
 the earlier selection returns.
