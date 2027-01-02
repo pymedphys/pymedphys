@@ -21,7 +21,13 @@ from unittest.mock import Mock, call
 
 import pytest
 
-from pymedphys._streamlit.apps.metersetmap import _config, _dicom, _icom, _trf
+from pymedphys._streamlit.apps.metersetmap import (
+    _config,
+    _dicom,
+    _icom,
+    _trf,
+    _utilities,
+)
 from pymedphys._streamlit.apps.metersetmap._patient_pattern import escape_patient_id
 from pymedphys._streamlit.utilities import misc as st_misc
 
@@ -63,8 +69,8 @@ def _search_setup(tmp_path, monkeypatch, query):
         "Search Monaco file export location",
         "Search indexed TRF directory",
     ]
-    ui.errors = _icom.st.errors
-    for module in (_dicom, _icom, _trf):
+    ui.session_state = {}
+    for module in (_dicom, _icom, _trf, _utilities):
         monkeypatch.setattr(module, "st", ui)
     monkeypatch.setattr(st_misc, "site_picker", lambda *a, **kw: "test")
     monkeypatch.setattr(

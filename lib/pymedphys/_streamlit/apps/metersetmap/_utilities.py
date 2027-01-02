@@ -13,6 +13,104 @@
 # limitations under the License.
 
 
+import collections
+
+from pymedphys._imports import pandas as pd
+from pymedphys._imports import streamlit as st
+
+
+def label_recordings(raw_timestamps, paths, timestamp_format):
+    """Give each recording its own label, newest first.
+
+    The label is the recording's date and time. Recordings from the same
+    second also show their path, so that one can't stand in for another.
+    """
+    timestamps = [
+        timestamp.strftime("%Y-%m-%d %H:%M:%S")
+        for timestamp in pd.to_datetime(raw_timestamps, format=timestamp_format)
+    ]
+    count = collections.Counter(timestamps)
+    recordings = {
+        timestamp if count[timestamp] == 1 else f"{timestamp} ({path})": path
+        for timestamp, path in zip(timestamps, paths)
+    }
+    return dict(sorted(recordings.items(), reverse=True))
+
+
+def select_recordings(label, recordings, *, patient_id, key):
+    """Choose delivery recordings without changing a selection unnoticed.
+
+    The available recordings are found again on every rerun. Streamlit drops
+    a selected option that is no longer available without saying so, and keeps
+    an option with the same label when the patient changes. Either could
+    change the monitor units in a comparison. The confirmed selection is
+    therefore also kept outside the widget for each patient, as the path of
+    each recording. If a selected path has gone, the whole selection is
+    cleared and an error stays until the user chooses again. Returning to a
+    patient restores their complete selection.
+
+    Parameters
+    ----------
+    label : str
+        The widget label.
+    recordings : dict
+        The path of each recording that is available now, by its label.
+        A recording starts selected if it is the only one the first time
+        the patient's recordings are listed.
+    patient_id : str
+        The patient that the recordings belong to.
+    key : str
+        The widget key, which differs between the reference and evaluation.
+
+    Returns
+    -------
+    list of str
+        The labels of the selected recordings. Empty if a selected
+        recording has gone.
+    """
+    state = st.session_state.setdefault(
+        f"{key}_confirmed", {"paths": {}, "lost": set()}
+    )
+    confirmed, lost = state["paths"], state["lost"]
+    labels = {path: item for item, path in recordings.items()}
+
+    def confirm_selection():
+        chosen = st.session_state[key]
+        # The browser can still show a label that has since changed.
+        if any(item not in recordings for item in chosen):
+            confirmed[patient_id] = []
+            lost.add(patient_id)
+            return
+        confirmed[patient_id] = [recordings[item] for item in chosen]
+        lost.discard(patient_id)
+
+    # Record an empty choice too. Otherwise a file that goes later could leave
+    # one recording, which would be selected although nobody chose it.
+    if patient_id not in confirmed and recordings:
+        confirmed[patient_id] = list(labels) if len(recordings) == 1 else []
+
+    if any(path not in labels for path in confirmed.get(patient_id, ())):
+        lost.add(patient_id)
+    if patient_id in lost:
+        confirmed[patient_id] = []
+        st.error(
+            "A selected recording has been moved or deleted, so the whole "
+            "selection was cleared. Restore it, or choose another complete "
+            "record of the fraction, then select every part again."
+        )
+
+    if not recordings:
+        return []
+
+    # The widget differs from the confirmed selection after a loss, a change of
+    # patient, or a new label, and when the widget wasn't shown last time.
+    selected = [labels[path] for path in confirmed.get(patient_id, ())]
+    if st.session_state.get(key) != selected:
+        st.session_state[key] = selected
+
+    return st.multiselect(label, list(recordings), key=key, on_change=confirm_selection)
+
+
 def filter_patient_names(patient_names):
     patient_names = list(set(patient_names))
 
