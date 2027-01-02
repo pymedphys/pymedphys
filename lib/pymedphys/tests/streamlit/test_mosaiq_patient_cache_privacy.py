@@ -118,7 +118,7 @@ def test_overlapping_requests_read_and_close_their_own_connections(monkeypatch):
     monkeypatch.setattr(_mosaiq.msq_helpers, "get_patient_fields", fields)
     monkeypatch.setattr(_deliveries, "delivery_from_mosaiq", load)
     monkeypatch.setattr(
-        _mosaiq._utilities,
+        _utilities,
         "select_deliveries",
         lambda _label, available, **_: available,
     )
