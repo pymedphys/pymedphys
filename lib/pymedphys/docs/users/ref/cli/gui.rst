@@ -107,8 +107,10 @@ characters into identical question marks.
 The report fits the whole header on the page by reducing the text size
 down to 10 points. If the name still does not fit, the PNG and PDF show
 ``(name too long for report)``. Both keep the patient ID and the reference
-and evaluation labels. If those fields cannot fit, the app stops before
-saving either report.
+and evaluation labels. If those fields cannot fit, or use a character that
+the report's fonts lack, the app stops before saving either report. Ask the
+person responsible for the server to choose a font that has the character,
+or use a label without it.
 
 Check the ID and plan against the source records before filing the
 report. Recheck earlier reports whose labels mixed forms, showed missing

@@ -296,6 +296,45 @@ def test_report_withholds_a_header_that_cannot_fit_even_without_a_name(
     st.download_button.assert_not_called()
 
 
+@pytest.mark.parametrize("field", ["patient_id", "identifier", "evaluation"])
+def test_report_withholds_an_id_or_label_that_its_fonts_lack(
+    tmp_path, monkeypatch, field
+):
+    # Another session can switch off Matplotlib's warning during a report.
+    monkeypatch.setattr(
+        warnings, "filterwarnings", lambda *_, **__: warnings.simplefilter("ignore")
+    )
+    plan = _import_plan(tmp_path, monkeypatch, "==Example", "File upload")
+    evaluation = None
+    if field == "evaluation":
+        evaluation = dict(plan, identifier="山田")
+    else:
+        plan[field] = "山田"
+    directory = tmp_path / "reports"
+    with (
+        matplotlib.rc_context({"font.family": "DejaVu Sans"}),
+        pytest.raises(RuntimeError, match="a character the font lacks") as exc,
+    ):
+        _save_report(directory, plan, plan["patient_name"], evaluation=evaluation)
+    assert "山田" not in "".join(traceback.format_exception(exc.value))
+    assert not list(directory.iterdir())
+
+
+@pytest.mark.filterwarnings("error:Glyph .* missing from font")
+def test_report_label_can_use_a_fallback_font(tmp_path, monkeypatch):
+    plan = _import_plan(tmp_path, monkeypatch, "==Example", "File upload")
+    plan["identifier"] = "Plan の"
+    with matplotlib.rc_context({"font.family": ["DejaVu Sans", "STIXGeneral"]}):
+        run_calculation(
+            plan,
+            plan,
+            {"dose_criterion_percent": 3, "distance_criterion_mm": 2},
+            tmp_path,
+            tmp_path,
+        )
+    assert list(tmp_path.glob("comparison-*.pdf"))
+
+
 @pytest.mark.parametrize("failure", ["png", "pdf", "display", "glyph"])
 def test_report_error_keeps_identifiers_private(
     tmp_path, monkeypatch, failure, caplog, capsys, recwarn

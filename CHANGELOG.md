@@ -712,12 +712,13 @@ stored as zeros count towards the mean.
   [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829),
   [PR #2884](https://github.com/pymedphys/pymedphys/pull/2884)
 - **MetersetMap report headers.** If the report's primary font lacks a
-  character, the PNG and PDF show `(name unavailable in report font)`. The
-  PDF embeds the selected font, so that distinct characters stay visible
-  even when `pdf.use14corefonts` is enabled. Dollar signs are literal. The
-  report reduces the text size or shows `(name too long for report)` instead
-  of cutting off a name. If the patient ID or plan labels can't fit, neither
-  report is saved. Rendering failures no longer expose the label in the
+  character in the patient's name, the PNG and PDF show
+  `(name unavailable in report font)`. The PDF embeds the selected font, so
+  that distinct characters stay visible even when `pdf.use14corefonts` is
+  enabled. Dollar signs are literal. The report reduces the text size or
+  shows `(name too long for report)` instead of cutting off a name. If the
+  patient ID or plan labels can't fit, or use a character that the report's
+  fonts lack, neither report is saved. Rendering failures no longer expose the label in the
   error.
   [PR #2884](https://github.com/pymedphys/pymedphys/pull/2884)
 - **Monaco static segments.** `Delivery.from_monaco` now converts each
