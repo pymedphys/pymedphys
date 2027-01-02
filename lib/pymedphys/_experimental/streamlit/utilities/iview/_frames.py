@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -25,6 +27,7 @@ this module. ``dbf_frame_based_database`` and
 """
 
 import pathlib
+from xml.parsers.expat import ExpatError
 
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
@@ -174,17 +177,48 @@ def xml_frame_based_database(
         PIMG_DBID : int
             The DBID column from the PATIMG database.
 
+    Raises
+    ------
+    ValueError
+        A missing patient ID or DICOM UID, an unsafe path component
+        (including a supplied sequence), or a frame XML file that
+        cannot be resolved, confined to the database, read, or parsed
+        stops the entire selection. So does one that names another
+        series or has an unexpected structure. An empty sequence leaves
+        only that frame's JPG path missing.
+
+        A selected ``_Frame.xml`` over the 16 MiB per-document limit
+        also stops the selection. Files exactly at the limit proceed
+        to XML parsing. The error omits the filename and contents.
+
+    Notes
+    -----
+    The database and its links must remain stable between path
+    resolution and opening the XML file. The JPG paths are relative
+    names. Check their targets against the database directory when
+    opening images.
+
     """
     xml_filepaths = _calc_xml_filepaths(filtered_table)
 
-    xml_docs = [
-        _load_xml(database_directory.joinpath(filepath)) for filepath in xml_filepaths
+    documents = [
+        _load_frames(_safe_iview_xml_path(database_directory, filepath))
+        for filepath in xml_filepaths
     ]
     frame_table_rows = []
-    for doc in xml_docs:
-        frame_table_rows += _data_from_doc(doc)
+    for dicom_uid, rows in zip(filtered_table["DICOM_UID"], documents):
+        # The frames belong to the series that the document names. A copied
+        # or linked document would otherwise move them to another series.
+        if any(row["DICOM_UID"] != str(dicom_uid) for row in rows):
+            raise ValueError("An iView frame XML belongs to another series")
+        frame_table_rows += rows
 
     frame_table = pd.DataFrame.from_dict(frame_table_rows)
+
+    # Each series has one document. Two rows with the same UID would each be
+    # given both series' frames.
+    if filtered_table["DICOM_UID"].duplicated().any():
+        raise ValueError("Two selected iView series have the same DICOM UID")
 
     merged = filtered_table.merge(
         frame_table, left_on="DICOM_UID", right_on="DICOM_UID"
@@ -232,65 +266,130 @@ def _final_frame_column_adjustment(table):
     ]
 
 
+MAX_IVIEW_FRAME_XML_BYTES = 16 * 1024 * 1024
+
+
+# An offset in milliseconds that the image times can hold, in either direction.
+_MAX_DELTA_MS = 10**12
+
+
 @st.cache_data(scope="session")
+def _load_frames(filepath):
+    """List the frames of one document. Only the list is cached.
+
+    Streamlit's cache can fail on a deeply nested document, with an error
+    that names the function instead of the problem.
+    """
+    return _data_from_doc(_load_xml(filepath))
+
+
 def _load_xml(filepath):
-    with open(filepath) as fd:
-        doc = xmltodict.parse(fd.read())
+    """Parse one iView frame XML document with a bounded raw read.
 
-    return doc
+    PyMedPhys limits each raw read to 16 MiB plus one byte to detect
+    larger files. Native iView export sizes may vary. An input exactly
+    at the limit goes to the parser.
+
+    Raises
+    ------
+    ValueError
+        If the document exceeds 16 MiB or cannot be read or parsed.
+        The error omits the filename and contents.
+    """
+    try:
+        with open(filepath, "rb") as fd:
+            # One extra byte distinguishes oversize input from an exact fit.
+            raw = fd.read(MAX_IVIEW_FRAME_XML_BYTES + 1)
+    except OSError:
+        raise ValueError("Cannot read iView frame XML") from None
+    if len(raw) > MAX_IVIEW_FRAME_XML_BYTES:
+        # Do not echo the patient-bearing filename or XML content.
+        raise ValueError("iView frame XML exceeds its permitted size")
+    try:
+        return xmltodict.parse(raw)
+    except (ValueError, LookupError, RecursionError, ExpatError):
+        raise ValueError("Cannot read iView frame XML") from None
 
 
-@st.cache_data(scope="session")
 def _data_from_doc(doc):
-    table_rows = []
+    """List the frames of one document, without quoting it in an error."""
+    try:
+        projection_set = doc["ProjectionSet"]
+        dicom_uid = projection_set["Image"]["DicomUID"]
+        frames = projection_set["Frames"]["Frame"]
 
-    projection_set = doc["ProjectionSet"]
-    dicom_uid = projection_set["Image"]["DicomUID"]
+        rows = [
+            {
+                "sequence": frame["Seq"],
+                "DELTA_MS": int(frame["DeltaMs"]),
+                "DICOM_UID": dicom_uid,
+            }
+            for frame in (frames if isinstance(frames, list) else [frames])
+        ]
+        if any(
+            abs(row["DELTA_MS"]) > _MAX_DELTA_MS
+            or not isinstance(row["sequence"], (str, type(None)))
+            or not isinstance(row["DICOM_UID"], str)
+            for row in rows
+        ):
+            raise ValueError
+        return rows
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("Unexpected content in iView frame XML") from None
 
-    frames = projection_set["Frames"]["Frame"]
 
-    if isinstance(frames, dict):
-        sequence = frames["Seq"]
-        delta_ms = frames["DeltaMs"]
+def _safe_iview_component(value: str) -> str:
+    """Keep untrusted DBF/XML identifiers within one filesystem component."""
+    if (
+        pd.isna(value)
+        or not value
+        or value.endswith((" ", "."))
+        or any(char in value for char in '/\\:<>"|?*')
+        or any(ord(char) < 32 for char in value)
+    ):
+        raise ValueError("Invalid iView image path component")
+    return value
 
-        table_rows.append(
-            {"sequence": sequence, "DELTA_MS": delta_ms, "DICOM_UID": dicom_uid}
-        )
-    elif isinstance(frames, list):
-        for frame in frames:
-            sequence = frame["Seq"]
-            delta_ms = frame["DeltaMs"]
 
-            table_rows.append(
-                {"sequence": sequence, "DELTA_MS": delta_ms, "DICOM_UID": dicom_uid}
-            )
-    else:
-        raise ValueError("Unexpected type of frame")
+def _safe_iview_xml_path(
+    database_directory: pathlib.Path, filename: str
+) -> pathlib.Path:
+    """Require a single-link file inside the configured iView data root."""
+    try:
+        root = pathlib.Path(database_directory).resolve(strict=True)
+        candidate = (root / filename).resolve(strict=True)
+        if (
+            candidate.is_relative_to(root)
+            and candidate.is_file()
+            and candidate.stat().st_nlink <= 1
+        ):
+            return candidate
+    except (OSError, ValueError, RuntimeError):
+        # Resolution can fail on inaccessible shares or cyclic links.
+        pass
+    raise ValueError("Cannot locate iView frame XML within the database directory")
 
-    return table_rows
+
+def _frame_directory(table):
+    patient = table["patient_id"].astype("string").map(_safe_iview_component)
+    uid = table["DICOM_UID"].astype("string").map(_safe_iview_component)
+    return "patient_" + patient + "/MV_IMAGES/img_" + uid, uid
 
 
 @st.cache_data(scope="session")
 def _calc_xml_filepaths(table):
-    return (
-        "patient_"
-        + table["patient_id"].astype("str")
-        + "/MV_IMAGES/img_"
-        + table["DICOM_UID"].astype("str")
-        + "/_Frame.xml"
-    )
+    directory, _ = _frame_directory(table)
+    return directory + "/_Frame.xml"
 
 
 @st.cache_data(scope="session")
 def _calc_xml_based_jpg_filepaths(table):
-    return (
-        "patient_"
-        + table["patient_id"].astype("str")
-        + "/MV_IMAGES/img_"
-        + table["DICOM_UID"].astype("str")
-        + "/"
-        + table["sequence"].str.zfill(5)
-        + "."
-        + table["DICOM_UID"].astype("str")
-        + ".jpg"
+    directory, uid = _frame_directory(table)
+    sequence = (
+        table["sequence"]
+        .astype("string")
+        .map(_safe_iview_component, na_action="ignore")
+        .astype("string")
+        .str.zfill(5)
     )
+    return directory + "/" + sequence + "." + uid + ".jpg"

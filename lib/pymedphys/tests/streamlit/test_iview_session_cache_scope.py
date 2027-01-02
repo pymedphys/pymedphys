@@ -39,8 +39,7 @@ ROOT = Path(__file__).resolve().parents[2]
             ("_experimental/streamlit/utilities/iview/_frames.py", name)
             for name in (
                 "_calc_filepath_from_frames_dbid",
-                "_load_xml",
-                "_data_from_doc",
+                "_load_frames",
                 "_calc_xml_filepaths",
                 "_calc_xml_based_jpg_filepaths",
             )
