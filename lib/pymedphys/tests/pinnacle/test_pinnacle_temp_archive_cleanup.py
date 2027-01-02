@@ -54,8 +54,8 @@ def _args(archive):
         output_directory=None,
         verbose=False,
         modality=[],
-        plan="",
-        trial="",
+        plan=None,
+        trial=None,
         list=True,
         image=None,
         uid_prefix=None,
@@ -172,6 +172,58 @@ def test_plan_selection_by_name(
 
     monkeypatch.setattr(pinnacle_cli, "PinnacleExport", MockPinnacle)
     if isinstance(expected, int):
+        pinnacle_cli.export_cli(args)
+        assert exported == [expected]
+        return
+
+    with pytest.raises(SystemExit) as caught:
+        pinnacle_cli.export_cli(args)
+    assert caught.value.code == 1
+    captured = capsys.readouterr()
+    assert expected in captured.out + captured.err
+    assert not exported
+    assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize(
+    "names, requested, expected",
+    [
+        (["A", "B"], None, "A"),
+        (["A", ""], None, "A"),
+        (["A", "B"], "B", "B"),
+        (["A", ""], "", ""),
+        (["A", "B"], "", "No Trial"),
+        (["A", "B"], "C", "No Trial"),
+        (["A", "B", "B"], "B", "2 trials in Plan"),
+        (["A", "", ""], "", "2 trials in Plan"),
+    ],
+)
+def test_trial_selection_by_name(
+    tmp_path, monkeypatch, capsys, names, requested, expected
+):
+    args = _args(_archive(tmp_path))
+    args.list = False
+    args.output_directory = str(tmp_path / "output")
+    args.modality = ["RTSTRUCT"]
+    args.trial = requested
+    trials = [{"Name": name} for name in names]
+    exported = []
+
+    class MockPinnacle:
+        def __init__(self, _path, _logger):
+            plan_info = {"PlanName": "test"}
+            self.plans = [
+                SimpleNamespace(
+                    plan_info=plan_info, trials=trials, active_trial=names[0]
+                )
+            ]
+
+        def export_struct(self, *, plan, export_path):
+            del export_path
+            exported.append(plan.active_trial)
+
+    monkeypatch.setattr(pinnacle_cli, "PinnacleExport", MockPinnacle)
+    if expected in names:
         pinnacle_cli.export_cli(args)
         assert exported == [expected]
         return

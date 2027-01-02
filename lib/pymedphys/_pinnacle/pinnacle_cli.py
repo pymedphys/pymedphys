@@ -209,14 +209,25 @@ def _export_cli(args, scratch):
         )
 
     # Set the Trial if it was given
-    if trial:
-        try:
-            plan.active_trial = trial
-        except KeyError:
+    if trial is not None:
+        count = sum(item["Name"] == trial for item in plan.trials)
+        if not count:
             logger.error(
-                "No Trial: %s found in Plan: %s", trial, plan.plan_info["PlanName"]
+                "No Trial: %s found in Plan: %s. Nothing was exported.",
+                trial,
+                plan.plan_info["PlanName"],
             )
             sys.exit(1)
+        if count > 1:
+            logger.error(
+                "%d trials in Plan: %s have this name (%s). Nothing was exported. "
+                "Export a copy of the patient in which each trial has its own name.",
+                count,
+                plan.plan_info["PlanName"],
+                trial,
+            )
+            sys.exit(1)
+        plan.active_trial = trial
 
     # If we got up to here, we are exporting something, so make sure the
     #  output_directory was specified
