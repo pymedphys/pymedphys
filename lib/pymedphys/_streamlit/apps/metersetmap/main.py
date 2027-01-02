@@ -616,6 +616,26 @@ def run_calculation(
     )
 
 
+def _warn_of_different_patients(reference_results, evaluation_results):
+    """Show when each side belongs to a different patient.
+
+    A patient ID box keeps its text when the reference changes, so the
+    evaluation can stay on the patient that was compared before. A difference
+    isn't refused, as a delivery can be recorded under another ID on purpose.
+    """
+    reference_id, evaluation_id = (
+        str(results.get("patient_id") or "").strip()
+        for results in (reference_results, evaluation_results)
+    )
+    if reference_id and evaluation_id and reference_id != evaluation_id:
+        st.warning(
+            f"The reference has patient ID `{reference_id}`, but the evaluation "
+            f"has patient ID `{evaluation_id}`. Check that this is intended "
+            "before running the calculation. The report shows only the "
+            "reference's patient ID."
+        )
+
+
 def main():
     st.write(
         """
@@ -798,6 +818,8 @@ def main():
         ## Calculation
         """
     )
+
+    _warn_of_different_patients(reference_results, evaluation_results)
 
     if st.button("Run Calculation", disabled=gamma_options is None):
         stop_unless_deliveries_loaded(reference_results, evaluation_results)

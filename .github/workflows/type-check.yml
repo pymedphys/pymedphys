@@ -65,5 +65,5 @@ jobs:
       - name: Run the tests that need the ai extra
         if: ${{ !cancelled() }}
         run: |
-          uv run -- python -c "import anthropic, trio"
-          uv run -- pytest -v lib/pymedphys/tests/claude
+          uv run -- python -c "import anthropic, httpx2, streamlit, trio"
+          uv run -- pytest -v lib/pymedphys/tests/claude lib/pymedphys/tests/streamlit/test_mosaiq_claude_chat_security.py

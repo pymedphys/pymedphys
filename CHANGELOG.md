@@ -117,7 +117,10 @@ scale of individual changes.**
   monitor units. Check the recordings and total on earlier reports.
   MetersetMap now keeps each patient's selection. If a selected file has
   gone, or a selected Mosaiq field is no longer listed, it clears the
-  selection and asks you to choose again.
+  selection and asks you to choose again. It also warns when the reference
+  and the evaluation have different patient IDs. An indexed TRF or iCOM
+  evaluation could stay on the patient compared before, and the report names
+  only the reference's patient.
   [PR #2899](https://github.com/pymedphys/pymedphys/pull/2899),
   [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
 - **TRF couch angles.** Decode the original logfiles again if you used

@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2027 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,11 +14,14 @@
 
 """A MetersetMap selection must never change without a message."""
 
+import importlib
 import lzma
 import sys
+from types import SimpleNamespace
 
 from pymedphys._imports import pytest
 
+from pymedphys._streamlit.apps.metersetmap import _utilities
 from pymedphys.tests.icom.test_patients import _delivery_point
 
 SELECTION_APP = """
@@ -47,6 +50,21 @@ results = _icom.icom_input_method(
 if st.button("Run Calculation"):
     total = sum(delivery.mu[-1] for delivery in results.get("deliveries", []))
     st.success(f"Compared {total:g} MU")
+"""
+
+TRF_APP = """
+import pandas as pd
+import streamlit as st
+from pymedphys._streamlit.apps.metersetmap import _deliveries, _trf
+
+# Each synthetic logfile holds its monitor units as text.
+_trf._read_trf = lambda path: (pd.DataFrame([{}]), path.read_text(), bytes(32))
+_trf._attempt_patient_name_from_mosaiq = lambda *_: "SYNTHETIC"
+_deliveries.delivery_from_trf = float
+_trf._config.get_indexed_trf_directory = lambda _: st.session_state["root"]
+results = _trf.trf_input_method({}, patient_id="PATA", key_namespace="reference")
+if st.button("Run Calculation"):
+    st.success(f"Compared {sum(results.get('deliveries', [])):g} MU")
 """
 
 MORNING = "2026-12-19 09:00:00"
@@ -148,11 +166,61 @@ def test_new_recordings_keep_the_selection(load):
     assert not app.error
 
 
+def test_a_patient_first_listed_with_several_recordings_starts_empty(load):
+    app = load(
+        SELECTION_APP, reference={LATER: "b", MORNING: "a"}, evaluation={}, patient="A"
+    )
+    assert app.markdown.values[0] == "none"
+    # Nobody chose the recording that remains.
+    app.session_state["reference"] = {MORNING: "a"}
+    app.run()
+    assert app.markdown.values[0] == "none"
+    assert not app.error
+    _choose(app, "reference", MORNING)
+    assert app.markdown.values[0] == "a"
+
+
+def test_run_calculation_never_selects_an_indexed_trf_by_itself(
+    tmp_path, load, monkeypatch
+):
+    pytest.importorskip("streamlit")
+    from pymedphys._streamlit.apps.metersetmap import _config, _deliveries, _trf
+
+    # The app script replaces these. Restore them afterwards.
+    for module, name in (
+        (_trf, "_read_trf"),
+        (_trf, "_attempt_patient_name_from_mosaiq"),
+        (_deliveries, "delivery_from_trf"),
+        (_config, "get_indexed_trf_directory"),
+    ):
+        monkeypatch.setattr(module, name, getattr(module, name))
+
+    paths = []
+    for time, total in (("110000", "10"), ("110500", "5")):
+        folder = tmp_path / "linac" / "PATA_TEST" / "field" / "beam"
+        path = folder / f"2026-12-19_{time}_log" / "recording.trf"
+        path.parent.mkdir(parents=True)
+        path.write_text(total, encoding="utf-8")
+        paths.append(path)
+
+    app = load(TRF_APP, root=tmp_path)
+    app.radio[0].set_value("Search indexed TRF directory").run()
+    assert len(app.multiselect[0].options) == 2
+
+    # One recording goes while the selector is still empty.
+    paths[1].unlink()
+    app.button[0].click().run()
+    assert app.success.values == ["Compared 0 MU"]
+
+    app.multiselect[0].set_value(app.multiselect[0].options).run()
+    app.button[0].click().run()
+    assert app.success.values == ["Compared 10 MU"]
+
+
 def test_labels_are_unique_and_keep_midnight_times():
     # MetersetMap is private and depends on pandas and Streamlit.
     pytest.importorskip("streamlit")
     pytest.importorskip("pandas")
-    from pymedphys._streamlit.apps.metersetmap import _utilities
 
     stamps = ["20261219_000000", "20261219_120000", "20261219_120000"]
     assert _utilities.label_recordings(stamps[:1], ["a"], "%Y%m%d_%H%M%S") == {
@@ -257,3 +325,54 @@ def test_mosaiq_field_that_disappears_clears_the_selection(load, monkeypatch):
     app.run()
     assert app.success.values == ["0 MU"]
     assert app.error
+
+
+def test_choosing_a_label_that_has_changed_clears_the_selection(monkeypatch):
+    shown = {}
+    streamlit = SimpleNamespace(
+        session_state={},
+        multiselect=lambda *_, on_change, key, **__: (
+            shown.update(choose=on_change) or streamlit.session_state[key]
+        ),
+        error=lambda message: shown.update(error=message),
+    )
+    monkeypatch.setattr(_utilities, "st", streamlit)
+
+    def select():
+        recordings = {f"{MORNING} (b)": "a", LATER: "b"}
+        return _utilities.select_recordings("", recordings, patient_id="PATA", key="k")
+
+    assert not select()
+    # A browser that hasn't been redrawn can still send the earlier label.
+    streamlit.session_state["k"] = [MORNING, LATER]
+    shown["choose"]()
+    assert not select()
+    assert "the whole selection was cleared" in shown["error"]
+
+
+@pytest.mark.parametrize(
+    "reference, evaluation, warned",
+    [
+        ("PATB", "PATA", True),
+        ("PATB", "PATB", False),
+        ("PATB", " PATB ", False),
+        ("007", 7, True),
+        ("PATB", "", False),
+        ("PATB", None, False),
+        (None, "PATA", False),
+    ],
+)
+def test_different_patients_are_shown_before_the_calculation(
+    monkeypatch, reference, evaluation, warned
+):
+    main = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
+    messages = []
+    monkeypatch.setattr(main, "st", SimpleNamespace(warning=messages.append))
+
+    getattr(main, "_warn_of_different_patients")(
+        {"patient_id": reference} if reference else {}, {"patient_id": evaluation}
+    )
+
+    assert bool(messages) is warned
+    if warned:
+        assert f"`{reference}`" in messages[0] and f"`{evaluation}`" in messages[0]

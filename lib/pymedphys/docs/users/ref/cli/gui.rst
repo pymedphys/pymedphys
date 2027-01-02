@@ -207,13 +207,21 @@ For a fraction recorded in several parts, select every part in delivery
 order. Check the number of recordings on the report and verify the total
 monitor units against the source.
 
-If a selected iCOM or indexed TRF recording is moved or deleted before
-the comparison runs, MetersetMap clears the whole selection and shows an
-error until you choose again. It does the same if a selected Mosaiq field
-is no longer listed with monitor units. Restore the recording or choose
-another complete record, then select every part again. Recordings from the
-same second are listed with their paths. If you change patient and come
-back, the earlier selection returns.
+MetersetMap looks for iCOM and indexed TRF recordings again each time the
+page updates. If a selected one is missing from that list, it clears the
+whole selection and shows an error until you choose again. It does the same
+if a selected Mosaiq field is no longer listed with monitor units. If a file
+goes just before it is read, the comparison stops. Restore the recording or
+choose another complete record, then select every part again. Recordings
+from the same second are listed with their paths. If you change patient and
+come back, the earlier selection returns. The app can't do this after its
+server restarts, so check the whole selection again then.
+
+MetersetMap warns before the calculation if the reference and the evaluation
+have different patient IDs. That can be right for a delivery recorded under
+a quality assurance patient. Otherwise, the evaluation can still belong to
+the patient you looked at before. The report shows only the reference's
+patient ID.
 
 The iCOM listener writes each file as a single XZ stream. Files joined
 from separately compressed parts can hold several streams with padding
