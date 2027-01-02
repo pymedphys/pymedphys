@@ -147,9 +147,17 @@ app._async_anthropic(2, app._key_handling())
     assert created == ["synthetic-a", "synthetic-a", "synthetic-b"]
     assert "ANTHROPIC_API_KEY" not in os.environ
 
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-server")
+    # A copied key can end with a space or a line break.
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-server \n")
     assert not start("chat-c").text_input
     assert created[-1] == "synthetic-server"
+
+    count = len(created)
+    for broken in ("synthetic server", "synthetic\u00adserver", "synthetic\nserver"):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", broken)
+        (message,) = start("chat-d").error.values
+        assert "Copy the whole key again" in message and broken not in message
+    assert len(created) == count
 
 
 def test_each_chat_names_its_own_transcripts(monkeypatch):

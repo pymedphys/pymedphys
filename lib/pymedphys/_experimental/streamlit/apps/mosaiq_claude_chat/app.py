@@ -17,6 +17,7 @@
 
 import json
 import os
+import re
 import uuid
 
 import httpx2
@@ -144,6 +145,15 @@ def _key_handling():
         st.write(
             "Enter a key for this session or ask the operator to configure "
             "a shared key with `ANTHROPIC_API_KEY`."
+        )
+        st.stop()
+
+    # A copied key often ends with a space or a line break.
+    anthropic_api_key = anthropic_api_key.strip()
+    if not re.fullmatch(r"[!-~]+", anthropic_api_key):
+        st.error(
+            "The Anthropic API key contains a space or another character that a "
+            "key can't have. Copy the whole key again."
         )
         st.stop()
 
