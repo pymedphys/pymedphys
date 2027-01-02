@@ -159,9 +159,10 @@ scale of individual changes.**
   if the `Patient` file has an unquoted plan identifier with leading zeros,
   two plans with one identifier or name, two trials in a plan with one name,
   or a linked `Plan_<id>` folder. Check too if you gave an empty plan or
-  trial name. PyMedPhys could read another plan's folder, export the last of
-  several plans or the first of several trials with the requested name, or
-  take an empty name to mean the first one, without a message. Otherwise,
+  trial name. Without a message, PyMedPhys could read another plan's folder,
+  export the last of several plans or the first of several trials with the
+  requested name, or take an empty trial name to mean the first one. For an
+  empty plan name it took the first and only logged a warning. Otherwise,
   plans numbered 0, 1, 2, and so on aren't affected.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),
   [PR #2895](https://github.com/pymedphys/pymedphys/pull/2895)
@@ -740,9 +741,11 @@ stored as zeros count towards the mean.
   when several plans have the given name; it exported the last of them
   without saying so. `--trial` stops in the same way; it exported the first.
   An empty name is now a request like any other. The command gives status 1,
-  not 0, when it finds no plan or trial of the given name. If an earlier export used an unexpected folder, verify
-  the selected plan against the original before reusing it.
-  [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804)
+  not 0, when it finds no plan or trial of the given name. If an earlier
+  export used an unexpected folder, verify the selected plan against the
+  original before reusing it.
+  [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),
+  [PR #2895](https://github.com/pymedphys/pymedphys/pull/2895)
 - `pymedphys.trf.read` and `pymedphys trf to-csv` return the recorded couch
   angle for values previously reported one degree too small in magnitude.
   See "TRF isocentric table angles" above.
