@@ -701,7 +701,10 @@ stored as zeros count towards the mean.
 - **Delivery imports.** MetersetMap and the experimental TRF Explorer
   accept up to 512 MiB per uploaded or indexed TRF file. Streamlit can
   set a lower upload limit. If a file is refused, check its size and
-  select a complete record of the fraction. Both apps read TRF headers
+  select a complete record of the fraction. MetersetMap now refuses a TRF
+  that ends partway through a row, as an interrupted copy can. Earlier
+  versions compared the part that was there, with too few monitor units.
+  Check the monitor units of earlier comparisons. Both apps read TRF headers
   and tables again. MetersetMap converts the supplied TRF, iCOM, Monaco
   TEL, and Mosaiq inputs again on each load. Reruns can take longer.
   MetersetMap and gamma calculations still use shared caches.

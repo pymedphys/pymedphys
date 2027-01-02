@@ -189,3 +189,34 @@ def test_failed_source_read_hides_the_path(tmp_path):
         _read_limited_trf_bytes(path)
     assert path.name not in str(exc.value)
     assert exc.value.__cause__ is None and exc.value.__suppress_context__
+
+
+@pytest.mark.parametrize("kept", [0, 5, 8])
+def test_a_recording_cut_partway_through_a_row_is_refused(tmp_path, kept):
+    # Each version 4 row has an 8 byte timestamp and seven 4 byte values.
+    whole = _two_samples(15)
+    assert len(_read_trf(io.BytesIO(whole))[1]) == 2
+    cut = whole[: len(whole) - 36 + kept]
+    path = tmp_path / "sample.trf"
+    path.write_bytes(cut)
+    for source in (path, io.BytesIO(cut)):
+        if kept == 0:
+            # A cut between rows leaves a valid file, as the guide says.
+            assert len(_read_trf(source)[1]) == 1
+        else:
+            with pytest.raises(ValueError, match="^The file is incomplete$"):
+                _read_trf(source)
+
+
+def test_a_recording_without_rows_is_refused():
+    header_only = _two_samples(15)[:-72]
+    with pytest.raises(ValueError, match="^The file is incomplete$"):
+        _read_trf(io.BytesIO(header_only))
+
+
+def test_running_out_of_memory_is_reported(monkeypatch):
+    monkeypatch.setattr(
+        "pymedphys._trf.decode.table.decode_trf_table", Mock(side_effect=MemoryError)
+    )
+    with pytest.raises(ValueError, match="enough memory"):
+        _read_trf(io.BytesIO(_two_samples(15)))

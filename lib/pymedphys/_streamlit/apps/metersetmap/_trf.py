@@ -332,6 +332,8 @@ def _read_limited_trf_bytes(path_or_binary) -> bytes:
         raise
     except (OSError, ValueError):
         raise _TrfInputError("Cannot read this recording") from None
+    except MemoryError:
+        raise _TrfInputError("The server doesn't have enough memory") from None
 
 
 def _size_and_time(stream) -> tuple[int, int]:
@@ -365,8 +367,18 @@ def _read_trf(path_or_binary):
         header = _header.decode_header(trf_header_contents)
         header_dataframe = pd.DataFrame([header], columns=_header.Header._fields)
 
+        # The decoder accepts a table that ends partway through a row, as a
+        # file does while it's copied. Its monitor units would be too low.
+        row_length = _table.row_length(header.version, header.item_parts_length)
+        if not trf_table_contents or len(trf_table_contents) % row_length:
+            raise _TrfInputError("The file is incomplete")
+
         table_dataframe = _table.decode_trf_table(trf_table_contents, header_dataframe)
-    except (ValueError, LookupError, struct.error):
+    except _TrfInputError:
+        raise
+    except (ValueError, LookupError, TypeError, OverflowError, struct.error):
         raise _TrfInputError("The file is damaged or isn't a TRF logfile") from None
+    except MemoryError:
+        raise _TrfInputError("The server doesn't have enough memory") from None
 
     return header_dataframe, table_dataframe, _deliveries.recording_digest(trf_contents)
