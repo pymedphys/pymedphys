@@ -293,7 +293,7 @@ def send(dicom_subparsers):
 
     parser.add_argument("host", type=str, help="The host name/IP of the DICOM listener")
     parser.add_argument("port", type=int, help="The port of the DICOM listener")
-    parser.add_argument("dcmfiles", help="Path to DICOM objects to send", nargs="*")
+    parser.add_argument("dcmfiles", help="Paths of the DICOM files to send", nargs="+")
 
     parser.add_argument(
         "-a",

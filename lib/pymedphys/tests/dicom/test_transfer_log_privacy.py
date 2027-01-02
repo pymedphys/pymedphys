@@ -30,6 +30,7 @@ from pymedphys._dicom.connect.base import _storage_connection_handler
 from pymedphys._dicom.connect.diagnostics import transfer_command_diagnostics
 from pymedphys._dicom.connect.listen import DicomListener
 from pymedphys._dicom.connect.send import DicomSender
+from pymedphys.cli import define_parser
 
 
 def _synthetic_dataset():
@@ -369,6 +370,9 @@ def test_commands_hide_values_in_any_threads_warnings_and_records(capsys):
         (0x0000, "INFO", "stored"),
         (0xB000, "WARNING", "stored with a warning"),
         (0xA700, "WARNING", "not stored"),
+        # DICOM doesn't define these two for C-STORE.
+        (0xFF00, "WARNING", "storage not confirmed"),
+        (0x1234, "WARNING", "storage not confirmed"),
     ],
 )
 def test_an_unsuccessful_status_is_a_warning(
@@ -386,6 +390,64 @@ def test_an_unsuccessful_status_is_a_warning(
     (record,) = [each for each in caplog.records if "C-STORE status" in each.message]
     assert record.levelname == level
     assert record.message.endswith(f"0x{status:04X}: {outcome}")
+
+
+@pytest.mark.parametrize(
+    "statuses, expected",
+    [
+        ([0x0000, 0xB000], []),
+        # An empty response means that no final response arrived.
+        ([0x0000, None], ["Storage was not confirmed for 1 of 2 files."]),
+        ([0xA700, 0x0000], ["1 of 2 files were not stored."]),
+        (
+            [None, 0xA700],
+            [
+                "1 of 2 files were not stored.",
+                "Storage was not confirmed for 1 of 2 files.",
+            ],
+        ),
+    ],
+)
+def test_the_send_command_says_what_is_known_about_storage(
+    tmp_path, monkeypatch, caplog, statuses, expected
+):
+    path = tmp_path / "synthetic.dcm"
+    _synthetic_dataset().save_as(path, enforce_file_format=True)
+    responses = [pydicom.Dataset() for _ in statuses]
+    for response, status in zip(responses, statuses):
+        if status is not None:
+            response.Status = status
+    association = Mock(is_established=True)
+    association.send_c_store.side_effect = responses
+    ae = Mock()
+    ae.associate.return_value = association
+    monkeypatch.setattr(pynetdicom, "AE", lambda: ae)
+    monkeypatch.setattr(DicomSender, "verify", lambda _: True)
+    args = SimpleNamespace(
+        host="127.0.0.1", port=11112, aetitle="TEST", dcmfiles=[path] * len(statuses)
+    )
+
+    with pytest.raises(SystemExit) if expected else contextlib.nullcontext() as caught:
+        send.send_cli(args)
+
+    errors = [each.message for each in caplog.records if each.levelname == "ERROR"]
+    if expected:
+        assert caught.value.code == 1
+        expected = [*expected, "Check the receiver before you send a file again."]
+    assert len(errors) == len(expected)
+    for error, start in zip(errors, expected):
+        assert error.startswith(start)
+    # Only a refused object is called "not stored".
+    refusals = sum("were not stored" in error for error in errors)
+    assert refusals == (0xA700 in statuses)
+
+
+def test_the_send_command_needs_a_file(capsys):
+    with pytest.raises(SystemExit) as caught:
+        define_parser().parse_args(["dicom", "send", "127.0.0.1", "11112"])
+
+    assert caught.value.code == 2
+    assert "dcmfiles" in capsys.readouterr().err
 
 
 def test_commands_hide_a_peers_password_and_a_threads_traceback(capsys):

@@ -132,23 +132,7 @@ class DicomSender(DicomConnectBase):
                             dataset = pydicom.dcmread(dataset)
                         response = assoc.send_c_store(dataset)
                     statuses.append(response)
-                    status = getattr(response, "Status", None)
-                    if isinstance(status, int):
-                        # Only 0x0000 is unqualified success (PS3.4, B.2.3).
-                        level, outcome = logging.WARNING, "not stored"
-                        if status == 0x0000:
-                            level, outcome = logging.INFO, "stored"
-                        elif _was_stored(response):
-                            outcome = "stored with a warning"
-                        logging.log(
-                            level,
-                            "DICOM object %d C-STORE status 0x%04X: %s",
-                            number,
-                            status,
-                            outcome,
-                        )
-                    else:
-                        logging.warning("No C-STORE status for DICOM object %d", number)
+                    _log_storage(number, response)
 
         return statuses
 
@@ -198,17 +182,53 @@ def send_cli(args):
     if dcm_file_paths and not statuses:
         logging.error("The receiver refused storage. No files were sent.")
         sys.exit(1)
-    failed = sum(not _was_stored(response) for response in statuses)
-    if failed:
+    # Without a known final status, the receiver may have stored the object.
+    stored = [_was_stored(response) for response in statuses]
+    if False in stored:
         logging.error(
-            "%d of %d files were not stored. Check the receiver.", failed, len(statuses)
+            "%d of %d files were not stored.", stored.count(False), len(stored)
         )
+    if None in stored:
+        logging.error(
+            "Storage was not confirmed for %d of %d files. The receiver may have "
+            "stored them.",
+            stored.count(None),
+            len(stored),
+        )
+    if not all(stored):
+        logging.error("Check the receiver before you send a file again.")
         sys.exit(1)
 
 
-def _was_stored(response) -> bool:
-    """A warning status, such as 0xB000, still means that the object was stored."""
+def _log_storage(number, response):
     status = getattr(response, "Status", None)
-    return isinstance(status, int) and (
-        pynetdicom.status.code_to_category(status) in ("Success", "Warning")
+    if not isinstance(status, int):
+        logging.warning(
+            "No C-STORE status for DICOM object %d: storage not confirmed", number
+        )
+        return
+
+    # Only 0x0000 is unqualified success (PS3.4, B.2.3).
+    level = logging.INFO if status == 0x0000 else logging.WARNING
+    outcome = {True: "stored", False: "not stored", None: "storage not confirmed"}[
+        _was_stored(response)
+    ]
+    if outcome == "stored" and status != 0x0000:
+        outcome = "stored with a warning"
+    logging.log(
+        level, "DICOM object %d C-STORE status 0x%04X: %s", number, status, outcome
     )
+
+
+def _was_stored(response) -> bool | None:
+    """Return None if the response doesn't say whether the object was stored.
+
+    A warning status, such as 0xB000, still means that it was.
+    """
+    status = getattr(response, "Status", None)
+    if not isinstance(status, int):
+        return None
+    if status == 0x0000:
+        return True
+    category = pynetdicom.status.code_to_category(status)
+    return {"Warning": True, "Failure": False}.get(category)
