@@ -1034,8 +1034,8 @@ stored as zeros count towards the mean.
   logs kept from 0.41.0 can hold patient data, so store or delete them
   accordingly. [PR #2651](https://github.com/pymedphys/pymedphys/pull/2651)
 - **Shared Streamlit servers.** The Mosaiq login form and Claude Chat keep
-  sessions on one server further apart, and several chats can run queries
-  at once. Chat transcripts have names of their own. The experimental iView
+  sessions on one server further apart. Several chats can run at the same
+  time, and their database queries take turns. Chat transcripts have names of their own. The experimental iView
   Explorer opens database tables again.
   [PR #2892](https://github.com/pymedphys/pymedphys/pull/2892)
 - **[Security]** DICOM Pseudonymisation offers a numbered download
