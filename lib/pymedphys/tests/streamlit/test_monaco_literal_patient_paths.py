@@ -59,9 +59,11 @@ class PickerStopped(Exception):
 
 def _picker(monkeypatch, root):
     ui = Mock()
+    ui.session_state = {}
     ui.text_input.return_value = "SYN[1]"
     ui.stop.side_effect = PickerStopped
     monkeypatch.setattr(monaco, "st", ui)
+    monkeypatch.setattr(monaco.misc, "st", ui)
     monkeypatch.setattr(
         monaco.misc, "get_site_and_directory", lambda *_a, **_k: ("test", root)
     )
@@ -91,6 +93,48 @@ def test_monaco_name_is_rechecked_after_demographic_changes(tmp_path):
     record.unlink()
     with pytest.raises(ValueError, match="missing or unsafe"):
         monaco.read_monaco_patient_name(str(folder))
+
+
+def test_a_selected_plan_that_disappears_is_not_replaced(tmp_path):
+    testing = pytest.importorskip("streamlit.testing.v1")
+    folder = tmp_path / "site~SYNTHETIC"
+    folder.mkdir()
+    (folder / "demographic.SYNTHETIC").write_text("a\nb\nSYNTHETIC^One")
+    plans = [folder / "plan" / name / "tel.1" for name in ("older", "newest")]
+    for age, plan in zip((2, 1), plans):
+        plan.parent.mkdir(parents=True)
+        plan.touch()
+        os.utime(plan, (1e9 - age, 1e9 - age))
+    app = testing.AppTest.from_string(
+        """
+import streamlit as st
+from pymedphys._streamlit.utilities import monaco
+
+site = {"name": "test", "monaco": {"focaldata": st.session_state["root"], "clinic": "."}}
+selection = monaco.monaco_tel_files_picker({"site": [site]}, patient_id="SYNTHETIC")
+st.text(",".join(path.parent.name for path in selection["tel_paths"]))
+""",
+        default_timeout=45,
+    )
+    app.session_state["root"] = str(tmp_path)
+    app.run()
+    assert app.text.values == ["newest"]
+    choice = app.radio(key="_monaco_plans")
+    choice.set_value(next(item for item in choice.options if "older" in item)).run()
+    assert app.text.values == ["older"]
+
+    plans[0].unlink()
+    for _ in range(2):
+        app.run()
+        assert not app.exception
+        assert app.text.values == [""]
+        (message,) = app.error.values
+        assert "no longer in the patient's folder" in message
+
+    choice = app.radio(key="_monaco_plans")
+    choice.set_value(choice.options[0]).run()
+    assert app.text.values == ["newest"]
+    assert not app.error
 
 
 def test_picker_refreshes_name_in_the_same_and_another_session(tmp_path):

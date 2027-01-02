@@ -325,7 +325,7 @@ def test_run_calculation_without_deliveries_asks_for_both():
 def test_run_calculation_waits_after_a_run_that_the_click_interrupted():
     app_test = _load_file_upload_metersetmap()
     # The interrupted run selected a recording but never reached the button.
-    app_test.session_state["metersetmap_selected_by_default"] = True
+    app_test.session_state["selected_by_default"] = True
 
     utl.widget(app_test.button, "Run Calculation").click().run()
     assert any(

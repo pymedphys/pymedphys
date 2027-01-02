@@ -46,9 +46,10 @@ def trf2pandas(trf: path_or_binary_file) -> Tuple["pd.DataFrame", "pd.DataFrame"
     Raises
     ------
     ValueError
-        If the file ends partway through a row, as an interrupted copy can. A
-        file that is cut exactly between rows can't be recognised, so compare
-        the monitor units with the original delivery record.
+        If the file ends within its header or partway through a row, as an
+        interrupted copy can. A file that is cut exactly after the header or
+        between rows can't be recognised, so compare the monitor units with
+        the original delivery record.
 
     """
     binary_file_trf = cast(BinaryIO, trf)

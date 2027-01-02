@@ -232,7 +232,7 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
             return {"patient_id": patient_id}
 
         if not selected_trf_deliveries:
-            return {}
+            return {"patient_id": patient_id}
 
         st.write(
             """

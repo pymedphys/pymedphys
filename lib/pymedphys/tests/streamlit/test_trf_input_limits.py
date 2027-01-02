@@ -20,6 +20,7 @@ import hashlib
 import io
 import os
 import sys
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -31,7 +32,8 @@ from pymedphys._streamlit.apps.metersetmap._trf import (
     _read_trf,
 )
 
-from pymedphys._trf.decode.trf2csv import trf2csv
+from pymedphys._trf.decode.header import determine_header_length
+from pymedphys._trf.decode.trf2csv import trf2csv, trf2csv_cli
 from pymedphys._trf.decode.trf2pandas import trf2pandas
 
 from ..trf.test_decode import _synthetic_trf
@@ -221,6 +223,50 @@ def test_every_reader_refuses_a_recording_cut_partway_through_a_row(tmp_path, re
     with pytest.raises(ValueError, match="ends partway through a row"):
         read(path)
     assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize(
+    "read", [trf2pandas, trf2csv, pymedphys.Delivery.from_trf], ids=lambda f: f.__name__
+)
+def test_every_reader_refuses_a_recording_cut_within_its_header(tmp_path, read):
+    contents = _two_samples(15)
+    header = determine_header_length(contents)
+    path = tmp_path / "sample.trf"
+    # The last 16 bytes before the columns hold the MU and three numbers.
+    for length in (header - 1, header - 2 * 15 - 1):
+        path.write_bytes(contents[:length])
+        with pytest.raises(ValueError, match="incomplete: it ends within its header"):
+            read(path)
+        assert list(tmp_path.iterdir()) == [path]
+
+
+def test_to_csv_names_each_refused_file_and_converts_the_rest(
+    tmp_path, monkeypatch, caplog
+):
+    complete = _two_samples(15)
+    for name, contents in (("a", complete), ("b", complete[:-28]), ("c", complete)):
+        (tmp_path / f"{name}.trf").write_bytes(contents)
+    args = SimpleNamespace(filepaths=[str(tmp_path / f"{name}.trf") for name in "abc"])
+
+    monkeypatch.delenv("PYMEDPHYS_REDACT_TRF_PATHS", raising=False)
+    with pytest.raises(SystemExit) as caught:
+        trf2csv_cli(args)
+    assert caught.value.code == 1
+    assert sorted(path.stem[0] for path in tmp_path.glob("*.csv")) == [
+        "a",
+        "a",
+        "c",
+        "c",
+    ]
+    assert f"Could not convert {tmp_path / 'b.trf'}: The TRF logfile is" in caplog.text
+    assert "1 of 3 TRF files were not converted." in caplog.text
+
+    caplog.clear()
+    monkeypatch.setenv("PYMEDPHYS_REDACT_TRF_PATHS", "1")
+    with pytest.raises(SystemExit):
+        trf2csv_cli(args)
+    assert "Could not convert TRF file 2: " in caplog.text
+    assert str(tmp_path) not in caplog.text
 
 
 def test_a_recording_without_rows_is_refused():

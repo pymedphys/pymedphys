@@ -44,8 +44,9 @@ elements, so the file isn't a copy of the whole byte stream. It decodes
 values to compare an object with a stored one. If the character set can't
 decode some text, the two objects never match, even if they are identical.
 Values that pydicom keeps as bytes, such as private ones that it doesn't
-recognise, match if their bytes do. Decimal strings that differ only
-beyond double precision, in about the sixteenth digit, are.
+recognise, match if their bytes do. Two different decimal strings match if
+they round to the same double-precision number, which takes a difference in
+about the sixteenth digit.
 
 The listener keeps one copy when the datasets match and both transfer
 syntaxes use the same known native byte order. For example, a retransmission

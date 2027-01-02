@@ -78,7 +78,9 @@ the ``~`` in the patient folder name. This is a separate search from the
 DICOM export search below. The picker matches the suffix literally using
 the platform's usual case rules. For example, ``SYN[1]`` selects a folder
 ending in ``~SYN[1]``. Choose the exact relative plan name shown, and
-check any earlier selections made with brackets or wildcards.
+check any earlier selections made with brackets or wildcards. If the
+selected plan is no longer in the folder, the picker clears the selection
+and asks you to choose again.
 
 Use a stable copy of the export in an access-controlled directory. Keep
 one ordinary patient folder per ID, with an ordinary ``plan`` folder

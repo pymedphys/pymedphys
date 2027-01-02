@@ -114,9 +114,10 @@ scale of individual changes.**
   `Delivery.from_trf`, and `pymedphys trf to-csv`. If a file ended partway
   through a row, as an interrupted copy can, 0.41.0 could read the part that
   was there, without a message. One public recording of 426.6 MU, cut short,
-  gave 191.5 MU. All four now refuse such a file. They can't recognise one
-  that is cut exactly between rows, so compare each part with the original
-  delivery record.
+  gave 191.5 MU. All four now refuse such a file, and one cut within its
+  header. `to-csv` names it, converts the other files, and exits with status 1.
+  None of them can recognise a file that is cut exactly between rows, so
+  compare each part with the original delivery record.
   [PR #2900](https://github.com/pymedphys/pymedphys/pull/2900),
   [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
 - **MetersetMap selections.** In 0.41.0 the iCOM and indexed TRF
@@ -127,8 +128,9 @@ scale of individual changes.**
   the foot of earlier reports, and load them again to check the total.
   MetersetMap now keeps each patient's selection. If a selected file has
   gone, or a selected Mosaiq field is no longer listed, it clears the
-  selection and asks you to choose again. It also warns when the reference
-  and the evaluation have different patient IDs.
+  selection and asks you to choose again. It does the same for a Monaco
+  plan, where 0.41.0 selected the newest one instead. It also warns when the
+  reference and the evaluation have different patient IDs.
   [PR #2899](https://github.com/pymedphys/pymedphys/pull/2899),
   [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
 - **TRF couch angles.** Decode the original logfiles again if you used

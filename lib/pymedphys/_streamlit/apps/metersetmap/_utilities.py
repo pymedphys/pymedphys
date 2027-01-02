@@ -18,6 +18,8 @@ import collections
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
 
+from pymedphys._streamlit.utilities import misc
+
 
 def label_recordings(raw_timestamps, paths, timestamp_format):
     """Give each recording its own label, newest first.
@@ -35,19 +37,6 @@ def label_recordings(raw_timestamps, paths, timestamp_format):
         for timestamp, path in zip(timestamps, paths)
     }
     return dict(sorted(recordings.items(), reverse=True))
-
-
-_NEW_DEFAULT_KEY = "metersetmap_selected_by_default"
-
-
-def take_new_default():
-    """Whether the app selected a recording that the user may not have seen.
-
-    A recording can appear in the same run of the app as a click on "Run
-    Calculation", or in a run that the click interrupted. Call this once, next
-    to that button: the next run to reach it starts again.
-    """
-    return st.session_state.pop(_NEW_DEFAULT_KEY, False)
 
 
 def select_recordings(
@@ -79,7 +68,7 @@ def select_recordings(
         What the error calls one of the recordings.
     select_only : bool, optional
         Start with a recording selected if it is the only one available.
-        See also ``take_new_default``.
+        See also ``misc.take_new_default``.
 
     Returns
     -------
@@ -109,7 +98,7 @@ def select_recordings(
         confirmed[patient_id] = []
         if select_only and len(recordings) == 1:
             confirmed[patient_id] = list(labels)
-            st.session_state[_NEW_DEFAULT_KEY] = True
+            misc.note_new_default()
 
     if any(path not in labels for path in confirmed.get(patient_id, ())):
         lost.add(patient_id)

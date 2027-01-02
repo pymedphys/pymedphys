@@ -63,6 +63,7 @@ _trf._attempt_patient_name_from_mosaiq = lambda *_: "SYNTHETIC"
 _deliveries.delivery_from_trf = float
 _trf._config.get_indexed_trf_directory = lambda _: st.session_state["root"]
 results = _trf.trf_input_method({}, patient_id="PATA", key_namespace="reference")
+st.session_state["result"] = results
 if st.button("Run Calculation"):
     st.success(f"Compared {sum(results.get('deliveries', [])):g} MU")
 """
@@ -166,6 +167,21 @@ def test_new_recordings_keep_the_selection(load):
     assert not app.error
 
 
+@pytest.fixture(name="restore_trf_app")
+def fixture_restore_trf_app(monkeypatch):
+    """Restore the functions that TRF_APP replaces."""
+    pytest.importorskip("streamlit")
+    from pymedphys._streamlit.apps.metersetmap import _config, _deliveries, _trf
+
+    for module, name in (
+        (_trf, "_read_trf"),
+        (_trf, "_attempt_patient_name_from_mosaiq"),
+        (_deliveries, "delivery_from_trf"),
+        (_config, "get_indexed_trf_directory"),
+    ):
+        monkeypatch.setattr(module, name, getattr(module, name))
+
+
 def test_a_patient_first_listed_with_several_recordings_starts_empty(load):
     app = load(
         SELECTION_APP, reference={LATER: "b", MORNING: "a"}, evaluation={}, patient="A"
@@ -180,21 +196,8 @@ def test_a_patient_first_listed_with_several_recordings_starts_empty(load):
     assert app.markdown.values[0] == "a"
 
 
-def test_run_calculation_never_selects_an_indexed_trf_by_itself(
-    tmp_path, load, monkeypatch
-):
-    pytest.importorskip("streamlit")
-    from pymedphys._streamlit.apps.metersetmap import _config, _deliveries, _trf
-
-    # The app script replaces these. Restore them afterwards.
-    for module, name in (
-        (_trf, "_read_trf"),
-        (_trf, "_attempt_patient_name_from_mosaiq"),
-        (_deliveries, "delivery_from_trf"),
-        (_config, "get_indexed_trf_directory"),
-    ):
-        monkeypatch.setattr(module, name, getattr(module, name))
-
+@pytest.mark.usefixtures("restore_trf_app")
+def test_run_calculation_never_selects_an_indexed_trf_by_itself(tmp_path, load):
     paths = []
     for time, total in (("110000", "10"), ("110500", "5")):
         folder = tmp_path / "linac" / "PATA_TEST" / "field" / "beam"
@@ -217,9 +220,25 @@ def test_run_calculation_never_selects_an_indexed_trf_by_itself(
     assert app.success.values == ["Compared 10 MU"]
 
 
+@pytest.mark.usefixtures("restore_trf_app")
+def test_an_empty_trf_selection_keeps_its_patient(tmp_path, load):
+    """The evaluation follows the reference's ID, so the ID must not vanish."""
+    for time in ("100000", "110000"):
+        folder = tmp_path / "linac" / "PATA_TEST" / "field" / "beam"
+        path = folder / f"2026-12-19_{time}_log" / "recording.trf"
+        path.parent.mkdir(parents=True)
+        path.write_text("5", encoding="utf-8")
+
+    app = load(TRF_APP, root=tmp_path)
+    app.radio[0].set_value("Search indexed TRF directory").run()
+    assert not app.multiselect[0].value
+    assert app.session_state["result"] == {"patient_id": "PATA"}
+
+
 CALCULATION_APP = """
 import streamlit as st
 from pymedphys._streamlit.apps.metersetmap import _utilities
+from pymedphys._streamlit.utilities import misc
 from pymedphys._streamlit.apps.metersetmap.main import stop_unless_deliveries_loaded
 
 recordings = st.session_state["reference"]
@@ -227,7 +246,7 @@ selected = _utilities.select_recordings(
     "reference", recordings, patient_id="A", key="reference_widget"
 )
 results = {"deliveries": [recordings[item] for item in selected]}
-new_default = _utilities.take_new_default()
+new_default = misc.take_new_default()
 if st.button("Run Calculation"):
     stop_unless_deliveries_loaded(results, results, new_default=new_default)
     st.success("Compared " + ",".join(results["deliveries"]))
@@ -490,6 +509,37 @@ def test_the_evaluation_follows_a_change_of_reference(
     assert box() == "PATB"
     sites = [radio.value for radio in app.radio if "site" in radio.key]
     assert sites == ([] if method in ("icom", "trf") else ["two"])
+
+
+FOLLOWING_APP = """
+import streamlit as st
+from pymedphys._streamlit.utilities import misc
+
+reference = st.text_input("Reference", key="reference")
+misc.follow_default("evaluation", reference)
+evaluation = st.text_input("Evaluation", key="evaluation")
+new_default = misc.take_new_default()
+if st.button("Run Calculation"):
+    st.success("Check again" if new_default else f"{reference} {evaluation}")
+"""
+
+
+def test_a_click_with_a_replaced_patient_id_asks_the_user_to_check(load):
+    app = load(FOLLOWING_APP)
+    app.text_input(key="reference").set_value("PATA").run()
+    app.button[0].click().run()
+    assert app.success.values == ["PATA PATA"]
+
+    # All three reach the app in one run, and the typed ID can't be kept.
+    app.text_input(key="reference").set_value("PATB")
+    app.text_input(key="evaluation").set_value("PATC")
+    app.button[0].click().run()
+    assert app.text_input(key="evaluation").value == "PATB"
+    assert app.success.values == ["Check again"]
+
+    app.text_input(key="evaluation").set_value("PATC").run()
+    app.button[0].click().run()
+    assert app.success.values == ["PATB PATC"]
 
 
 CHOICE_APP = """

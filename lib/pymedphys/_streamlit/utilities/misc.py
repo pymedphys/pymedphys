@@ -53,6 +53,24 @@ def normalize_and_convert_to_uint8(data, vmin, vmax):
     return img
 
 
+_NEW_DEFAULT_KEY = "selected_by_default"
+
+
+def note_new_default():
+    """Record that the app changed a selection, for ``take_new_default``."""
+    st.session_state[_NEW_DEFAULT_KEY] = True
+
+
+def take_new_default():
+    """Whether the app changed a selection that the user may not have seen.
+
+    The change can come in the same run of the app as a click on a button, or
+    in a run that the click interrupted. Call this once, next to that button:
+    the next run to reach it starts again.
+    """
+    return st.session_state.pop(_NEW_DEFAULT_KEY, False)
+
+
 def follow_default(key, default, basis=None):
     """Set a widget to its default when what it was based on changes.
 
@@ -60,7 +78,9 @@ def follow_default(key, default, basis=None):
     gives it another default. The patient ID of an evaluation starts as the
     reference's, for example. Without this it would stay on the patient before
     when the reference changes, without a message. A value that the user
-    enters is kept until the basis changes again.
+    enters is kept until the basis changes again. If this replaces a different
+    value, ``take_new_default`` tells the app, as the user could have entered
+    that value in the same run.
 
     Call this just before the widget, and give the widget only the key, not a
     default of its own.
@@ -79,6 +99,8 @@ def follow_default(key, default, basis=None):
     basis_key = f"{key}_chosen_for"
 
     if key not in st.session_state or st.session_state.get(basis_key) != basis:
+        if st.session_state.get(key, default) != default:
+            note_new_default()
         st.session_state[key] = default
     st.session_state[basis_key] = basis
 

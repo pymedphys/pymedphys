@@ -20,6 +20,7 @@
 import logging
 import os
 import pathlib
+import sys
 import tempfile
 from contextlib import ExitStack, contextmanager
 from glob import glob
@@ -120,6 +121,8 @@ def trf2csv(trf_filepath, output_directory=None):
 
 
 def trf2csv_cli(args):
+    """Convert every file, then stop with status 1 if any was refused."""
+    count = failed = 0
     for glob_string in args.filepaths:
         glob_string = glob_string.replace("[", "<[>")
         glob_string = glob_string.replace("]", "<]>")
@@ -131,4 +134,14 @@ def trf2csv_cli(args):
         filepaths = glob(glob_string)
 
         for filepath in filepaths:
-            trf2csv(filepath)
+            count += 1
+            try:
+                trf2csv(filepath)
+            except ValueError as error:
+                failed += 1
+                name = f"TRF file {count}" if _redact_progress_paths() else filepath
+                logging.error("Could not convert %s: %s", name, error)
+
+    if failed:
+        logging.error("%d of %d TRF files were not converted.", failed, count)
+        sys.exit(1)
