@@ -55,6 +55,7 @@ from ._geometry import _patient_position
 from ._metadata import (
     _check_image_uids,
     _check_single_values,
+    _date_and_time,
     _plan_label,
     _plan_name,
     _series_uid,
@@ -370,15 +371,7 @@ def convert_plan(plan, export_path):
     ds.SOPClassUID = RTPlanSOPClassUID  # RT Plan Storage
     ds.SOPInstanceUID = planInstanceUID
 
-    datetimesplit = plan_info["ObjectVersion"]["WriteTimeStamp"].split()
-
-    # Read more accurate date from trial file if it is available
-    trial_info = plan.trial_info
-    if trial_info:
-        datetimesplit = trial_info["ObjectVersion"]["WriteTimeStamp"].split()
-
-    ds.StudyDate = datetimesplit[0].replace("-", "")
-    ds.StudyTime = datetimesplit[1].replace(":", "")
+    ds.StudyDate, ds.StudyTime = _date_and_time(plan)
     ds.AccessionNumber = ""
     ds.Modality = RTPLANModality
     ds.Manufacturer = Manufacturer

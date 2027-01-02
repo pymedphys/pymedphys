@@ -44,15 +44,17 @@ The patient's comment becomes the Study Description, with up to 64 characters,
 and the RT Plan Description, with up to 1,024. One that DICOM can't hold there is
 left out, and a warning says so.
 
-Other texts are checked by their kind. A short one, such as the patient ID or the
-machine's name, can't have a backslash, a tab, or a line break. A long one, such
-as a beam's description, can. Each kind has a longest length: 16 characters for
-the machine's name, 64 for the patient ID, and 64 for each group of a person's
-name, with the ``=`` that ends it. If DICOM can't hold a text, the
-command stops without writing that object, and names the DICOM attribute.
+Other names, identifiers, and descriptions are checked by their kind. A short
+one, such as the patient ID or the machine's name, can't have a backslash, a tab,
+or a line break. A long one, such as a beam's description, can. Each kind has a
+longest length: 16 characters for the machine's name, 64 for the patient ID, and
+64 for each group of a person's name, with the ``=`` that ends it and any space
+that DICOM adds. The type of a structure, such as ``Organ``, is written in
+capitals. If DICOM can't hold one of these, the command stops without writing that
+object, and names the DICOM attribute. Numbers aren't checked in this way.
 
-A birth date that isn't written as year, month, and day is left out, and a
-warning says so.
+If the birth date, or the date and time of the trial, isn't written as year,
+month, and day, it is left out, and a warning says so.
 
 A plan can have several machines. If two records have the name and version that a
 beam uses, and they differ, the RT Plan isn't written.

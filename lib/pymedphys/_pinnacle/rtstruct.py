@@ -54,6 +54,7 @@ from pymedphys._dicom.compat import ensure_transfer_syntax, format_decimal_strin
 from ._geometry import _patient_position, _point_mm
 from ._metadata import (
     _check_single_values,
+    _date_and_time,
     _plan_label,
     _plan_name,
     _series_uid,
@@ -346,7 +347,7 @@ def read_roi(ds, plan, skip_pattern):
                     plan.roi_count,
                 )
             if "roiinterpretedtype:" in line:
-                roiinterpretedtype = line.split(" ")[-1].replace("\n", "")
+                roiinterpretedtype = line.partition(":")[2].strip().upper()
             if "color:" in line:
                 roi_color = line.split(" ")[-1].replace("\n", "")
 
@@ -479,15 +480,7 @@ def convert_struct(plan, export_path, skip_pattern):
         ds.StructureSetDescription = name
     ds.StudyID = plan.primary_image.image["StudyID"]
 
-    datetimesplit = plan.plan_info["ObjectVersion"]["WriteTimeStamp"].split()
-    # Read more accurate date from trial file if it is available
-    trial_info = plan.trial_info
-    if trial_info:
-        datetimesplit = trial_info["ObjectVersion"]["WriteTimeStamp"].split()
-
-    study_date = datetimesplit[0].replace("-", "")
-    study_time = datetimesplit[1].replace(":", "")
-
+    study_date, study_time = _date_and_time(plan)
     ds.StructureSetDate = study_date
     ds.StructureSetTime = study_time
     ds.StudyDate = study_date

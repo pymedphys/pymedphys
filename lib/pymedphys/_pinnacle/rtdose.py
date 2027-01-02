@@ -62,6 +62,7 @@ from ._geometry import _first_pixel_mm, _patient_position
 from ._metadata import (
     _check_image_uids,
     _check_single_values,
+    _date_and_time,
     _series_uid,
     _set_study_attributes,
 )
@@ -290,14 +291,7 @@ def convert_dose(plan, export_path):
 
     ds.SOPClassUID = RTDoseSOPClassUID  # RT Dose Storage
     ds.SOPInstanceUID = doseInstanceUID
-    datetimesplit = plan_info["ObjectVersion"]["WriteTimeStamp"].split()
-    # Read more accurate date from trial file if it is available
-    trial_info = plan.trial_info
-    if trial_info:
-        datetimesplit = trial_info["ObjectVersion"]["WriteTimeStamp"].split()
-
-    ds.StudyDate = datetimesplit[0].replace("-", "")
-    ds.StudyTime = datetimesplit[1].replace(":", "")
+    ds.StudyDate, ds.StudyTime = _date_and_time(plan)
     ds.AccessionNumber = ""
     ds.Modality = RTDOSEModality
     ds.Manufacturer = Manufacturer
