@@ -1841,6 +1841,9 @@ We thank the contributors whose work came together in
   [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793),
   [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795),
   [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
+- [Vishu](https://github.com/httpsVishu) reported that electron insert
+  widths could be too small, and replaced the random search.
+  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527)
 - [Jeffrey D. Cooney](https://github.com/jdotc1) kept summed RT Dose
   downloads out of shared static files and uploaded filenames out of
   error messages in the dose summation app.
