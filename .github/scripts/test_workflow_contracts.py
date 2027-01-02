@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -984,6 +984,42 @@ class WorkflowContractTests(unittest.TestCase):
         # A project that finds fewer files than its tree holds fails the step.
         self.assertIn('if [[ "${found}" != "${expected}" ]]; then\n', job)
         self.assertIn("uv run -- pyright --stats", job)
+
+    def test_the_type_check_job_runs_the_tests_that_need_the_ai_extra(self):
+        job = jobs("type-check.yml")["type-check"]
+        self.assertIn("          extras: 'tests ai'\n", job)
+        step = job.split("- name: Run the tests that need the ai extra\n", 1)[1]
+        # A missing package fails here, where pytest would only skip.
+        self.assertIn('python -c "import anthropic, httpx2, streamlit, trio"\n', step)
+        chat = "streamlit/test_mosaiq_claude_chat_security.py"
+        imports = "imports/test_optional_dependencies.py"
+        case = "test_modules_that_need_an_extra_import_with_it[ai]"
+        tests = "            lib/pymedphys/tests"
+        self.assertTrue(
+            step.endswith(
+                "uv run -- pytest -v \\\n"
+                f"{tests}/claude \\\n"
+                f"{tests}/{chat} \\\n"
+                f"            'lib/pymedphys/tests/{imports}::{case}'\n"
+            )
+        )
+        self.assertNotIn("continue-on-error", step)
+        # Each other module that names one of the packages in quotes, as a skip
+        # must, is in that command or works without them.
+        folder = WORKFLOWS.parents[1] / "lib/pymedphys/tests"
+        found = {
+            path.relative_to(folder).as_posix()
+            for path in folder.rglob("test_*.py")
+            if re.search(
+                r"[\"'](?:anthropic|httpx2|trio)[\"'.]",
+                path.read_text(encoding="utf-8"),
+            )
+        }
+        elsewhere = {name for name in found if not name.startswith("claude/")}
+        # This one replaces the packages to test the app's messages.
+        without_them = {"streamlit/test_ai_extra.py"}
+        self.assertEqual(elsewhere, {chat, imports} | without_them)
+        self.assertLess(elsewhere, found)
 
     def test_the_model_pin_check_reads_only_and_holds_no_secret(self):
         text = (WORKFLOWS / "text-detection-model-pins.yml").read_text(encoding="utf-8")

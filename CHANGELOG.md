@@ -864,6 +864,16 @@ stored as zeros count towards the mean.
   Match a literal question mark with `[?]` in `--roiskip` or
   `PinnacleExport.export_struct`’s `skip_pattern`.
   [PR #2796](https://github.com/pymedphys/pymedphys/pull/2796)
+- **Pinnacle image files.** In 0.41.0 an image identifier or link
+  could send a read or write outside the selected directory. Use a
+  stable copy of the export with ordinary, singly linked files. Unsafe
+  identifiers, linked inputs, and symbolic links or devices at output
+  names stop conversion. Export to an empty, private directory with
+  space for the whole series. Repeating an export replaces each regular
+  image file by name. Other links keep the old contents. Check for an
+  incomplete set if a move fails.
+  [PR #2805](https://github.com/pymedphys/pymedphys/pull/2805),
+  [#2806](https://github.com/pymedphys/pymedphys/pull/2806)
 - **Pinnacle.** CT export requires original DICOM images and uses opaque
   filenames. Confirm demographics and recover missing planes before
   using the output. CT reconstruction from raw pixels is unsupported.
@@ -1335,6 +1345,16 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   energy of each exported beam.
   [PR #2615](https://github.com/pymedphys/pymedphys/pull/2615)
 
+- **iCOM sequence checks.** The iCOM listener now keeps just the last
+  accepted message from each IP address for sequence checks. In 0.41.0
+  it kept every message, so this history kept growing in memory. It still
+  collects the whole active delivery separately. Existing archives need
+  no conversion. Restart `pymedphys icom listen` after upgrading, between
+  deliveries and once the last one has been archived. Stopping the
+  listener during a delivery loses the part of that delivery held in
+  memory, as it also did in 0.41.0.
+  [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
+
 - **[Privacy]** `get_file_within_data_zip()` no longer prints matching archive
   paths when it finds zero or multiple files. Those paths can include patient
   identifiers.
@@ -1372,6 +1392,55 @@ TRF indexing now checks the archived logfile checksum before removing an incomin
 duplicate when Python runs with `-O`. A checksum mismatch raises the
 existing error and preserves the incoming logfile.
 [PR #2394](https://github.com/pymedphys/pymedphys/pull/2394)
+
+TRF directory conversion treats brackets in the input folder name
+literally. If you previously used such a folder, check which logfiles
+you converted and repeat the conversion if it selected a sibling folder.
+Both conversion methods finish writing the header and table before
+replacing the CSV files individually. Use a private, writable folder
+with room for both temporary files. Run one conversion at a time. If
+replacement fails, repeat it and check both outputs. New and replaced
+CSV files and the logfile index use owner-only permissions on POSIX.
+Check permissions on earlier files and Windows directory access rules.
+[PR #2777](https://github.com/pymedphys/pymedphys/pull/2777),
+[PR #2779](https://github.com/pymedphys/pymedphys/pull/2779),
+[PR #2741](https://github.com/pymedphys/pymedphys/pull/2741)
+
+TRF indexing now saves logfiles that match a Mosaiq record. In 0.41.0 it
+stopped with a `TypeError` at the first match, before updating the index
+or moving the logfile. Check the `to_be_indexed` folder for logfiles left
+behind. Indexing also treats brackets in the data folder's name
+literally. Previously it could miss every logfile in a folder such as
+`site[1]`, or remove a duplicate from a folder such as `site1`.
+[PR #2893](https://github.com/pymedphys/pymedphys/pull/2893)
+
+TRF indexing checks that paths in imported indexes resolve inside the
+configured `indexed` folder before checking duplicates. Correct outside
+paths or links and retry. New records encode separators and percent signs
+in centre names. For example, `Site/North` uses `Site%2FNorth` as one
+folder. Check scripts that depend on the old layout. Existing files stay
+where they are. Before indexing, check for older centres with literal
+percent escapes. Indexing stops if a destination is already occupied
+or a folder redirects the new file. Check both copies and the index
+before retrying. Use one indexer at a time.
+[PR #2735](https://github.com/pymedphys/pymedphys/pull/2735),
+[PR #2743](https://github.com/pymedphys/pymedphys/pull/2743),
+[PR #2739](https://github.com/pymedphys/pymedphys/pull/2739)
+
+Diagnostic ZIP extraction now checks the archive destination and each
+selected TRF path before writing. Use regular ZIP files in the intake
+folder, portable member names, and stable folders only trusted operators
+can change. An archive is refused if two TRF names differ only in case,
+or if one is also used as a folder. In 0.41.0 a diagnostic ZIP could
+replace an archived ZIP or a waiting TRF of the same name. On Linux and
+macOS, setting aside a logfile that could not be indexed could replace an
+earlier one of the same name. Both files now stay in place and the command
+stops. Rename one before retrying. Check for unexpected directories,
+links, or invalid names if extraction stops. Inspect any files left by
+earlier attempts.
+[PR #2736](https://github.com/pymedphys/pymedphys/pull/2736),
+[PR #2737](https://github.com/pymedphys/pymedphys/pull/2737),
+[PR #2893](https://github.com/pymedphys/pymedphys/pull/2893)
 
 ### DICOM listener CLI defaults to local-only binding
 
@@ -1449,6 +1518,14 @@ Shapely 1.7 or later, and toml.
   setting introduced in 1.61. The security workflow explicitly ignores
   PYSEC-2025-183, a disputed PyJWT advisory without a fix. [PR #2036](https://github.com/pymedphys/pymedphys/pull/2036), [PR #2039](https://github.com/pymedphys/pymedphys/pull/2039), [PR #2041](https://github.com/pymedphys/pymedphys/pull/2041), [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166)
 - The lockfile and exported requirements now select Pillow 13.0.0 with compatible Streamlit 1.66.1, addressing the known Pillow image-processing vulnerabilities. Recreate pinned environments from the updated dependency files. [PR #2447](https://github.com/pymedphys/pymedphys/pull/2447)
+- The lockfile and exported requirements now select pyarrow 26.0.1, which
+  fixes a critical flaw in its bundled Brotli decoder (CVE-2026-111497).
+  Streamlit installs pyarrow. In an existing pip installation of this
+  release, run `python -m pip install "pymedphys[user]" "pyarrow>=26.0.1"`
+  in the GUI environment, then run `python -m pip check`. This lets pip
+  update Streamlit too, since each version accepts only some versions of
+  pyarrow.
+  [PR #2912](https://github.com/pymedphys/pymedphys/pull/2912)
 - The experimental iCom, iView, and DICOM RT viewer apps pass `width="stretch"` to `st.altair_chart` and `st.plotly_chart` instead of `use_container_width=True`, which Streamlit deprecates for removal. Their charts look the same, Streamlit no longer logs a deprecation message for each chart, and the apps keep drawing charts once Streamlit removes the keyword. [PR #2414](https://github.com/pymedphys/pymedphys/pull/2414)
 - The `user` and `all` extras now install `plotly`, which draws the experimental DICOM RT viewer. [PR #1885](https://github.com/pymedphys/pymedphys/pull/1885), [PR #2138](https://github.com/pymedphys/pymedphys/pull/2138)
 - The documentation and gamma-scaling example environments include the
@@ -1514,6 +1591,19 @@ We thank the contributors whose work came together in
   [PR #2819](https://github.com/pymedphys/pymedphys/pull/2819),
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
 
+[Jeffrey D. Cooney](https://github.com/jdotc1) checked the paths used
+when importing TRF indexes and unpacking diagnostic ZIPs, protected
+logfile index and CSV writes, and kept directory conversion in the
+selected folder.
+[PR #2735](https://github.com/pymedphys/pymedphys/pull/2735),
+[PR #2736](https://github.com/pymedphys/pymedphys/pull/2736),
+[PR #2737](https://github.com/pymedphys/pymedphys/pull/2737),
+[PR #2739](https://github.com/pymedphys/pymedphys/pull/2739),
+[PR #2741](https://github.com/pymedphys/pymedphys/pull/2741),
+[PR #2743](https://github.com/pymedphys/pymedphys/pull/2743),
+[PR #2777](https://github.com/pymedphys/pymedphys/pull/2777),
+[PR #2779](https://github.com/pymedphys/pymedphys/pull/2779)
+
 We also thank the contributors who made these changes in separate pull requests.
 
 [Jeffrey D. Cooney](https://github.com/jdotc1) protected credentials and
@@ -1548,6 +1638,10 @@ remote catalogue and archive reads.
   those SciPy inferred in 0.41.0 from the data and the test point.
   The initial fit already used these bounds.
   [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255)
+- Jeffrey D. Cooney added checks on the files Pinnacle reads and
+  writes when exporting images.
+  [PR #2805](https://github.com/pymedphys/pymedphys/pull/2805),
+  [#2806](https://github.com/pymedphys/pymedphys/pull/2806)
 - [Jeffrey D. Cooney](https://github.com/jdotc1) disabled disk caching in
   the RT viewer and made the dose summation app stop at the first
   patient ID mismatch. The Monaco archive filter now
@@ -1585,6 +1679,9 @@ remote catalogue and archive reads.
   [PR #2683](https://github.com/pymedphys/pymedphys/pull/2683),
   [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
+- Jeffrey D. Cooney reduced the iCOM listener’s sequence history and
+  tested duplicate messages and independent senders.
+  [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
 
 [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
 made the opt-in Anthropic key check independent of the model and the
