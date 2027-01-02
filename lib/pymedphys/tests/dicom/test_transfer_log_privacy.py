@@ -442,16 +442,27 @@ def test_the_send_command_says_what_is_known_about_storage(
     assert refusals == (0xA700 in statuses)
 
 
-@pytest.mark.parametrize("still_established", [False, True])
+@pytest.mark.parametrize(
+    "still_established, status, outcome",
+    [
+        # The association can still seem established after an empty response.
+        (True, None, "No C-STORE status for DICOM object 1: storage not confirmed"),
+        (False, None, "No C-STORE status for DICOM object 1: storage not confirmed"),
+        # It can also end after an object is stored.
+        (False, 0x0000, "DICOM object 1 C-STORE status 0x0000: stored"),
+    ],
+)
 def test_the_sender_says_where_a_lost_connection_stopped_it(
-    monkeypatch, caplog, still_established
+    monkeypatch, caplog, still_established, status, outcome
 ):
-    """The association can still seem established after an empty response."""
     association = Mock(is_established=True)
 
     def send_c_store(_):
         association.is_established = still_established
-        return pydicom.Dataset()
+        response = pydicom.Dataset()
+        if status is not None:
+            response.Status = status
+        return response
 
     association.send_c_store.side_effect = send_c_store
     ae = Mock()
@@ -466,7 +477,7 @@ def test_the_sender_says_where_a_lost_connection_stopped_it(
     association.release.assert_called_once()
 
     messages = [each.message for each in caplog.records]
-    assert "No C-STORE status for DICOM object 1: storage not confirmed" in messages
+    assert outcome in messages
     assert sum("DICOM object 2 and any after" in each for each in messages) == 1
     assert "Sending DICOM object 2" not in messages
 
