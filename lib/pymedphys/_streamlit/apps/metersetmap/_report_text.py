@@ -124,7 +124,7 @@ def fonts_draw(paths: list[str], letter: str) -> bool:
         )
     glyphs = _placed_glyphs(paths, letter)
     # Draw a letter and its accents from one font, which is made for it.
-    if not glyphs or len({font for font, _ in glyphs}) != 1:
+    if not glyphs or len({font for font, *_ in glyphs}) != 1:
         return False
     # A font that has the whole letter has a place for its accents. Marks of
     # other kinds, such as vowel signs, can touch their letter or lie beside it.
@@ -132,13 +132,25 @@ def fonts_draw(paths: list[str], letter: str) -> bool:
         font.fname == glyphs[0][0] and font.get_char_index(ord(letter))
         for font in map(font_manager.get_font, paths)
     )
-    if (
-        has_letter
-        or unicodedata.bidirectional(separate[0]) != "L"
-        or not any(unicodedata.combining(mark) in (220, 230) for mark in separate[1:])
-    ):
+    if has_letter or unicodedata.bidirectional(separate[0]) != "L":
         return True
-    boxes = [box for _, box in glyphs]
+    # A horn, an ogonek, or a cedilla is part of the letter's shape. Drawn on its
+    # own it can touch the next letter instead, so it needs to come with its letter.
+    # Matplotlib can take a letter apart in its own way, so look at the glyphs.
+    attached = [mark for mark in separate if 200 <= unicodedata.combining(mark) <= 218]
+    own_glyphs = {
+        (font.fname, font.get_char_index(ord(mark)))
+        for font in map(font_manager.get_font, paths)
+        for mark in attached
+    }
+    if attached and (
+        len(glyphs) > len(separate) - len(attached)
+        or any((font, index) in own_glyphs for font, index, _ in glyphs)
+    ):
+        return False
+    if not any(unicodedata.combining(mark) in (220, 230) for mark in separate[1:]):
+        return True
+    boxes = [box for *_, box in glyphs]
     (left, _, right, _), *accents = boxes
     return (
         # An accent takes no space, or the next letter would move.
@@ -182,7 +194,7 @@ def _flags():
 
 
 def _placed_glyphs(paths, letter):
-    """Return the font and the box of each glyph drawn, or nothing if one is missing."""
+    """Return the font, index, and box of each glyph, or nothing if one is missing."""
     if not places_accents():
         # An older Matplotlib draws one glyph for each character, side by side.
         # An accent often has no width, and lies left of its starting point.
@@ -192,9 +204,10 @@ def _placed_glyphs(paths, letter):
             font = next((f for f in fonts if f.get_char_index(ord(character))), None)
             if font is None:
                 return []
+            index = font.get_char_index(ord(character))
             font.set_size(_SIZE, 72)
             glyph = font.load_char(ord(character))
-            glyphs.append((font.fname, _box(glyph, start, 0)))
+            glyphs.append((font.fname, index, _box(glyph, start, 0)))
             start += glyph.linearHoriAdvance / 65536
         return glyphs
 
@@ -222,6 +235,7 @@ def _placed_glyphs(paths, letter):
         return [
             (
                 item.ft_object.fname,
+                item.glyph_index,
                 _box(
                     item.ft_object.load_glyph(item.glyph_index, flags=_flags()),
                     item.x,
