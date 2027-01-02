@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
@@ -42,13 +43,61 @@
 
 import hashlib
 import math
+import re
 import shutil
+import stat
+import tempfile
 from pathlib import Path
 
 from pymedphys._imports import pydicom
 
 
 from ._metadata import _check_image_uids
+from .pinnacle_image import image_set_path, is_image_file
+
+
+def _safe_dicom_export_path(export_path: str | Path, filename: str) -> Path:
+    """Allow only the fixed image prefixes and a hexadecimal UID digest."""
+    if not re.fullmatch(r"(?:CT|IM)\.[0-9a-f]{64}\.dcm", filename):
+        raise ValueError("Unsafe Pinnacle DICOM export filename")
+
+    target = Path(export_path) / filename
+    try:
+        entry = target.lstat()
+    except FileNotFoundError:
+        return target
+    except OSError:
+        raise ValueError("Cannot check Pinnacle DICOM output path") from None
+    if not stat.S_ISREG(entry.st_mode) or (
+        getattr(entry, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
+        raise ValueError("Unsafe Pinnacle DICOM output path")
+    return target
+
+
+def _copy_originals(files: dict[Path, str], export_path: str | Path, logger) -> None:
+    """Stage private copies before replacing any names in a stable directory."""
+    targets = {
+        source: _safe_dicom_export_path(export_path, name)
+        for source, name in files.items()
+    }
+    try:
+        with tempfile.TemporaryDirectory(dir=export_path) as staging:
+            copies = {}
+            for source, target in targets.items():
+                with (
+                    source.open("rb") as original,
+                    tempfile.NamedTemporaryFile(dir=staging, delete=False) as output,
+                ):
+                    shutil.copyfileobj(original, output)
+                    copies[Path(output.name)] = target
+            # Never open an existing file for writing. Even an ordinary
+            # file can have a second name outside the selected directory.
+            for copy, target in copies.items():
+                copy.replace(target)
+                logger.info("Exported original DICOM image.")
+    except OSError:
+        raise OSError("Could not copy the original Pinnacle DICOM images.") from None
 
 
 def _image_references(image_info):
@@ -98,16 +147,15 @@ def _preflight_image(image) -> tuple[dict[Path, str], bool]:
     A guessed intercept can shift the whole volume by 24 HU. Never write
     different pixels under the original SOP Instance UID.
     """
-    directory = Path(image.path) / f"ImageSet_{image.image['ImageSetID']}.DICOM"
+    directory = image_set_path(image.path, image.image.get("ImageSetID"), ".DICOM")
     files = {}
     mismatch = False
     if directory.is_dir():
         refs = _image_references(image.image_info)
         seen = set()
         patient = image.pinnacle.patient_info
-        for path in directory.iterdir():
-            if not path.is_file():
-                continue
+        originals = [path for path in directory.iterdir() if is_image_file(path)]
+        for path in originals:
             # Inspect the metadata and pixel data tag without loading a volume.
             ds = pydicom.dcmread(path, force=True, defer_size=1024)
             uid = ds.get("SOPInstanceUID")
@@ -173,6 +221,4 @@ def convert_image(image, export_path):
             "Incomplete original DICOM series. Missing images will not be "
             "reconstructed. Recover them before using the image references."
         )
-    for path, name in files.items():
-        shutil.copyfile(path, Path(export_path) / name)
-        image.logger.info("Exported original DICOM image.")
+    _copy_originals(files, export_path, image.logger)
