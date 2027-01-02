@@ -400,7 +400,7 @@ def test_an_unsuccessful_status_is_a_warning(
         ([0x0000, None], ["Storage was not confirmed for 1 of 2 files."]),
         ([0xA700, 0x0000], ["1 of 2 files were not stored."]),
         (
-            [None, 0xA700],
+            [0xA700, None],
             [
                 "1 of 2 files were not stored.",
                 "Storage was not confirmed for 1 of 2 files.",
@@ -442,11 +442,15 @@ def test_the_send_command_says_what_is_known_about_storage(
     assert refusals == (0xA700 in statuses)
 
 
-def test_the_sender_says_where_a_lost_connection_stopped_it(monkeypatch, caplog):
+@pytest.mark.parametrize("still_established", [False, True])
+def test_the_sender_says_where_a_lost_connection_stopped_it(
+    monkeypatch, caplog, still_established
+):
+    """The association can still seem established after an empty response."""
     association = Mock(is_established=True)
 
     def send_c_store(_):
-        association.is_established = False
+        association.is_established = still_established
         return pydicom.Dataset()
 
     association.send_c_store.side_effect = send_c_store
@@ -456,7 +460,7 @@ def test_the_sender_says_where_a_lost_connection_stopped_it(monkeypatch, caplog)
 
     # The second file doesn't exist, so reading it would raise another error.
     caplog.set_level(logging.DEBUG)
-    with pytest.raises(RuntimeError, match="ended before every object was sent"):
+    with pytest.raises(RuntimeError, match="stopped before every object was sent"):
         DicomSender().send([pydicom.Dataset(), "missing.dcm", "missing.dcm"])
     association.send_c_store.assert_called_once()
     association.release.assert_called_once()
