@@ -747,7 +747,8 @@ Courtesy of the U.S. National Library of Medicine.
   which refuses the set unless each series' file count and digest are those
   that the check pins. Each listing page may contain up to 8 MiB of XML.
   The downloader checks all filenames before it downloads any files of
-  that series. A refused series can be retried on its own with the same
+  that series. A rejected listing leaves no new folder for that series,
+  and a refused series can be retried on its own with the same
   output directory. Use a fresh one after a partial download, or to
   restart the whole set, since a series that is already there is refused.
   Its job can only read the repository
