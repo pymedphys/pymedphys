@@ -129,7 +129,7 @@ plotly==7.1.0
     # via pymedphys
 protobuf==7.36.2
     # via streamlit
-pyarrow==26.0.0
+pyarrow==26.0.1
     # via streamlit
 pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'
     # via cffi

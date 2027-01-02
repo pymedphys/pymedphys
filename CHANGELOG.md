@@ -1379,6 +1379,14 @@ Shapely 1.7 or later, and toml.
   setting introduced in 1.61. The security workflow explicitly ignores
   PYSEC-2025-183, a disputed PyJWT advisory without a fix. [PR #2036](https://github.com/pymedphys/pymedphys/pull/2036), [PR #2039](https://github.com/pymedphys/pymedphys/pull/2039), [PR #2041](https://github.com/pymedphys/pymedphys/pull/2041), [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166)
 - The lockfile and exported requirements now select Pillow 13.0.0 with compatible Streamlit 1.66.1, addressing the known Pillow image-processing vulnerabilities. Recreate pinned environments from the updated dependency files. [PR #2447](https://github.com/pymedphys/pymedphys/pull/2447)
+- The lockfile and exported requirements now select pyarrow 26.0.1, which
+  fixes a critical flaw in its bundled Brotli decoder (CVE-2026-111497).
+  Streamlit installs pyarrow. In an existing pip installation of this
+  release, run `python -m pip install "pymedphys[user]" "pyarrow>=26.0.1"`
+  in the GUI environment, then run `python -m pip check`. This lets pip
+  update Streamlit too, since each version accepts only some versions of
+  pyarrow.
+  [PR #2912](https://github.com/pymedphys/pymedphys/pull/2912)
 - The experimental iCom, iView, and DICOM RT viewer apps pass `width="stretch"` to `st.altair_chart` and `st.plotly_chart` instead of `use_container_width=True`, which Streamlit deprecates for removal. Their charts look the same, Streamlit no longer logs a deprecation message for each chart, and the apps keep drawing charts once Streamlit removes the keyword. [PR #2414](https://github.com/pymedphys/pymedphys/pull/2414)
 - The `user` and `all` extras now install `plotly`, which draws the experimental DICOM RT viewer. [PR #1885](https://github.com/pymedphys/pymedphys/pull/1885), [PR #2138](https://github.com/pymedphys/pymedphys/pull/2138)
 - The documentation and gamma-scaling example environments include the
