@@ -269,6 +269,11 @@ def test_to_csv_names_each_refused_file_and_converts_the_rest(
     assert re.search(r"Could not convert TRF file 4: \w+Error\n", caplog.text)
     assert str(tmp_path) not in caplog.text
 
+    with pytest.raises(SystemExit) as caught:
+        trf2csv_cli(SimpleNamespace(filepaths=[str(tmp_path / "*.missing")]))
+    assert caught.value.code == 1
+    assert "No TRF files were found." in caplog.text
+
 
 def test_a_recording_without_rows_is_refused():
     header_only = _two_samples(15)[:-72]

@@ -169,6 +169,10 @@ def site_picker(config, radio_label, default=None, key=None):
             )
             raise ValueError()
     except (KeyError, ValueError):
+        if default is None and key and st.session_state.get(key) in site_options:
+            # There is nothing to follow, such as while the reference's plan is
+            # missing. Keep the site, and what was chosen for it.
+            return st.radio(radio_label, site_options, key=key)
         chosen_site = _select_site(radio_label, site_options, default_index, key)
 
     return chosen_site

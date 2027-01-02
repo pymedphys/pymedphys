@@ -115,7 +115,8 @@ scale of individual changes.**
   through a row, as an interrupted copy can, 0.41.0 could read the part that
   was there, without a message. One public recording of 426.6 MU, cut short,
   gave 191.5 MU. All four now refuse such a file, and one cut within its
-  header. `to-csv` names it, converts the other files, and exits with status 1.
+  header. `to-csv` names it, converts the other files, and exits with status 1,
+  as it now does if it finds no file.
   None of them can recognise a file that is cut exactly between rows, so
   compare each part with the original delivery record.
   [PR #2900](https://github.com/pymedphys/pymedphys/pull/2900),

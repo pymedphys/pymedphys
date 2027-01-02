@@ -337,14 +337,22 @@ def test_a_comment_or_another_assignment_on_the_same_line(tmp_path):
         'Name = "A /* B */"; /* say "C" */\n'
         'Other ="D"/* E */\n'
         "Number = 3; /* F */\n"
+        "Count = 4 /* a */ /* b */;\n"
+        "Date = 1/2; /* c */\n"
         'Last = "G";   \n'
     )
     assert pinnacle_plan.pinn_to_dict(source) == {
         "Name": "A /* B */",
         "Other": "D",
         "Number": 3,
+        "Count": 4,
+        "Date": "1/2",
         "Last": "G",
     }
+
+    # A long run of spaces is read without delay.
+    source.write_text("A = 1;" + " " * 50_000 + "*/\nB = 2;\n")
+    assert pinnacle_plan.pinn_to_dict(source) == {"B": 2}
 
     # Refuse two assignments instead of reading them as one text.
     source.write_text('Name = "A"; Other = "B";\n')

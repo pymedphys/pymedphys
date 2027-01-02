@@ -86,7 +86,9 @@ _QUOTED_TEXT = re.compile(r'^(\s*)([^\s"=](?:[^"=]*[^\s"=])?)\s*=\s*"(.*)"\s*;?$
 # Two assignments on one line aren't one text. YAML refuses such a line.
 _SECOND_ASSIGNMENT = re.compile(r'(?<!\\)"\s*;\s*[^\s"=;][^"=;]*=')
 # A comment after an assignment, such as: Name = "Trial_1"; /* first */
-_TRAILING_COMMENT = re.compile(r'^([^"]*(?:"(?:[^"\\]|\\.)*")?\s*;?)\s*/\*.*\*/\s*$')
+_TRAILING_COMMENT = re.compile(
+    r'^((?:[^"/]|/(?!\*))*(?:"(?:[^"\\]|\\.)*"[\s;]*)?)/\*.*\*/\s*;?\s*$'
+)
 
 
 def _read_text(value):

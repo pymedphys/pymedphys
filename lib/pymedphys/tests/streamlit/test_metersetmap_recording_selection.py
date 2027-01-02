@@ -641,3 +641,37 @@ def test_a_dicom_plan_that_goes_is_not_replaced(load, monkeypatch, tmp_path):
     assert app.session_state["result"] == {"patient_id": "SYNTHETIC"}
     (message,) = app.error.values
     assert "DICOM plan that was selected is no longer available" in message
+
+
+SITE_APP = """
+import streamlit as st
+from pymedphys._streamlit.utilities import misc
+
+st.session_state["site"] = misc.site_picker(
+    {}, "Site", default=st.session_state["default"], key="picker"
+)
+"""
+
+
+def test_a_site_is_kept_while_there_is_no_reference_site(load, monkeypatch):
+    """A missing reference plan must not move the evaluation to the first site."""
+    monkeypatch.setattr(
+        "pymedphys._streamlit.utilities.misc._config.get_site_directories",
+        lambda _: {"red": {}, "blue": {}},
+    )
+    app = load(SITE_APP, default="blue")
+    assert app.session_state["site"] == "blue"
+
+    for chosen in ("blue", "red"):
+        app.radio[0].set_value(chosen).run()
+        for default in (None, "blue"):
+            app.session_state["default"] = default
+            app.run()
+            assert app.session_state["site"] == chosen
+
+    # Another reference site is still followed.
+    app.session_state["default"] = "red"
+    app.run()
+    app.session_state["default"] = "blue"
+    app.run()
+    assert app.session_state["site"] == "blue"

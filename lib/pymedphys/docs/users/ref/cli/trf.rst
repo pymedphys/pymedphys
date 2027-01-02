@@ -14,11 +14,11 @@ Before exporting CSV files
 
 The ``to-csv`` command refuses a logfile that ends within its header or
 partway through a row, as an interrupted copy can. It names each file that it
-can't convert, converts the others, and then exits with status 1. It can't
-recognise a file that is cut exactly after the header or between rows, so
-compare the monitor units with the original delivery record. Delete any CSV
-file that an earlier version wrote from a logfile that is now refused, as the
-command leaves it in place.
+can't convert, converts the others, and then exits with status 1. The status is
+also 1 if there is no file to convert. It can't recognise a file that is cut
+exactly after the header or between rows, so compare the monitor units with the
+original delivery record. Delete any CSV file that an earlier version wrote
+from a logfile that is now refused, as the command leaves it in place.
 
 Use a private output directory and give the exporting account permission
 to create and replace files there. Check the directory access control list

@@ -121,7 +121,7 @@ def trf2csv(trf_filepath, output_directory=None):
 
 
 def trf2csv_cli(args):
-    """Convert every file, then stop with status 1 if any was refused."""
+    """Convert every file. The status is 1 if any was refused, or none was found."""
     count = failed = 0
     for glob_string in args.filepaths:
         glob_string = glob_string.replace("[", "<[>")
@@ -148,6 +148,9 @@ def trf2csv_cli(args):
                     reason = f"{type(error).__name__}{detail}"
                 logging.error("Could not convert %s: %s", name, reason)
 
+    if not count:
+        logging.error("No TRF files were found.")
+        sys.exit(1)
     if failed:
         logging.error("%d of %d TRF files were not converted.", failed, count)
         sys.exit(1)
