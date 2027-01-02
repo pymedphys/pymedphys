@@ -64,7 +64,7 @@ _TEXT_OR_COMMENT = re.compile(
     r"|(?:(?<![^\s;={}\"])|(?<=\*/))(?P<comment>/\*(?s:.*?)\*/)",
     re.MULTILINE,
 )
-# The public exports have up to nine levels of objects.
+# The public exports have up to 13 levels of objects.
 _DEEPEST_OBJECT = 100
 # Stands for a line break within a text. ISO-8859-1 doesn't have it.
 _LINE_BREAK = "\u2028"
