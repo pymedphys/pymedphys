@@ -38,6 +38,39 @@ def _rt_plan(instance_uid, manufacturer):
 
 
 @pytest.mark.pydicom
+def test_listener_refuses_a_folder_it_cannot_resolve(tmp_path, monkeypatch):
+    storage = tmp_path / "storage"
+    outside = tmp_path / "outside"
+    storage.mkdir()
+    outside.mkdir()
+    try:
+        (storage / "synthetic").symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("This filesystem does not permit creating symlinks")
+    resolve = pathlib.Path.resolve
+
+    def resolve_in_part(path, strict=False):
+        # The operating system can refuse to resolve a path. Without strict,
+        # Python then returns the part that it has not followed.
+        if storage in path.parents:
+            if strict:
+                raise OSError("Synthetic failure")
+            return path
+        return resolve(path, strict=strict)
+
+    monkeypatch.setattr(pathlib.Path, "resolve", resolve_in_part)
+    event = types.SimpleNamespace(
+        dataset=_rt_plan(pydicom.uid.generate_uid(), "PyMedPhys"),
+        context=types.SimpleNamespace(
+            transfer_syntax=pydicom.uid.ImplicitVRLittleEndian
+        ),
+    )
+    listener = DicomListener(storage_directory=storage)
+    assert listener.on_c_store(event).Status == 0xA700
+    assert not list(outside.iterdir())
+
+
+@pytest.mark.pydicom
 def test_listener_resolves_only_folders_that_exist(tmp_path, monkeypatch):
     # On Windows, resolving a path while another transfer creates it can return
     # it in a different form. The listener then refused one of two transfers
