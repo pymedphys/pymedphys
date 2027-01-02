@@ -1521,7 +1521,9 @@ remote catalogue and archive reads.
   [PR #2709](https://github.com/pymedphys/pymedphys/pull/2709)
 - Jeffrey also limited reuse of Mosaiq connections to the current
   Streamlit session and removed shared caching of query rows in the
-  Mosaiq to CSV app. Sites still control access to the database.
+  Mosaiq to CSV app. The app also reads a table's column names each time.
+  It could previously show another site's column names after a change of
+  connection. Sites still control access to the database.
   [PR #2750](https://github.com/pymedphys/pymedphys/pull/2750),
   [PR #2752](https://github.com/pymedphys/pymedphys/pull/2752)
 - [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
