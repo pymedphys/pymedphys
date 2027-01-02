@@ -16,9 +16,11 @@
 
 import lzma
 import sys
+from types import SimpleNamespace
 
 from pymedphys._imports import pytest
 
+from pymedphys._streamlit.apps.metersetmap import _utilities
 from pymedphys.tests.icom.test_patients import _delivery_point
 
 SELECTION_APP = """
@@ -218,7 +220,6 @@ def test_labels_are_unique_and_keep_midnight_times():
     # MetersetMap is private and depends on pandas and Streamlit.
     pytest.importorskip("streamlit")
     pytest.importorskip("pandas")
-    from pymedphys._streamlit.apps.metersetmap import _utilities
 
     stamps = ["20261219_000000", "20261219_120000", "20261219_120000"]
     assert _utilities.label_recordings(stamps[:1], ["a"], "%Y%m%d_%H%M%S") == {
@@ -274,3 +275,26 @@ def test_run_calculation_never_uses_a_different_selection(tmp_path, load, event)
     (message,) = app.error.values
     assert "moved or deleted" in message
     assert str(tmp_path) not in message
+
+
+def test_choosing_a_label_that_has_changed_clears_the_selection(monkeypatch):
+    shown = {}
+    streamlit = SimpleNamespace(
+        session_state={},
+        multiselect=lambda *_, on_change, key, **__: (
+            shown.update(choose=on_change) or streamlit.session_state[key]
+        ),
+        error=lambda message: shown.update(error=message),
+    )
+    monkeypatch.setattr(_utilities, "st", streamlit)
+
+    def select():
+        recordings = {f"{MORNING} (b)": "a", LATER: "b"}
+        return _utilities.select_recordings("", recordings, patient_id="PATA", key="k")
+
+    assert not select()
+    # A browser that hasn't been redrawn can still send the earlier label.
+    streamlit.session_state["k"] = [MORNING, LATER]
+    shown["choose"]()
+    assert not select()
+    assert "the whole selection was cleared" in shown["error"]

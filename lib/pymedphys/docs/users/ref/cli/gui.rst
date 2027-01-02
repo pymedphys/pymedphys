@@ -127,7 +127,8 @@ whole selection and shows an error until you choose again. If a file goes
 just before it is read, the comparison stops. Restore the recording or choose another
 complete record, then select every part again. Recordings from the same
 second are listed with their paths. If you change patient and come back,
-the earlier selection returns.
+the earlier selection returns. The app can't do this after its server
+restarts, so check the whole selection again then.
 
 The iCOM listener writes each file as a single XZ stream. Files joined
 from separately compressed parts can hold several streams with padding

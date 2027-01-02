@@ -75,7 +75,13 @@ def select_recordings(label, recordings, *, patient_id, key):
     labels = {path: item for item, path in recordings.items()}
 
     def confirm_selection():
-        confirmed[patient_id] = [recordings[item] for item in st.session_state[key]]
+        chosen = st.session_state[key]
+        # The browser can still show a label that has since changed.
+        if any(item not in recordings for item in chosen):
+            confirmed[patient_id] = []
+            lost.add(patient_id)
+            return
+        confirmed[patient_id] = [recordings[item] for item in chosen]
         lost.discard(patient_id)
 
     # Record an empty choice too. Otherwise a file that goes later could leave
