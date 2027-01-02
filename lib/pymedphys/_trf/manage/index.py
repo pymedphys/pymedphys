@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2018 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,16 +20,22 @@
 import json
 import os
 import pathlib
+import tempfile
 import traceback
-from glob import glob
+import unicodedata
+from glob import escape, glob
 
 from pymedphys._imports import attr
 
 import pymedphys._mosaiq.api as _pp_mosaiq
 from pymedphys._mosaiq.delivery import NoMosaiqEntries, get_mosaiq_delivery_details
 from pymedphys._trf.decode.header import Header, decode_header_from_file
+from pymedphys._utilities.config import confined_index_path
 from pymedphys._utilities.filehash import hash_file
-from pymedphys._utilities.filesystem import make_a_valid_directory_name
+from pymedphys._utilities.filesystem import (
+    encode_file_name,
+    make_a_valid_directory_name,
+)
 
 from .identify import date_convert
 
@@ -64,7 +72,7 @@ def create_logfile_directory_name(
     delivery_directory = make_a_valid_directory_name(proposed_delivery_directory)
 
     return os.path.join(
-        centre,
+        encode_file_name(centre),
         patient_directory_name,
         clinical_or_qa,
         field_directory_name,
@@ -72,13 +80,48 @@ def create_logfile_directory_name(
     )
 
 
+def write_index(index_filepath, index):
+    """Atomically persist a logfile index using a private, unique temp file.
+
+    A predictable temporary filename could be replaced with a symlink before
+    an update, redirecting patient-bearing index JSON to another file.
+    """
+    target = pathlib.Path(index_filepath)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as output:
+            temporary = pathlib.Path(output.name)
+            json.dump(index, output, indent=2)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, target)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def create_index_entry(
     new_filepath, delivery_details, header: Header, mosaiq_string_time
 ):
+    # The decoder returns the item parts as a NumPy array, which JSON cannot
+    # store.
+    logfile_header = {
+        **header._asdict(),
+        "item_parts": [int(part) for part in header.item_parts],
+    }
+
     index_entry = {
         "filepath": new_filepath,
         "delivery_details": {**attr.asdict(delivery_details)},
-        "logfile_header": {**header._asdict()},
+        "logfile_header": logfile_header,
         "local_time": mosaiq_string_time,
     }
 
@@ -108,15 +151,14 @@ def file_already_in_index(indexed_filepath, to_be_indexed_filepath, filehash):
 def rename_and_handle_fileexists(old_filepath, new_filepath):
     pathlib.Path(new_filepath).parent.mkdir(parents=True, exist_ok=True)
 
-    try:
-        os.rename(old_filepath, new_filepath)
-    except FileExistsError:
-        files_hashes_match = hash_file(old_filepath) == hash_file(new_filepath)
+    # On POSIX os.rename replaces an existing file without an error.
+    if os.path.lexists(new_filepath):
         print("    File already exists at {}".format(new_filepath))
-        if files_hashes_match:
-            os.remove(old_filepath)
-        else:
+        if hash_file(old_filepath) != hash_file(new_filepath):
             raise FileExistsError("File already exists and the hash does not match")
+        os.remove(old_filepath)
+    else:
+        os.rename(old_filepath, new_filepath)
 
 
 def get_logfile_mosaiq_info(
@@ -141,6 +183,56 @@ def get_logfile_mosaiq_info(
     return attr.asdict(delivery_details)
 
 
+def _reservation_key(path):
+    """One key for the names that Windows or macOS can treat as the same file."""
+    name = unicodedata.normalize("NFC", str(path)).casefold()
+    return unicodedata.normalize("NFC", name)
+
+
+def _reserved_destinations(indexed_directory, index):
+    """The destinations that index entries point to, even if a file is missing.
+
+    Each entry is resolved as it is when the index is read.
+    """
+    reserved = set()
+    for entry in index.values():
+        try:
+            path = confined_index_path(indexed_directory, entry["filepath"])
+        except ValueError:
+            # An entry outside the archive cannot take a place within it.
+            continue
+        reserved.add(_reservation_key(path))
+    return reserved
+
+
+def _prepare_destination(indexed_directory, relative_path, reserved):
+    """Check a new centre path before updating the index in a stable archive."""
+    root = pathlib.Path(indexed_directory).resolve()
+    destination = root / relative_path
+    directory = confined_index_path(root, pathlib.Path(relative_path).parent)
+    if pathlib.Path(directory) != destination.parent:
+        raise ValueError("The logfile destination directory is redirected")
+
+    # A centre containing a literal escape in an older archive can occupy
+    # the name now produced by encoding a different centre.
+    if _reservation_key(destination) in reserved:
+        raise FileExistsError("The logfile destination is already indexed")
+
+    try:
+        destination.lstat()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        raise OSError("Cannot check the logfile destination") from None
+    else:
+        raise FileExistsError("The logfile destination is occupied")
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise OSError("Cannot create the logfile directory") from None
+    return destination
+
+
 # TODO Split this function up into smaller functions for easier reuse.
 def file_ready_to_be_indexed(
     connections,
@@ -152,6 +244,7 @@ def file_ready_to_be_indexed(
     indexed_directory,
     index_filepath,
     index,
+    reserved,
     machine_map,
     centre_details,
     centre_server_map,
@@ -162,23 +255,26 @@ def file_ready_to_be_indexed(
         try:
             header = decode_header_from_file(to_be_indexed_dict[filehash])
             print("\n{}".format(header))
-            if header.field_label == "":
-                print("No field label in logfile")
-                new_filepath = os.path.join(no_field_label_in_logfile, logfile_basename)
-                rename_and_handle_fileexists(to_be_indexed_dict[filehash], new_filepath)
-                continue
-
-            centre = machine_map[header.machine]["centre"]
-            server = centre_server_map[centre]
-
-            mosaiq_string_time, path_string_time = date_convert(
-                header.date, centre_details[centre]["timezone"]
-            )
+            site = None
+            if header.field_label != "":
+                centre = machine_map[header.machine]["centre"]
+                server = centre_server_map[centre]
+                times = date_convert(header.date, centre_details[centre]["timezone"])
+                site = centre, server, times
         except Exception:  # pylint: disable = broad-except
             traceback.print_exc()
             new_filepath = os.path.join(unknown_error_in_logfile, logfile_basename)
             rename_and_handle_fileexists(to_be_indexed_dict[filehash], new_filepath)
             continue
+
+        # Move the file outside the handler above, which would treat a name
+        # that is already taken as a logfile that cannot be read.
+        if site is None:
+            print("No field label in logfile")
+            new_filepath = os.path.join(no_field_label_in_logfile, logfile_basename)
+            rename_and_handle_fileexists(to_be_indexed_dict[filehash], new_filepath)
+            continue
+        centre, server, (mosaiq_string_time, path_string_time) = site
 
         try:
             delivery_details = get_mosaiq_delivery_details(
@@ -199,31 +295,17 @@ def file_ready_to_be_indexed(
             centre, delivery_details, header, path_string_time
         )
 
-        abs_logfile_directory_name = os.path.abspath(
-            os.path.join(indexed_directory, logfile_directory_name)
-        )
-
-        pathlib.Path(abs_logfile_directory_name).mkdir(parents=True, exist_ok=True)
-
         new_filepath = os.path.join(logfile_directory_name, logfile_basename)
+        abs_new_filepath = _prepare_destination(
+            indexed_directory, new_filepath, reserved
+        )
 
         index[filehash] = create_index_entry(
             new_filepath, delivery_details, header, mosaiq_string_time
         )
 
-        abs_new_filepath = os.path.abspath(
-            os.path.join(indexed_directory, new_filepath)
-        )
-
-        index_extension_split = os.path.splitext(index_filepath)
-        temp_index_path = "{}_temp{}".format(
-            index_extension_split[0], index_extension_split[1]
-        )
-
-        with open(temp_index_path, "w") as json_data_file:
-            json.dump(index, json_data_file, indent=2)
-
-        os.replace(temp_index_path, index_filepath)
+        write_index(index_filepath, index)
+        reserved.add(_reservation_key(abs_new_filepath))
 
         os.rename(to_be_indexed_dict[filehash], abs_new_filepath)
 
@@ -299,7 +381,8 @@ def index_logfiles(centre_map, machine_map, logfile_data_directory):
     except FileNotFoundError:
         index = {}
 
-    indexset = set(index.keys())
+    # Duplicates in later chunks must also see the records just archived.
+    indexset = index.keys()
 
     print("\nConnecting to Mosaiq SQL servers...")
 
@@ -310,7 +393,7 @@ def index_logfiles(centre_map, machine_map, logfile_data_directory):
 
     print("Globbing index directory...")
     to_be_indexed = glob(
-        os.path.join(to_be_indexed_directory, "**/*.trf"), recursive=True
+        os.path.join(escape(to_be_indexed_directory), "**/*.trf"), recursive=True
     )
 
     chunk_size = 50
@@ -320,6 +403,7 @@ def index_logfiles(centre_map, machine_map, logfile_data_directory):
         for i in range(0, number_to_be_indexed, chunk_size)
     ]
 
+    reserved = None
     for i, a_to_be_indexed_chunk in enumerate(to_be_indexed_chunked):
         print(
             "\nHashing a chunk of logfiles ({}/{})".format(
@@ -338,14 +422,21 @@ def index_logfiles(centre_map, machine_map, logfile_data_directory):
 
         for filehash in list(hashset.intersection(indexset)):
             file_already_in_index(
-                os.path.join(indexed_directory, index[filehash]["filepath"]),
+                confined_index_path(indexed_directory, index[filehash]["filepath"]),
                 to_be_indexed_dict[filehash],
                 filehash,
             )
 
+        new_hashes = list(hashset.difference(indexset))
+        if not new_hashes:
+            continue
+        if reserved is None:
+            # Resolving every entry reads the disk, so do it once for each run.
+            reserved = _reserved_destinations(indexed_directory, index)
+
         file_ready_to_be_indexed(
             connections,
-            list(hashset.difference(indexset)),
+            new_hashes,
             to_be_indexed_dict,
             unknown_error_in_logfile,
             no_mosaiq_record_found,
@@ -353,6 +444,7 @@ def index_logfiles(centre_map, machine_map, logfile_data_directory):
             indexed_directory,
             index_filepath,
             index,
+            reserved,
             machine_map,
             centre_details,
             centre_server_map,
