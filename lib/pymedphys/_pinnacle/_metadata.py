@@ -70,8 +70,11 @@ _NOT_IN_LONG_TEXT = r"[\x00-\x08\x0b\x0e-\x1a\x1c-\x1f\x7f-\x9f]"
 _LONGEST_TEXTS = {"SH": 16, "LO": 64, "ST": 1024}
 
 
-def _fault(vr: str, value) -> str | None:
-    """Return why DICOM can't hold this single value (PS3.5, 6.2), or None."""
+def _fault(vr: str, value, *, several=False) -> str | None:
+    """Return why DICOM can't hold this value, alone or as one of several, or None.
+
+    See PS3.5, 6.2.
+    """
     value = str(value)
     if re.search(_CONTROL if vr in _SHORT_TEXTS else _NOT_IN_LONG_TEXT, value):
         return "contains a control character, such as a tab or a line break"
@@ -79,7 +82,7 @@ def _fault(vr: str, value) -> str | None:
     if vr in _SHORT_TEXTS and "\\" in value:
         return "contains a backslash"
     if vr == "PN":
-        return _name_fault(value)
+        return _name_fault(value, several)
     if vr == "CS" and not re.fullmatch("[A-Z0-9 _]{0,16}", value):
         return "isn't a code of up to 16 capital letters, digits, and underscores"
     longest = _LONGEST_TEXTS.get(vr)
@@ -88,14 +91,15 @@ def _fault(vr: str, value) -> str | None:
     return None
 
 
-def _name_fault(name: str) -> str | None:
+def _name_fault(name: str, several: bool) -> str | None:
     """Return why DICOM can't hold a person's name (PS3.5, 6.2.1), or None."""
     groups = name.split("=")
     if len(groups) > 3 or any(group.count("^") > 4 for group in groups):
         return "has more than three groups, or five parts in a group"
     # The limit of each group includes the "=" that ends it, or the space that
-    # gives the whole name an even length.
-    padding = len(name) % 2
+    # gives a single name an even length. That space doesn't count for the last
+    # of several names (PS3.5, 6.4).
+    padding = 0 if several else len(name) % 2
     if len(groups[-1]) + padding > 64 or any(len(group) > 63 for group in groups[:-1]):
         return "has more than 64 characters in a group"
     return None
@@ -155,12 +159,12 @@ def _date_and_time(plan) -> tuple[str, str]:
     # The trial has a more accurate time than the plan.
     source = plan.trial_info or plan.plan_info
     written = re.fullmatch(
-        r"(\d{4})-(\d\d?)-(\d\d?)\s+(\d\d?):(\d\d?):(\d\d?)(\.\d{1,6})?",
-        str(source["ObjectVersion"]["WriteTimeStamp"]).strip(),
+        r"(\d{4})-(\d\d?)-(\d\d?)\s+(\d\d?):(\d\d?)(?::(\d\d?)(\.\d{1,6})?)?",
+        str((source.get("ObjectVersion") or {}).get("WriteTimeStamp")).strip(),
         flags=re.ASCII,
     )
     try:
-        saved = datetime.datetime(*(int(part) for part in written.groups()[:6]))  # type: ignore[union-attr]
+        saved = datetime.datetime(*(int(part or 0) for part in written.groups()[:6]))  # type: ignore[union-attr]
     except (AttributeError, ValueError):
         plan.logger.warning(
             "The time when this trial was saved can't be read, so its date and time "
@@ -168,7 +172,8 @@ def _date_and_time(plan) -> tuple[str, str]:
         )
         return "", ""
     date, time = re.sub("[-:]", "", saved.isoformat()).split("T")
-    return date, time + (written[7] or "")
+    # Don't add seconds that weren't written.
+    return date, time + (written[7] or "") if written[6] else time[:4]
 
 
 def _check_single_values(ds):
@@ -177,7 +182,9 @@ def _check_single_values(ds):
         if element.VR not in _SHORT_TEXTS + _LONG_TEXTS:
             continue
         values = element.value if element.VM > 1 else [element.value]
-        fault = next(filter(None, (_fault(element.VR, v) for v in values)), None)
+        several = element.VM > 1
+        faults = (_fault(element.VR, value, several=several) for value in values)
+        fault = next(filter(None, faults), None)
         # pydicom has already split a text with a backslash.
         if element.VM > 1 and pydicom.datadict.dictionary_VM(element.tag) == "1":
             fault = fault or "contains a backslash"

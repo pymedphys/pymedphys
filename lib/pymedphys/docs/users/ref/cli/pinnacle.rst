@@ -54,7 +54,8 @@ capitals. If DICOM can't hold one of these, the command stops without writing th
 object, and names the DICOM attribute. Numbers aren't checked in this way.
 
 If the birth date, or the date and time of the trial, isn't written as year,
-month, and day, it is left out, and a warning says so.
+month, and day, or is missing from the trial, it is left out, and a warning says
+so. A time can leave out the seconds.
 
 A plan can have several machines. If two records have the name and version that a
 beam uses, and they differ, the RT Plan isn't written.

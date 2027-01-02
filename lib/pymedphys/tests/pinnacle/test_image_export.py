@@ -828,20 +828,40 @@ def test_names_of_people_fit_dicom(tmp_path, writer, key, name, fault):
 
 
 @pytest.mark.pydicom
+def test_the_last_of_several_names_can_fill_its_group(tmp_path):
+    """The space that ends the whole text doesn't count then (PS3.5, 6.4)."""
+    plan = _plan_with_structures(tmp_path)
+    names = ["ABCD", "AB=" + "C" * 64]
+    plan.pinnacle.patient_info["RadiationOncologist"] = "\\".join(names)
+    PinnacleExport.export_plan(plan, tmp_path)
+    (path,) = tmp_path.glob("RP.*.dcm")
+    saved = pydicom.dcmread(path)
+    assert [str(name) for name in saved.PhysiciansOfRecord] == names
+
+    plan.pinnacle.patient_info["RadiationOncologist"] = names[1]
+    with pytest.raises(ValueError, match="this plan's PhysiciansOfRecord"):
+        PinnacleExport.export_plan(plan, tmp_path)
+
+
+@pytest.mark.pydicom
 @pytest.mark.parametrize(
     "written, expected",
     [
         ("2019-06-26 07:49:35", ("20190626", "074935")),
         ("2019-6-6 7:4:5", ("20190606", "070405")),
         ("2019-06-26 07:49:35.25", ("20190626", "074935.25")),
+        ("2019-06-26 7:49", ("20190626", "0749")),
         ("2019-13-26 07:49:35", ("", "")),
+        (None, ("", "")),
         ("26/06/2019 07:49", ("", "")),
         ("", ("", "")),
     ],
 )
 def test_saved_dates_and_times_fit_dicom(tmp_path, caplog, written, expected):
     plan = _plan_with_structures(tmp_path)
-    plan.trial_info["ObjectVersion"] = {"WriteTimeStamp": written}
+    plan.trial_info["ObjectVersion"] = (
+        {} if written is None else {"WriteTimeStamp": written}
+    )
     for writer in (
         PinnacleExport.export_plan,
         PinnacleExport.export_dose,

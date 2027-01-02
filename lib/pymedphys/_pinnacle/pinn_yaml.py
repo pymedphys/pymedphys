@@ -52,6 +52,8 @@ _SECOND_ASSIGNMENT = re.compile(
     r'(?<!\\)"(?:\s*;[\s;]*[^\s"=;][^"=;]*=|\s+[^\s"=;][^"=;]*=\s*")'
 )
 _OBJECT = re.compile(r'([^"={}]*[^"={}\s])\s*=\s*\{')
+# The ends of names whose values are texts, also without quotes.
+_TEXTS = ("Name", "DateOfBirth", "WriteTimeStamp")
 _NUMBERED_ITEM = re.compile(r"#\d+ =\{$")
 _ASSIGNMENT = re.compile(r'([^"={}]*[^"={}\s])\s*=\s*(.*)')
 
@@ -120,7 +122,8 @@ def _indent(lines):
             # Keep a name without quotes as written, and one that refers to it,
             # such as PrescriptionName. YAML would read 010 as the number 8, and
             # drop the end of "A # B".
-            if name.endswith("Name") and written:
+            # It would also refuse an impossible date with an error of its own.
+            if name.endswith(_TEXTS) and written:
                 value = '"' + re.sub(r'(["\\])', r"\\\1", written) + '"'
             line = f"{name} = {value}"
         if depth < 0:

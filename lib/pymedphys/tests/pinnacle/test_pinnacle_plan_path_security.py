@@ -424,9 +424,10 @@ def test_a_name_without_quotes_is_kept_as_written(tmp_path, written):
     [
         ('"2000-01-31"', "20000131"),
         ('"2000/1/3"', "20000103"),
-        # YAML reads these two as a date and a number.
+        # YAML would read these as a date, a number, and a fault.
         ("2000-01-31", "20000131"),
         ("20000103", "20000103"),
+        ("1950-13-01", ""),
         ('""', ""),
         # DICOM can't hold these, and "1/2/2000" could be either date.
         ('"31/12/1950"', ""),
