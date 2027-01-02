@@ -326,7 +326,12 @@ def _data_from_doc(doc):
             }
             for frame in (frames if isinstance(frames, list) else [frames])
         ]
-        if any(abs(row["DELTA_MS"]) > _MAX_DELTA_MS for row in rows):
+        if any(
+            abs(row["DELTA_MS"]) > _MAX_DELTA_MS
+            or not isinstance(row["sequence"], (str, type(None)))
+            or not isinstance(row["DICOM_UID"], str)
+            for row in rows
+        ):
             raise ValueError
         return rows
     except (KeyError, TypeError, ValueError):
