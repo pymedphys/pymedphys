@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2020 University of New South Wales & Ingham Institute
 # Copyright (C) 2020 Stuart Swerdloff and Simon Biggs
@@ -135,11 +135,17 @@ class DicomSender(DicomConnectBase):
                     status = getattr(response, "Status", None)
                     if isinstance(status, int):
                         # Only 0x0000 is unqualified success (PS3.4, B.2.3).
+                        level, outcome = logging.WARNING, "not stored"
+                        if status == 0x0000:
+                            level, outcome = logging.INFO, "stored"
+                        elif _was_stored(response):
+                            outcome = "stored with a warning"
                         logging.log(
-                            logging.WARNING if status else logging.INFO,
-                            "DICOM object %d C-STORE status 0x%04X",
+                            level,
+                            "DICOM object %d C-STORE status 0x%04X: %s",
                             number,
                             status,
+                            outcome,
                         )
                     else:
                         logging.warning("No C-STORE status for DICOM object %d", number)

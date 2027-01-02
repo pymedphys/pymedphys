@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -364,9 +364,16 @@ def test_commands_hide_values_in_any_threads_warnings_and_records(capsys):
 
 @pytest.mark.pydicom
 @pytest.mark.parametrize(
-    "status, level", [(0x0000, "INFO"), (0xB000, "WARNING"), (0xA700, "WARNING")]
+    "status, level, outcome",
+    [
+        (0x0000, "INFO", "stored"),
+        (0xB000, "WARNING", "stored with a warning"),
+        (0xA700, "WARNING", "not stored"),
+    ],
 )
-def test_an_unsuccessful_status_is_a_warning(monkeypatch, caplog, status, level):
+def test_an_unsuccessful_status_is_a_warning(
+    monkeypatch, caplog, status, level, outcome
+):
     association = Mock(is_established=True)
     association.send_c_store.return_value = SimpleNamespace(Status=status)
     ae = Mock()
@@ -378,6 +385,7 @@ def test_an_unsuccessful_status_is_a_warning(monkeypatch, caplog, status, level)
 
     (record,) = [each for each in caplog.records if "C-STORE status" in each.message]
     assert record.levelname == level
+    assert record.message.endswith(f"0x{status:04X}: {outcome}")
 
 
 def test_commands_hide_a_peers_password_and_a_threads_traceback(capsys):

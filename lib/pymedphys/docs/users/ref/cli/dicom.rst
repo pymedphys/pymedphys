@@ -62,9 +62,8 @@ separate connection before reading the files. If verification fails,
 check the host, port, and AE title and confirm that the peer accepts
 C-ECHO. Only status ``0x0000`` allows the command to proceed. The command
 exits with status 1 if verification fails, an input isn't a DICOM file, the
-receiver refuses storage, or any object isn't stored. A warning status from
-the receiver counts as stored. Check the receiver even if the command
-succeeds. A successful echo does not authenticate the destination or guarantee storage. Python
+receiver refuses storage, or any object isn't stored. Check the receiver
+even if the command succeeds. A successful echo does not authenticate the destination or guarantee storage. Python
 calls to ``DicomSender.send`` still negotiate storage directly.
 
 The sender attempts to release an established connection on failure.
@@ -72,8 +71,10 @@ Earlier objects may already have been stored. Check what arrived before
 retrying a batch.
 
 The sender reports each object by its input position and status code, so
-keep track of the order of your input files. A status other than
-``0x0000`` is a warning. Use ``--verbose`` before ``dicom`` to see
+keep track of the order of your input files. A status such as ``0xB000``
+means that the receiver stored the object with a warning, for example after
+changing a value. A status such as ``0xA700`` means that it didn't store the
+object. The log says which. Use ``--verbose`` before ``dicom`` to see
 successful transfers too. A file that isn't DICOM is identified by its
 position. Any other error ends the command and is reported by its type
 alone. The listener refuses an object that lacks an identifier it needs, with

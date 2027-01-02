@@ -750,7 +750,7 @@ stored as zeros count towards the mean.
   cannot authenticate the receiver. Direct Python calls to
   `DicomSender.send` still negotiate storage without an echo.
   [PR #2761](https://github.com/pymedphys/pymedphys/pull/2761),
-  [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
+  [PR #2896](https://github.com/pymedphys/pymedphys/pull/2896)
 - **DICOM deletion.** `pymedphys dicom anonymise`,
   `pymedphys experimental dicom anonymise`, and
   `pymedphys experimental dicom pseudonymise` reject trailing `-d`
