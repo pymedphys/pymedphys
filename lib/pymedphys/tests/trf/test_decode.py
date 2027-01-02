@@ -133,6 +133,27 @@ def _synthetic_trf(item_parts, rows, version=3):
     return header + table
 
 
+def test_csv_files_keep_the_recorded_units(tmp_path):
+    item_parts = [
+        (2543, 111),
+        (2238, 111),
+        (2162, 101),
+        (2541, 111),
+        (2224, 129),
+        (2226, 129),
+    ]
+    source = tmp_path / "synthetic.trf"
+    source.write_bytes(_synthetic_trf(item_parts, [(42, 0, 0, 2, 1805, 90)]))
+    header, table = trf2csv(source)
+    assert header.name == "synthetic_header.csv"
+    assert table.name == "synthetic_table.csv"
+    assert pd.read_csv(header)["mu"].item() == 100
+    row = pd.read_csv(table)
+    # The gantry is in tenths of a degree and the table in whole degrees.
+    assert row["Step Gantry/Scaled Actual (deg)"].item() == 180.5
+    assert row["Table Isocentric/Scaled Actual (deg)"].item() == 90
+
+
 @pytest.mark.parametrize("version", [1, 2, 3, 4])
 def test_the_isocentric_table_angle_is_read_as_recorded(version):
     # The gantry angle is recorded in tenths of a degree, so 1805 is 180.5
