@@ -229,8 +229,8 @@ scale of individual changes.**
   if the `Patient` file has an unquoted plan identifier with leading zeros,
   two plans with one identifier or name, or a linked `Plan_<id>` folder.
   PyMedPhys could read another plan's folder, or export the last of several
-  plans with the requested name, without a message. An ordinary export,
-  which numbers its plans 0, 1, 2, and so on, isn't affected.
+  plans with the requested name, without a message. An export that numbers
+  its plans 0, 1, 2, and so on, and gives each its own name, isn't affected.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),
   [PR #2895](https://github.com/pymedphys/pymedphys/pull/2895)
 - **Pinnacle RT Plans.** Compare every earlier export with the native
