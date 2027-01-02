@@ -122,3 +122,60 @@ def test_receiver_keeps_texts_that_cannot_be_decoded(tmp_path):
     stored = [path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()]
     assert len(stored) == 2
     assert all(any(value in contents for contents in stored) for value in values)
+
+
+def _private_plan(syntax, text):
+    plan = _rt_plan("1.2.5", "PyMedPhys")
+    plan.SpecificCharacterSet = "ISO_IR 192"
+    block = plan.private_block(0x0011, "SYNTHETIC", create=True)
+    block.add_new(0x01, "LO", "ABCD")
+    block.add_new(0x02, "DS", "0.10")
+    contents = pydicom.filebase.DicomBytesIO()
+    contents.is_implicit_VR = syntax.is_implicit_VR
+    contents.is_little_endian = syntax.is_little_endian
+    pydicom.filewriter.write_dataset(contents, plan)
+    return io.BytesIO(contents.getvalue().replace(b"ABCD", text))
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize(
+    "uid",
+    [
+        "1.2.840.10008.1.2",
+        "1.2.840.10008.1.2.1",
+        "1.2.840.10008.1.2.1.99",
+        "1.2.840.10008.1.2.2",
+    ],
+)
+def test_listener_stores_private_text_as_it_arrived(tmp_path, uid):
+    syntax = pydicom.uid.UID(uid)
+    values = (b"A\xffBC", b"A\xfeBC")
+    listener = DicomListener(storage_directory=tmp_path, port=0)
+    listener.start()
+    try:
+        ae = pynetdicom.AE()
+        ae.add_requested_context(pynetdicom.sop_class.RTPlanStorage, syntax)
+        association = ae.associate("127.0.0.1", listener.port)
+        for value in values:
+            received = pydicom.filereader.read_dataset(
+                _private_plan(syntax, value),
+                syntax.is_implicit_VR,
+                syntax.is_little_endian,
+            )
+            received.set_original_encoding(
+                syntax.is_implicit_VR, syntax.is_little_endian
+            )
+            received.file_meta = pydicom.dataset.FileMetaDataset()
+            received.file_meta.TransferSyntaxUID = syntax
+            assert association.send_c_store(received).Status == 0
+        association.release()
+    finally:
+        listener.stop()
+
+    stored = []
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            item = pydicom.dcmread(path).get_item((0x0011, 0x1001))
+            stored.append(bytes(item.value))
+    assert sorted(stored) == sorted(values)
