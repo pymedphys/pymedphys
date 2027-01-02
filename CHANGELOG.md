@@ -937,7 +937,8 @@ stored as zeros count towards the mean.
   the whole name, where DICOM allows it. A patient's comment that is too long
   for a description is left out with a warning. Another text that DICOM can't
   hold, such as a patient ID with a tab or a machine name of more than 16
-  characters, stops the export. A file is refused if a line has two statements,
+  characters, stops the export. A birth date without the year first, such as
+  `31/12/1950`, is left out with a warning; it was saved as `31121950`. A file is refused if a line has two statements,
   an object isn't complete, an object repeats a name with another value, or
   there is other content between two trials; some content was lost before. An
   RT Plan from a plan with several machines takes each beam's own, and is

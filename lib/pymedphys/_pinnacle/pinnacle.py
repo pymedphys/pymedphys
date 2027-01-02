@@ -40,6 +40,7 @@
 # SOFTWARE.
 
 
+import datetime
 import logging
 import os
 import sys
@@ -52,6 +53,17 @@ from .pinnacle_plan import PinnaclePlan
 from .rtdose import convert_dose
 from .rtplan import convert_plan
 from .rtstruct import convert_struct
+
+
+def _is_date(text: str) -> bool:
+    """Whether a text is a date that DICOM can hold, such as 20200701."""
+    if len(text) != 8 or not (text.isascii() and text.isdigit()):
+        return False
+    try:
+        datetime.date(int(text[:4]), int(text[4:6]), int(text[6:]))
+    except ValueError:
+        return False
+    return True
 
 
 def _shown(item, key):
@@ -161,6 +173,14 @@ class PinnacleExport:
                     num = f"0{num}"
                 dob = f"{dob}{num}"
 
+            # Pinnacle writes the year first. DICOM needs such a date, and the
+            # day and month of another one can't be told apart.
+            if dob and not _is_date(dob):
+                dob = ""
+                self.logger.warning(
+                    "The patient's birth date isn't written as year, month, and "
+                    "day, so it was left out."
+                )
             self._patient_info["DOB"] = dob
 
         return self._patient_info
