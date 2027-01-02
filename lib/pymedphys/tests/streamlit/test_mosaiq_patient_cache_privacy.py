@@ -175,6 +175,12 @@ def test_connection_closes_once_after_an_error(monkeypatch, stage):
         _deliveries, "delivery_from_mosaiq", step("delivery", "delivery")
     )
 
+    monkeypatch.setattr(
+        _utilities,
+        "select_recordings",
+        lambda _label, available, **_: available,
+    )
+
     with pytest.raises(ConnectionError, match=stage):
         _mosaiq.mosaiq_input_method({}, "synthetic-id")
     assert events == ["open", "close"]
