@@ -128,6 +128,14 @@ scale of individual changes.**
   in v0.40.0 or v0.41.0. A recorded 359° could appear as 358°. Regenerate
   affected table CSV files too.
   [PR #2830](https://github.com/pymedphys/pymedphys/pull/2830)
+- **Updated delivery records.** Repeat MetersetMap comparisons if
+  someone replaced a file at the same path or corrected a Mosaiq
+  field after it was first loaded. In 0.41.0 cached data could still
+  describe the earlier delivery. For example, a TRF step dose could
+  stay at 1.5 MU after a change to 2 MU. Check the selected revision
+  and monitor units against the source.
+  [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
+  [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
 - **Very small meterset scales.** Check the original Final Cumulative
   Meterset Weight (300A,010E). Below about 2.2 × 10⁻³⁰⁸, rounding could
   turn 70 MU into 50 MU at an intermediate control point and 65 MU
@@ -806,6 +814,18 @@ stored as zeros count towards the mean.
   on a selected `GammaGrid` before deriving other fields.
   [PR #2870](https://github.com/pymedphys/pymedphys/pull/2870),
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **Delivery imports.** MetersetMap and the experimental TRF Explorer
+  accept up to 512 MiB per uploaded or indexed TRF file. Streamlit can
+  set a lower upload limit. If a file is refused, check its size and
+  select a complete record of the fraction. MetersetMap now refuses a TRF
+  that ends partway through a row, as an interrupted copy can. Earlier
+  versions compared the part that was there, with too few monitor units.
+  Check the monitor units of earlier comparisons. Both apps read TRF headers
+  and tables again. MetersetMap converts the supplied TRF, iCOM, Monaco
+  TEL, and Mosaiq inputs again on each load. Reruns can take longer.
+  MetersetMap and gamma calculations still use shared caches.
+  [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
+  [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
 - **Angles and assignment.** Supply distinct spatial targets. Signed
   ±180° denote one spatial position. Selection uses shortest circular
   distance and keeps a whole positive-MU run together. Splits require
@@ -1835,6 +1855,10 @@ selection and checks, and made exports and upload errors safer.
   connection. Sites still control access to the database.
   [PR #2750](https://github.com/pymedphys/pymedphys/pull/2750),
   [PR #2752](https://github.com/pymedphys/pymedphys/pull/2752)
+- Jeffrey D. Cooney limited the size of TRF imports and removed shared
+  caching from delivery conversion in MetersetMap.
+  [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
+  [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
 - [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
   corrected the width and byte order used to read TomoTherapy BIN data
   and tested the positions of individual leaves.

@@ -15,8 +15,6 @@
 
 import hashlib
 
-from pymedphys._imports import streamlit as st
-
 import pymedphys
 
 
@@ -33,13 +31,15 @@ def recording_label(source, digests):
     return f"{source} ({count} {noun}, {fingerprint})"
 
 
+# Treatment deliveries may contain patient-specific data and can change when
+# their source files or database records are updated. Do not share the parsed
+# results between independent Streamlit sessions.
 def delivery_from_trf(pandas_table):
     return pymedphys.Delivery._from_pandas(  # pylint: disable = protected-access
         pandas_table
     )
 
 
-@st.cache_data()
 def delivery_from_icom(icom_stream):
     return pymedphys.Delivery.from_icom(icom_stream)
 
