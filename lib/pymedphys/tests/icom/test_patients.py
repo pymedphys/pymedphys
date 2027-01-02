@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 
@@ -15,6 +16,8 @@
 
 import logging
 import lzma
+import os
+import stat
 import struct
 
 from pymedphys._imports import pytest
@@ -319,3 +322,76 @@ def test_a_record_already_archived_at_its_path_is_not_archived_again(tmp_path):
 
     assert len(archives) == 1
     assert sorted(tmp_path.rglob("*.xz")) == archives
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes only")
+def test_icom_patient_archive_files_and_directories_are_private(tmp_path):
+    item = _icom_item(0, patient_id="123456", patient_name="TEST")
+    patients.save_patient_data(START, [item], tmp_path)
+
+    (archive,) = tmp_path.rglob("*.xz")
+    assert stat.S_IMODE(archive.stat().st_mode) == 0o600
+    assert stat.S_IMODE(archive.parent.stat().st_mode) == 0o700
+
+    # An identical record is skipped. It is never reopened for writing,
+    # so existing ownership and access are left to the operator.
+    archive.chmod(0o644)
+    patients.save_patient_data(START, [item], tmp_path)
+    assert stat.S_IMODE(archive.stat().st_mode) == 0o644
+    with lzma.open(archive) as compressed:
+        assert compressed.read() == item
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes only")
+def test_archive_modes_include_collisions_and_both_error_paths(tmp_path):
+    root = tmp_path / "patients"
+    first = [
+        _delivery_point(0, b"SYNTHETIC", b"0.0"),
+        _delivery_point(1, b"SYNTHETIC", b"10.0"),
+    ]
+    second = [first[0], _delivery_point(1, b"SYNTHETIC", b"15.0")]
+    invalid = [_icom_item(0, "TEST+ID")]
+    unreadable = [_icom_item(0, "SYNTHETIC", "TEST")]
+
+    old = os.umask(0)
+    try:
+        for recording in (first, second, invalid, unreadable):
+            patients.save_patient_data(START, recording, root)
+    finally:
+        os.umask(old)
+
+    error = root / "unknown_error_in_record"
+    assert (error / "invalid_patient_id").is_dir()
+    assert (root / "archive_path_collision").is_dir()
+    for directory in [root, *root.rglob("*")]:
+        if directory.is_dir():
+            assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    archives = list(root.rglob("*.xz"))
+    assert len(archives) == 4
+    assert all(stat.S_IMODE(file.stat().st_mode) == 0o600 for file in archives)
+    assert {_decompressed(file) for file in archives} == {
+        b"".join(recording) for recording in (first, second, invalid, unreadable)
+    }
+
+
+def test_an_archive_link_cannot_substitute_for_a_local_record(tmp_path):
+    root = tmp_path / "patients"
+    points = [
+        _delivery_point(0, b"SYNTHETIC", b"0.0"),
+        _delivery_point(1, b"SYNTHETIC", b"10.0"),
+    ]
+    patients.save_patient_data(START, points, root)
+    (path,) = root.rglob("*.xz")
+    external = tmp_path / "outside.xz"
+    path.rename(external)
+    original = external.read_bytes()
+    try:
+        path.symlink_to(external)
+    except (OSError, NotImplementedError):
+        pytest.skip("File symlinks are unavailable")
+
+    patients.save_patient_data(START, points, root)
+    assert path.is_symlink()
+    assert external.read_bytes() == original
+    (saved,) = (root / "archive_path_collision").rglob("*.xz")
+    assert _decompressed(saved) == b"".join(points)

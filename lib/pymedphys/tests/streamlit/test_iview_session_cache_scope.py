@@ -17,6 +17,7 @@
 
 import ast
 from pathlib import Path
+from types import SimpleNamespace
 
 from pymedphys._imports import pytest
 
@@ -96,3 +97,21 @@ for name in iviewdb.get_files_for_extension(st.session_state["root"], ".xml"):
     assert second.text.values == ["second.xml"]
     first.run()
     assert first.text.values == ["first.xml"]
+
+
+def test_database_tables_are_opened_for_each_call(tmp_path, monkeypatch):
+    # An open table can't be pickled, so a Streamlit data cache refuses it.
+    pytest.importorskip("streamlit")
+    from pymedphys._experimental.streamlit.utilities import dbf
+
+    opened = []
+
+    def open_table(path):
+        opened.append(path)
+        return SimpleNamespace(path=path, read=lambda: None)
+
+    monkeypatch.setattr(dbf, "dbfread", SimpleNamespace(DBF=open_table))
+    first = dbf.get_dbf_table(tmp_path)
+    second = dbf.get_dbf_table(tmp_path)
+    assert first is not second
+    assert opened == [tmp_path, tmp_path]

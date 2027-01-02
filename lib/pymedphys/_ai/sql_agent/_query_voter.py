@@ -177,7 +177,7 @@ async def get_top_k_query_ids(
         if not line.startswith("<query_id>"):
             continue
 
-        match = re.search(r"<query_id>(.*)</query_id>", line)
+        match = re.search(r"<query_id>\s*(\d+)\s*</query_id>", line)
         if match is None:
             continue
         selected_shuffled_query_ids.append(int(match.group(1)))

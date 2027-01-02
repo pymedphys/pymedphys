@@ -17,6 +17,7 @@
 
 import json
 import os
+import uuid
 
 import httpx2
 import trio
@@ -158,13 +159,18 @@ def _transcript_downloads():
     plain_text_transcript = "\n\n".join(transcript_items)
     raw_transcript = json.dumps(st.session_state.messages, indent=2)
 
+    # Streamlit identifies a large download by samples of its contents and its
+    # name, so give each chat's files their own names.
+    chat = st.session_state.setdefault("transcript_id", uuid.uuid4().hex)
     st.download_button(
         "Download plain text transcript",
         plain_text_transcript,
-        file_name="plain_text_transcript.txt",
+        file_name=f"plain_text_transcript_{chat}.txt",
     )
     st.download_button(
-        "Download raw transcript", raw_transcript, file_name="raw_api_transcript.json"
+        "Download raw transcript",
+        raw_transcript,
+        file_name=f"raw_api_transcript_{chat}.json",
     )
 
 
