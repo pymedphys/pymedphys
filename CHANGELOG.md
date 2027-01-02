@@ -896,7 +896,7 @@ stored as zeros count towards the mean.
   shows `(name too long for report)` instead of cutting off a name. If the
   patient ID or plan labels can't fit, or use a character that the report's
   fonts lack, neither report is saved. That includes a letter whose accents
-  would be drawn over each other or over the letter. A letter and its accents
+  would be drawn over each other, over the letter, or beside it. A letter and its accents
   have several equal spellings, and the report uses one that its fonts can
   draw. Rendering failures no longer expose the label in the error.
   [PR #2884](https://github.com/pymedphys/pymedphys/pull/2884)

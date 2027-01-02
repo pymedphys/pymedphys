@@ -27,6 +27,8 @@ _SHOWN_AS_NOTHING = re.compile(
     "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u3164"
     "\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
 )
+# Points, for measuring the glyphs. The report can use a smaller size.
+_SIZE = 21
 
 
 def _letters(text: str) -> list[str]:
@@ -93,22 +95,30 @@ def drawn_text(text: str, *, fallback: bool) -> str | None:
 def _spellings(letter: str) -> list[str]:
     """Return the spellings of a letter that Unicode defines as equal, best first.
 
-    Before version 3.11, Matplotlib draws two accents on the same side of a letter
-    over each other, so a single character is best. Later versions find it too.
+    The list is the same for each of them, so equal labels are drawn alike. A
+    font might have only "Â" and a dot below for "Ậ", so try each accent that
+    has a single character with the letter.
     """
-    composed, separate = (
-        unicodedata.normalize(form, letter) for form in ("NFC", "NFD")
-    )
+    separate = unicodedata.normalize("NFD", letter)
+    composed = unicodedata.normalize("NFC", letter)
     if len(separate) == 1:
         return [letter]
-    if places_accents() or not all(map(unicodedata.combining, separate[1:])):
+    base, *accents = separate
+    if not all(map(unicodedata.combining, accents)):
         return [letter, composed]
-    return [composed, letter, separate]
+    spellings = [composed]
+    for index, accent in enumerate(accents):
+        with_accent = unicodedata.normalize("NFC", base + accent)
+        others = accents[:index] + accents[index + 1 :]
+        spelling = "".join([with_accent, *others])
+        if len(with_accent) == 1 and unicodedata.normalize("NFD", spelling) == separate:
+            spellings.append(spelling)
+    return [*spellings, separate]
 
 
 def _font_paths(fallback: bool) -> list[str]:
     """Return the report's fonts, in the order in which Matplotlib looks in them."""
-    properties = font_manager.FontProperties(size=21)
+    properties = font_manager.FontProperties(size=_SIZE)
     paths = []
     if fallback:
         # Matplotlib looks for each character in every family that it finds.
@@ -124,12 +134,12 @@ def _font_paths(fallback: bool) -> list[str]:
 
 
 def fonts_draw(paths: list[str], letter: str) -> bool:
-    """Whether Matplotlib draws every part of a letter and its accents.
+    """Whether Matplotlib draws a letter, with each accent where it belongs.
 
     ``paths`` are the fonts in the order in which Matplotlib looks in them.
     """
-    accents = unicodedata.normalize("NFD", letter)[1:]
-    if not accents:
+    separate = unicodedata.normalize("NFD", letter)
+    if len(separate) == 1:
         return any(
             font_manager.get_font(path).get_char_index(ord(letter)) for path in paths
         )
@@ -137,27 +147,73 @@ def fonts_draw(paths: list[str], letter: str) -> bool:
     # Draw a letter and its accents from one font, which is made for it.
     if not glyphs or len({font for font, _ in glyphs}) != 1:
         return False
-    # Marks of other kinds, such as vowel signs, can touch their letter.
-    if not any(unicodedata.combining(accent) in (220, 230) for accent in accents):
-        return True
-    return not any(
-        _cover(first, second)
-        for (_, first), (_, second) in itertools.combinations(glyphs, 2)
+    # A font that has the whole letter has a place for its accents. Marks of
+    # other kinds, such as vowel signs, can touch their letter or lie beside it.
+    has_letter = len(letter) == 1 and any(
+        font.fname == glyphs[0][0] and font.get_char_index(ord(letter))
+        for font in map(font_manager.get_font, paths)
     )
+    if (
+        has_letter
+        or unicodedata.bidirectional(separate[0]) != "L"
+        or not any(unicodedata.combining(mark) in (220, 230) for mark in separate[1:])
+    ):
+        return True
+    boxes = [box for _, box in glyphs]
+    (left, _, right, _), *accents = boxes
+    return (
+        # An accent takes no space, or the next letter would move.
+        abs(_width(paths, letter) - _width(paths, separate[0])) <= _SIZE / 10
+        # It is above or below its own letter, which can be narrow.
+        and all(
+            left - _SIZE / 10 <= (box[0] + box[2]) / 2 <= right + _SIZE / 10
+            for box in accents
+        )
+        and not any(_cover(*pair) for pair in itertools.combinations(boxes, 2))
+    )
+
+
+def _width(paths, letter):
+    """Return how far the letter that follows moves."""
+    if places_accents():
+        layout = _layout(paths, letter + "n")
+        return layout[-1].x if layout else 0.0
+    fonts = [font_manager.get_font(path) for path in paths]
+    width = 0.0
+    for character in letter:
+        font = next((f for f in fonts if f.get_char_index(ord(character))), fonts[0])
+        font.set_size(_SIZE, 72)
+        width += font.load_char(ord(character)).linearHoriAdvance / 65536
+    return width
+
+
+def _layout(paths, text):
+    """Return the glyphs that Matplotlib 3.11 would draw, or nothing if it can't."""
+    font = font_manager.get_font(paths)
+    font.set_size(_SIZE, 72)
+    try:
+        return font._layout(text, _flags())  # pylint: disable=protected-access
+    except (AttributeError, TypeError, ValueError):
+        # Another version can change this private method. Refuse the text then.
+        return []
+
+
+def _flags():
+    return matplotlib.ft2font.LoadFlags.NO_HINTING  # pylint: disable=c-extension-no-member
 
 
 def _placed_glyphs(paths, letter):
     """Return the font and the box of each glyph drawn, or nothing if one is missing."""
     if not places_accents():
         # An older Matplotlib draws one glyph for each character, side by side.
-        # An accent has no width, and lies to the left of its starting point.
+        # An accent often has no width, and lies left of its starting point.
         glyphs, start = [], 0.0
         for character in letter:
             fonts = map(font_manager.get_font, paths)
             font = next((f for f in fonts if f.get_char_index(ord(character))), None)
             if font is None:
                 return []
-            font.set_size(21, 72)
+            font.set_size(_SIZE, 72)
             glyph = font.load_char(ord(character))
             glyphs.append((font.fname, _box(glyph, start, 0)))
             start += glyph.linearHoriAdvance / 65536
@@ -168,8 +224,6 @@ def _placed_glyphs(paths, letter):
     # round. Whether it does depends on the font and on the order of the
     # accents, so ask for the glyphs that it would use. A glyph of 0 is missing,
     # and one from a font that isn't ours is the box that stands for one.
-    flags = matplotlib.ft2font.LoadFlags.NO_HINTING  # pylint: disable=c-extension-no-member
-    font = font_manager.get_font(paths)
     # A font can have another path here, for example if it is a link.
     names = {font_manager.get_font(path).fname for path in paths}
     as_written = all(
@@ -180,9 +234,8 @@ def _placed_glyphs(paths, letter):
     )
     if not as_written and not _has_ordinary_accents(letter):
         return []
-    font.set_size(21, 72)
     try:
-        layout = font._layout(letter, flags)  # pylint: disable=protected-access
+        layout = _layout(paths, letter)
         if not all(
             item.glyph_index and item.ft_object.fname in names for item in layout
         ):
@@ -191,7 +244,7 @@ def _placed_glyphs(paths, letter):
             (
                 item.ft_object.fname,
                 _box(
-                    item.ft_object.load_glyph(item.glyph_index, flags=flags),
+                    item.ft_object.load_glyph(item.glyph_index, flags=_flags()),
                     item.x,
                     item.y,
                 ),
@@ -199,7 +252,7 @@ def _placed_glyphs(paths, letter):
             for item in layout
         ]
     except (AttributeError, TypeError):
-        # Another version can change this private method. Refuse the text then.
+        # As in _layout.
         return []
 
 
