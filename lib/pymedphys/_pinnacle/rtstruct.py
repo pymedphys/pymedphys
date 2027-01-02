@@ -54,9 +54,10 @@ from pymedphys._dicom.compat import ensure_transfer_syntax, format_decimal_strin
 from ._geometry import _patient_position, _point_mm
 from ._metadata import (
     _check_single_values,
-    _comment_on_one_line,
     _plan_label,
+    _plan_name,
     _series_uid,
+    _set_description,
     _set_study_attributes,
 )
 from .constants import (
@@ -468,17 +469,14 @@ def convert_struct(plan, export_path, skip_pattern):
 
     ds.PatientID = patient_info["MedicalRecordNumber"]
     ds.PhysiciansOfRecord = patient_info["RadiationOncologist"]
-    comment = _comment_on_one_line(patient_info)
-    if "\\" in str(comment):
-        plan.logger.warning(
-            "DICOM can't hold the patient's comment as the Study Description, "
-            "because it contains a backslash, so it was left out."
-        )
-    else:
-        ds.StudyDescription = comment
+    _set_description(ds, "StudyDescription", plan)
     _set_study_attributes(ds, patient_info)
     ds.PatientBirthDate = patient_info["DOB"]
-    ds.StructureSetLabel = _plan_label(plan)
+    label = _plan_label(plan)
+    ds.StructureSetLabel = label
+    name = _plan_name(plan, "ST")
+    if name and name != label:
+        ds.StructureSetDescription = name
     ds.StudyID = plan.primary_image.image["StudyID"]
 
     datetimesplit = plan.plan_info["ObjectVersion"]["WriteTimeStamp"].split()

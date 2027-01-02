@@ -64,6 +64,8 @@ _TEXT_OR_COMMENT = re.compile(
     r"|(?:(?<![^\s;={}\"])|(?<=\*/))(?P<comment>/\*(?s:.*?)\*/)",
     re.MULTILINE,
 )
+# The public exports have up to nine levels of objects.
+_DEEPEST_OBJECT = 100
 # Stands for a line break within a text. ISO-8859-1 doesn't have it.
 _LINE_BREAK = "\u2028"
 
@@ -125,6 +127,8 @@ def _indent(lines):
             break
         indented.append("  " * depth + line + "\n")
         depth += bool(opened)
+        if depth > _DEEPEST_OBJECT:
+            raise ValueError("The Pinnacle file has too many nested objects.")
     if depth:
         raise ValueError("The Pinnacle file has an object that isn't complete.")
     return indented
@@ -160,6 +164,9 @@ def pinn_to_dict(filename):
 
         if isinstance(result, list):
             d = _load(split_data)
+            # Other content between two trials would be lost.
+            if not numbered and not (isinstance(d, dict) and len(d) == 1):
+                raise ValueError("The Pinnacle file has content between its objects.")
             result.append(d if numbered else d[list(d.keys())[0]])
         else:
             result = _load(split_data)
@@ -171,7 +178,7 @@ def _load(lines):
     """Read the lines through YAML, whose own errors quote the file."""
     try:
         return yaml.safe_load(convert_to_yaml(lines))
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError):
         message = "The Pinnacle file has a value that can't be read."
     raise ValueError(message)
 
@@ -186,12 +193,15 @@ def _check_names(lines):
     # The names in each open object and their values, or None for a list.
     objects = [{}]
     for line in lines:
-        match = _ASSIGNMENT.match(line.strip())
-        if match is None:
+        if text := _QUOTED_TEXT.match(line.rstrip()):
+            # A name can have a brace here.
+            name, value = text[2], f'"{text[3]}"'
+        elif match := _ASSIGNMENT.match(line.strip()):
+            name, value = match.groups()
+        else:
             if line.strip().startswith("}"):
                 objects.pop()
             continue
-        name, value = match.groups()
         names = objects[-1]
         if names is not None:
             if names and (name.startswith("#") or any(n[0] == "#" for n in names)):

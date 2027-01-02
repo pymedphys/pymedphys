@@ -65,20 +65,42 @@ _SHORT_TEXTS = ("AE", "AS", "CS", "DA", "DT", "LO", "PN", "SH", "TM", "UC", "UI"
 # Its long texts can also have tabs, line breaks, and form feeds.
 _LONG_TEXTS = ("LT", "ST", "UT")
 _NOT_IN_LONG_TEXT = r"[\x00-\x08\x0b\x0e-\x1a\x1c-\x1f\x7f-\x9f]"
+# The most characters in one value of the texts that come from Pinnacle.
+_LONGEST_TEXTS = {"SH": 16, "LO": 64, "PN": 64, "ST": 1024}
+
+
+def _fault(vr: str, value) -> str | None:
+    """Return why DICOM can't hold this single value (PS3.5, 6.2), or None."""
+    value = str(value)
+    if re.search(_CONTROL if vr in _SHORT_TEXTS else _NOT_IN_LONG_TEXT, value):
+        return "contains a control character, such as a tab or a line break"
+    # A backslash separates the values of most texts (PS3.5, 6.4).
+    if vr in _SHORT_TEXTS and "\\" in value:
+        return "contains a backslash"
+    # Each of the three groups of a person's name has its own limit.
+    parts = value.split("=") if vr == "PN" else [value]
+    longest = _LONGEST_TEXTS.get(vr)
+    if longest and max(map(len, parts)) > longest:
+        return f"has more than {longest} characters"
+    return None
+
+
+def _plan_name(plan, vr: str) -> str | None:
+    """Return the plan's whole name, or None if this kind of text can't hold it."""
+    name = plan.plan_info.get("PlanName")
+    if name is None or not str(name).strip() or _fault(vr, name):
+        return None
+    return str(name)
 
 
 def _plan_label(plan) -> str:
-    """Return the plan's name, or its folder's number if DICOM can't hold the name.
+    """Return the plan's name, or its folder's number if the name can't be a label.
 
-    A label needs a value. A backslash would separate two values, and control
-    characters aren't allowed (PS3.5, 6.2). The RT Plan's label adds ".0", and
-    can't be longer than 16 characters. Long names are still written in full, as
-    before, except those with a closing brace, which 0.41.0 never read.
+    The RT Structure Set and the RT Plan have the same label, and the RT Plan
+    adds ".0". Another text of each keeps a longer name.
     """
-    name = plan.plan_info.get("PlanName")
-    label = "" if name is None else str(name)
-    too_long = "}" in label and len(label) > _LONGEST_LABEL
-    if label.strip() and not too_long and not re.search(rf"[\\\x1b]|{_CONTROL}", label):
+    label = _plan_name(plan, "SH")
+    if label and len(label) <= _LONGEST_LABEL and "\x1b" not in label:
         return label
     label = f"Folder {plan.plan_info['PlanID']}"
     if len(label) > _LONGEST_LABEL:
@@ -92,38 +114,39 @@ def _plan_label(plan) -> str:
     return label
 
 
-def _comment_on_one_line(patient_info):
-    """Return the patient's comment without the line breaks and tabs.
+def _set_description(ds, keyword: str, plan):
+    """Add the patient's comment as a description, if DICOM can hold it.
 
-    The Study Description can't have them.
+    Its line breaks and tabs become spaces.
     """
-    comment = patient_info["Comment"]
+    comment = plan.pinnacle.patient_info["Comment"]
     if isinstance(comment, str):
         comment = re.sub(r"[ \t]*[\n\x85]\s*|\t", " ", comment)
-    return comment
+    fault = _fault(pydicom.datadict.dictionary_VR(keyword), comment)
+    if fault is None:
+        setattr(ds, keyword, comment)
+    else:
+        plan.logger.warning(
+            "DICOM can't hold the patient's comment as the %s, because it %s, so it "
+            "was left out.",
+            keyword,
+            fault,
+        )
 
 
 def _check_single_values(ds):
-    """Refuse a text that DICOM would read as several values, or can't hold.
-
-    Every text in a Pinnacle file can hold a backslash, which separates
-    the values of most text elements (PS3.5, 6.4). Only long texts, such as a
-    description, can have tabs and line breaks.
-    """
+    """Refuse a text that DICOM would read as several values, or can't hold."""
     for element in ds.iterall():
+        if element.VR not in _SHORT_TEXTS + _LONG_TEXTS:
+            continue
         values = element.value if element.VM > 1 else [element.value]
-        refused = _CONTROL if element.VR in _SHORT_TEXTS else _NOT_IN_LONG_TEXT
-        if element.VR in _SHORT_TEXTS + _LONG_TEXTS and any(
-            re.search(refused, str(value)) for value in values
-        ):
-            raise ValueError(
-                f"DICOM can't hold this plan's {element.keyword}, because it "
-                "contains a control character, such as a tab or a line break."
-            )
+        fault = next(filter(None, (_fault(element.VR, v) for v in values)), None)
+        # pydicom has already split a text with a backslash.
         if element.VM > 1 and pydicom.datadict.dictionary_VM(element.tag) == "1":
+            fault = fault or "contains a backslash"
+        if fault:
             raise ValueError(
-                f"DICOM can't hold this plan's {element.keyword}, because it "
-                "contains a backslash."
+                f"DICOM can't hold this plan's {element.keyword}, because it {fault}."
             )
 
 

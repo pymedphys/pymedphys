@@ -795,9 +795,18 @@ def test_each_beam_uses_its_own_machine(tmp_path):
     assert beam.SourceAxisDistance == used["SAD"] * 10
     path.unlink()
 
-    plan.machine_info = [other, {**used, "VersionTimestamp": "another"}]
-    with pytest.raises(ValueError, match="machine calibration"):
-        PinnacleExport.export_plan(plan, tmp_path)
+    # Two records of one machine must agree, in either order.
+    plan.machine_info = [used, other, deepcopy(used)]
+    PinnacleExport.export_plan(plan, tmp_path)
+    next(tmp_path.glob("RP.*.dcm")).unlink()
+
+    conflict = {**used, "SAD": 80}
+    unknown = {**used, "VersionTimestamp": "another"}
+    for machines in ([other, unknown], [used, conflict], [conflict, used], [None], []):
+        plan.machine_info = machines
+        with pytest.raises(ValueError, match="machine calibration"):
+            PinnacleExport.export_plan(plan, tmp_path)
+        assert not list(tmp_path.glob("RP.*.dcm"))
 
 
 @pytest.mark.usefixtures("pydicom_behaviour")

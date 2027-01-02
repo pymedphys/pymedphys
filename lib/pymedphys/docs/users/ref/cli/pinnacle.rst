@@ -24,19 +24,30 @@ them, except that ``\"`` is read as a quote and ``\\`` as one backslash.
 for an empty one, and puts a name that is written like one of these in quotes.
 
 The command reads a file only if its layout is clear. It stops if a line has two
-statements, an object or a text isn't complete, or an object other than a list
-repeats a name with another value.
+statements, an object or a text isn't complete, an object other than a list
+repeats a name with another value, or there is other content between two trials.
 
 The plan's name becomes the label of the RT Structure Set and RT Plan. DICOM
-doesn't allow an empty label, a backslash, or a control character there. For
-such a name, for a plan without one, and for a name with a closing brace and more
-than 14 characters, the label has the number of the plan's
-folder, for example ``Folder 3`` for ``Plan_3``, and a warning says so. If the
-number has more than seven characters, the command stops. Any other long name is
-written in full, although DICOM allows these labels 16 characters. A patient
-comment with a backslash is left out of the Study Description. If another
-single-valued text, such as the patient ID, contains a backslash, a tab, or a line
-break, the command stops without exporting anything.
+allows these labels 16 characters, two of which the RT Plan uses for ``.0``. If
+the name has more than 14 characters, is empty or missing, or contains a
+backslash or a control character, the label has the number of the plan's folder,
+for example ``Folder 3`` for ``Plan_3``, and a warning says so. The RT Plan Name
+then holds the whole name, if it has up to 64 characters that DICOM allows
+there, and so does the Structure Set Description, with up to 1,024. If the
+number has more than seven characters, the command stops.
+
+The patient's comment becomes the Study Description, with up to 64 characters,
+and the RT Plan Description, with up to 1,024. One that DICOM can't hold there is
+left out, and a warning says so.
+
+Other texts are checked by their kind. A short one, such as the patient ID or the
+machine's name, can't have a backslash, a tab, or a line break. A long one, such
+as a beam's description, can. Each kind has a longest length: 16 characters for
+the machine's name, and 64 for the patient ID. If DICOM can't hold a text, the
+command stops without writing that object, and names the DICOM attribute.
+
+A plan can have several machines. If two records have the name and version that a
+beam uses, and they differ, the RT Plan isn't written.
 
 Listing and export check every plan identifier before loading plans,
 including when you request one by name. A missing or empty identifier,
