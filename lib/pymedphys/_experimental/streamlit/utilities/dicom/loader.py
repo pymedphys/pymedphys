@@ -108,6 +108,12 @@ def dicom_file_loader(
                 # with several patient IDs also fails here.
                 patient_id = dataset.PatientID
                 patient_name = _dcm_utilities.pretty_patient_name(dataset)
+                # pydicom decodes most values when they're first used. Decode
+                # them all here, where an error that quotes one is withheld.
+                for _ in dataset.iterall():
+                    pass
+                for _ in getattr(dataset, "file_meta", ()):
+                    pass
                 patient_id_filenames_map[patient_id].add(a_file.name)
                 patient_id_names_map[patient_id].add(patient_name)
         except Exception as error:  # pylint: disable = broad-exception-caught

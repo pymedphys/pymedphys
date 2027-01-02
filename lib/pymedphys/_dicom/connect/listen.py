@@ -29,7 +29,8 @@ import zlib
 from pymedphys._imports import pydicom, pynetdicom
 
 from pymedphys._dicom.anonymise.diagnostics import redacted_pydicom_diagnostics
-from pymedphys._dicom.connect.base import DicomConnectBase
+from pymedphys._dicom.connect.base import DicomConnectBase, _storage_connection_handler
+from pymedphys._dicom.connect.diagnostics import transfer_command_diagnostics
 from pymedphys._dicom.constants.core import DICOM_SOP_CLASS_NAMES_MODE_PREFIXES
 from pymedphys._utilities.filesystem import encode_file_name
 
@@ -104,6 +105,7 @@ class DicomListener(DicomConnectBase):
 
         # The application entity
         self.ae = None
+        logging.debug("DICOM listener storage directory configured")
 
     def start(self):
         """Start the listener.
@@ -130,6 +132,7 @@ class DicomListener(DicomConnectBase):
             self.ae.add_supported_context(context.abstract_syntax)
 
         handlers = [
+            _storage_connection_handler(),
             (pynetdicom.evt.EVT_C_STORE, self.on_c_store),
             (pynetdicom.evt.EVT_C_ECHO, self.on_c_echo),
             (pynetdicom.evt.EVT_ACCEPTED, self.on_association_accepted),
@@ -176,13 +179,27 @@ class DicomListener(DicomConnectBase):
             logging.error("Could not store DICOM object. Check the storage directory.")
             status.ErrorComment = "SCP internal error - Unable to store file"
             status.Status = 0xA700
+        # An object that can't be decoded, or lacks an identifier, can raise
+        # almost anything. Left to pynetdicom, the error would be logged with
+        # the values it quotes. 0xC211 is the status pynetdicom gives it.
+        except Exception as error:  # pylint: disable = broad-exception-caught
+            logging.error(
+                "Could not store DICOM object. Its data could not be used (%s).",
+                type(error).__name__,
+            )
+            status.ErrorComment = "Unable to use the received object"
+            status.Status = 0xC211
         else:
             logging.info("DICOM object received")
             status.Status = 0x0000
         return status
 
     def _store(self, event):
-        dataset = event.dataset
+        received = event.dataset
+        # Reading an identifier decodes it, and a decoded element is encoded
+        # again when it's written. Read them from a copy, which shares the
+        # received bytes, so that the file holds what arrived.
+        dataset = copy.deepcopy(received)
 
         try:
             mode_prefix = DICOM_SOP_CLASS_NAMES_MODE_PREFIXES[dataset.SOPClassUID.name]
@@ -221,7 +238,7 @@ class DicomListener(DicomConnectBase):
         # a private one to another dataset would decode it.
         file_ds = pydicom.FileDataset(
             filepath,
-            {tag: dataset.get_item(tag) for tag in dataset.keys()},
+            {tag: received.get_item(tag) for tag in received.keys()},
             file_meta=meta,
             preamble=b"\0" * 128,
             is_implicit_VR=transfer_syntax.is_implicit_VR,
@@ -232,7 +249,7 @@ class DicomListener(DicomConnectBase):
         file_ds.set_original_encoding(
             transfer_syntax.is_implicit_VR,
             transfer_syntax.is_little_endian,
-            dataset.original_character_set,
+            received.original_character_set,
         )
 
         # Close a complete private file before making it visible at its
@@ -336,6 +353,7 @@ def _install_stored_object(staged: pathlib.Path, destination: pathlib.Path) -> N
         destination.hardlink_to(staged)
 
 
+@transfer_command_diagnostics()
 def listen_cli(args):
     """Start a DICOM listener from the command line interface"""
 

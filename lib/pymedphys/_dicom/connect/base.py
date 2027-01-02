@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Matthew Jennings
 # Copyright 2020 University of New South Wales, Ingham Institute
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +14,25 @@
 # limitations under the License.
 
 import logging
+
+from pymedphys._imports import pynetdicom
+
+
+def _storage_connection_handler():
+    """Remove only pynetdicom's standard DIMSE dumps on this connection.
+
+    The C-STORE dumps include instance UIDs. Resolve the standard handlers
+    before opening the socket because pynetdicom logs and ignores errors
+    in notification callbacks. Custom handlers remain the caller's concern.
+    """
+    received = pynetdicom.association.standard_dimse_recv_handler
+    sent = pynetdicom.association.standard_dimse_sent_handler
+
+    def on_open(event):
+        event.assoc.unbind(pynetdicom.evt.EVT_DIMSE_RECV, received)
+        event.assoc.unbind(pynetdicom.evt.EVT_DIMSE_SENT, sent)
+
+    return pynetdicom.evt.EVT_CONN_OPEN, on_open
 
 
 class DicomConnectBase:

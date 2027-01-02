@@ -124,6 +124,28 @@ def test_receiver_keeps_texts_that_cannot_be_decoded(tmp_path):
     assert all(any(value in contents for contents in stored) for value in values)
 
 
+@pytest.mark.pydicom
+def test_receiver_stores_an_undecodable_patient_id_as_it_arrived(tmp_path):
+    plan = _rt_plan("1.2.5", "PyMedPhys")
+    plan.PatientID = "ABCD"
+    plan.SpecificCharacterSet = "ISO_IR 192"
+    contents = pydicom.filebase.DicomBytesIO()
+    contents.is_implicit_VR, contents.is_little_endian = False, True
+    pydicom.filewriter.write_dataset(contents, plan)
+    received = io.BytesIO(contents.getvalue().replace(b"ABCD", b"A\xffBC"))
+    event = types.SimpleNamespace(
+        dataset=pydicom.filereader.read_dataset(received, False, True),
+        context=types.SimpleNamespace(
+            transfer_syntax=pydicom.uid.ExplicitVRLittleEndian
+        ),
+    )
+
+    assert DicomListener(storage_directory=tmp_path).on_c_store(event).Status == 0
+
+    (stored,) = tmp_path.rglob("*.dcm")
+    assert b"A\xffBC" in stored.read_bytes()
+
+
 def _private_plan(syntax, text):
     plan = _rt_plan("1.2.5", "PyMedPhys")
     plan.SpecificCharacterSet = "ISO_IR 192"

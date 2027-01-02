@@ -16,6 +16,7 @@
 
 import io
 import logging
+import struct
 
 from pymedphys._imports import pytest
 
@@ -184,3 +185,45 @@ def test_upload_with_empty_patient_details_is_accepted(multiple):
     assert not app.exception
     assert not app.error
     assert CONTINUATION_MARKER in [element.value for element in app.markdown]
+
+
+@pytest.mark.parametrize(
+    "tag, vr, value",
+    [
+        # pydicom decodes these when they're used, after the file is read.
+        ((0x0018, 0x9087), b"FD", b"SECRET"),  # Needs a multiple of 8 bytes.
+        ((0x0008, 0x1161), b"UL", b"SECRET"),  # Needs a multiple of 4 bytes.
+        ((0x0002, 0x0102), b"FD", b"SECRET"),  # In the file meta information.
+    ],
+)
+def test_a_value_that_cannot_be_decoded_is_withheld(caplog, tag, vr, value):
+    from streamlit.testing.v1 import AppTest
+
+    def explorer():
+        from pymedphys._experimental.streamlit.apps import dicom_explorer
+
+        dicom_explorer.main()
+
+    elements = {
+        (0x0002, 0x0010): (b"UI", b"1.2.840.10008.1.2.1\0"),
+        (0x0010, 0x0010): (b"PN", b"SYNTHETIC "),
+        (0x0010, 0x0020): (b"LO", b"P1"),
+        tag: (vr, value),
+    }
+    raw = (
+        bytes(128)
+        + b"DICM"
+        + b"".join(
+            struct.pack("<HH2sH", *each, each_vr, len(contents)) + contents
+            for each, (each_vr, contents) in sorted(elements.items())
+        )
+    )
+    with caplog.at_level(logging.DEBUG):
+        app = AppTest.from_function(explorer, default_timeout=30).run()
+        app.file_uploader[0].upload("x.dcm", raw, mime_type="application/dicom")
+        app.run()
+
+    assert not app.exception
+    assert "SECRET" not in caplog.text
+    (error,) = app.error
+    assert "Unable to read the uploaded DICOM file" in error.value

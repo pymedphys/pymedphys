@@ -55,9 +55,36 @@ the datasets differ. It does not convert pixels to decide whether two
 images are equivalent. Each conflicting transfer creates a new file,
 including a retry. Check this folder and available space before resending.
 
+The ``dicom send`` command checks communication with C-ECHO on a
+separate connection before reading the files. If verification fails,
+check the host, port, and AE title and confirm that the peer accepts
+C-ECHO. Only status ``0x0000`` allows the command to proceed. Check
+the log and the receiver even if the process exits normally. A successful
+echo does not authenticate the destination or guarantee storage. Python
+calls to ``DicomSender.send`` still negotiate storage directly.
+
 The sender attempts to release an established connection on failure.
 Earlier objects may already have been stored. Check what arrived before
 retrying a batch.
+
+The sender reports each object by its input position and status code, so
+keep track of the order of your input files. A status other than
+``0x0000`` is a warning. Use ``--verbose`` before ``dicom`` to see
+successful transfers too. A file that isn't DICOM is identified by its
+position. Any other error ends the command and is reported by its type
+alone. The listener refuses an object that lacks an identifier it needs, with
+status ``0xC211``. It stores a malformed value as it arrived, and can refuse
+to compare a repeat of that object with the stored one.
+
+The ``dicom send`` and ``dicom listen`` commands leave an object's
+identifiers and other values out of their own messages, and out of those
+from pydicom and pynetdicom. Connection problems are still explained, such
+as an unknown host, a refused connection, or a rejected AE title. With
+``--debug``, the log lists the AE titles, addresses, and SOP classes that
+each side proposes, without any user name or password. Python code that uses ``DicomSender`` or
+``DicomListener`` still receives pynetdicom's messages, which can hold
+identifiers. Protect logs and check them before sharing. Other tools and
+the receiving system can still record identifiers.
 
 .. argparse::
    :ref: pymedphys.cli.define_parser
