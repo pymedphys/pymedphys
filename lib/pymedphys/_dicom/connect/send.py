@@ -83,6 +83,7 @@ class DicomSender(DicomConnectBase):
         or transfer fails, release is attempted before the error propagates.
         Earlier objects may already have arrived. A status other than
         0x0000 is logged as a warning and returned, and doesn't raise.
+        After a response without a status, nothing more is sent.
 
         pynetdicom's own log records can hold an object's identifiers. Only
         the ``pymedphys dicom send`` command removes them.
@@ -103,7 +104,8 @@ class DicomSender(DicomConnectBase):
             Raised if any of the dcm_files are not of type str, pathlib.Path or
             pydicom.Dataset
         RuntimeError
-            Raised if the association ends before every object is sent.
+            Raised if the association ends, or a response has no status,
+            before every object is sent.
         """
         transfer_syntax = [pydicom.uid.ImplicitVRLittleEndian]
 
@@ -120,6 +122,7 @@ class DicomSender(DicomConnectBase):
         )
 
         statuses = []
+        answered = True
         if assoc.is_established:
             with _release_after_operation(assoc):
                 for number, dataset in enumerate(dcm_files, 1):
@@ -128,15 +131,17 @@ class DicomSender(DicomConnectBase):
                             "dcm_files must be  str, pathlib.Path or pydicom.Dataset"
                         )
 
-                    if not assoc.is_established:
+                    # A response without a status can come before the
+                    # association shows that it has ended.
+                    if not (answered and assoc.is_established):
                         logging.error(
-                            "The connection ended, so DICOM object %d and any after "
-                            "it were not sent. Check the receiver before you send "
-                            "an earlier one again.",
+                            "The transfer stopped early, so DICOM object %d and any "
+                            "after it were not sent. Check the receiver before you "
+                            "send an earlier one again.",
                             number,
                         )
                         raise RuntimeError(
-                            "The DICOM association ended before every object was sent."
+                            "The DICOM transfer stopped before every object was sent."
                         )
                     logging.debug("Sending DICOM object %d", number)
                     with redacted_pydicom_diagnostics():
@@ -144,6 +149,7 @@ class DicomSender(DicomConnectBase):
                             dataset = pydicom.dcmread(dataset)
                         response = assoc.send_c_store(dataset)
                     statuses.append(response)
+                    answered = getattr(response, "Status", None) is not None
                     _log_storage(number, response)
 
         return statuses

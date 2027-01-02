@@ -64,7 +64,8 @@ verification fails, check the host, port, and AE title and confirm that the peer
 C-ECHO. Only status ``0x0000`` allows the command to proceed. The command
 exits with status 1 if verification fails, an input isn't a DICOM file, the
 storage connection can't be made or ends early, or the receiver refuses an
-object or doesn't confirm that it stored it. Check the receiver even if the command succeeds. A successful
+object or doesn't confirm that it stored it. After a response without a
+status, it sends nothing more. Check the receiver even if the command succeeds. A successful
 echo does not authenticate the destination or guarantee storage. Python
 calls to ``DicomSender.send`` still negotiate storage directly.
 
