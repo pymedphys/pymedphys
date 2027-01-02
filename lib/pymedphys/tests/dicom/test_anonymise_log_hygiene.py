@@ -538,7 +538,14 @@ def test_send_cli_summarises_reader_warning_and_omits_filename(
     path = _write_undelimited_canary_file(tmp_path / CANARY_DIR / "input.dcm")
     monkeypatch.setattr(DicomSender, "verify", lambda _: True)
     sent = []
-    monkeypatch.setattr(DicomSender, "send", lambda _self, paths: sent.extend(paths))
+    stored = pydicom.Dataset()
+    stored.Status = 0
+
+    def send(_self, paths):
+        sent.extend(paths)
+        return [stored] * len(paths)
+
+    monkeypatch.setattr(DicomSender, "send", send)
     args = define_parser().parse_args(
         ["dicom", "send", "127.0.0.1", "11112", str(path)]
     )

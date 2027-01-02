@@ -90,10 +90,13 @@ def test_failed_echo_stops_cli_before_reading_or_sending(monkeypatch, status, ca
         host="127.0.0.1", port=11112, aetitle="TEST", dcmfiles=["synthetic.dcm"]
     )
 
-    send_cli(args)
+    with pytest.raises(SystemExit) as caught:
+        send_cli(args)
 
+    assert caught.value.code == 1
     association.send_c_echo.assert_called_once_with()
     association.release.assert_called_once_with()
     read.assert_not_called()
     store.assert_not_called()
     assert "verification failed" in caplog.text
+    assert "Check the host, port, and AE title" in caplog.text

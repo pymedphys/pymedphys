@@ -567,11 +567,14 @@ stored as zeros count towards the mean.
   `pymedphys dicom send` try to send files. The command now requires
   a C-ECHO success response (`0x0000`) before reading the files.
   Check the host, port, AE title, and support for C-ECHO at the
-  receiver. Confirm storage at the destination even when the command
-  exits normally. Verification uses a separate connection and cannot
-  authenticate the receiver. Direct Python calls to `DicomSender.send`
-  still negotiate storage without an echo.
-  [PR #2761](https://github.com/pymedphys/pymedphys/pull/2761)
+  receiver. The command now exits with status 1, not 0, if verification
+  fails, an input isn't a DICOM file, or an object isn't stored. Scripts that
+  ignored a failure can now stop. Confirm storage at the destination even
+  when the command succeeds. Verification uses a separate connection and
+  cannot authenticate the receiver. Direct Python calls to
+  `DicomSender.send` still negotiate storage without an echo.
+  [PR #2761](https://github.com/pymedphys/pymedphys/pull/2761),
+  [PR #2896](https://github.com/pymedphys/pymedphys/pull/2896)
 - **DICOM deletion.** `pymedphys dicom anonymise`,
   `pymedphys experimental dicom anonymise`, and
   `pymedphys experimental dicom pseudonymise` reject trailing `-d`

@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2020 University of New South Wales & Ingham Institute
 # Copyright (C) 2020 Stuart Swerdloff and Simon Biggs
@@ -19,6 +19,7 @@ import contextlib
 import logging
 import pathlib
 import socket
+import sys
 
 from pymedphys._imports import pydicom, pynetdicom
 
@@ -134,11 +135,17 @@ class DicomSender(DicomConnectBase):
                     status = getattr(response, "Status", None)
                     if isinstance(status, int):
                         # Only 0x0000 is unqualified success (PS3.4, B.2.3).
+                        level, outcome = logging.WARNING, "not stored"
+                        if status == 0x0000:
+                            level, outcome = logging.INFO, "stored"
+                        elif _was_stored(response):
+                            outcome = "stored with a warning"
                         logging.log(
-                            logging.WARNING if status else logging.INFO,
-                            "DICOM object %d C-STORE status 0x%04X",
+                            level,
+                            "DICOM object %d C-STORE status 0x%04X: %s",
                             number,
                             status,
+                            outcome,
                         )
                     else:
                         logging.warning("No C-STORE status for DICOM object %d", number)
@@ -165,8 +172,11 @@ def send_cli(args):
         logging.error("Could not connect to the DICOM receiver: %s", error)
         raise
     if not verified:
-        logging.error("DICOM verification failed. No files were sent.")
-        return
+        logging.error(
+            "DICOM verification failed. No files were sent. Check the host, port, "
+            "and AE title, and that the receiver accepts C-ECHO."
+        )
+        sys.exit(1)
 
     # Prepare the DICOM file (check that all files are valid DICOM)
     dcm_file_paths = []
@@ -175,10 +185,30 @@ def send_cli(args):
         try:
             pydicom.dcmread(dcm_file_path)
         except pydicom.errors.InvalidDicomError:
-            logging.error("Invalid DICOM file provided at position %d", number)
-            return
+            logging.error(
+                "Invalid DICOM file provided at position %d. No files were sent.",
+                number,
+            )
+            sys.exit(1)
 
         dcm_file_paths.append(dcm_file_path)
 
     # Send the files
-    dicom_sender.send(dcm_file_paths)
+    statuses = dicom_sender.send(dcm_file_paths)
+    if dcm_file_paths and not statuses:
+        logging.error("The receiver refused storage. No files were sent.")
+        sys.exit(1)
+    failed = sum(not _was_stored(response) for response in statuses)
+    if failed:
+        logging.error(
+            "%d of %d files were not stored. Check the receiver.", failed, len(statuses)
+        )
+        sys.exit(1)
+
+
+def _was_stored(response) -> bool:
+    """A warning status, such as 0xB000, still means that the object was stored."""
+    status = getattr(response, "Status", None)
+    return isinstance(status, int) and (
+        pynetdicom.status.code_to_category(status) in ("Success", "Warning")
+    )
