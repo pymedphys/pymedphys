@@ -26,6 +26,7 @@ from pymedphys._dicom.anonymise.diagnostics import (
     report_errors_by_type,
 )
 from pymedphys._dicom.connect.base import DicomConnectBase, _storage_connection_handler
+from pymedphys._dicom.connect.diagnostics import transfer_command_diagnostics
 
 
 @contextlib.contextmanager
@@ -78,7 +79,11 @@ class DicomSender(DicomConnectBase):
 
         Negotiate storage directly, without calling ``verify``. If a read
         or transfer fails, release is attempted before the error propagates.
-        Earlier objects may already have arrived.
+        Earlier objects may already have arrived. A status other than
+        0x0000 is logged as a warning and returned, and doesn't raise.
+
+        pynetdicom's own log records can hold an object's identifiers. Only
+        the ``pymedphys dicom send`` command removes them.
 
         Parameters
         ----------
@@ -127,8 +132,12 @@ class DicomSender(DicomConnectBase):
                     statuses.append(response)
                     status = getattr(response, "Status", None)
                     if isinstance(status, int):
-                        logging.info(
-                            "DICOM object %d C-STORE status 0x%04X", number, status
+                        # Only 0x0000 is unqualified success (PS3.4, B.2.3).
+                        logging.log(
+                            logging.WARNING if status else logging.INFO,
+                            "DICOM object %d C-STORE status 0x%04X",
+                            number,
+                            status,
                         )
                     else:
                         logging.warning("No C-STORE status for DICOM object %d", number)
@@ -137,6 +146,7 @@ class DicomSender(DicomConnectBase):
 
 
 @report_errors_by_type
+@transfer_command_diagnostics()
 def send_cli(args):
     """Send files from the command line to the DICOM location"""
 

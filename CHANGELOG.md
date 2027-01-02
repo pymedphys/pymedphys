@@ -1107,12 +1107,14 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   fails, Python callers still receive the original transfer error.
   [PR #2712](https://github.com/pymedphys/pymedphys/pull/2712),
   [PR #2759](https://github.com/pymedphys/pymedphys/pull/2759)
-- **DICOM transfer diagnostics.** The send and listen commands omit
-  instance UIDs from standard C-STORE debug messages. The sender
-  summarises file-reader warnings and identifies invalid input by
-  position. Keep the input order and use `--verbose` before `dicom`
-  to see status codes. Protect earlier logs and review all logs before
-  sharing. Other systems and custom handlers can record identifiers.
+- **DICOM transfer diagnostics.** The send and listen commands leave an
+  object's identifiers and other values out of their logs, including
+  messages from pydicom and pynetdicom. The sender identifies each object
+  by its position in the input. An unsuccessful status is now a warning,
+  so it shows by default. Use `--verbose` before `dicom` to see successful
+  transfers too. Protect earlier logs and review all logs before sharing.
+  Python code that uses the transfer classes still receives pynetdicom's
+  messages, and other systems can record identifiers.
   [PR #2762](https://github.com/pymedphys/pymedphys/pull/2762)
 - DICOM Explorer now stops with a generic upload error. Its server
   warning gives only the exception class. Check earlier screenshots

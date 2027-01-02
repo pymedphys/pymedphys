@@ -60,14 +60,22 @@ The sender attempts to release an established connection on failure.
 Earlier objects may already have been stored. Check what arrived before
 retrying a batch.
 
-For ``dicom send`` and ``dicom listen``, the standard C-STORE debug
-messages no longer display instance identifiers. The sender reports
-the input position and status code. Use ``--verbose`` before ``dicom``
-to see successful transfers. Keep track of the order of your input
-files. An invalid input is identified by its position, and the command
-summarises file-reader warnings. Protect logs and check them before
-sharing. Other tools, custom handlers, and the receiving system can
-still record identifiers.
+The sender reports each object by its input position and status code, so
+keep track of the order of your input files. A status other than
+``0x0000`` is a warning. Use ``--verbose`` before ``dicom`` to see
+successful transfers too. A file that isn't DICOM is identified by its
+position. Any other error ends the command and is reported by its type
+alone. The listener refuses an object that it can't decode, or that lacks
+an identifier it needs, with status ``0xC211``.
+
+The ``dicom send`` and ``dicom listen`` commands leave an object's
+identifiers and other values out of their own messages, and out of those
+from pydicom and pynetdicom. Connection problems are still reported in
+full. With ``--debug``, the log lists the AE titles, addresses, and SOP
+classes that each side proposes. Python code that uses ``DicomSender`` or
+``DicomListener`` still receives pynetdicom's messages, which can hold
+identifiers. Protect logs and check them before sharing. Other tools and
+the receiving system can still record identifiers.
 
 .. argparse::
    :ref: pymedphys.cli.define_parser

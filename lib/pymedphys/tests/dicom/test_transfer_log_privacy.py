@@ -16,13 +16,18 @@
 
 """DICOM diagnostics must not disclose patient-bearing filenames or UIDs."""
 
+import contextlib
+import io
 import logging
+import threading
+import warnings
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 from pymedphys._imports import pydicom, pynetdicom, pytest
 from pymedphys._dicom.connect import send
 from pymedphys._dicom.connect.base import _storage_connection_handler
+from pymedphys._dicom.connect.diagnostics import transfer_command_diagnostics
 from pymedphys._dicom.connect.listen import DicomListener
 from pymedphys._dicom.connect.send import DicomSender
 
@@ -185,3 +190,140 @@ def test_send_cli_reports_a_missing_input_by_type(
     captured = capsys.readouterr()
     assert "FileNotFoundError" in captured.err
     assert "SYNTHETIC_PRIVATE" not in captured.err + captured.out + caplog.text
+
+
+class _UndecodableEvent:
+    """Raise what pydicom does for a value of the wrong length."""
+
+    @property
+    def dataset(self):
+        raise pydicom.errors.BytesLengthException("b'SYNTHETIC_PRIVATE'")
+
+
+@pytest.mark.pydicom
+def test_an_object_that_cannot_be_decoded_is_refused_without_its_values(
+    tmp_path, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    listener = DicomListener(storage_directory=tmp_path)
+
+    status = listener.on_c_store(_UndecodableEvent())
+
+    assert status.Status == 0xC211
+    assert "its data could not be used (byteslengthexception)" in caplog.text.lower()
+    assert "SYNTHETIC_PRIVATE" not in caplog.text + status.ErrorComment
+
+
+@pytest.mark.pydicom
+def test_an_object_without_an_identifier_is_refused(tmp_path, caplog):
+    dataset = _synthetic_dataset()
+    del dataset.StudyInstanceUID
+    listener = DicomListener(storage_directory=tmp_path)
+
+    status = listener.on_c_store(SimpleNamespace(dataset=dataset))
+
+    assert status.Status == 0xC211
+    assert "(AttributeError)" in caplog.text
+    assert not list(tmp_path.rglob("*.dcm"))
+
+
+@contextlib.contextmanager
+def _root_log():
+    """What a command's log shows, which the root logger's handlers write."""
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    root = logging.getLogger()
+    level = root.level
+    root.addHandler(handler)
+    root.setLevel(logging.DEBUG)
+    try:
+        yield stream
+    finally:
+        root.setLevel(level)
+        root.removeHandler(handler)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("command", [True, False])
+def test_commands_hide_identifiers_logged_in_pynetdicoms_threads(tmp_path, command):
+    dataset = _synthetic_dataset()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        # pynetdicom quotes a UID that doesn't conform, on both sides.
+        dataset.SOPInstanceUID = "1.2.SYNTHETIC_PRIVATE"
+    with _root_log() as log:
+        listener = DicomListener(storage_directory=tmp_path, port=0)
+        with transfer_command_diagnostics() if command else contextlib.nullcontext():
+            listener.start()
+            try:
+                (response,) = DicomSender(port=listener.port).send([dataset])
+            finally:
+                listener.stop()
+
+    assert response.Status == 0x0000
+    # Without the command's filter, this transfer does show the identifier.
+    assert ("SYNTHETIC_PRIVATE" in log.getvalue()) is not command
+    assert ("pynetdicom reported a problem" in log.getvalue()) is command
+
+
+def test_commands_hide_values_in_any_threads_warnings_and_records(capsys):
+    pydicom_log = logging.getLogger("pydicom.valuerep")
+    pynetdicom_log = logging.getLogger("pynetdicom.association")
+    original = warnings.showwarning
+
+    def report():
+        pydicom_log.warning("read %s", "SYNTHETIC_PRIVATE")
+        pydicom_log.warning("Invalid value for VR UI: '%s'", "SYNTHETIC_PRIVATE")
+        # A record that cannot be formatted.
+        pynetdicom_log.warning(  # pylint: disable=logging-too-many-args
+            "SYNTHETIC_PRIVATE %s", "too", "many"
+        )
+        pynetdicom_log.info("SYNTHETIC_PRIVATE")
+        try:
+            raise ValueError("SYNTHETIC_PRIVATE")
+        except ValueError as error:
+            pynetdicom_log.exception(error)
+        pynetdicom_log.error("Association request failed: unable to connect to remote")
+        pynetdicom_log.error("TCP Initialisation Error: timed out")
+        logging.getLogger("pymedphys").warning("ours %s", "kept")
+        warnings.warn("SYNTHETIC_PRIVATE", UserWarning)
+
+    with _root_log() as log, warnings.catch_warnings():
+        warnings.simplefilter("always")
+        with transfer_command_diagnostics():
+            thread = threading.Thread(target=report)
+            thread.start()
+            thread.join()
+        pynetdicom_log.warning("restored")
+
+    assert "SYNTHETIC_PRIVATE" not in log.getvalue()
+    lines = log.getvalue().splitlines()
+    assert lines[1] == "Invalid value for VR UI: <value not shown>."
+    assert lines[-4:] == [
+        "Association request failed: unable to connect to remote",
+        "TCP Initialisation Error: timed out",
+        "ours kept",
+        "restored",
+    ]
+    shown = capsys.readouterr().err
+    assert "UserWarning: A warning was issued while reading DICOM data" in shown
+    assert "SYNTHETIC_PRIVATE" not in shown
+    assert warnings.showwarning is original
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "status, level", [(0x0000, "INFO"), (0xB000, "WARNING"), (0xA700, "WARNING")]
+)
+def test_an_unsuccessful_status_is_a_warning(monkeypatch, caplog, status, level):
+    association = Mock(is_established=True)
+    association.send_c_store.return_value = SimpleNamespace(Status=status)
+    ae = Mock()
+    ae.associate.return_value = association
+    monkeypatch.setattr(pynetdicom, "AE", lambda: ae)
+    caplog.set_level(logging.DEBUG)
+
+    DicomSender().send([pydicom.Dataset()])
+
+    (record,) = [each for each in caplog.records if "C-STORE status" in each.message]
+    assert record.levelname == level

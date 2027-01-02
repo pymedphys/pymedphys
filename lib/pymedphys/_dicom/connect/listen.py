@@ -29,6 +29,7 @@ from pymedphys._imports import pydicom, pynetdicom
 
 from pymedphys._dicom.anonymise.diagnostics import redacted_pydicom_diagnostics
 from pymedphys._dicom.connect.base import DicomConnectBase, _storage_connection_handler
+from pymedphys._dicom.connect.diagnostics import transfer_command_diagnostics
 from pymedphys._dicom.constants.core import DICOM_SOP_CLASS_NAMES_MODE_PREFIXES
 from pymedphys._utilities.filesystem import encode_file_name
 
@@ -177,6 +178,16 @@ class DicomListener(DicomConnectBase):
             logging.error("Could not store DICOM object. Check the storage directory.")
             status.ErrorComment = "SCP internal error - Unable to store file"
             status.Status = 0xA700
+        # An object that can't be decoded, or lacks an identifier, can raise
+        # almost anything. Left to pynetdicom, the error would be logged with
+        # the values it quotes. 0xC211 is the status pynetdicom gives it.
+        except Exception as error:  # pylint: disable = broad-exception-caught
+            logging.error(
+                "Could not store DICOM object. Its data could not be used (%s).",
+                type(error).__name__,
+            )
+            status.ErrorComment = "Unable to use the received object"
+            status.Status = 0xC211
         else:
             logging.info("DICOM object received")
             status.Status = 0x0000
@@ -320,6 +331,7 @@ def _install_stored_object(staged: pathlib.Path, destination: pathlib.Path) -> N
         destination.hardlink_to(staged)
 
 
+@transfer_command_diagnostics()
 def listen_cli(args):
     """Start a DICOM listener from the command line interface"""
 
