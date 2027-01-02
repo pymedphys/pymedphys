@@ -508,6 +508,19 @@ def test_an_accent_beside_its_letter_is_refused(label):
         assert drawn_text("Gôi Cô tay Gói", fallback=True) == "Gôi Cô tay Gói"
 
 
+@pytest.mark.parametrize("label", ["XƯƠNG ỨC", "Ứ", "q\u0328"])
+def test_a_horn_or_tail_needs_to_come_with_its_letter(label):
+    """STIXGeneral would draw the horn of "Ứ" on the letter that follows."""
+    with matplotlib.rc_context({"font.family": "STIXGeneral"}):
+        for form in ("NFC", "NFD"):
+            written = unicodedata.normalize(form, label)
+            assert drawn_text(written, fallback=True) is None
+        # These have a single character with the horn or the tail.
+        assert drawn_text("XƯƠNG ưa ą Ķ", fallback=True) == "XƯƠNG ưa ą Ķ"
+        drawn = drawn_text("ứ", fallback=True)
+        assert unicodedata.normalize("NFC", drawn) == "ứ"
+
+
 @pytest.mark.parametrize("letter", ["\u1ead", "\u1eac", "\u01d8", "\u1fb7", "e\u0341"])
 def test_equal_spellings_are_drawn_alike(letter):
     spellings = {unicodedata.normalize(form, letter) for form in ("NFC", "NFD")}
@@ -522,7 +535,9 @@ def test_equal_spellings_are_drawn_alike(letter):
         ("\u1ead", True),
         ("x\u0302\u0323", True),
         ("x\u0302\u0303", False),
-        ("o\u0328", True),
+        # An older version draws the tail on its own, and not "ǫ".
+        ("o\u0328", None),
+        ("\u01eb\u0304", True),
         # Without a place for it, the accent falls on a tall letter.
         ("X\u0302", None),
         ("b\u0303", None),
