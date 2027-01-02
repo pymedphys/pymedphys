@@ -36,7 +36,7 @@ from pymedphys._imports import streamlit as st
 
 from pymedphys._streamlit.apps.metersetmap import _config, _dicom
 from pymedphys._streamlit.apps.metersetmap.main import (
-    _drawn_spellings,
+    _font_draws,
     _fonts_can_show,
     run_calculation,
 )
@@ -143,13 +143,13 @@ def _save_report(directory, plan, expected, *, evaluation=None):
         # An accent can be extracted separately or with its letter.
         text, labels = (unicodedata.normalize("NFC", item) for item in (text, labels))
         assert "Patient ID: SYNTHETIC Patient Name:" in text
-        assert labels in text
-        if (
-            expected.isascii()
-            or matplotlib.rcParams["pdf.fonttype"] == 42
-            or _type3_text_can_be_read()
-        ):
-            assert f"Patient Name: {expected} {labels}" in text
+        can_be_read = (
+            matplotlib.rcParams["pdf.fonttype"] == 42 or _type3_text_can_be_read()
+        )
+        if labels.isascii() or can_be_read:
+            assert labels in text
+            if expected.isascii() or can_be_read:
+                assert f"Patient Name: {expected} {labels}" in text
         if other_patient:
             assert evaluation["patient_name"] not in text
             assert evaluation["patient_id"] not in text
@@ -349,15 +349,17 @@ def test_a_letter_and_its_accent_need_one_font():
 def test_report_label_can_hold_its_accent_separately(tmp_path, monkeypatch, fonttype):
     """Accept an accent that the font has only as part of a letter.
 
-    Many common fonts are like this for "ó". Of the fonts that Matplotlib
-    ships, DejaVu Serif is, for this Greek accent.
+    Many common fonts are like this for "ó", or for the Vietnamese "ậ". Of the
+    fonts that Matplotlib ships, DejaVu Serif is, for these Greek accents.
     """
     plan = _import_plan(tmp_path, monkeypatch, "==Example", "File upload")
-    composed = "Plan \N{GREEK SMALL LETTER ALPHA WITH PERISPOMENI}"
+    composed = "Plan \N{GREEK SMALL LETTER ALPHA WITH PERISPOMENI AND YPOGEGRAMMENI}"
     separate = unicodedata.normalize("NFD", composed)
+    # Equal text, but not in the standard order.
+    reordered = separate[:-2] + separate[:-3:-1]
     font = font_manager.get_font(font_manager.findfont("DejaVu Serif"))
     assert font.get_char_index(ord(composed[-1]))
-    assert not font.get_char_index(ord(separate[-1]))
+    assert not any(font.get_char_index(ord(accent)) for accent in separate[-2:])
 
     def save(name, label):
         labelled = dict(plan, identifier=label)
@@ -376,33 +378,38 @@ def test_report_label_can_hold_its_accent_separately(tmp_path, monkeypatch, font
         reports = [
             save("composed", composed),
             save("separate", separate),
-            save("plain", separate[:-1]),
+            save("reordered", reordered),
+            save("plain", separate[:-2]),
         ]
 
     # Each holds the header of the PNG and of the PDF.
-    for first, second, plain in zip(*reports):
+    for first, second, third, plain in zip(*reports):
         np.testing.assert_array_equal(first, second)
+        np.testing.assert_array_equal(first, third)
         assert not np.array_equal(first, plain)
 
 
 @pytest.mark.parametrize(
-    "group, spellings",
+    "group, drawn",
     [
-        # Vietnamese, where a font can have "ê" and the accent but not "ế".
-        ("e\u0302\u0301", {"e\u0302\u0301", "\u00ea\u0301", "\u1ebf"}),
-        ("\u1ebf", {"e\u0302\u0301", "\u00ea\u0301", "\u1ebf"}),
-        # These compatibility characters stay as written.
-        ("\uf900", {"\uf900"}),
-        ("e\u0341", {"e\u0341"}),
-        ("I\u0344", {"I\u0344"}),
-        # So does a letter whose accents aren't in the standard order.
-        ("\u1f80\u0342", {"\u1f80\u0342"}),
+        ("\u1fb7", True),
+        # The same letter, as Matplotlib 3.11 and later can draw it.
+        ("\u03b1\u0342\u0345", None),
+        ("\u03b1\u0345\u0342", None),
+        ("\u1fb6\u0345", None),
+        # It can't draw this spelling, or an accent on another letter.
+        ("\u1fb3\u0342", False),
+        ("x\u0342", False),
+        # These characters stand for one other, which can look different.
+        ("\uf900", False),
+        ("e\u0341", False),
     ],
 )
-def test_spellings_that_matplotlib_can_draw(group, spellings):
-    if not hasattr(matplotlib.ft2font, "__libraqm_version__"):
-        spellings = {group}
-    assert _drawn_spellings(group) == spellings
+def test_which_accents_a_font_draws(group, drawn):
+    font = font_manager.get_font(font_manager.findfont("DejaVu Serif"))
+    if drawn is None:
+        drawn = hasattr(matplotlib.ft2font, "__libraqm_version__")
+    assert _font_draws(font, group) == drawn
 
 
 @pytest.mark.filterwarnings("error:Glyph .* missing from font")

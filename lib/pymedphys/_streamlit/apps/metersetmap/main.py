@@ -610,39 +610,43 @@ def _fonts_can_show(text, *, fallback) -> bool:
             groups[-1] += character
         else:
             groups.append(character)
+    return all(any(_font_draws(font, group) for font in fonts) for group in groups)
+
+
+def _font_draws(font, group: str) -> bool:
+    """Whether Matplotlib draws every part of a letter and its accents."""
+    if all(font.get_char_index(ord(character)) for character in group):
+        return True
+    # From version 3.11, Matplotlib can draw "o" and a separate acute accent
+    # with a font's "ó" where the font lacks the accent, and the other way
+    # round. Whether it does depends on the font and on the order of the
+    # accents, so ask for the glyphs that it would use. A glyph of 0 is missing,
+    # and one from another font is the box that stands for a missing one.
+    if not hasattr(font, "_layout") or not _has_ordinary_accents(group):
+        return False
+    flags = matplotlib.ft2font.LoadFlags.NO_HINTING  # pylint: disable=c-extension-no-member
+    layout = font._layout(group, flags)  # pylint: disable=protected-access
     return all(
-        any(
-            all(font.get_char_index(ord(character)) for character in spelling)
-            for font in fonts
-            for spelling in _drawn_spellings(group)
-        )
-        for group in groups
+        item.glyph_index and item.ft_object.fname == font.fname for item in layout
     )
 
 
-def _drawn_spellings(group: str) -> set[str]:
-    """Return the spellings of a letter and its accents that Matplotlib can draw.
+def _has_ordinary_accents(group: str) -> bool:
+    """Whether this is a letter and accents that have another equal spelling.
 
-    From version 3.11, Matplotlib draws "o" and a separate acute accent with a
-    font's "ó" where the font lacks the accent, and the other way round.
+    Matplotlib can leave out other characters, or draw one that looks different.
     """
-    each = [unicodedata.normalize("NFD", character) for character in group]
-    decomposed = "".join(each)
-    # Matplotlib doesn't always exchange a character that stands for one other,
-    # which can look different, or an accent that stands for others.
-    fixed = any(
-        character != parts
-        and (len(parts) == 1 or unicodedata.category(character).startswith("M"))
-        for character, parts in zip(group, each)
+    letter, *accents = unicodedata.normalize("NFD", group)
+    return (
+        unicodedata.category(letter).startswith("L")
+        and all(unicodedata.combining(accent) for accent in accents)
+        # A character that stands for a single other one can look different.
+        and not any(
+            character != parts and len(parts) == 1
+            for character in group
+            for parts in [unicodedata.normalize("NFKD", character)]
+        )
     )
-    # Nor does it always reorder accents that aren't in the standard order.
-    fixed = fixed or decomposed != unicodedata.normalize("NFD", group)
-    if fixed or not hasattr(matplotlib.ft2font, "__libraqm_version__"):
-        return {group}
-    return {group} | {
-        unicodedata.normalize("NFC", decomposed[:count]) + decomposed[count:]
-        for count in range(len(decomposed) + 1)
-    }
 
 
 def _report_headers(reference, evaluation) -> tuple[str, str | None]:
