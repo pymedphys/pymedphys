@@ -14,23 +14,29 @@ Selecting a plan
 ``--plan`` takes the name of one plan. Without it, the command exports the
 first plan that the ``Patient`` file lists, and says which. If no plan has
 the given name, or several do, it exports nothing and stops with status 1.
-An empty name, ``--plan ""``, selects a plan only if exactly one has no name.
+An empty name, ``--plan ""``, selects the plan whose name is written as an
+empty one. It doesn't select a plan that has no name.
 ``--trial`` works in the same way within the selected plan. Without it, the
 command exports the plan's first trial.
 Write each name as ``--list`` shows it. Names are read as the export writes
 them, except that ``\"`` is read as a quote and ``\\`` as one backslash.
 ``--list`` shows ``(no name)`` for a missing name and ``(empty name, "")``
 for an empty one, and puts a name that is written like one of these in quotes.
-``--plan ""`` selects an empty name and a missing one alike.
+
+The command reads a file only if its layout is clear. It stops if a line has two
+statements, an object or a text isn't complete, or an object other than a list
+repeats a name with another value.
 
 The plan's name becomes the label of the RT Structure Set and RT Plan. DICOM
 doesn't allow an empty label, a backslash, or a control character there. For
-such a name, and for a plan without one, the label has the number of the plan's
+such a name, for a plan without one, and for a name with a closing brace and more
+than 14 characters, the label has the number of the plan's
 folder, for example ``Folder 3`` for ``Plan_3``, and a warning says so. If the
-number has more than seven characters, the command stops. A patient comment with a
-backslash is left out of the Study Description. If another single-valued
-text, such as the patient ID, contains a backslash or a line break, the command stops
-without exporting anything.
+number has more than seven characters, the command stops. Any other long name is
+written in full, although DICOM allows these labels 16 characters. A patient
+comment with a backslash is left out of the Study Description. If another
+single-valued text, such as the patient ID, contains a backslash, a tab, or a line
+break, the command stops without exporting anything.
 
 Listing and export check every plan identifier before loading plans,
 including when you request one by name. A missing or empty identifier,

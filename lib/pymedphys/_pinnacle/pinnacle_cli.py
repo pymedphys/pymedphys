@@ -187,7 +187,7 @@ def _export_cli(args, scratch):
     plans = p.plans
 
     if plan_name is not None:
-        # An empty name is a request too, for a plan that has no name.
+        # An empty name is a request too. A plan without a name never matches it.
         matches = [pl for pl in plans if pl.plan_info.get("PlanName") == plan_name]
         if not matches:
             logger.error("Plan not found (%s). Nothing was exported.", plan_name)

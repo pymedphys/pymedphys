@@ -930,9 +930,12 @@ stored as zeros count towards the mean.
   not 0, when it finds no plan or trial of the given name. `--list` tells a
   missing name from an empty one. An RT Structure Set or RT Plan whose plan
   name can't be a DICOM label, because it is empty, missing, or contains a
-  backslash, takes its folder's number, such as `Folder 3`. A file that
-  repeats an object, such as a trial, after other content is refused; only
-  the last was read. If an earlier
+  backslash or a tab, takes its folder's number, such as `Folder 3`. So does a
+  plan whose name has a closing brace and more than 14 characters. Another
+  short text with a tab, such as a patient ID, stops the export. A file is
+  refused if a line has two statements, an object isn't complete, or an object
+  repeats a name with another value; some content was lost before. An RT Plan
+  from a plan with several machines takes each beam's own. If an earlier
   export used an unexpected folder, verify the selected plan against the
   original before reusing it.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),

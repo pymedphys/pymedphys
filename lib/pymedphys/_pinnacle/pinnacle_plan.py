@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -153,7 +153,8 @@ class PinnaclePlan:
         Returns
         -------
         machine_info : dict
-            Machine info read from 'plan.Pinnacle.Machines' file.
+            Machine info read from 'plan.Pinnacle.Machines' file, or a list of
+            these if the file holds several machines.
         """
 
         if not self._machine_info:

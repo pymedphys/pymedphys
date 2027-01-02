@@ -652,6 +652,11 @@ def _plan_with_structures(tmp_path):
     "name, label",
     [
         ("A = B", "A = B"),
+        # A long name is written in full, as in 0.41.0.
+        ("A plan name with many letters", "A plan name with many letters"),
+        # 0.41.0 couldn't read a name with a closing brace, so its label fits.
+        ("A plan name {1}", "Folder 7"),
+        ("A plan nam {1}", "A plan nam {1}"),
         # A label needs one value, which a backslash would split.
         ("A\\B", "Folder 7"),
         ("A\tB", "Folder 7"),
@@ -701,12 +706,12 @@ def test_a_label_from_the_folder_fits_dicom(tmp_path):
 @pytest.mark.pydicom
 def test_a_comment_over_several_lines_is_saved_on_one(tmp_path):
     plan = _plan_with_structures(tmp_path)
-    plan.pinnacle.patient_info["Comment"] = "Synthetic \n\n comment\x85end"
+    plan.pinnacle.patient_info["Comment"] = "Synthetic \n\n comment\x85at\tend"
     PinnacleExport.export_struct(plan, export_path=tmp_path)
     PinnacleExport.export_plan(plan, tmp_path)
     (structures,) = tmp_path.glob("RS.*.dcm")
     (saved,) = tmp_path.glob("RP.*.dcm")
-    expected = "Synthetic comment end"
+    expected = "Synthetic comment at end"
     assert pydicom.dcmread(structures).StudyDescription == expected
     assert pydicom.dcmread(saved).RTPlanDescription == expected
 
@@ -735,10 +740,8 @@ def test_a_comment_with_a_backslash_is_left_out(tmp_path, caplog):
         PinnacleExport.export_struct,
     ],
 )
-@pytest.mark.parametrize("separator", ["\\", "\n", "\x85"])
-def test_another_text_with_a_backslash_or_line_break_is_refused(
-    tmp_path, writer, separator
-):
+@pytest.mark.parametrize("separator", ["\\", "\n", "\x85", "\t"])
+def test_another_text_that_dicom_cannot_hold_is_refused(tmp_path, writer, separator):
     plan = _plan_with_structures(tmp_path)
     plan.pinnacle.patient_info["MedicalRecordNumber"] = f"SYNTHETIC{separator}1"
 
@@ -746,4 +749,25 @@ def test_another_text_with_a_backslash_or_line_break_is_refused(
         writer(plan, export_path=tmp_path)
 
     assert "SYNTHETIC" not in str(error.value)
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.pydicom
+def test_control_characters_follow_the_kind_of_text(tmp_path):
+    plan = _plan_with_structures(tmp_path)
+    beam = plan.trial_info["BeamList"][0]
+    beam["Name"] = "Synthetic\tbeam"
+    PinnacleExport.export_plan(plan, tmp_path)
+    (path,) = tmp_path.glob("RP.*.dcm")
+    (saved,) = pydicom.dcmread(path).BeamSequence
+    assert saved.BeamDescription == "Synthetic\tbeam"
+    path.unlink()
+
+    beam["Name"] = "Synthetic\x85beam"
+    with pytest.raises(ValueError, match="this plan's BeamDescription"):
+        PinnacleExport.export_plan(plan, tmp_path)
+    beam["Name"] = "Synthetic beam"
+    plan.pinnacle.patient_info["DOB"] = "20000101\t"
+    with pytest.raises(ValueError, match="this plan's PatientBirthDate"):
+        PinnacleExport.export_plan(plan, tmp_path)
     assert not list(tmp_path.glob("*.dcm"))

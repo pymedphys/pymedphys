@@ -143,6 +143,9 @@ def test_successful_export_removes_only_the_extraction(tmp_path, monkeypatch, ca
         # A request, even for an empty name, needs exactly one match.
         (["A", "B"], "B", 1),
         (["A", ""], "", 1),
+        # A missing name isn't an empty one.
+        ([None, ""], "", 1),
+        (["A", None], "", "Plan not found"),
         (["A", "B"], "C", "Plan not found"),
         (["A", "B"], "", "Plan not found"),
         (["A", "B", "B"], "B", "2 plans have this name"),
@@ -206,7 +209,7 @@ def test_trial_selection_by_name(
     args.output_directory = str(tmp_path / "output")
     args.modality = ["RTSTRUCT"]
     args.trial = requested
-    # The reader can lose the name of a trial that contains a brace.
+    # A missing name isn't an empty one.
     trials = [*({"Name": name} for name in names), {}]
     exported = []
 
