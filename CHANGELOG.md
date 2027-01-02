@@ -155,6 +155,14 @@ scale of individual changes.**
   or include one you meant to skip. Check for names that now coincide
   and regenerate affected linked files together.
   [PR #2796](https://github.com/pymedphys/pymedphys/pull/2796)
+- **Pinnacle plan selection.** Check which plan each earlier export holds
+  if the `Patient` file has an unquoted plan identifier with leading zeros,
+  two plans with one identifier or name, or a linked `Plan_<id>` folder.
+  PyMedPhys could read another plan's folder, or export the last of several
+  plans with the requested name, without a message. An ordinary export,
+  which numbers its plans 0, 1, 2, and so on, isn't affected.
+  [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),
+  [PR #2895](https://github.com/pymedphys/pymedphys/pull/2895)
 - **Pinnacle RT Plans.** Compare every earlier export with the native
   plan before reuse. The last aperture could replace the entire arc.
   Static exports could place leaves on the wrong bank, encode the wrong
@@ -728,7 +736,8 @@ stored as zeros count towards the mean.
   spelling, such as `010`, is now text. Use a complete, trusted copy with
   ordinary plan directories. `pymedphys pinnacle export --plan` now stops
   when several plans have the given name; it exported the last of them
-  without saying so. If an earlier export used an unexpected folder, verify
+  without saying so. It also gives status 1, not 0, when it finds no plan
+  or trial of the given name. If an earlier export used an unexpected folder, verify
   the selected plan against the original before reusing it.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804)
 - `pymedphys.trf.read` and `pymedphys trf to-csv` return the recorded couch

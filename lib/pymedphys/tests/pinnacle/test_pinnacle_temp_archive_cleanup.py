@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -133,32 +133,24 @@ def test_successful_export_removes_only_the_extraction(tmp_path, monkeypatch, ca
     assert (tmp_path / "output" / "exported").read_bytes() == b"synthetic output"
 
 
-def test_export_by_an_ambiguous_plan_name_stops(tmp_path, monkeypatch, capsys):
-    args = _args(_archive(tmp_path))
-    args.list = False
-    args.output_directory = str(tmp_path / "output")
-    args.modality = ["RTSTRUCT"]
-    args.plan = "test"
-
-    class MockPinnacle:
-        def __init__(self, _path, _logger):
-            self.plans = [SimpleNamespace(plan_info={"PlanName": "test"})] * 2
-
-        def export_struct(self, **_kwargs):
-            pytest.fail("It isn't clear which plan to export")
-
-    monkeypatch.setattr(pinnacle_cli, "PinnacleExport", MockPinnacle)
-    with pytest.raises(SystemExit) as caught:
-        pinnacle_cli.export_cli(args)
-
-    assert caught.value.code == 1
-    captured = capsys.readouterr()
-    assert "2 plans have this name" in captured.out + captured.err
-
-
-@pytest.mark.parametrize("requested", [None, ""])
-def test_unnamed_plans_are_not_ambiguous_without_a_request(
-    tmp_path, monkeypatch, requested
+@pytest.mark.parametrize(
+    "names, requested, expected",
+    [
+        # Without a request, the first plan is exported, whatever its name.
+        (["A", "B"], None, 0),
+        (["A", ""], None, 0),
+        (["", ""], None, 0),
+        # A request, even for an empty name, needs exactly one match.
+        (["A", "B"], "B", 1),
+        (["A", ""], "", 1),
+        (["A", "B"], "C", "Plan not found"),
+        (["A", "B"], "", "Plan not found"),
+        (["A", "B", "B"], "B", "2 plans have this name"),
+        (["A", "", ""], "", "2 plans have this name"),
+    ],
+)
+def test_plan_selection_by_name(
+    tmp_path, monkeypatch, capsys, names, requested, expected
 ):
     args = _args(_archive(tmp_path))
     args.list = False
@@ -170,8 +162,8 @@ def test_unnamed_plans_are_not_ambiguous_without_a_request(
     class MockPinnacle:
         def __init__(self, _path, _logger):
             self.plans = [
-                SimpleNamespace(plan_info={"PlanName": requested}, number=number)
-                for number in range(2)
+                SimpleNamespace(plan_info={"PlanName": name}, number=number)
+                for number, name in enumerate(names)
             ]
 
         def export_struct(self, *, plan, export_path):
@@ -179,6 +171,15 @@ def test_unnamed_plans_are_not_ambiguous_without_a_request(
             exported.append(plan.number)
 
     monkeypatch.setattr(pinnacle_cli, "PinnacleExport", MockPinnacle)
-    pinnacle_cli.export_cli(args)
+    if isinstance(expected, int):
+        pinnacle_cli.export_cli(args)
+        assert exported == [expected]
+        return
 
-    assert exported == [0]
+    with pytest.raises(SystemExit) as caught:
+        pinnacle_cli.export_cli(args)
+    assert caught.value.code == 1
+    captured = capsys.readouterr()
+    assert expected in captured.out + captured.err
+    assert not exported
+    assert not (tmp_path / "output").exists()

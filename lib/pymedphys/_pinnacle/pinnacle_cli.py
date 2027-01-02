@@ -184,30 +184,24 @@ def _export_cli(args, scratch):
 
     logger.info("Will export modalities: %s", modality)
 
-    # Check that the plan exists, if not select first plan
     plans = p.plans
-    plan = None
 
-    matches = [
-        pl for pl in plans if plan_name and pl.plan_info["PlanName"] == plan_name
-    ]
-    if len(matches) > 1:
-        logger.error(
-            "%d plans have this name (%s). Nothing was exported. Export a copy "
-            "of the patient in which each plan has its own name.",
-            len(matches),
-            plan_name,
-        )
-        sys.exit(1)
-    if matches:
+    if plan_name is not None:
+        # An empty name is a request too, for a plan that has no name.
+        matches = [pl for pl in plans if pl.plan_info["PlanName"] == plan_name]
+        if not matches:
+            logger.error("Plan not found (%s). Nothing was exported.", plan_name)
+            sys.exit(1)
+        if len(matches) > 1:
+            logger.error(
+                "%d plans have this name (%s). Nothing was exported. Export a copy "
+                "of the patient in which each plan has its own name.",
+                len(matches),
+                plan_name,
+            )
+            sys.exit(1)
         plan = matches[0]
-
-    if not plan:
-        if plan_name:
-            logger.error("Plan not found (%s)", plan_name)
-            sys.exit()
-
-        # Select a default plan if user didn't pass in a plan name
+    else:
         plan = plans[0]
         logger.warning(
             "No plan name supplied, selecting first plan: %s",
@@ -222,7 +216,7 @@ def _export_cli(args, scratch):
             logger.error(
                 "No Trial: %s found in Plan: %s", trial, plan.plan_info["PlanName"]
             )
-            sys.exit()
+            sys.exit(1)
 
     # If we got up to here, we are exporting something, so make sure the
     #  output_directory was specified

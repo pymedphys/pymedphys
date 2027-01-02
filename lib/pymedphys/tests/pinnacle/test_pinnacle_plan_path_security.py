@@ -134,7 +134,8 @@ def test_folder_uses_the_identifier_as_the_patient_file_writes_it(
         ("12", 12),
         ("12 ", 12),
         ('"12"', "12"),
-        # YAML would read each of these as a different value.
+        # Each of these must keep its spelling. YAML could read some of them
+        # as another value, depending on its version.
         ("010", "010"),
         ("+1", "+1"),
         ("1_0", "1_0"),
