@@ -17,6 +17,8 @@
 
 import asyncio
 import importlib
+import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -110,3 +112,59 @@ def test_sql_agent_tool_results_are_not_printed(capsys, monkeypatch):
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == ""
+
+
+def test_chats_in_separate_event_loops_query_one_at_a_time(monkeypatch):
+    trio = importlib.import_module("trio")
+    running = []
+    overlaps = []
+
+    def execute(connection, query):
+        running.append(connection)
+        overlaps.append(len(running))
+        time.sleep(0.05)
+        running.remove(connection)
+        return query
+
+    monkeypatch.setattr(sql_agent_utilities.pymedphys.mosaiq, "execute", execute)
+
+    async def chat(connection):
+        results = []
+
+        async def ask(query):
+            results.append(await sql_agent_utilities.execute_query(connection, query))
+
+        async with trio.open_nursery() as nursery:
+            for query in "ab":
+                nursery.start_soon(ask, query)
+        return sorted(results)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        chats = [pool.submit(trio.run, chat, name) for name in ("first", "second")]
+        assert [item.result(timeout=20) for item in chats] == [["a", "b"]] * 2
+    assert overlaps == [1, 1, 1, 1]
+
+
+def test_malformed_query_ids_are_ignored_without_repeating_them(monkeypatch):
+    voter = importlib.import_module("pymedphys._ai.sql_agent._query_voter")
+    reply = "\n".join(
+        (
+            "<final_selection>",
+            "<query_id>synthetic-private-text</query_id>",
+            "<query_id> 1 </query_id>",
+            "<query_id>7</query_id>",
+        )
+    )
+    monkeypatch.setattr(
+        voter, "_get_raw_top_k_query_ids", AsyncMock(return_value=reply)
+    )
+    monkeypatch.setattr(voter.random, "shuffle", lambda _items: None)
+    chosen = asyncio.run(
+        voter.get_top_k_query_ids(
+            anthropic_client=None,
+            messages=[],
+            sub_agent_prompt="",
+            query_result_pairs=[("a", "1"), ("b", "2")],
+        )
+    )
+    assert chosen == (1,)

@@ -1033,6 +1033,11 @@ stored as zeros count towards the mean.
   prompts, model responses, or SQL results to standard output. Console
   logs kept from 0.41.0 can hold patient data, so store or delete them
   accordingly. [PR #2651](https://github.com/pymedphys/pymedphys/pull/2651)
+- **Shared Streamlit servers.** The Mosaiq login form and Claude Chat keep
+  sessions on one server further apart, and several chats can run queries
+  at once. Chat transcripts have names of their own. The experimental iView
+  Explorer opens database tables again.
+  [PR #2892](https://github.com/pymedphys/pymedphys/pull/2892)
 - **[Security]** DICOM Pseudonymisation offers a numbered download
   button for each successful part. ZIP names now include a random
   preparation identifier. Save all parts before refreshing and check
@@ -1421,6 +1426,22 @@ against known shapes.
 We thank the contributors whose work came together in
 [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880).
 
+- [Jeffrey D. Cooney](https://github.com/jdotc1) separated clinical app
+  caches and chat credentials by session, stopped the SQL agent printing
+  conversations, tightened Monaco and iView file selection, checked that
+  revised records are read, and replaced hand-written download links in the
+  DICOM Pseudonymisation app.
+  [PR #2651](https://github.com/pymedphys/pymedphys/pull/2651),
+  [PR #2702](https://github.com/pymedphys/pymedphys/pull/2702),
+  [PR #2769](https://github.com/pymedphys/pymedphys/pull/2769),
+  [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
+  [PR #2772](https://github.com/pymedphys/pymedphys/pull/2772),
+  [PR #2773](https://github.com/pymedphys/pymedphys/pull/2773),
+  [PR #2781](https://github.com/pymedphys/pymedphys/pull/2781),
+  [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
+  [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793),
+  [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795),
+  [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
 - [Jeffrey D. Cooney](https://github.com/jdotc1) kept summed RT Dose
   downloads out of shared static files and uploaded filenames out of
   error messages in the dose summation app.
@@ -1535,22 +1556,6 @@ loading errors.
 
 - The project overview now links to the gamma stability policy and migration examples for 0.41.0 scripts. Its licence summary identifies the terms covering the bundled code and data. [PR #2855](https://github.com/pymedphys/pymedphys/pull/2855)
 
-- [Jeffrey D. Cooney](https://github.com/jdotc1) separated clinical app
-  caches and chat credentials by session, stopped the SQL agent printing
-  conversations, tightened Monaco and iView file selection, checked that
-  revised records are read, and replaced hand-written download links in the
-  DICOM Pseudonymisation app.
-  [PR #2651](https://github.com/pymedphys/pymedphys/pull/2651),
-  [PR #2702](https://github.com/pymedphys/pymedphys/pull/2702),
-  [PR #2769](https://github.com/pymedphys/pymedphys/pull/2769),
-  [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
-  [PR #2772](https://github.com/pymedphys/pymedphys/pull/2772),
-  [PR #2773](https://github.com/pymedphys/pymedphys/pull/2773),
-  [PR #2781](https://github.com/pymedphys/pymedphys/pull/2781),
-  [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
-  [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793),
-  [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795),
-  [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
 - The README and documentation home page share a team roster that lists the
   maintainers, thanks recent contributors, and records earlier contributions.
   [PR #2799](https://github.com/pymedphys/pymedphys/pull/2799), [PR #2033](https://github.com/pymedphys/pymedphys/pull/2033),
