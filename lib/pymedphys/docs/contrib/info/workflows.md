@@ -919,7 +919,8 @@ symbolic link. A refusal containing text produces a fixed notice and status
 This also applies while the module loads. An unexpected failure during
 import or execution returns 2. The public report lists exception types
 and code locations, omits messages and local values, and stops at a
-repeated exception. The wrapper cannot remove output a library has
+repeated exception. If it can't build that report, it prints
+`Command crashed; details withheld.` instead. The wrapper cannot remove output a library has
 already written. Use `--private-stdout` whenever that output might
 contain sensitive details.
 
