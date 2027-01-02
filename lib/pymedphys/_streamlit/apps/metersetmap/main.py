@@ -15,6 +15,7 @@
 # limitations under the License.
 
 
+import contextlib
 import functools
 import os
 import pathlib
@@ -22,7 +23,6 @@ import tempfile
 import threading
 import uuid
 import warnings
-from contextlib import ExitStack
 from datetime import datetime
 
 from pymedphys._imports import font_manager, imageio, matplotlib
@@ -580,6 +580,31 @@ def stop_unless_deliveries_loaded(
         st.stop()
 
 
+def _fonts_can_show(text, *, fallback) -> bool:
+    """Check the report's fonts directly.
+
+    Matplotlib only warns of a missing character, and another session can
+    switch that warning off while a report is rendered.
+    """
+    properties = font_manager.FontProperties(size=21)
+    paths = {font_manager.findfont(properties)}
+    if fallback:
+        # Matplotlib looks for each character in every family that it finds.
+        for family in properties.get_family():
+            with contextlib.suppress(ValueError):
+                paths.add(
+                    font_manager.findfont(
+                        font_manager.FontProperties(family=[family]),
+                        fallback_to_default=False,
+                    )
+                )
+    fonts = [font_manager.get_font(path) for path in paths]
+    return all(
+        character == "\n" or any(font.get_char_index(ord(character)) for font in fonts)
+        for character in text
+    )
+
+
 def _report_headers(reference, evaluation) -> tuple[str, str | None]:
     """Keep the reference ID and both plan labels in every header."""
 
@@ -592,15 +617,17 @@ def _report_headers(reference, evaluation) -> tuple[str, str | None]:
             f"Evaluation: {evaluation['identifier']}"
         )
 
+    # The report must show these in full, so refuse it otherwise.
+    if not _fonts_can_show(header(), fallback=True):
+        raise ValueError("The report's fonts lack a character.")
+
     if reference.get("patient_name") is None:
         return header(), None
 
     # Font coverage depends on the displayed label, regardless of which
     # input supplied it. Only the DICOM reader interprets name groups.
     name = str(reference["patient_name"])
-    properties = font_manager.FontProperties(size=21)
-    font = font_manager.get_font(font_manager.findfont(properties))
-    if any(not font.get_char_index(ord(char)) for char in name):
+    if not _fonts_can_show(name, fallback=False):
         return header("(name unavailable in report font)"), None
 
     return header(name), header("(name too long for report)")
@@ -653,7 +680,7 @@ def run_calculation(
 
     png_output_directory.mkdir(exist_ok=True, parents=True)
     escan_directory.mkdir(exist_ok=True, parents=True)
-    with ExitStack() as stack:
+    with contextlib.ExitStack() as stack:
         png_stage = stack.enter_context(
             tempfile.TemporaryDirectory(dir=png_output_directory)
         )
