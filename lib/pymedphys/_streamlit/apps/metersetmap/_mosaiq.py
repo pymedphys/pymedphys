@@ -79,11 +79,12 @@ def _select_fields(connection, mosaiq_site, patient_id, key_namespace):
     field_ids = patient_fields["field_id"]
     field_ids = field_ids.values.tolist()
 
-    selected_field_ids = _utilities.select_deliveries(
+    selected_field_ids = _utilities.select_recordings(
         "Select Mosaiq field id(s)",
-        field_ids,
+        {field_id: field_id for field_id in field_ids},
         patient_id=patient_id,
         key=f"{key_namespace}_mosaiq_field_id",
+        noun="field",
         select_only=False,
     )
 

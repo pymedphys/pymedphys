@@ -119,7 +119,7 @@ def test_overlapping_requests_read_and_close_their_own_connections(monkeypatch):
     monkeypatch.setattr(_deliveries, "delivery_from_mosaiq", load)
     monkeypatch.setattr(
         _utilities,
-        "select_deliveries",
+        "select_recordings",
         lambda _label, available, **_: available,
     )
 

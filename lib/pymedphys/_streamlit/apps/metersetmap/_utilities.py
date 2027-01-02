@@ -13,67 +13,99 @@
 # limitations under the License.
 
 
+import collections
+
+from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
 
 
-def select_deliveries(label, available, *, patient_id, key, select_only=True):
-    """Choose deliveries without losing part of a selection.
+def label_recordings(raw_timestamps, paths, timestamp_format):
+    """Give each recording its own label, newest first.
 
-    The available deliveries are found again on every rerun. Streamlit drops
-    a selected option that is no longer available without saying so, which
-    would leave fewer monitor units in the comparison. The selection is
-    therefore also kept outside the widget, per patient and per ``key``. If
-    any selected delivery has gone, the widget is emptied and an error is
-    shown until the user changes the selection.
+    The label is the recording's date and time. Recordings from the same
+    second also show their path, so that one can't stand in for another.
+    """
+    timestamps = [
+        timestamp.strftime("%Y-%m-%d %H:%M:%S")
+        for timestamp in pd.to_datetime(raw_timestamps, format=timestamp_format)
+    ]
+    count = collections.Counter(timestamps)
+    recordings = {
+        timestamp if count[timestamp] == 1 else f"{timestamp} ({path})": path
+        for timestamp, path in zip(timestamps, paths)
+    }
+    return dict(sorted(recordings.items(), reverse=True))
+
+
+def select_recordings(
+    label, recordings, *, patient_id, key, noun="recording", select_only=True
+):
+    """Choose delivery recordings without changing a selection unnoticed.
+
+    The available recordings are found again on every rerun. Streamlit drops
+    a selected option that is no longer available without saying so, and keeps
+    an option with the same label when the patient changes. Either could
+    change the monitor units in a comparison. The confirmed selection is
+    therefore also kept outside the widget for each patient, as the path of
+    each recording. If a selected path has gone, the whole selection is
+    cleared and an error stays until the user chooses again. Returning to a
+    patient restores their complete selection.
 
     Parameters
     ----------
     label : str
         The widget label.
-    available : sequence of str or int
-        The timestamps or field identifiers that are available now.
+    recordings : dict
+        The path of each recording that is available now, by its label. For
+        Mosaiq fields, the field identifier is both.
     patient_id : str
-        The patient that the deliveries belong to.
+        The patient that the recordings belong to.
     key : str
         The widget key, which differs between the reference and evaluation.
+    noun : str, optional
+        What the error calls one of the recordings.
     select_only : bool, optional
-        Start with a delivery selected if it is the only one available.
+        Start with a recording selected if it is the only one available.
 
     Returns
     -------
     list
-        The selected items. Empty if a selected delivery has gone.
+        The labels of the selected recordings. Empty if a selected
+        recording has gone.
     """
-    intended = st.session_state.setdefault(f"{key}_intended", {})
+    state = st.session_state.setdefault(
+        f"{key}_confirmed", {"paths": {}, "lost": set()}
+    )
+    confirmed, lost = state["paths"], state["lost"]
+    labels = {path: item for item, path in recordings.items()}
 
     def confirm_selection():
-        intended[patient_id] = list(st.session_state[key])
+        confirmed[patient_id] = [recordings[item] for item in st.session_state[key]]
+        lost.discard(patient_id)
 
-    missing = [item for item in intended.get(patient_id, ()) if item not in available]
-    if missing:
-        st.session_state[key] = []
+    if select_only and patient_id not in confirmed and len(recordings) == 1:
+        confirmed[patient_id] = list(labels)
+
+    if any(path not in labels for path in confirmed.get(patient_id, ())):
+        lost.add(patient_id)
+    if patient_id in lost:
+        confirmed[patient_id] = []
         st.error(
-            f"{len(missing)} of the {len(intended[patient_id])} selected "
-            "deliveries can no longer be found, so the whole selection was "
-            "cleared. Restore the missing delivery, or choose another complete "
+            f"A selected {noun} can no longer be found, so the whole "
+            "selection was cleared. Restore it, or choose another complete "
             "record of the fraction, then select every part again."
         )
 
-    selected = st.multiselect(
-        label,
-        available,
-        # Streamlit warns about a default beside a value set just above.
-        default=(
-            available if select_only and len(available) == 1 and not missing else None
-        ),
-        key=key,
-        on_change=confirm_selection,
-    )
+    if not recordings:
+        return []
 
-    if not missing:
-        intended[patient_id] = list(selected)
+    # The widget differs from the confirmed selection after a loss, a change of
+    # patient, or a new label, and when the widget wasn't shown last time.
+    selected = [labels[path] for path in confirmed.get(patient_id, ())]
+    if st.session_state.get(key) != selected:
+        st.session_state[key] = selected
 
-    return selected
+    return st.multiselect(label, list(recordings), key=key, on_change=confirm_selection)
 
 
 def filter_patient_names(patient_names):

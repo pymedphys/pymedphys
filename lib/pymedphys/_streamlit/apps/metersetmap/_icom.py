@@ -17,7 +17,6 @@
 
 import pathlib
 
-from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
 
 from pymedphys._icom.archive import (
@@ -151,11 +150,9 @@ def icom_input_method(
 
     icom_files_to_choose_from = [path.stem for path in icom_deliveries]
 
-    timestamps = list(
-        pd.to_datetime(icom_files_to_choose_from, format="%Y%m%d_%H%M%S").astype(str)
+    recordings = _utilities.label_recordings(
+        icom_files_to_choose_from, icom_deliveries, "%Y%m%d_%H%M%S"
     )
-
-    choice_path_map = dict(zip(timestamps, icom_deliveries))
 
     st.write(
         """
@@ -170,7 +167,14 @@ def icom_input_method(
         """
     )
 
-    if len(timestamps) == 0:
+    selected_icom_deliveries = _utilities.select_recordings(
+        "Select iCOM delivery timestamp(s)",
+        recordings,
+        patient_id=patient_id,
+        key=f"{key_namespace}_icom_deliveries",
+    )
+
+    if not recordings:
         if patient_id != "":
             st.write(
                 _exceptions.NoRecordsFound(
@@ -179,18 +183,9 @@ def icom_input_method(
             )
         return {"patient_id": patient_id}
 
-    timestamps = sorted(timestamps, reverse=True)
-
-    selected_icom_deliveries = _utilities.select_deliveries(
-        "Select iCOM delivery timestamp(s)",
-        timestamps,
-        patient_id=patient_id,
-        key=f"{key_namespace}_icom_deliveries",
-    )
-
     icom_paths = []
     for selected in selected_icom_deliveries:
-        icom_paths.append(choice_path_map[selected])
+        icom_paths.append(recordings[selected])
 
     if advanced_mode:
         st.write([str(path.resolve()) for path in icom_paths])
