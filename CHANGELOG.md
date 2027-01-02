@@ -212,8 +212,10 @@ scale of individual changes.**
   without `FRAME.DBF`, check that each frame belongs to its series. Frames
   could be listed under two series, given to the wrong one, or dropped if
   two selected series shared a DICOM UID or a `_Frame.xml` was copied
-  between series. Repeat the alignment from an export where each series has
-  its own UID and frame document.
+  between series. Two series with one UID and one frame each, for example,
+  gave four rows. This also affects tables from the experimental
+  `xml_frame_based_database`. Repeat the alignment from an export where each
+  series has its own UID and frame document.
   [PR #2782](https://github.com/pymedphys/pymedphys/pull/2782),
   [PR #2897](https://github.com/pymedphys/pymedphys/pull/2897)
 - **Pinnacle.** Re-export CT, RT Dose, and RT Structure Set together.

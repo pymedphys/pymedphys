@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2020 Cancer Care Associates
 
@@ -184,8 +184,9 @@ def xml_frame_based_database(
         (including a supplied sequence), or a frame XML file that
         cannot be resolved, confined to the database, read, or parsed
         stops the entire selection. So does one that names another
-        series or has an unexpected structure. An empty sequence leaves
-        only that frame's JPG path missing.
+        series or has an unexpected structure, and two selected series
+        with the same DICOM UID. An empty sequence leaves only that frame's
+        JPG path missing.
 
         A selected ``_Frame.xml`` over the 16 MiB per-document limit
         also stops the selection. Files exactly at the limit proceed
