@@ -895,8 +895,10 @@ stored as zeros count towards the mean.
   enabled. Dollar signs are literal. The report reduces the text size or
   shows `(name too long for report)` instead of cutting off a name. If the
   patient ID or plan labels can't fit, or use a character that the report's
-  fonts lack, neither report is saved. Rendering failures no longer expose the label in the
-  error.
+  fonts lack, neither report is saved. That includes a letter whose accents
+  would be drawn over each other or over the letter. Before Matplotlib 3.11,
+  the report draws the single character for a letter and its accents, if
+  there is one. Rendering failures no longer expose the label in the error.
   [PR #2884](https://github.com/pymedphys/pymedphys/pull/2884)
 - **Monaco static segments.** `Delivery.from_monaco` now converts each
   static segment independently. A four-field box at 0°, 90°, 180°, and

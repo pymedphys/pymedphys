@@ -21,12 +21,11 @@ import os
 import pathlib
 import tempfile
 import threading
-import unicodedata
 import uuid
 import warnings
 from datetime import datetime
 
-from pymedphys._imports import font_manager, imageio, matplotlib
+from pymedphys._imports import imageio, matplotlib
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import plt
@@ -37,7 +36,7 @@ import pymedphys
 from pymedphys._streamlit.utilities import exceptions as _exceptions
 from pymedphys._streamlit.utilities import misc as st_misc
 
-from . import _config, _dicom, _icom, _monaco, _mosaiq, _trf, _utilities
+from . import _config, _dicom, _icom, _monaco, _mosaiq, _report_text, _trf, _utilities
 
 # pyplot has a process-wide current figure shared by Streamlit sessions.
 _PLOT_LOCK = threading.RLock()
@@ -582,85 +581,12 @@ def stop_unless_deliveries_loaded(
         st.stop()
 
 
-def _fonts_can_show(text, *, fallback) -> bool:
-    """Check the report's fonts directly.
-
-    Matplotlib only warns of a missing character, and another session can
-    switch that warning off while a report is rendered.
-    """
-    # Matplotlib hides control, format, and separator characters without a
-    # warning, and some of them reorder the others.
-    if any(
-        unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text if c != "\n"
-    ):
-        return False
-    properties = font_manager.FontProperties(size=21)
-    paths = {font_manager.findfont(properties)}
-    if fallback:
-        # Matplotlib looks for each character in every family that it finds.
-        for family in properties.get_family():
-            with contextlib.suppress(ValueError):
-                paths.add(
-                    font_manager.findfont(
-                        font_manager.FontProperties(family=[family]),
-                        fallback_to_default=False,
-                    )
-                )
-    fonts = [font_manager.get_font(path) for path in paths]
-    # Matplotlib draws a letter and its accents together, from one font.
-    groups: list[str] = []
-    for character in text:
-        if character == "\n":
-            groups.append("")
-        elif groups and unicodedata.category(character).startswith("M"):
-            groups[-1] += character
-        else:
-            groups.append(character)
-    return all(any(_font_draws(font, group) for font in fonts) for group in groups)
-
-
-def _font_draws(font, group: str) -> bool:
-    """Whether Matplotlib draws every part of a letter and its accents."""
-    if all(font.get_char_index(ord(character)) for character in group):
-        return True
-    # From version 3.11, Matplotlib can draw "o" and a separate acute accent
-    # with a font's "ó" where the font lacks the accent, and the other way
-    # round. Whether it does depends on the font and on the order of the
-    # accents, so ask for the glyphs that it would use. A glyph of 0 is missing,
-    # and one from another font is the box that stands for a missing one.
-    if not hasattr(font, "_layout") or not _has_ordinary_accents(group):
-        return False
-    flags = matplotlib.ft2font.LoadFlags.NO_HINTING  # pylint: disable=c-extension-no-member
-    layout = font._layout(group, flags)  # pylint: disable=protected-access
-    return all(
-        item.glyph_index and item.ft_object.fname == font.fname for item in layout
-    )
-
-
-def _has_ordinary_accents(group: str) -> bool:
-    """Whether this is a letter and accents that have another equal spelling.
-
-    Matplotlib can leave out other characters, or draw one that looks different.
-    """
-    letter, *accents = unicodedata.normalize("NFD", group)
-    return (
-        unicodedata.category(letter).startswith("L")
-        and all(unicodedata.combining(accent) for accent in accents)
-        # A character that stands for a single other one can look different.
-        and not any(
-            character != parts and len(parts) == 1
-            for character in group
-            for parts in [unicodedata.normalize("NFKD", character)]
-        )
-    )
-
-
 def _report_headers(reference, evaluation) -> tuple[str, str | None]:
     """Keep the reference ID and both plan labels in every header."""
 
     def header(name=None):
         name_line = "" if name is None else f"Patient Name: {name}\n"
-        return (
+        return _report_text.drawn_text(
             f"Patient ID: {reference['patient_id']}\n"
             f"{name_line}"
             f"Reference: {reference['identifier']}\n"
@@ -668,7 +594,7 @@ def _report_headers(reference, evaluation) -> tuple[str, str | None]:
         )
 
     # The report must show these in full, so refuse it otherwise.
-    if not _fonts_can_show(header(), fallback=True):
+    if not _report_text.fonts_can_show(header(), fallback=True):
         raise ValueError("The report's fonts lack a character.")
 
     if reference.get("patient_name") is None:
@@ -677,7 +603,7 @@ def _report_headers(reference, evaluation) -> tuple[str, str | None]:
     # Font coverage depends on the displayed label, regardless of which
     # input supplied it. Only the DICOM reader interprets name groups.
     name = str(reference["patient_name"])
-    if not _fonts_can_show(name, fallback=False):
+    if not _report_text.fonts_can_show(name, fallback=False):
         return header("(name unavailable in report font)"), None
 
     return header(name), header("(name too long for report)")
