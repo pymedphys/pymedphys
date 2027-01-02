@@ -33,6 +33,23 @@ class RunRedactedTests(unittest.TestCase):
             self.assertEqual(_main(["synthetic"]), 1)
         self.assertEqual(output.getvalue(), "Command refused; message withheld.\n")
 
+    def test_exception_type_that_cannot_be_named_discloses_nothing(self):
+        class Hostile(type):
+            def __getattribute__(cls, name):
+                if name == "__qualname__":
+                    raise ValueError(SECRET)
+                return super().__getattribute__(name)
+
+        class SyntheticError(Exception, metaclass=Hostile):
+            pass
+
+        def main(_arguments):
+            raise SyntheticError(SECRET)
+
+        self.assertEqual(
+            _quiet(main), (CRASHED, "Command crashed; details withheld.\n")
+        )
+
     def test_returns_the_status_of_main(self):
         self.assertEqual(_quiet(lambda arguments: 0), (0, ""))
         self.assertEqual(_quiet(lambda arguments: None), (0, ""))

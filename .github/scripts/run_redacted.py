@@ -119,7 +119,12 @@ def run(
             return 1
         return 0 if error.code is None else int(error.code)
     except BaseException as error:  # pylint: disable = broad-exception-caught
-        print("\n".join(describe(error)), file=report or sys.stdout, flush=True)
+        try:
+            lines = describe(error)
+        except BaseException:  # pylint: disable = broad-exception-caught
+            # A metaclass or property on the exception can raise private text.
+            lines = ["Command crashed; details withheld."]
+        print("\n".join(lines), file=report or sys.stdout, flush=True)
         return CRASHED
     return 0 if status is None else int(status)
 
