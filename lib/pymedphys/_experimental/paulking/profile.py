@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2026 Matthew Jennings
 # Copyright (C) 2019 Paul King, Simon Biggs
 
@@ -29,6 +30,15 @@ from pymedphys._experimental.fileformats.profiler import read_prs
 # from .._level1.coreobjects import _PyMedPhysBase
 
 # pylint: disable = C0103, C0121, W0102
+
+
+def _positions(x):
+    """Copy positions, storing integers as floats and keeping wider floats.
+
+    Sums and differences of positions in a small integer type can wrap.
+    """
+    x = np.array(x)
+    return x.astype(float) if np.issubdtype(x.dtype, np.integer) else x
 
 
 class Profile:
@@ -63,6 +73,7 @@ class Profile:
         Parameters
         ----------
         x : np.array, optional
+            Positions. Integers are stored as floating point.
         y : np.array, optional
         meta : dict, optional
 
@@ -72,15 +83,23 @@ class Profile:
         a new Profile.
 
         """
-        self.x = np.array(x)
+        self.x = _positions(x)
         self.y = np.array(y)
         self.meta = meta
+
+    @property
+    def interp(self):
+        """Linear interpolator of the current positions and doses.
+
+        Built on each access, so that it follows any change to the arrays.
+        The dose is zero outside the profile. None if there are fewer than
+        two samples.
+        """
         if len(self.x) < 2:
-            self.interp = None
-        else:
-            self.interp = scipy.interpolate.interp1d(
-                self.x, self.y, bounds_error=False, fill_value=0.0
-            )
+            return None
+        return scipy.interpolate.interp1d(
+            _positions(self.x), self.y, bounds_error=False, fill_value=0.0
+        )
 
     def __len__(self):
         """# data points"""
@@ -127,16 +146,16 @@ class Profile:
 
     def __sub__(self, other):
         """shift left"""
-        self.x -= other
-        return Profile(x=self.x, y=self.y, meta=self.meta)
+        new_x = self.x - other
+        return Profile(x=new_x, y=self.y, meta=self.meta)
 
     __rsub__ = __sub__
     __isub__ = __sub__
 
     def __mul__(self, other):
         """scale y"""
-        self.y *= other
-        return self
+        new_y = self.y * other
+        return Profile(x=self.x, y=new_y, meta=self.meta)
 
     __rmul__ = __mul__
     __imul__ = __mul__
@@ -533,7 +552,11 @@ class Profile:
 
         Notes
         -----
-        Points of greatest positive and greatest negative gradient.
+        Points of greatest positive and greatest negative gradient. Each
+        edge is one of the sample positions, so their midpoint can differ
+        from the true field centre. The difference is up to half the sample
+        spacing for evenly spaced samples without noise. It can be larger
+        with uneven spacing, or if the profile has other steep gradients.
 
         Returns
         -------
@@ -579,18 +602,35 @@ class Profile:
 
         return Profile(new_x, self.y, meta=self.meta)
 
-    def slice_umbra(self):
-        """umbra central 80%
+    def _edge_centre_and_half_width(self):
+        """Midpoint and half the distance between the edges, as floats.
 
-        Source dose profile sliced to include only the central region between beam edges.
+        The edge positions are converted before they are added or subtracted,
+        so integer positions cannot wrap around.
+        """
+        lt, rt = (float(edge) for edge in self.get_edges())
+        return (lt + rt) / 2, (rt - lt) / 2
+
+    def slice_umbra(self):
+        """Return the samples in the central 80% of the measured field.
+
+        The bounds are inclusive and centred midway between the positions
+        of greatest positive and negative gradient. For edges at 0 and
+        10 cm, this selects positions from 1 to 9 cm.
 
         Returns
         -------
         Profile
+            Selected samples in their original order.
 
+        Raises
+        ------
+        IndexError
+            If no sample lies within the bounds.
         """
-        lt, rt = self.get_edges()
-        idx = [i for i, d in enumerate(self.x) if d >= 0.8 * lt and d <= 0.8 * rt]
+        centre, half_width = self._edge_centre_and_half_width()
+        start, stop = centre - 0.8 * half_width, centre + 0.8 * half_width
+        idx = [i for i, d in enumerate(self.x) if d >= start and d <= stop]
         new_x = self.x[idx[0] : idx[-1] + 1]
         new_y = self.y[idx[0] : idx[-1] + 1]
 
@@ -674,31 +714,52 @@ class Profile:
         return (lt_tail, rt_tail)
 
     def get_flatness(self):
-        """dose range relative to mean
-
-        Calculated as the dose range normalized to mean dose.
+        """Return the dose range in the central 80% divided by its mean.
 
         Returns
         -------
         float
+            Range relative to the arithmetic mean of the selected samples.
 
+        Raises
+        ------
+        IndexError
+            If the central region contains no samples.
         """
         dose = self.slice_umbra().y
         return (max(dose) - min(dose)) / np.average(dose)
 
     def get_symmetry(self):
-        """max point diff relative to mean
+        """Return the largest relative difference across the field centre.
 
-        Calculated as the maximum difference between corresponding points
-        on opposite sides of the profile center, relative to mean dose.
+        Reflect each sample in the central 80% about the midpoint of the
+        measured edges. Use linear interpolation on the full profile for
+        a reflected position between samples.
 
         Returns
         -------
         float
+            Maximum absolute difference divided by the absolute mean of
+            the selected doses. Each sample has equal weight. Rounding at
+            the window limits can change both the maximum and the mean.
 
+        Raises
+        ------
+        IndexError
+            If the central region contains no samples.
+
+        Notes
+        -----
+        A symmetric field can give a value above zero, because the centre
+        comes from edges at sample positions (see `get_edges`). The error
+        is largest in small fields, where the central 80% reaches into the
+        penumbra.
         """
-        dose = self.slice_umbra().y
-        return max(np.abs(np.subtract(dose, dose[::-1]) / np.average(dose)))
+        centre, _ = self._edge_centre_and_half_width()
+        umbra = self.slice_umbra()
+        dose = umbra.y
+        mirrored = self.get_y(2 * centre - umbra.x)
+        return max(np.abs(np.subtract(dose, mirrored) / np.average(dose)))
 
     def make_symmetric(self):
         """avg of corresponding points
@@ -713,12 +774,13 @@ class Profile:
         """
 
         reflected = Profile(x=-self.x[::-1], y=self.y[::-1])
+        interp, reflected_interp = self.interp, reflected.interp
 
         step = self.get_increment()
         new_x = np.arange(min(self.x), max(self.x), step)
         new_y = [self.y[0]]
         for n in new_x[1:-1]:  # AVOID EXTRAPOLATION
-            new_y.append(0.5 * self.interp(n) + 0.5 * reflected.interp(n))
+            new_y.append(0.5 * interp(n) + 0.5 * reflected_interp(n))
         new_y.append(reflected.y[0])
 
         return Profile(x=new_x, y=new_y, meta=self.meta)
