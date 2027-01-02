@@ -43,13 +43,14 @@
 import logging
 import struct
 from pathlib import Path
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 from pymedphys._pinnacle.image import convert_image
 from pymedphys._pinnacle.pinnacle_cli import export_cli
+from pymedphys._pinnacle.pinnacle_plan import PinnaclePlan
 from pymedphys.pinnacle import PinnacleExport
 from pymedphys.tests.dicom._synthetic_rtdose import ORIENTATIONS, voxel_positions
 from pymedphys.tests.dicom.conftest import (  # pylint: disable=unused-import
@@ -632,3 +633,67 @@ def test_cli_does_not_publish_a_set_when_the_dose_is_missing(tmp_path, monkeypat
     with pytest.raises(ValueError, match="requested RT Dose"):
         export_cli(_cli_args(output, "all", []))
     assert not list(output.iterdir())
+
+
+def _plan_with_structures(tmp_path):
+    plan = _static_plan(tmp_path)
+    (tmp_path / "plan.roi").write_text("")
+    plan.convert_point = MethodType(PinnaclePlan.convert_point, plan)
+    plan.points[0]["Color"] = "red"
+    plan.primary_image.image_header = {"patient_position": "HFS"}
+    plan.primary_image.image_info[0].update(
+        TablePosition=0, SeriesUID="1.2.3.9", InstanceUID="1.2.3.10"
+    )
+    return plan
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "name, label",
+    [
+        ("A = B", "A = B"),
+        # A label needs one value, which a backslash would split.
+        ("A\\B", "Folder Plan_7"),
+        ("A\tB", "Folder Plan_7"),
+        ("", "Folder Plan_7"),
+        (" ", "Folder Plan_7"),
+        (None, "Folder Plan_7"),
+    ],
+)
+def test_saved_labels_hold_one_value(tmp_path, caplog, name, label):
+    plan = _plan_with_structures(tmp_path)
+    plan.plan_info["PlanID"] = 7
+    if name is None:
+        del plan.plan_info["PlanName"]
+    else:
+        plan.plan_info["PlanName"] = name
+
+    PinnacleExport.export_struct(plan, export_path=tmp_path)
+    PinnacleExport.export_plan(plan, tmp_path)
+
+    structures = pydicom.dcmread(next(tmp_path.glob("RS.*.dcm")))
+    saved = pydicom.dcmread(next(tmp_path.glob("RP.*.dcm")))
+    assert structures.StructureSetLabel == label
+    assert saved.RTPlanLabel == f"{label}.0"
+    assert saved.RTPlanName == label
+    assert ("so the label is" in caplog.text) is (label != name)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "writer",
+    [
+        PinnacleExport.export_plan,
+        PinnacleExport.export_dose,
+        PinnacleExport.export_struct,
+    ],
+)
+def test_another_text_with_a_backslash_is_refused(tmp_path, writer):
+    plan = _plan_with_structures(tmp_path)
+    plan.pinnacle.patient_info["MedicalRecordNumber"] = "SYNTHETIC\\1"
+
+    with pytest.raises(ValueError, match="this plan's PatientID") as error:
+        writer(plan, export_path=tmp_path)
+
+    assert "SYNTHETIC" not in str(error.value)
+    assert not list(tmp_path.glob("*.dcm"))

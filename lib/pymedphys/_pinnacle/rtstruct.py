@@ -52,7 +52,12 @@ from pymedphys._pinnacle.pinnacle_exceptions import MissingCTImageError
 from pymedphys._dicom.compat import ensure_transfer_syntax, format_decimal_string
 
 from ._geometry import _patient_position, _point_mm
-from ._metadata import _set_study_attributes, _series_uid
+from ._metadata import (
+    _check_single_values,
+    _plan_label,
+    _series_uid,
+    _set_study_attributes,
+)
 from .constants import (
     GImplementationClassUID,
     GTransferSyntaxUID,
@@ -465,7 +470,7 @@ def convert_struct(plan, export_path, skip_pattern):
     ds.StudyDescription = patient_info["Comment"]
     _set_study_attributes(ds, patient_info)
     ds.PatientBirthDate = patient_info["DOB"]
-    ds.StructureSetLabel = plan.plan_info["PlanName"]
+    ds.StructureSetLabel = _plan_label(plan)
     ds.StudyID = plan.primary_image.image["StudyID"]
 
     datetimesplit = plan.plan_info["ObjectVersion"]["WriteTimeStamp"].split()
@@ -560,4 +565,5 @@ def convert_struct(plan, export_path, skip_pattern):
     # Save the RT Structure Set.
     output_file = os.path.join(export_path, struct_filename)
     plan.logger.info("Creating RT Structure Set file.")
+    _check_single_values(ds)
     ds.save_as(output_file, enforce_file_format=True)

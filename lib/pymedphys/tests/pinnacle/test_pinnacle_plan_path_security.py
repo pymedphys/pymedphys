@@ -24,7 +24,7 @@ from unittest import mock
 
 from pymedphys._imports import pytest
 
-from pymedphys._pinnacle import pinnacle
+from pymedphys._pinnacle import pinnacle, pinnacle_plan
 from pymedphys.cli import define_parser
 
 
@@ -237,28 +237,32 @@ NAMES = {
     "C:\\New\\x41": None,
     'say "A"': 'say \\"A\\"',
     "it's #1; ": None,
+    "/* A */ B": None,
     "": None,
 }
 
 
-def _export_by_name(tmp_path, monkeypatch, capsys, *, left_out=None, **requests):
+def _export_by_name(
+    tmp_path, monkeypatch, capsys, *, left_out=None, equals=" = ", **requests
+):
     """Run the command on native-style files, and report what it selected."""
     names = [name for name in NAMES if name != left_out]
     written = [NAMES[name] or name for name in names]
     plans = "".join(
-        f'  Plan ={{\n    PlanID = {number};\n    PlanName = "{name}";\n  }};\n'
+        f'  Plan ={{\n    PlanID = {number};\n    PlanName{equals}"{name}";\n  }};\n'
         for number, name in enumerate(written)
     )
     patient = tmp_path / "patient"
     patient.mkdir()
     (patient / "Patient").write_text(
-        'LastName = "Synthetic";\nFirstName = "Example";\nMiddleName = "";\n'
+        # A comment hides no name, before or after it.
+        '/* Example */\n/*\n  A = "B";\n*/\nLastName = "Synthetic";\nFirstName = "Example";\nMiddleName = "";\n'
         'DateOfBirth = "2000-01-01";\nImageSetList = [];\n'
         f"PlanList ={{\n{plans}}};\n"
     )
     # Two trials have no name, so that a request never reaches a later one.
     trials = "Trial ={\n  Number = -1;\n};\n" + "".join(
-        f'Trial ={{\n  Name = "{name}";\n  Number = {number};\n}};\n'
+        f'Trial ={{\n  Name{equals}"{name}";\n  Number = {number};\n}};\n'
         for number, name in enumerate(written)
     )
     for number in range(len(names)):
@@ -290,24 +294,26 @@ def _export_by_name(tmp_path, monkeypatch, capsys, *, left_out=None, **requests)
     return status, selected, names, captured.out + captured.err
 
 
+@pytest.mark.parametrize("equals", [" = ", "=", "= ", " =", "\t=  "])
 @pytest.mark.parametrize("name", list(NAMES))
 def test_names_from_real_files_select_only_themselves(
-    tmp_path, monkeypatch, capsys, name
+    tmp_path, monkeypatch, capsys, name, equals
 ):
     status, selected, names, _ = _export_by_name(
-        tmp_path, monkeypatch, capsys, plan=name, trial=name
+        tmp_path, monkeypatch, capsys, equals=equals, plan=name, trial=name
     )
     assert status == 0
     assert selected == [(name, names.index(name))]
 
 
+@pytest.mark.parametrize("equals", [" = ", "="])
 @pytest.mark.parametrize("option", ["plan", "trial"])
 @pytest.mark.parametrize("name", list(NAMES))
 def test_an_absent_name_is_never_read_from_another(
-    tmp_path, monkeypatch, capsys, option, name
+    tmp_path, monkeypatch, capsys, option, name, equals
 ):
     status, selected, _, _ = _export_by_name(
-        tmp_path, monkeypatch, capsys, left_out=name, **{option: name}
+        tmp_path, monkeypatch, capsys, left_out=name, equals=equals, **{option: name}
     )
     assert status == 1
     assert not selected
@@ -318,5 +324,31 @@ def test_listing_shows_names_as_the_files_write_them(tmp_path, monkeypatch, caps
     status, _, names, output = _export_by_name(tmp_path, monkeypatch, capsys, list=True)
     assert not status
     for name in names:
-        assert output.count(f"### {name} ###") == 1
-        assert output.count(f"- {name}\n") == len(names)
+        shown = name or '(empty name, "")'
+        assert output.count(f"### {shown} ###") == 1
+        assert output.count(f"- {shown}\n") == len(names)
+    # Each plan also has one trial without a name.
+    assert output.count("- (no name)\n") == len(names)
+
+
+def test_names_can_repeat_with_different_spacing(tmp_path):
+    """Keep each trial's own prescription, however the file spaces its name."""
+    trials = [("A = B", " = ", 18, 10), ("A : B", "=", 50, 25), ("None", " =", 2, 1)]
+    (tmp_path / "plan.Trial").write_text(
+        "".join(
+            f'Trial ={{\n  Name{equals}"{name}";\n  PrescriptionList ={{\n'
+            f'    Prescription ={{\n      Name = "{name}";\n'
+            f"      PrescriptionDose = {dose * 100 / fractions};\n"
+            f"      NumberOfFractions = {fractions};\n    }};\n  }};\n}};\n"
+            for name, equals, dose, fractions in trials
+        )
+        + "Trial ={\n  Number = 1;\n};\n/* checksum */\n"
+    )
+    *named, unnamed = pinnacle_plan.pinn_to_dict(tmp_path / "plan.Trial")
+    assert "Name" not in unnamed
+    for trial, (name, _, dose, _) in zip(named, trials, strict=True):
+        assert trial["Name"] == name
+        (prescription,) = trial["PrescriptionList"]
+        assert prescription["Name"] == name
+        per_fraction = prescription["PrescriptionDose"] / 100
+        assert per_fraction * prescription["NumberOfFractions"] == pytest.approx(dose)

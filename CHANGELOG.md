@@ -165,7 +165,8 @@ scale of individual changes.**
   take an empty trial name to mean the first one. If no plan matched an
   empty plan name, it took the first and only logged a warning. It could
   also change such a name, so that the command refused the right one and
-  accepted another spelling. Names are now read as written. Otherwise,
+  accepted another spelling. Names are now read as written, whatever the
+  spacing around the equals sign. Otherwise,
   plans numbered 0, 1, 2, and so on aren't affected.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),
   [PR #2895](https://github.com/pymedphys/pymedphys/pull/2895)
@@ -744,7 +745,10 @@ stored as zeros count towards the mean.
   when several plans have the given name; it exported the last of them
   without saying so. `--trial` stops in the same way; it exported the first.
   An empty name is now a request like any other. The command gives status 1,
-  not 0, when it finds no plan or trial of the given name. If an earlier
+  not 0, when it finds no plan or trial of the given name. `--list` tells a
+  missing name from an empty one. An RT Structure Set or RT Plan whose plan
+  name can't be a DICOM label, because it is empty, missing, or contains a
+  backslash, takes its folder's name, such as `Folder Plan_3`. If an earlier
   export used an unexpected folder, verify the selected plan against the
   original before reusing it.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),

@@ -19,6 +19,15 @@ An empty name, ``--plan ""``, selects a plan only if exactly one has no name.
 command exports the plan's first trial.
 Write each name as ``--list`` shows it. Names are read as the export writes
 them, except that ``\"`` is read as a quote and ``\\`` as one backslash.
+``--list`` shows ``(no name)`` for a missing name and ``(empty name, "")``
+for an empty one.
+
+The plan's name becomes the label of the RT Structure Set and RT Plan. DICOM
+doesn't allow an empty label, a backslash, or a control character there. For
+such a name, and for a plan without one, the label is the plan's folder, for
+example ``Folder Plan_3``, and a warning says so. If another single-valued
+text, such as the patient ID, contains a backslash, the command stops
+without exporting anything.
 
 Listing and export check every plan identifier before loading plans,
 including when you request one by name. A missing or empty identifier,
