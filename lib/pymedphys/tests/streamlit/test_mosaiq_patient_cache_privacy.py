@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -194,3 +194,20 @@ def test_login_form_does_not_fill_in_a_saved_password(monkeypatch):
         st_mosaiq.get_uncached_mosaiq_connection("synthetic")
     assert "synthetic-saved" not in repr(form.mock_calls)
     save.assert_not_called()
+
+
+def test_mosaiq_to_csv_reads_each_connections_own_columns(monkeypatch):
+    # Python can give a new connection the identity of a closed one.
+    mosaiq_to_csv = pytest.importorskip(
+        "pymedphys._experimental.streamlit.apps.mosaiq_to_csv"
+    )
+    answers = iter([[("Site_A", "int")], [("Site_B", "int")]])
+    monkeypatch.setattr(
+        mosaiq_to_csv.pymedphys.mosaiq, "execute", lambda *_: next(answers)
+    )
+    connection = object()
+
+    read_columns = getattr(mosaiq_to_csv, "_get_all_columns")
+    columns = [read_columns(connection, "Ident")[0] for _ in "AB"]
+
+    assert columns == [["Site_A"], ["Site_B"]]
