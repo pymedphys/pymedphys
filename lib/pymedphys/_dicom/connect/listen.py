@@ -41,7 +41,7 @@ def hierarchical_dicom_storage_directory(
 
     Each value becomes a single folder name (see ``encode_file_name`` in
     ``pymedphys._utilities.filesystem``), so no value can place the folder
-    outside ``storage_directory``.
+    outside ``storage_directory``. An empty value adds no folder.
     """
     folder = pathlib.Path(storage_directory)
     root = folder.resolve()
@@ -51,11 +51,23 @@ def hierarchical_dicom_storage_directory(
         # link to a destination outside storage. Resolve only what exists: on
         # Windows, resolving a path while another transfer creates it can
         # return it in a different form, which would not compare as inside.
-        if os.path.lexists(folder) and not folder.resolve().is_relative_to(root):
+        if os.path.lexists(folder) and not _resolves_inside(folder, root):
             raise ValueError(
                 "DICOM storage path resolves outside the storage directory"
             )
     return folder
+
+
+def _resolves_inside(folder: pathlib.Path, root: pathlib.Path) -> bool:
+    """Whether an existing folder is inside ``root`` once links are followed.
+
+    Without ``strict``, a path that can't be resolved in full is returned in
+    part, so the comparison could pass for a folder that is elsewhere.
+    """
+    try:
+        return folder.resolve(strict=True).is_relative_to(root)
+    except (OSError, RuntimeError):
+        return False
 
 
 class DicomListener(DicomConnectBase):
@@ -267,11 +279,12 @@ class DicomListener(DicomConnectBase):
                     return None
 
             orphan = filepath.parent / "orphan"
-            series = filepath.parent.resolve()
             if (
                 orphan.is_symlink()
                 or orphan.is_junction()
-                or not series.is_relative_to(self.storage_directory.resolve())
+                or not _resolves_inside(
+                    filepath.parent, self.storage_directory.resolve()
+                )
             ):
                 raise ValueError("Unsafe DICOM conflict directory.")
             orphan.mkdir(exist_ok=True)
