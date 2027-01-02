@@ -87,8 +87,8 @@ viewer for larger files.
 
 The Explorer opens a new DBF reader for each request. Check the
 configured location and the expected table name if a lookup fails.
-The error omits the path. Errors while reading records may still
-include details of the source. Keep diagnostics private.
+The error omits the path. If a record can't be read, check the table for
+damage against the original export. The error doesn't quote the record.
 
 Experimental MOSAIQ Claude Chat uses the operator's shared
 ``ANTHROPIC_API_KEY`` when configured. Otherwise enter a key for the

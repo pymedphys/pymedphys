@@ -16,6 +16,7 @@
 
 """Ensure clinical DBF table reads do not reuse global cached objects."""
 
+import struct
 import traceback
 
 from pymedphys._imports import pytest
@@ -87,3 +88,39 @@ def test_missing_table_lookup_omits_directory(tmp_path):
         dbf.get_dbf_table(directory / "FRAME.DBF")
     assert str(error.value) == "DBF table could not be opened"
     assert marker not in "".join(traceback.format_exception(error.value))
+
+
+@pytest.mark.parametrize(
+    "error, expected",
+    [
+        (ValueError("SYNTHETIC_PRIVATE"), ValueError),
+        (
+            UnicodeDecodeError("ascii", b"SYNTHETIC_PRIVATE\xff", 17, 18, "bad"),
+            ValueError,
+        ),
+        (struct.error("SYNTHETIC_PRIVATE"), ValueError),
+        (OSError("SYNTHETIC_PRIVATE"), OSError),
+    ],
+)
+def test_an_unreadable_record_is_not_quoted(error, expected):
+    def records():
+        yield {"NAME": "first"}
+        raise error
+
+    with pytest.raises(expected) as caught:
+        dbf.read_dbf_records(records())
+
+    shown = "".join(traceback.format_exception(caught.value))
+    assert "SYNTHETIC_PRIVATE" not in shown
+
+
+def test_reading_records_does_not_count_them_first():
+    class Table:
+        def __iter__(self):
+            return iter([{"NAME": "first"}])
+
+        def __len__(self):
+            # dbfread's own count never ends for a record length of zero.
+            raise AssertionError("The records were counted")
+
+    assert dbf.read_dbf_records(Table()) == [{"NAME": "first"}]

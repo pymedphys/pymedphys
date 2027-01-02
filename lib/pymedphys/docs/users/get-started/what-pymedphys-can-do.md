@@ -71,6 +71,8 @@ each frame XML file. The loader refuses multiple hard links even when
 both names are inside the database. Check the local export, its links,
 and read permissions. Keep the directory stable during loading.
 An empty sequence leaves that frame's JPG path blank.
+The app keeps the frames that it has read for the rest of the session.
+After replacing an export, start a new browser session.
 
 PyMedPhys reads up to **16 MiB** of XML and one extra byte to detect
 oversized files. A document exactly at the limit goes to the parser.
