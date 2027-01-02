@@ -103,9 +103,10 @@ def test_invalid_input_filename_is_not_logged(monkeypatch, caplog):
         dcmfiles=["valid.dcm", "SYNTHETIC_PRIVATE_PATIENT.dcm"],
     )
 
-    with caplog.at_level(logging.ERROR):
+    with caplog.at_level(logging.ERROR), pytest.raises(SystemExit) as caught:
         send.send_cli(args)
 
+    assert caught.value.code == 1
     assert "Invalid DICOM file provided at position 2" in caplog.text
     assert "SYNTHETIC_PRIVATE" not in caplog.text
 
@@ -220,7 +221,9 @@ def test_an_object_without_an_identifier_is_refused(tmp_path, caplog):
     del dataset.StudyInstanceUID
     listener = DicomListener(storage_directory=tmp_path)
 
-    status = listener.on_c_store(SimpleNamespace(dataset=dataset))
+    context = SimpleNamespace(transfer_syntax=pydicom.uid.ExplicitVRLittleEndian)
+
+    status = listener.on_c_store(SimpleNamespace(dataset=dataset, context=context))
 
     assert status.Status == 0xC211
     assert "(AttributeError)" in caplog.text
@@ -264,6 +267,54 @@ def test_commands_hide_identifiers_logged_in_pynetdicoms_threads(tmp_path, comma
     # Without the command's filter, this transfer does show the identifier.
     assert ("SYNTHETIC_PRIVATE" in log.getvalue()) is not command
     assert ("pynetdicom reported a problem" in log.getvalue()) is command
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "blocked, status, message",
+    [(False, None, "pynetdicom reported a problem"), (True, 1, "1 of 2 files")],
+)
+def test_the_send_command_hides_identifiers_and_reports_failures(
+    tmp_path, blocked, status, message
+):
+    paths = []
+    for number in range(2):
+        dataset = _synthetic_dataset()
+        if number == 0:
+            dataset.Modality = "CT"
+            dataset.StudyInstanceUID = "1.2.5"
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            dataset.SOPInstanceUID = f"1.2.SYNTHETIC_PRIVATE.{number}"
+            dataset.file_meta.MediaStorageSOPInstanceUID = dataset.SOPInstanceUID
+            paths.append(tmp_path / f"SYNTHETIC_PRIVATE_{number}.dcm")
+            dataset.save_as(paths[-1], enforce_file_format=True)
+
+    storage = tmp_path / "storage"
+    listener = DicomListener(storage_directory=storage, port=0)
+    if blocked:
+        store = listener.on_c_store
+        refused = pydicom.Dataset()
+        refused.Status = 0xA700
+        listener.on_c_store = lambda event: (
+            refused if event.dataset.StudyInstanceUID == "1.2.5" else store(event)
+        )
+    listener.start()
+    args = SimpleNamespace(
+        host="127.0.0.1", port=listener.port, aetitle="TEST", dcmfiles=paths
+    )
+    try:
+        with _root_log() as log:
+            with (
+                pytest.raises(SystemExit) if blocked else contextlib.nullcontext() as e
+            ):
+                send.send_cli(args)
+    finally:
+        listener.stop()
+
+    assert (e.value.code if blocked else None) == status
+    assert message in log.getvalue()
+    assert "SYNTHETIC_PRIVATE" not in log.getvalue()
 
 
 def test_commands_hide_values_in_any_threads_warnings_and_records(capsys):
@@ -340,6 +391,7 @@ def test_commands_hide_a_peers_password_and_a_threads_traceback(capsys):
         association_log.debug("Requested User Identity Negotiation:")
         association_log.debug("  Username: [SYNTHETIC_PRIVATE]")
         association_log.debug("  Password: [SYNTHETIC_PRIVATE]")
+        association_log.debug("  %s [%s]", "Password:", "SYNTHETIC_PRIVATE")
         thread = threading.Thread(target=fail)
         thread.start()
         thread.join()

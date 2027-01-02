@@ -62,23 +62,26 @@ def _belongs_to(record: logging.LogRecord, package: str) -> bool:
 
 def _without_identifiers(record: logging.LogRecord) -> bool:
     """Summarise or drop a record that could hold an object's values."""
-    if _belongs_to(record, "pydicom"):
-        default = None
-    elif _belongs_to(record, "pynetdicom"):
-        if record.levelno < logging.WARNING:
-            return record.name in _ASSOCIATION_LOGGERS and not any(
-                credential in str(record.msg) for credential in _CREDENTIALS
-            )
-        default = _PYNETDICOM_SUMMARY
-    else:
-        return True
-
     try:
         message = record.getMessage()
     # A record whose arguments don't fit its message can't be formatted, and
     # the error would quote them.
     except Exception:  # pylint: disable = broad-exception-caught
         message = ""
+
+    if _belongs_to(record, "pydicom"):
+        default = None
+    elif _belongs_to(record, "pynetdicom"):
+        if record.levelno < logging.WARNING:
+            return (
+                record.name in _ASSOCIATION_LOGGERS
+                and bool(message)
+                and not any(credential in message for credential in _CREDENTIALS)
+            )
+        default = _PYNETDICOM_SUMMARY
+    else:
+        return True
+
     if default is None:
         message = safe_summary(message)
     elif message not in _CONNECTION_PROBLEMS and not message.startswith(

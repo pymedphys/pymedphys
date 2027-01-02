@@ -58,9 +58,11 @@ including a retry. Check this folder and available space before resending.
 The ``dicom send`` command checks communication with C-ECHO on a
 separate connection before reading the files. If verification fails,
 check the host, port, and AE title and confirm that the peer accepts
-C-ECHO. Only status ``0x0000`` allows the command to proceed. Check
-the log and the receiver even if the process exits normally. A successful
-echo does not authenticate the destination or guarantee storage. Python
+C-ECHO. Only status ``0x0000`` allows the command to proceed. The command
+exits with status 1 if verification fails, an input isn't a DICOM file, the
+receiver refuses storage, or any object isn't stored. A warning status from
+the receiver counts as stored. Check the receiver even if the command
+succeeds. A successful echo does not authenticate the destination or guarantee storage. Python
 calls to ``DicomSender.send`` still negotiate storage directly.
 
 The sender attempts to release an established connection on failure.

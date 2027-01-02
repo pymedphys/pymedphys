@@ -138,7 +138,7 @@ def main():
     )
 
     if selected_fields:
-        full_pandas_table = pd.DataFrame(iter(dbf_record))
+        full_pandas_table = pd.DataFrame(dbf.read_dbf_records(dbf_record))
         st.write(full_pandas_table[selected_fields])
 
     st.write("## File lists")
