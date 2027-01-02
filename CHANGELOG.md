@@ -227,10 +227,12 @@ scale of individual changes.**
   [PR #2796](https://github.com/pymedphys/pymedphys/pull/2796)
 - **Pinnacle plan selection.** Check which plan each earlier export holds
   if the `Patient` file has an unquoted plan identifier with leading zeros,
-  two plans with one identifier or name, or a linked `Plan_<id>` folder.
-  PyMedPhys could read another plan's folder, or export the last of several
-  plans with the requested name, without a message. An export that numbers
-  its plans 0, 1, 2, and so on, and gives each its own name, isn't affected.
+  two plans with one identifier or name, two trials in a plan with one name,
+  or a linked `Plan_<id>` folder. Check too if you gave an empty plan or
+  trial name. PyMedPhys could read another plan's folder, export the last of
+  several plans or the first of several trials with the requested name, or
+  take an empty name to mean the first one, without a message. Otherwise,
+  plans numbered 0, 1, 2, and so on aren't affected.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),
   [PR #2895](https://github.com/pymedphys/pymedphys/pull/2895)
 - **Pinnacle RT Plans.** Compare every earlier export with the native
@@ -902,8 +904,9 @@ stored as zeros count towards the mean.
   spelling, such as `010`, is now text. Use a complete, trusted copy with
   ordinary plan directories. `pymedphys pinnacle export --plan` now stops
   when several plans have the given name; it exported the last of them
-  without saying so. It also gives status 1, not 0, when it finds no plan
-  or trial of the given name. If an earlier export used an unexpected folder, verify
+  without saying so. `--trial` stops in the same way; it exported the first.
+  An empty name is now a request like any other. The command gives status 1,
+  not 0, when it finds no plan or trial of the given name. If an earlier export used an unexpected folder, verify
   the selected plan against the original before reusing it.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804)
 - `pymedphys.trf.read` and `pymedphys trf to-csv` return the recorded couch

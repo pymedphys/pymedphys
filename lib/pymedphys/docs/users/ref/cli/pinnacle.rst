@@ -15,13 +15,15 @@ Selecting a plan
 first plan that the ``Patient`` file lists, and says which. If no plan has
 the given name, or several do, it exports nothing and stops with status 1.
 An empty name, ``--plan ""``, selects a plan only if exactly one has no name.
+``--trial`` works in the same way within the selected plan. Without it, the
+command exports the plan's first trial.
 
 Listing and export check every plan identifier before loading plans,
 including when you request one by name. A missing or empty identifier,
 an unsafe filename character, a trailing period or space, a duplicate
 identifier (ignoring case), or a linked plan directory can stop the
 command with a ``ValueError``. The folder name uses the identifier exactly
-as the ``Patient`` file writes it. The eight public Pinnacle 16.0 exports
+as the ``Patient`` file writes it. The eight public Pinnacle exports
 that were checked number their plans 0, 1, 2, and so on. Python reads such
 numbers as integers, as before. Any other
 unquoted spelling, such as ``010`` or ``true``, is kept as text and names a
