@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -188,7 +188,7 @@ def _export_cli(args, scratch):
 
     if plan_name is not None:
         # An empty name is a request too, for a plan that has no name.
-        matches = [pl for pl in plans if pl.plan_info["PlanName"] == plan_name]
+        matches = [pl for pl in plans if pl.plan_info.get("PlanName") == plan_name]
         if not matches:
             logger.error("Plan not found (%s). Nothing was exported.", plan_name)
             sys.exit(1)
@@ -205,7 +205,7 @@ def _export_cli(args, scratch):
         plan = plans[0]
         logger.warning(
             "No plan name supplied, selecting first plan: %s",
-            plan.plan_info["PlanName"],
+            plan.plan_info.get("PlanName"),
         )
 
     # Set the Trial if it was given
@@ -215,7 +215,7 @@ def _export_cli(args, scratch):
             logger.error(
                 "No Trial: %s found in Plan: %s. Nothing was exported.",
                 trial,
-                plan.plan_info["PlanName"],
+                plan.plan_info.get("PlanName"),
             )
             sys.exit(1)
         if count > 1:
@@ -223,7 +223,7 @@ def _export_cli(args, scratch):
                 "%d trials in Plan: %s have this name (%s). Nothing was exported. "
                 "Export a copy of the patient in which each trial has its own name.",
                 count,
-                plan.plan_info["PlanName"],
+                plan.plan_info.get("PlanName"),
                 trial,
             )
             sys.exit(1)

@@ -159,10 +159,13 @@ scale of individual changes.**
   if the `Patient` file has an unquoted plan identifier with leading zeros,
   two plans with one identifier or name, two trials in a plan with one name,
   or a linked `Plan_<id>` folder. Check too if you gave an empty plan or
-  trial name. Without a message, PyMedPhys could read another plan's folder,
-  export the last of several plans or the first of several trials with the
-  requested name, or take an empty trial name to mean the first one. For an
-  empty plan name it took the first and only logged a warning. Otherwise,
+  trial name, or if a name contains ` = `, a brace, or a backslash. Without
+  a message, PyMedPhys could read another plan's folder, export the last of
+  several plans or the first of several trials with the requested name, or
+  take an empty trial name to mean the first one. If no plan matched an
+  empty plan name, it took the first and only logged a warning. It could
+  also change such a name, so that the command refused the right one and
+  accepted another spelling. Names are now read as written. Otherwise,
   plans numbered 0, 1, 2, and so on aren't affected.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),
   [PR #2895](https://github.com/pymedphys/pymedphys/pull/2895)

@@ -17,6 +17,8 @@ the given name, or several do, it exports nothing and stops with status 1.
 An empty name, ``--plan ""``, selects a plan only if exactly one has no name.
 ``--trial`` works in the same way within the selected plan. Without it, the
 command exports the plan's first trial.
+Write each name as ``--list`` shows it. Names are read as the export writes
+them, except that ``\"`` is read as a quote and ``\\`` as one backslash.
 
 Listing and export check every plan identifier before loading plans,
 including when you request one by name. A missing or empty identifier,
