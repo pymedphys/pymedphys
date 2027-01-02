@@ -19,31 +19,12 @@ jobs:
   pre-commit:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     timeout-minutes: 15
     outputs:
-      autofix-pushed: ${{ steps.autofix.outputs.pushed }}
+      autofix-pushed: ${{ steps.autofix.outputs.pushed || 'false' }}
 
     steps:
-      - name: Check for bot credentials
-        id: check-bot
-        run: |
-          if [[ -n "$BOT_APP_ID" ]]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          fi
-        env:
-          BOT_APP_ID: ${{ secrets.PYMEDPHYS_CI_BOT_ID }}
-
-      - name: Generate bot token
-        id: bot-token
-        if: steps.check-bot.outputs.available == 'true'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          app-id: ${{ secrets.PYMEDPHYS_CI_BOT_ID }}
-          private-key: ${{ secrets.PYMEDPHYS_CI_BOT_TOKEN }}
-          # The token only ever pushes the auto-fix commit.
-          permission-contents: write
-
       # No credentials stay in the checkout while the hooks run; the auto-fix
       # push authenticates explicitly below.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,36 +62,55 @@ jobs:
         run: |
           uv run --no-sync pre-commit run --all-files --show-diff-on-failure
 
-      # Fork PRs are skipped: neither the bot token nor GITHUB_TOKEN can push
-      # to a fork. The push targets the head repository, the same one checked
-      # out above, which the guard makes equal to this repository.
-      - name: Push auto-fixes
+      # The hooks have already applied their fixes. Commit tracked changes
+      # before minting the token, leaving untracked files on the runner. Ignore
+      # repository hook settings here and in the push, since earlier steps
+      # shared this checkout.
+      - name: Prepare auto-fixes
+        id: prepare
         if: |
           steps.pre-commit.outcome == 'failure' &&
           github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          HAS_BOT: ${{ secrets.PYMEDPHYS_CI_BOT_ID != '' && secrets.PYMEDPHYS_CI_BOT_TOKEN != '' }}
+        run: |
+          if [[ "$HAS_BOT" != true ]]; then
+            echo "::warning::Bot credentials unavailable. Apply and push fixes locally."
+            exit 0
+          fi
+          git add --update
+          if git diff --cached --quiet; then
+            echo "::warning::Pre-commit failed without any auto-fixable changes."
+            exit 0
+          fi
+          git config user.email "bot@pymedphys.com"
+          git config user.name "PyMedPhys Bot"
+          git -c core.hooksPath=/dev/null commit -m "style: auto-fix pre-commit issues"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Generate bot token
+        id: bot-token
+        if: steps.prepare.outputs.ready == 'true'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.PYMEDPHYS_CI_BOT_ID }}
+          private-key: ${{ secrets.PYMEDPHYS_CI_BOT_TOKEN }}
+          # The token only ever pushes the auto-fix commit.
+          permission-contents: write
+
+      # A push with GITHUB_TOKEN would not start CI on the new commit.
+      - name: Push auto-fixes
         id: autofix
+        if: steps.bot-token.outcome == 'success'
         env:
           PR_BRANCH: ${{ github.event.pull_request.head.ref }}
-          PUSH_TOKEN: ${{ steps.bot-token.outputs.token || github.token }}
-          REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          PUSH_TOKEN: ${{ steps.bot-token.outputs.token }}
+          REPOSITORY: ${{ github.repository }}
         run: |
-          # Re-run pre-commit to apply auto-fixes (formatters, trailing whitespace, etc.)
-          uv run --no-sync pre-commit run --all-files || true
-
-          if [[ -n "$(git status --porcelain)" ]]; then
-            git config user.email "bot@pymedphys.com"
-            git config user.name "PyMedPhys Bot"
-            git add -A
-            git commit -m "style: auto-fix pre-commit issues"
-            # Git redacts the credential in its own output; the token is a masked secret.
-            git push "https://x-access-token:${PUSH_TOKEN}@github.com/${REPOSITORY}.git" "HEAD:${PR_BRANCH}"
-            echo "pushed=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Auto-fix commit pushed. A new CI run will validate the fixes."
-          else
-            echo "pushed=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Pre-commit failed but no auto-fixable changes detected."
-          fi
+          git -c core.hooksPath=/dev/null push "https://x-access-token:${PUSH_TOKEN}@github.com/${REPOSITORY}.git" "HEAD:refs/heads/${PR_BRANCH}"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::Auto-fix commit pushed. A new CI run will validate the fixes."
 
       - name: Fail if pre-commit found issues
         if: steps.pre-commit.outcome == 'failure'

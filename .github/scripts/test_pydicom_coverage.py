@@ -320,6 +320,29 @@ class CoverageEvidenceTests(CoveragePlanMixin, unittest.TestCase):
         )
         self.assertFalse((self.results / f"{coverage.BASELINE_ARTIFACT}.xml").exists())
 
+    def test_every_cell_needs_executed_tests_in_each_part(self):
+        cell = ("macos-latest", "3.12")
+        for part, text in PART_REPORTS.items():
+            if part not in ("ct-defacing", "others"):
+                self.report(name=coverage.part_artifact(part, *cell), text=text)
+        with self.assertRaisesRegex(FileNotFoundError, "ct-defacing, others"):
+            coverage.combine_reports(self.results, *cell)
+        self.report(
+            name=coverage.part_artifact("others", *cell), text=PART_REPORTS["others"]
+        )
+        for empty in (
+            "<testsuite/>",
+            "<testsuites/>",
+            "<testsuite><testcase><skipped/></testcase></testsuite>",
+        ):
+            self.report(name=coverage.part_artifact("ct-defacing", *cell), text=empty)
+            with (
+                self.subTest(empty=empty),
+                self.assertRaisesRegex(ValueError, "No executed tests.*ct-defacing"),
+            ):
+                coverage.combine_reports(self.results, *cell)
+            self.assertFalse((self.results / "junit-macos-latest-3.12.xml").exists())
+
     def test_reports_are_named_only_for_known_parts_and_cells(self):
         self.assertEqual(
             coverage.part_artifact("others", "windows-latest", "3.13"),

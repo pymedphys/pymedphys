@@ -90,13 +90,10 @@ jobs:
       - name: Test distribution and workflow tooling
         run: uv run --no-sync pytest -n auto .github/scripts
 
-  # Pre-commit runs unless the PR is a draft. Needs write access for auto-fix
-  # pushes on PRs.
+  # Only the app token used to push a fix needs write access.
   pre-commit:
     if: github.event.pull_request.draft != true
     uses: ./.github/workflows/pre-commit.yml
-    permissions:
-      contents: write
     secrets:
       PYMEDPHYS_CI_BOT_ID: ${{ secrets.PYMEDPHYS_CI_BOT_ID }}
       PYMEDPHYS_CI_BOT_TOKEN: ${{ secrets.PYMEDPHYS_CI_BOT_TOKEN }}
