@@ -16,6 +16,8 @@
 
 
 import io
+import os
+import struct
 from typing import BinaryIO
 
 from pymedphys._imports import pandas as pd
@@ -319,11 +321,22 @@ def _read_limited_trf_bytes(path_or_binary) -> bytes:
             path_or_binary.seek(0)
             return _read_stream(path_or_binary)
         with open(path_or_binary, "rb", buffering=0) as stream:
-            return _read_stream(stream)
+            before = _size_and_time(stream)
+            contents = _read_stream(stream)
+            # Another program can still be copying or rewriting the file.
+            changed = _size_and_time(stream) != before
+        if changed:
+            raise _TrfInputError("The file changed while it was read")
+        return contents
     except _TrfInputError:
         raise
     except (OSError, ValueError):
         raise _TrfInputError("Cannot read this recording") from None
+
+
+def _size_and_time(stream) -> tuple[int, int]:
+    status = os.fstat(stream.fileno())
+    return status.st_size, status.st_mtime_ns
 
 
 def _read_stream(stream: BinaryIO) -> bytes:
@@ -344,13 +357,16 @@ def _read_trf(path_or_binary):
     # header and table out of process-wide caches.
     trf_contents = _read_limited_trf_bytes(path_or_binary)
 
-    trf_header_contents, trf_table_contents = _partition.split_into_header_table(
-        trf_contents
-    )
+    try:
+        trf_header_contents, trf_table_contents = _partition.split_into_header_table(
+            trf_contents
+        )
 
-    header = _header.decode_header(trf_header_contents)
-    header_dataframe = pd.DataFrame([header], columns=_header.Header._fields)
+        header = _header.decode_header(trf_header_contents)
+        header_dataframe = pd.DataFrame([header], columns=_header.Header._fields)
 
-    table_dataframe = _table.decode_trf_table(trf_table_contents, header_dataframe)
+        table_dataframe = _table.decode_trf_table(trf_table_contents, header_dataframe)
+    except (ValueError, LookupError, struct.error):
+        raise _TrfInputError("The file is damaged or isn't a TRF logfile") from None
 
     return header_dataframe, table_dataframe, _deliveries.recording_digest(trf_contents)

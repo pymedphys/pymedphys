@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -18,6 +18,8 @@
 
 import hashlib
 import io
+import os
+import sys
 from unittest.mock import Mock
 
 import pytest
@@ -27,7 +29,6 @@ from pymedphys._streamlit.apps.metersetmap._trf import (
     _read_limited_trf_bytes,
     _read_trf,
 )
-from pymedphys._trf.decode import partition as trf_partition
 
 from ..trf.test_decode import _synthetic_trf
 
@@ -60,6 +61,7 @@ def test_reads_only_up_to_the_overflow_byte(monkeypatch, size, disk):
     monkeypatch.setattr(_trf, "MAX_TRF_INPUT_BYTES", 8)
     monkeypatch.setattr(_trf, "_READ_CHUNK_BYTES", 4, raising=False)
     monkeypatch.setattr(_trf, "open", lambda *_, **kwargs: stream, raising=False)
+    monkeypatch.setattr(_trf, "_size_and_time", lambda _: (size, 0))
     source = "example.trf" if disk else stream
     if size == 8:
         assert _read_limited_trf_bytes(source) == b"x" * 8
@@ -105,44 +107,80 @@ def test_replacing_an_indexed_trf_refreshes_the_table_and_report(tmp_path):
             assert digest == hashlib.sha256(raw).digest()
 
 
-class _Stopped(Exception):
-    """Emulate Streamlit ending this rerun."""
+INPUT_APP = """
+import streamlit as st
+from pymedphys._streamlit.apps.metersetmap import _config, _trf
+
+_config.get_indexed_trf_directory = lambda _: st.session_state["root"]
+results = _trf.trf_input_method({}, patient_id="SYNTHETIC", key_namespace="reference")
+st.success(f"{len(results.get('deliveries', ()))} loaded")
+"""
 
 
 @pytest.mark.parametrize("disk", [True, False])
-def test_incomplete_selection_stops_before_comparison(tmp_path, monkeypatch, disk):
+@pytest.mark.parametrize("fault", ["too large", "damaged"])
+def test_incomplete_selection_stops_before_comparison(
+    tmp_path, monkeypatch, disk, fault
+):
+    testing = pytest.importorskip("streamlit.testing.v1")
+    # Streamlit replaces __main__ with its app script. Restore the test
+    # runner afterwards so a later multiprocessing forkserver starts it.
+    monkeypatch.setitem(sys.modules, "__main__", sys.modules["__main__"])
+    monkeypatch.setattr(
+        _config, "get_indexed_trf_directory", _config.get_indexed_trf_directory
+    )
+    monkeypatch.setattr(
+        _trf, "_attempt_patient_name_from_mosaiq", lambda *_: "SYNTHETIC"
+    )
+    monkeypatch.setattr(_deliveries, "delivery_from_trf", len)
     first = _two_samples(15)
+    second = first + b"X" if fault == "too large" else b"X" * len(first)
     monkeypatch.setattr(_trf, "MAX_TRF_INPUT_BYTES", len(first))
-    ui = Mock()
-    monkeypatch.setattr(_trf, "st", ui)
-    ui.stop.side_effect = _Stopped
-    if disk:
-        ui.radio.return_value = "Search indexed TRF directory"
-        ui.text_input.return_value = "SYNTHETIC"
-        monkeypatch.setattr(_config, "get_indexed_trf_directory", lambda _: tmp_path)
-        ui.multiselect.side_effect = lambda _, choices, **kwargs: sorted(choices)
-        folder = tmp_path / "machine" / "SYNTHETIC_TEST" / "a" / "b"
-        for i, raw in enumerate((first, first + b"X"), 1):
-            subfolder = folder / f"2026-12-01_11000{i}"
-            subfolder.mkdir(parents=True)
-            (subfolder / "PRIVATE.trf").write_bytes(raw)
-    else:
-        ui.radio.return_value = "File upload"
-        ui.file_uploader.return_value = [io.BytesIO(first), io.BytesIO(first + b"X")]
 
-    partition = Mock(wraps=trf_partition.split_into_header_table)
-    monkeypatch.setattr(trf_partition, "split_into_header_table", partition)
-    compare = Mock()
-    monkeypatch.setattr(_deliveries, "cached_deliveries_loading", compare)
-    with pytest.raises(_Stopped):
-        _trf.trf_input_method({})
-    partition.assert_called_once_with(first)
-    compare.assert_not_called()
-    ui.error.assert_called_once()
-    message = ui.error.call_args.args[0]
+    app = testing.AppTest.from_string(INPUT_APP, default_timeout=60)
+    app.session_state["root"] = tmp_path
+    app.run()
+    if disk:
+        folder = tmp_path / "machine" / "SYNTHETIC_TEST" / "a" / "b"
+        # The app lists the newest recording first.
+        for name, raw in (("110002", first), ("110001", second)):
+            path = folder / f"2026-12-01_{name}" / "PRIVATE.trf"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(raw)
+        app.radio[0].set_value("Search indexed TRF directory").run()
+        selector = app.multiselect[0]
+        selector.set_value(selector.options[:1]).run()
+        assert app.success.values == ["1 loaded"]
+        selector = app.multiselect[0]
+        selector.set_value(selector.options).run()
+    else:
+        uploads = [("PRIVATE.trf", raw, "") for raw in (first, second)]
+        app.file_uploader[0].set_value(uploads[:1]).run()
+        assert app.success.values == ["1 loaded"]
+        app.file_uploader[0].set_value(uploads).run()
+
+    assert not app.success and not app.exception
+    (message,) = app.error.values
     assert "file 2" in message and "512 MiB" in message and "complete" in message
+    assert ("allowed input size" in message) == (fault == "too large")
     assert "PRIVATE" not in message and "SYNTHETIC" not in message
     assert str(tmp_path) not in message
+
+
+def test_a_file_that_changes_while_it_is_read_is_refused(tmp_path, monkeypatch):
+    path = tmp_path / "PRIVATE.trf"
+    path.write_bytes(b"1" * 8)
+    read_stream = _trf._read_stream  # pylint: disable = protected-access
+
+    def read(stream):
+        contents = read_stream(stream)
+        path.write_bytes(b"2" * 8)
+        os.utime(path, (1, 1))
+        return contents
+
+    monkeypatch.setattr(_trf, "_read_stream", read)
+    with pytest.raises(ValueError, match="^The file changed while it was read$"):
+        _read_limited_trf_bytes(path)
 
 
 def test_failed_source_read_hides_the_path(tmp_path):

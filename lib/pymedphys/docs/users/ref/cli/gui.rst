@@ -92,8 +92,8 @@ index. Streamlit can set a lower upload limit with
 before the app can check it. The server also needs memory for the
 decoded header and table of each selected file.
 
-If a file cannot be loaded, the app reports its position in the
-selection and stops. Check the original file, its size, and access
+If a file cannot be loaded, is damaged, or changes while it is read, the
+app reports its position in the selection and stops. Check the original file, its size, and access
 permissions. Select a complete set of logs or another complete
 delivery source. Omitting part of a fraction can change the comparison.
 
