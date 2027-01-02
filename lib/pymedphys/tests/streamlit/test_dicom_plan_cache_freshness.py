@@ -30,6 +30,7 @@ def test_replaced_dicom_plan_is_read_again(tmp_path):
                 "SOPClassUID": pydicom.uid.RTPlanStorage,
                 "SOPInstanceUID": pydicom.uid.generate_uid(),
                 "RTPlanName": name,
+                "BeamSequence": [{"BeamNumber": 1, "PrimaryDosimeterUnit": "MU"}],
                 "FractionGroupSequence": [
                     {
                         "ReferencedBeamSequence": [
