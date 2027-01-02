@@ -544,14 +544,16 @@ def advanced_debugging(config):
             st.write(f"{name} images agree: `{agree}`")
 
 
-def stop_unless_deliveries_loaded(reference_results, evaluation_results):
+def stop_unless_deliveries_loaded(
+    reference_results, evaluation_results, *, new_default=False
+):
     """Stop the script, with a message, unless both sides have deliveries.
 
     The input methods return no deliveries until data has been selected and
-    loaded without error. Also stop if the app selected a recording by itself
-    during this run, as the user hasn't seen that selection yet.
+    loaded without error. Also stop if the app has just selected a recording
+    by itself, as the user may not have seen that selection yet.
     """
-    if _utilities.has_new_default():
+    if new_default:
         st.warning(
             "MetersetMap has just selected the only recording that it found. "
             "Check the selection, then click Run Calculation again."
@@ -720,8 +722,6 @@ def _warn_of_different_patients(reference_results, evaluation_results):
 
 
 def main():
-    _utilities.forget_new_defaults()
-
     st.write(
         """
         Tool to compare the MetersetMap between planned and delivery.
@@ -906,8 +906,11 @@ def main():
 
     _warn_of_different_patients(reference_results, evaluation_results)
 
+    new_default = _utilities.take_new_default()
     if st.button("Run Calculation", disabled=gamma_options is None):
-        stop_unless_deliveries_loaded(reference_results, evaluation_results)
+        stop_unless_deliveries_loaded(
+            reference_results, evaluation_results, new_default=new_default
+        )
 
         st.write(
             """

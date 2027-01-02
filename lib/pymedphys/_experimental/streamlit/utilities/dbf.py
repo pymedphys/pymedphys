@@ -21,7 +21,9 @@ def get_dbf_table(path):
 def read_dbf_records(table):
     """Read every record of a table, without quoting a field in an error."""
     try:
-        return list(table)
+        # list(table) would count the records first, which never ends if a
+        # damaged header says that they have no length.
+        return list(iter(table))
     except OSError:
         raise OSError("Cannot read DBF table") from None
     except (ValueError, LookupError, TypeError, struct.error):

@@ -222,14 +222,14 @@ import streamlit as st
 from pymedphys._streamlit.apps.metersetmap import _utilities
 from pymedphys._streamlit.apps.metersetmap.main import stop_unless_deliveries_loaded
 
-_utilities.forget_new_defaults()
 recordings = st.session_state["reference"]
 selected = _utilities.select_recordings(
     "reference", recordings, patient_id="A", key="reference_widget"
 )
 results = {"deliveries": [recordings[item] for item in selected]}
+new_default = _utilities.take_new_default()
 if st.button("Run Calculation"):
-    stop_unless_deliveries_loaded(results, results)
+    stop_unless_deliveries_loaded(results, results, new_default=new_default)
     st.success("Compared " + ",".join(results["deliveries"]))
 """
 

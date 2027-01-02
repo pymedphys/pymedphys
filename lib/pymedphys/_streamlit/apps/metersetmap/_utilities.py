@@ -40,18 +40,14 @@ def label_recordings(raw_timestamps, paths, timestamp_format):
 _NEW_DEFAULT_KEY = "metersetmap_selected_by_default"
 
 
-def forget_new_defaults():
-    """Call at the start of each run of the app, before any selector."""
-    st.session_state[_NEW_DEFAULT_KEY] = False
+def take_new_default():
+    """Whether the app selected a recording that the user may not have seen.
 
-
-def has_new_default():
-    """Whether this run of the app selected a recording by itself.
-
-    A recording can appear in the same run as a click on "Run Calculation".
-    The user hasn't seen that selection yet.
+    A recording can appear in the same run of the app as a click on "Run
+    Calculation", or in a run that the click interrupted. Call this once, next
+    to that button: the next run to reach it starts again.
     """
-    return st.session_state.get(_NEW_DEFAULT_KEY, False)
+    return st.session_state.pop(_NEW_DEFAULT_KEY, False)
 
 
 def select_recordings(
@@ -83,7 +79,7 @@ def select_recordings(
         What the error calls one of the recordings.
     select_only : bool, optional
         Start with a recording selected if it is the only one available.
-        See also ``has_new_default``.
+        See also ``take_new_default``.
 
     Returns
     -------

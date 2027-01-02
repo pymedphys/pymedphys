@@ -112,3 +112,15 @@ def test_an_unreadable_record_is_not_quoted(error, expected):
 
     shown = "".join(traceback.format_exception(caught.value))
     assert "SYNTHETIC_PRIVATE" not in shown
+
+
+def test_reading_records_does_not_count_them_first():
+    class Table:
+        def __iter__(self):
+            return iter([{"NAME": "first"}])
+
+        def __len__(self):
+            # dbfread's own count never ends for a record length of zero.
+            raise AssertionError("The records were counted")
+
+    assert dbf.read_dbf_records(Table()) == [{"NAME": "first"}]

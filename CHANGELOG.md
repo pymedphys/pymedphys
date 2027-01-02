@@ -112,8 +112,8 @@ scale of individual changes.**
 - **Cut-off TRF logfiles.** Check the monitor units of earlier comparisons
   in the MetersetMap app that used a TRF. If a file ended partway through a
   row, as an interrupted copy can, 0.41.0 compared the part that was there,
-  without a message. One public recording of 853.2 MU, cut short, gave
-  618.1 MU. The app now refuses such a file. It can't recognise one that is
+  without a message. One public recording of 426.6 MU, cut short, gave
+  191.5 MU. The app now refuses such a file. It can't recognise one that is
   cut exactly between rows, so compare each part with the original delivery
   record. [PR #2900](https://github.com/pymedphys/pymedphys/pull/2900)
 - **MetersetMap selections.** In 0.41.0 the iCOM and indexed TRF
