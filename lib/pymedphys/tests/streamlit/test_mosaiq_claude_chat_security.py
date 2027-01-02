@@ -18,6 +18,7 @@
 import ast
 import importlib
 import os
+from unittest import mock
 from pathlib import Path
 
 from pymedphys._imports import pytest
@@ -149,3 +150,26 @@ app._async_anthropic(2, app._key_handling())
     monkeypatch.setenv("ANTHROPIC_API_KEY", "synthetic-server")
     assert not start("chat-c").text_input
     assert created[-1] == "synthetic-server"
+
+
+def test_each_chat_names_its_own_transcripts(monkeypatch):
+    for module in ("streamlit", "anthropic", "trio", "httpx2"):
+        pytest.importorskip(module)
+    app = importlib.import_module(
+        "pymedphys._experimental.streamlit.apps.mosaiq_claude_chat.app"
+    )
+
+    class State(dict):
+        messages = [{"role": "user", "content": "synthetic"}]
+
+    def names(state):
+        page = mock.Mock(session_state=state)
+        monkeypatch.setattr(app, "st", page)
+        app._transcript_downloads()  # pylint: disable = protected-access
+        return [
+            call.kwargs["file_name"] for call in page.download_button.call_args_list
+        ]
+
+    first, second = State(), State()
+    assert names(first) == names(first)
+    assert not set(names(first)) & set(names(second))

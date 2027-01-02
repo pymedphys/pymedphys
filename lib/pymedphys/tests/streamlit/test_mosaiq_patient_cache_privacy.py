@@ -23,6 +23,7 @@ from unittest.mock import Mock
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import pytest
 
+from pymedphys._mosaiq import connect as msq_connect
 from pymedphys._mosaiq import credentials
 from pymedphys._streamlit.apps.metersetmap import (
     _config,
@@ -30,6 +31,7 @@ from pymedphys._streamlit.apps.metersetmap import (
     _mosaiq,
     _utilities,
 )
+from pymedphys._streamlit.utilities import mosaiq as st_mosaiq
 
 pytest.importorskip("streamlit")
 
@@ -136,3 +138,69 @@ def test_overlapping_requests_read_and_close_their_own_connections(monkeypatch):
         expected.append((connection, field_id))
         assert result["deliveries"] == [f"delivery-{field_id}"]
     assert sorted(loaded) == sorted(expected)
+
+
+@pytest.mark.parametrize("stage", ["patient name", "fields", "delivery"])
+def test_connection_closes_once_after_an_error(monkeypatch, stage):
+    server = _configure_site(monkeypatch)
+    events = []
+
+    @contextmanager
+    def connect(**kwargs):
+        assert kwargs == server
+        events.append("open")
+        try:
+            yield "connection"
+        finally:
+            events.append("close")
+
+    def step(name, result):
+        def run(*_args):
+            assert events == ["open"]
+            if name == stage:
+                raise ConnectionError(f"Synthetic failure: {name}")
+            return result
+
+        return run
+
+    fields = pd.DataFrame({"field_id": [1], "monitor_units": [25]})
+    monkeypatch.setattr(_mosaiq.st_mosaiq, "get_uncached_mosaiq_connection", connect)
+    monkeypatch.setattr(
+        _mosaiq.msq_helpers, "get_patient_name", step("patient name", "SYNTHETIC")
+    )
+    monkeypatch.setattr(
+        _mosaiq.msq_helpers, "get_patient_fields", step("fields", fields)
+    )
+    monkeypatch.setattr(
+        _deliveries, "delivery_from_mosaiq", step("delivery", "delivery")
+    )
+
+    with pytest.raises(ConnectionError, match=stage):
+        _mosaiq.mosaiq_input_method({}, "synthetic-id")
+    assert events == ["open", "close"]
+
+
+def test_login_form_does_not_fill_in_a_saved_password(monkeypatch):
+    form = Mock()
+    form.text_input.return_value = ""
+    form.button.return_value = False
+    form.stop.side_effect = InterruptedError
+    monkeypatch.setattr(st_mosaiq, "st", form)
+    monkeypatch.setattr(
+        credentials,
+        "get_username_and_password_without_prompt_fallback",
+        lambda **_kwargs: ("synthetic-user", "synthetic-saved"),
+    )
+
+    def refuse(*_args, **_kwargs):
+        raise credentials.WrongUsernameOrPassword("Refused")
+
+    monkeypatch.setattr(msq_connect, "connect_with_credentials", refuse)
+    save = Mock()
+    monkeypatch.setattr(credentials, "save_username", save)
+    monkeypatch.setattr(credentials, "save_password", save)
+
+    with pytest.raises(InterruptedError):
+        st_mosaiq.get_uncached_mosaiq_connection("synthetic")
+    assert "synthetic-saved" not in repr(form.mock_calls)
+    save.assert_not_called()
