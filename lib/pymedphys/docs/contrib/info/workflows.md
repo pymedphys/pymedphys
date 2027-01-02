@@ -912,9 +912,20 @@ full, with crops.
 Run the benchmark wrapper in a private directory and keep standard error
 private. With `--private-stdout`, `run_redacted.py` applies mode `0600` to
 new and reused files on POSIX. On Windows, restrict access to the directory.
-Where the system supports `O_NOFOLLOW`, the output file cannot be a
+Where the system supports `O_NOFOLLOW`, the output file itself cannot be a
 symbolic link. A refusal containing text produces a fixed notice and status
 1. Diagnose it locally without posting the private files.
+
+This also applies while the module loads. An unexpected failure during
+import or execution returns 2, and so does a status outside 0 to 255. The
+public report lists exception types and code locations, omits messages and
+local values, and stops at a repeated exception. It prints `<name withheld>`
+or `<elsewhere>` for a name that doesn't look like Python code. If it can't
+build the report, it prints `Command crashed; details withheld.` instead,
+and if the output can't be written, only the status shows the failure.
+Standard error isn't redacted: libraries, warnings, and threads write there.
+The wrapper cannot remove output a library has already written. Use `--private-stdout` whenever that output might
+contain sensitive details.
 
 ### AI Assistance
 

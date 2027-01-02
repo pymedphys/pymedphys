@@ -1,6 +1,7 @@
 """Tests of run_redacted.py."""
 
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ from io import StringIO
 from pathlib import Path
 from unittest import mock
 
-from run_redacted import CRASHED, _main, code_location, run
+from run_redacted import CRASHED, _main, code_location, code_name, describe, run
 
 SECRET = "SYNTHETIC-PATIENT-NAME"
 
@@ -33,10 +34,105 @@ class RunRedactedTests(unittest.TestCase):
             self.assertEqual(_main(["synthetic"]), 1)
         self.assertEqual(output.getvalue(), "Command refused; message withheld.\n")
 
+    def test_exception_type_that_cannot_be_named_discloses_nothing(self):
+        class Hostile(type):
+            def __getattribute__(cls, name):
+                if name == "__qualname__":
+                    raise ValueError(SECRET)
+                return super().__getattribute__(name)
+
+        class SyntheticError(Exception, metaclass=Hostile):
+            pass
+
+        def main(_arguments):
+            raise SyntheticError(SECRET)
+
+        self.assertEqual(
+            _quiet(main), (CRASHED, "Command crashed; details withheld.\n")
+        )
+
+    def test_a_name_that_prints_something_else_is_shown_as_it_matched(self):
+        class Name(str):
+            def __str__(self):
+                return SECRET
+
+        self.assertEqual(code_name(Name("module")), "module")
+
+    # On Windows, os.kill ends the process instead of raising the signal.
+    @unittest.skipIf(os.name == "nt", "needs POSIX signals")
+    def test_a_second_interrupt_does_not_end_the_report(self):
+        def main(_arguments):
+            raise ValueError(SECRET)
+
+        def interrupted(error):
+            os.kill(os.getpid(), signal.SIGINT)
+            return describe(error)
+
+        original = signal.getsignal(signal.SIGINT)
+        try:
+            with mock.patch("run_redacted.describe", interrupted):
+                status, output = _quiet(main)
+        finally:
+            signal.signal(signal.SIGINT, original)
+        self.assertEqual(status, CRASHED)
+        self.assertIn("ValueError was raised at:", output)
+
     def test_returns_the_status_of_main(self):
         self.assertEqual(_quiet(lambda arguments: 0), (0, ""))
         self.assertEqual(_quiet(lambda arguments: None), (0, ""))
         self.assertEqual(_quiet(lambda arguments: 3), (3, ""))
+        # An operating system keeps the low byte alone, so 256 would read as 0.
+        self.assertEqual(_quiet(lambda arguments: 256), (CRASHED, ""))
+        self.assertEqual(_quiet(lambda arguments: sys.exit(512)), (CRASHED, ""))
+
+    def test_a_status_that_is_not_an_integer_is_a_redacted_crash(self):
+        status, output = _quiet(lambda arguments: SECRET)
+        self.assertEqual(status, CRASHED)
+        self.assertNotIn(SECRET, output)
+        self.assertIn("builtins.TypeError was raised at:", output)
+
+    def test_names_that_are_not_python_names_are_withheld(self):
+        text = f"{SECRET}\n::notice::injected"
+        odd_type = type(text, (Exception,), {"__module__": text})
+
+        def main(_arguments):
+            namespace = {"error": odd_type(SECRET)}
+            exec(compile("raise error", f"<{SECRET}>", "exec"), namespace)
+
+        status, output = _quiet(main)
+        self.assertEqual(status, CRASHED)
+        self.assertNotIn(SECRET, output)
+        self.assertNotIn("::notice::", output)
+        self.assertIn("<name withheld>.<name withheld> was raised at:", output)
+        self.assertIn("<elsewhere>:1 in <module>", output)
+
+    @unittest.skipUnless(os.path.exists("/dev/full"), "requires /dev/full")
+    def test_a_report_that_cannot_be_printed_discloses_nothing(self):
+        script = Path(__file__).with_name("run_redacted.py")
+        cases = (("ValueError", CRASHED), ("SystemExit", 1))
+        for kind, status in cases:
+            with (
+                self.subTest(kind=kind),
+                tempfile.TemporaryDirectory() as directory,
+                open("/dev/full", "w", encoding="utf-8") as full,
+            ):
+                Path(directory, "leaky.py").write_text(
+                    f"def main(arguments):\n    raise {kind}({SECRET!r})\n",
+                    encoding="utf-8",
+                )
+                completed = subprocess.run(
+                    [sys.executable, script, "leaky"],
+                    stdout=full,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    cwd=directory,
+                    env={**os.environ, "PYTHONPATH": directory},
+                    check=False,
+                )
+                self.assertNotIn(SECRET, completed.stderr)
+                self.assertNotIn("Traceback", completed.stderr)
+                # Python returns 120 if it can't flush standard output at exit.
+                self.assertIn(completed.returncode, (status, 120))
 
     def test_passes_the_arguments(self):
         seen = []
@@ -47,7 +143,10 @@ class RunRedactedTests(unittest.TestCase):
         def main(arguments):
             raise SystemExit(arguments[0])
 
-        for message in (f"Cannot open /private/{SECRET}/plan.dcm", SECRET.encode()):
+        for message in (
+            f"Cannot open /private/{SECRET}/plan.dcm",
+            SECRET.encode(),
+        ):
             with self.subTest(kind=type(message)):
                 self.assertEqual(
                     _quiet(main, [message]), (1, "Command refused; message withheld.\n")
@@ -106,6 +205,75 @@ class RunRedactedTests(unittest.TestCase):
         self.assertIn("builtins.ValueError was raised at:", output)
         self.assertNotIn("builtins.KeyError was raised at:", output)
         self.assertNotIn("while handling:", output)
+
+    def test_an_explicit_cause_is_never_asked_for_its_truth_value(self):
+        class Cause(Exception):
+            def __bool__(self):
+                raise RuntimeError(SECRET)
+
+        def main(arguments):
+            raise ValueError(SECRET) from Cause(SECRET)
+
+        status, output = _quiet(main)
+        self.assertEqual(status, CRASHED)
+        self.assertNotIn(SECRET, output)
+        self.assertIn("builtins.ValueError was raised at:", output)
+        self.assertIn("Cause was raised at:", output)
+
+    def test_cyclic_and_deep_exception_chains_do_not_escape_redaction(self):
+        cyclic = ValueError(SECRET)
+        cyclic.__cause__ = cyclic
+        deep = ValueError(SECRET)
+        for _ in range(1500):
+            outer = RuntimeError(SECRET)
+            outer.__cause__ = deep
+            deep = outer
+        for error in (cyclic, deep):
+            with self.subTest(cyclic=error is cyclic):
+
+                def main(arguments):
+                    raise error
+
+                status, output = _quiet(main)
+                self.assertEqual(status, CRASHED)
+                self.assertNotIn(SECRET, output)
+                self.assertIn("builtins.ValueError was raised at:", output)
+                if error is cyclic:
+                    self.assertIn("<exception chain cycle>", output)
+
+    def test_module_import_failures_are_redacted(self):
+        script = Path(__file__).with_name("run_redacted.py")
+        cases = (
+            (
+                f"raise RuntimeError({SECRET!r})",
+                CRASHED,
+                "builtins.RuntimeError",
+            ),
+            (f"raise SystemExit({SECRET!r})", 1, "Command refused"),
+            ("raise SystemExit(4)", 4, ""),
+        )
+        for source, status, public in cases:
+            with (
+                self.subTest(status=status),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                Path(directory, "leaky_import.py").write_text(
+                    source + "\n", encoding="utf-8"
+                )
+                completed = subprocess.run(
+                    [sys.executable, script, "leaky_import"],
+                    capture_output=True,
+                    text=True,
+                    cwd=directory,
+                    env={**os.environ, "PYTHONPATH": directory},
+                    check=False,
+                )
+                self.assertEqual(completed.returncode, status)
+                self.assertNotIn(SECRET, completed.stdout + completed.stderr)
+                if public:
+                    self.assertIn(public, completed.stdout)
+                else:
+                    self.assertEqual(completed.stdout, "")
 
     def test_a_private_stdout_keeps_the_modules_output_and_not_the_report(self):
         script = Path(__file__).with_name("run_redacted.py")

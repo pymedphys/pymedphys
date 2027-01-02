@@ -1493,6 +1493,10 @@ remote catalogue and archive reads.
   tested duplicate messages and independent senders.
   [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
 
+Jeffrey D. Cooney extended private benchmark error reporting to cover
+startup failures and long or cyclic exception chains.
+[PR #2703](https://github.com/pymedphys/pymedphys/pull/2703)
+
 [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
 made the opt-in Anthropic key check independent of the model and the
 length of its reply.
@@ -1593,8 +1597,14 @@ loading errors.
   and keep standard error private. On POSIX, `--private-stdout` applies
   owner-only permissions to new and reused logs. A final symbolic link
   is refused where `O_NOFOLLOW` is supported. A text refusal during import
-  or execution prints `Command refused; message withheld.` and returns 1. Investigate
-  locally and keep the captured output out of public reports.
+  or execution prints `Command refused; message withheld.` and returns 1.
+  An unexpected error during import or execution returns 2. The wrapper
+  reports exception types and code locations without messages, including
+  for long or cyclic chains. If an error can't be described safely, it
+  prints `Command crashed; details withheld.` instead. A status outside 0
+  to 255 also returns 2, because 256 would otherwise read as success.
+  Diagnose failures locally and keep the captured output private.
+  [PR #2703](https://github.com/pymedphys/pymedphys/pull/2703),
   [PR #2727](https://github.com/pymedphys/pymedphys/pull/2727),
   [PR #2728](https://github.com/pymedphys/pymedphys/pull/2728)
 - **[Contributor facing only]** Merge-group builds no longer run the de-identification corpus with the `dicom` extra alone or at the NumPy and pandas minimum versions. Those twelve jobs took most of each build's runner time, and the risks they check, a package missing from the extra or a behaviour that differs at the minimum versions, change with dependency inputs, so they now run nightly, on manual runs and releases, with the `full-test` label, and on pull requests that change dependency inputs, CI configuration, `_extras.py`, `_imports/` or `_vendor/`. The Ubuntu/Python 3.14 run still runs every corpus test on every pull request and merge group, and a new static test, run with every unit-test run, fails when DICOM code imports an optional package that neither the `dicom` extra nor the base install provides. The DICOM validation jobs' dicom3tools install now has time limits and three attempts, so a hung package-index download no longer holds the job to its time limit. [PR #2688](https://github.com/pymedphys/pymedphys/pull/2688)

@@ -1246,6 +1246,19 @@ class WorkflowContractTests(unittest.TestCase):
         )
         self.assertNotIn("actions/cache", text)
 
+    def test_the_midi_b_commands_keep_standard_error_off_the_public_log(self):
+        text = (WORKFLOWS / "midi-b-benchmark.yml").read_text(encoding="utf-8")
+        commands = re.findall(
+            r"python \.github/scripts/run_redacted\.py(?:[^\n]*\\\n)+[^\n]*", text
+        )
+        self.assertEqual(
+            len(commands), text.count("python .github/scripts/run_redacted.py")
+        )
+        public = [command for command in commands if "2>" not in command]
+        # The download reports its progress there.
+        self.assertEqual(len(public), 1)
+        self.assertIn("pymedphys._dicom.deidentify.midi_download", public[0])
+
 
 if __name__ == "__main__":
     unittest.main()

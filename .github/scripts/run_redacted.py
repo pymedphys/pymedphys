@@ -7,28 +7,37 @@ The MIDI-B benchmark workflow runs the de-identification tools over data
 whose synthetic identifiers the project treats as real, and the logs of a
 public repository's workflows are public. Those tools refuse with messages
 that quote no value, but an unexpected exception's message, or a frame's
-local variables, could quote one. So this runs ``<module>.main(arguments)``
-and, on an exception other than ``SystemExit``, prints only the exception's
-type and, for each frame of its traceback, the code's location: a path
-inside an installed package or this checkout, a line number, and a function
-name, never a message or a value. The caller sends standard error, where
-libraries log, to a private file. A non-integer SystemExit message is
-withheld because a dependency can include sensitive details in a refusal.
+local variables, could quote one. This wrapper handles exceptions during
+import and in ``<module>.main(arguments)``. It reports exception types and
+code locations along the exception chain, stopping at a repeated exception.
+It omits exception messages, source lines, and local values, and replaces a
+type, function, or file name that doesn't look like a name in Python code. A
+non-integer SystemExit message is withheld because a dependency can include
+sensitive details in a refusal.
+
+Standard error isn't redacted. Libraries log there, and so does Python for
+warnings and for errors in threads and at exit, so the caller should send it
+to a private file.
 
 A library can also log to standard output, so ``--private-stdout`` sends
 the module's standard output, and that of any process it starts, to a
 private file too, while this script's own report of a refusal or a crash
 still goes to the original standard output.
 
-Exit status is the module's own, 1 for a refusal with a message, or 2
-for a crash during import or execution.
+The wrapper keeps an exit status from 0 to 255. It returns 1 for a refusal
+with a message, and 2 for a crash during import or execution or for any other
+status.
 """
 
 from __future__ import annotations
 
 import importlib
+import operator
 import os
+import re
+import signal
 import sys
+import threading
 import traceback
 from collections.abc import Callable, Sequence
 from pathlib import PurePath
@@ -36,6 +45,9 @@ from typing import TextIO
 
 CRASHED = 2
 _ROOTS = ("site-packages", "lib")
+_NAME = re.compile(r"[A-Za-z_<][A-Za-z0-9_.<>]{0,199}")
+_SYNTHETIC_FILE = re.compile(r"<(?:string|stdin|frozen [A-Za-z0-9_.]{1,100})>")
+_SOURCE_FILE = re.compile(r"[A-Za-z0-9_./+-]{1,300}\.pyx?")
 
 
 def code_location(filename: str) -> str:
@@ -52,7 +64,7 @@ def code_location(filename: str) -> str:
     >>> code_location("/data/somewhere/else.py")
     '<elsewhere>'
     """
-    if filename.startswith("<") and filename.endswith(">"):
+    if _SYNTHETIC_FILE.fullmatch(filename):
         return filename
     parts = PurePath(filename).parts
     for root in _ROOTS:
@@ -61,25 +73,67 @@ def code_location(filename: str) -> str:
             rest = parts[index + 1 :]
             if rest and rest[0].startswith("python"):
                 rest = rest[1:]  # the standard library
-            if rest:
-                return "/".join(rest)
+            location = "/".join(rest)
+            if _SOURCE_FILE.fullmatch(location):
+                return location
     return "<elsewhere>"
+
+
+def code_name(name: object) -> str:
+    """A name from Python code, or a fixed notice for any other text.
+
+    >>> code_name("run.<locals>.<lambda>")
+    'run.<locals>.<lambda>'
+    >>> code_name("two words")
+    '<name withheld>'
+    """
+    match = _NAME.fullmatch(name) if isinstance(name, str) else None
+    # The text that matched, as a subclass of str can print something else.
+    return match.group() if match else "<name withheld>"
+
+
+def exit_status(value: object) -> int:
+    """The exit status for what ``main`` returned or passed to SystemExit.
+
+    The operating system keeps only part of a status outside 0 to 255, which
+    could turn a failure into a success.
+    """
+    if value is None:
+        return 0
+    status = operator.index(value)  # type: ignore[arg-type]
+    return status if 0 <= status <= 255 else CRASHED
 
 
 def describe(error: BaseException) -> list[str]:
     """Lines naming the exception's type and each frame's code location."""
-    kind = type(error)
-    lines = [f"{kind.__module__}.{kind.__qualname__} was raised at:"]
-    for frame in traceback.extract_tb(error.__traceback__):
+    lines: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None:
+        if id(current) in seen:
+            lines.append("<exception chain cycle>")
+            break
+        seen.add(id(current))
+        kind = type(current)
         lines.append(
-            f"  {code_location(frame.filename)}:{frame.lineno} in {frame.name}"
+            f"{code_name(kind.__module__)}.{code_name(kind.__qualname__)}"
+            " was raised at:"
         )
-    cause = error.__cause__ or (
-        None if error.__suppress_context__ else error.__context__
-    )
-    if cause is not None:
-        lines.append("while handling:")
-        lines.extend(describe(cause))
+        for frame in traceback.extract_tb(current.__traceback__):
+            lines.append(
+                f"  {code_location(frame.filename)}:{frame.lineno}"
+                f" in {code_name(frame.name)}"
+            )
+        # An exception can implement its own truth test, which may raise.
+        if current.__cause__ is not None:
+            current = current.__cause__
+        elif current.__suppress_context__:
+            current = None
+        else:
+            current = current.__context__
+        if current is not None:
+            lines.append("while handling:")
+
     return lines
 
 
@@ -94,22 +148,45 @@ def run(
     output.
     """
     try:
-        status = main(arguments)
-    except SystemExit as error:
-        # A dependency can raise SystemExit with patient text or a file path.
-        # Treat it as untrusted just like every other exception message.
-        if error.code is not None and not isinstance(error.code, int):
-            print(
-                "Command refused; message withheld.",
-                file=report or sys.stdout,
-                flush=True,
-            )
-            return 1
-        return 0 if error.code is None else int(error.code)
+        try:
+            return exit_status(main(arguments))
+        except SystemExit as error:
+            # A dependency can raise SystemExit with patient text or a file path.
+            # Treat it as untrusted just like every other exception message.
+            if error.code is None or isinstance(error.code, int):
+                return exit_status(error.code)
+        _report(["Command refused; message withheld."], report)
+        return 1
     except BaseException as error:  # pylint: disable = broad-exception-caught
-        print("\n".join(describe(error)), file=report or sys.stdout, flush=True)
+        _ignore_interrupts()
+        try:
+            lines = describe(error)
+        except BaseException:  # pylint: disable = broad-exception-caught
+            # A metaclass or property on the exception can raise private text.
+            lines = ["Command crashed; details withheld."]
+        _report(lines, report)
         return CRASHED
-    return 0 if status is None else int(status)
+
+
+def _ignore_interrupts() -> None:
+    """Keep a second interrupt from ending the report of the first exception.
+
+    Python would print both, with their messages.
+    """
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+def _report(lines: Sequence[str], report: TextIO | None) -> None:
+    """Print ``lines``, or nothing if the stream can't be written.
+
+    An error raised here would carry the withheld exception as its context,
+    and Python would print both.
+    """
+    try:
+        print("\n".join(lines), file=report or sys.stdout, flush=True)
+    except BaseException:  # pylint: disable = broad-exception-caught
+        pass
 
 
 def private_stdout(path: str) -> TextIO:
@@ -148,10 +225,12 @@ def _main(argv: Sequence[str]) -> int:
         raise SystemExit(
             "usage: run_redacted.py [--private-stdout <file>] <module> [arguments...]"
         )
-    # A module can refuse during import, before its main function is available.
-    return run(
-        lambda args: importlib.import_module(argv[0]).main(args), argv[1:], report
-    )
+
+    def module_main(arguments: Sequence[str]) -> int | None:
+        # Module initialisation can fail with the same private values as main.
+        return importlib.import_module(argv[0]).main(arguments)
+
+    return run(module_main, argv[1:], report)
 
 
 if __name__ == "__main__":
