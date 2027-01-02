@@ -102,6 +102,8 @@ class DicomSender(DicomConnectBase):
         TypeError
             Raised if any of the dcm_files are not of type str, pathlib.Path or
             pydicom.Dataset
+        RuntimeError
+            Raised if the association ends before every object is sent.
         """
         transfer_syntax = [pydicom.uid.ImplicitVRLittleEndian]
 
@@ -132,6 +134,9 @@ class DicomSender(DicomConnectBase):
                             "it were not sent. Check the receiver before you send "
                             "an earlier one again.",
                             number,
+                        )
+                        raise RuntimeError(
+                            "The DICOM association ended before every object was sent."
                         )
                     logging.debug("Sending DICOM object %d", number)
                     with redacted_pydicom_diagnostics():
@@ -187,7 +192,9 @@ def send_cli(args):
     # Send the files
     statuses = dicom_sender.send(dcm_file_paths)
     if dcm_file_paths and not statuses:
-        logging.error("The receiver refused storage. No files were sent.")
+        logging.error(
+            "Could not establish a DICOM storage association. No files were sent."
+        )
         sys.exit(1)
     # Without a known final status, the receiver may have stored the object.
     stored = [_was_stored(response) for response in statuses]

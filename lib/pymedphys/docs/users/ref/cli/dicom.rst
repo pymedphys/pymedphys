@@ -63,8 +63,8 @@ with C-ECHO on a separate connection before reading the files. If
 verification fails, check the host, port, and AE title and confirm that the peer accepts
 C-ECHO. Only status ``0x0000`` allows the command to proceed. The command
 exits with status 1 if verification fails, an input isn't a DICOM file, the
-receiver refuses storage, or the receiver doesn't confirm that it stored
-every object. Check the receiver even if the command succeeds. A successful
+storage connection can't be made or ends early, or the receiver refuses an
+object or doesn't confirm that it stored it. Check the receiver even if the command succeeds. A successful
 echo does not authenticate the destination or guarantee storage. Python
 calls to ``DicomSender.send`` still negotiate storage directly.
 
