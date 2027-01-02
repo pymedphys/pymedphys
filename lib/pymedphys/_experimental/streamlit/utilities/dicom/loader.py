@@ -111,6 +111,8 @@ def dicom_file_loader(
                 # them all here, where an error that quotes one is withheld.
                 for _ in dataset.iterall():
                     pass
+                for _ in getattr(dataset, "file_meta", ()):
+                    pass
         except Exception as error:  # pylint: disable = broad-exception-caught
             # Record only the exception class, never the uploaded filename,
             # exception text, or traceback, which may contain patient details.

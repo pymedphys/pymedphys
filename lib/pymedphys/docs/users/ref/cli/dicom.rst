@@ -65,8 +65,9 @@ keep track of the order of your input files. A status other than
 ``0x0000`` is a warning. Use ``--verbose`` before ``dicom`` to see
 successful transfers too. A file that isn't DICOM is identified by its
 position. Any other error ends the command and is reported by its type
-alone. The listener refuses an object that it can't decode, or that lacks
-an identifier it needs, with status ``0xC211``.
+alone. The listener refuses an object that lacks an identifier it needs, or
+has one that it can't decode, with status ``0xC211``. It stores other values
+as they arrive and doesn't check them.
 
 The ``dicom send`` and ``dicom listen`` commands leave an object's
 identifiers and other values out of their own messages, and out of those

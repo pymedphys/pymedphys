@@ -195,7 +195,11 @@ class DicomListener(DicomConnectBase):
         return status
 
     def _store(self, event):
-        dataset = event.dataset
+        received = event.dataset
+        # Reading an identifier decodes it, and a decoded element is encoded
+        # again when it's written. Read them from a copy, which shares the
+        # received bytes, so that the file holds what arrived.
+        dataset = copy.deepcopy(received)
 
         try:
             mode_prefix = DICOM_SOP_CLASS_NAMES_MODE_PREFIXES[dataset.SOPClassUID.name]
@@ -238,13 +242,13 @@ class DicomListener(DicomConnectBase):
             is_implicit_VR=transfer_syntax.is_implicit_VR,
             is_little_endian=transfer_syntax.is_little_endian,
         )
-        file_ds.update(dataset)
+        file_ds.update(received)
         # Write undecoded elements as they arrived. Encoding them again would
         # replace any text that the character set can't decode.
         file_ds.set_original_encoding(
             transfer_syntax.is_implicit_VR,
             transfer_syntax.is_little_endian,
-            dataset.original_character_set,
+            received.original_character_set,
         )
 
         # Close a complete private file before making it visible at its
