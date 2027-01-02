@@ -15,6 +15,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import copy
 import logging
 import os
 import pathlib
@@ -238,6 +239,13 @@ class DicomListener(DicomConnectBase):
             is_little_endian=transfer_syntax.is_little_endian,
         )
         file_ds.update(dataset)
+        # Write undecoded elements as they arrived. Encoding them again would
+        # replace any text that the character set can't decode.
+        file_ds.set_original_encoding(
+            transfer_syntax.is_implicit_VR,
+            transfer_syntax.is_little_endian,
+            dataset.original_character_set,
+        )
 
         # Close a complete private file before making it visible at its
         # destination. The context removes the staging name even on failure.
@@ -276,7 +284,16 @@ class DicomListener(DicomConnectBase):
             if not filepath.is_file():
                 raise ValueError("Expected a regular DICOM file.")
             existing_ds = pydicom.dcmread(filepath)
-            if existing_ds.to_json() == dataset.to_json():
+            existing_json = existing_ds.to_json()
+            # Comparing decodes every element, and a decoded element is written
+            # back as it was decoded. Keep the received bytes for storage.
+            received_json = copy.deepcopy(dataset).to_json()
+            # Text that its character set can't decode reads as U+FFFD, which
+            # JSON escapes. Two different texts could then look the same.
+            if (
+                existing_json == received_json
+                and r"\ufffd" not in existing_json.lower()
+            ):
                 stored_meta = existing_ds.file_meta
                 if (
                     stored_meta.get("MediaStorageSOPClassUID") != dataset.SOPClassUID

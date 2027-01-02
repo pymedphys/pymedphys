@@ -14,6 +14,7 @@
 
 # pylint: disable=no-member
 
+import io
 import pathlib
 import types
 
@@ -96,3 +97,28 @@ def test_listener_resolves_only_folders_that_exist(tmp_path, monkeypatch):
         assert listener.on_c_store(event).Status == 0
     assert len(list(tmp_path.rglob("orphan/*"))) == 1
     assert not missing
+
+
+@pytest.mark.pydicom
+def test_receiver_keeps_texts_that_cannot_be_decoded(tmp_path):
+    # Neither value is valid UTF-8, and both read as the same text.
+    listener = DicomListener(storage_directory=tmp_path)
+    values = (b"A\xffBC", b"A\xfeBC")
+    for value in values:
+        plan = _rt_plan("1.2.5", "ABCD")
+        plan.SpecificCharacterSet = "ISO_IR 192"
+        contents = pydicom.filebase.DicomBytesIO()
+        contents.is_implicit_VR, contents.is_little_endian = False, True
+        pydicom.filewriter.write_dataset(contents, plan)
+        received = io.BytesIO(contents.getvalue().replace(b"ABCD", value))
+        event = types.SimpleNamespace(
+            dataset=pydicom.filereader.read_dataset(received, False, True),
+            context=types.SimpleNamespace(
+                transfer_syntax=pydicom.uid.ExplicitVRLittleEndian
+            ),
+        )
+        assert listener.on_c_store(event).Status == 0
+
+    stored = [path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()]
+    assert len(stored) == 2
+    assert all(any(value in contents for contents in stored) for value in values)
