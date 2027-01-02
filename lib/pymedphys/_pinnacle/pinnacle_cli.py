@@ -210,7 +210,7 @@ def _export_cli(args, scratch):
 
     # Set the Trial if it was given
     if trial is not None:
-        count = sum(item["Name"] == trial for item in plan.trials)
+        count = sum(item.get("Name") == trial for item in plan.trials)
         if not count:
             logger.error(
                 "No Trial: %s found in Plan: %s. Nothing was exported.",

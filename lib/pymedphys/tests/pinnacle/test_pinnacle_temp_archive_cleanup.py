@@ -206,7 +206,8 @@ def test_trial_selection_by_name(
     args.output_directory = str(tmp_path / "output")
     args.modality = ["RTSTRUCT"]
     args.trial = requested
-    trials = [{"Name": name} for name in names]
+    # The reader can lose the name of a trial that contains a brace.
+    trials = [*({"Name": name} for name in names), {}]
     exported = []
 
     class MockPinnacle:
