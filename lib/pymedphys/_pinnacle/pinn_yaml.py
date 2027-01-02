@@ -74,6 +74,11 @@ def pinn_to_dict(filename):
     return result
 
 
+def _quote(value):
+    """Quote a value so that YAML reads it as the same text."""
+    return "'" + value.replace("'", "''") + "'"
+
+
 def convert_to_yaml(data):
     out = ""
     listIndents = []
@@ -117,6 +122,14 @@ def convert_to_yaml(data):
 
         # Remove semicolons at end of lines
         line = re.sub(";$", "", line)
+
+        # A plan's folder is named by its identifier as written. Unquoted, YAML
+        # would read 010 as the number 8 and 1. as 1.0.
+        line = re.sub(
+            r"^(\s*(?:- )?PlanID\s+:\s+)([^\s\"'].*?)\s*$",
+            lambda match: f"{match[1]}{_quote(match[2])}\n",
+            line,
+        )
 
         out += "" + line
         c += 1

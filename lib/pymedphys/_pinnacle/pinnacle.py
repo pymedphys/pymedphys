@@ -186,9 +186,10 @@ class PinnacleExport:
                 plan_id = "" if raw_id is None else str(raw_id)
                 invalid_characters = {"/", "\\", ":", "*", "?", '"', "<", ">", "|"}
                 if (
-                    # The reader turns an unquoted 1. into 1.0, which names
-                    # another folder.
-                    isinstance(raw_id, (bool, float))
+                    # The reader keeps identifiers as text. Pinnacle writes
+                    # whole numbers counted from 0.
+                    isinstance(raw_id, bool)
+                    or not isinstance(raw_id, (int, str))
                     or not plan_id
                     or plan_id.endswith((" ", "."))
                     or any(

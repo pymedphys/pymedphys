@@ -55,6 +55,8 @@ def _export(tmp_path, plan_ids, monkeypatch):
         "1.",
         1.0,
         True,
+        ["1"],
+        {"1": 1},
         "1 ",
         " ",
         "N\n1",
@@ -83,6 +85,56 @@ def test_pinnacle_export_rejects_unsafe_plan_id_before_opening_files(
         _ = export.plans
     assert str(error.value) == "Unsafe Pinnacle plan identifier"
     assert not constructed
+
+
+def _write_patient_file(tmp_path, *identifiers):
+    plans = "".join(
+        f'  Plan ={{\n    PlanID = {item};\n    PlanName = "P";\n  }};\n'
+        for item in identifiers
+    )
+    (tmp_path / "Patient").write_text(
+        'LastName = "Synthetic";\nFirstName = "Example";\nMiddleName = "";\n'
+        f'DateOfBirth = "2000-01-01";\nPlanList ={{\n{plans}}};\n',
+        encoding="latin-1",
+    )
+    with pytest.warns(UserWarning, match="research purposes only"):
+        return pinnacle.PinnacleExport(
+            str(tmp_path), logger=logging.getLogger("pinnacle-plan-path-test")
+        )
+
+
+@pytest.mark.parametrize(
+    "written, folder",
+    # Pinnacle writes 0, 1, 2, and so on. YAML alone reads 010 as 8.
+    [("0", "0"), ("12", "12"), ("010", "010"), ('"010"', "010"), ("1:30", None)],
+)
+def test_folder_uses_the_identifier_as_the_patient_file_writes_it(
+    tmp_path, monkeypatch, written, folder
+):
+    paths = []
+    monkeypatch.setattr(
+        pinnacle, "PinnaclePlan", lambda _export, path, _plan: paths.append(path)
+    )
+    export = _write_patient_file(tmp_path, "7", written)
+    if folder is None:
+        with pytest.raises(ValueError, match="^Unsafe Pinnacle plan identifier$"):
+            _ = export.plans
+        assert not paths
+    else:
+        assert export.plans == [None, None]
+        assert paths == [str(tmp_path / "Plan_7"), str(tmp_path / f"Plan_{folder}")]
+
+
+@pytest.mark.parametrize("identifiers", [("1.", "2"), ("[1]/x", "2"), ("3", '"3"')])
+def test_patient_file_with_unusable_identifiers_stops_before_any_plan(
+    tmp_path, monkeypatch, identifiers
+):
+    construct = mock.Mock()
+    monkeypatch.setattr(pinnacle, "PinnaclePlan", construct)
+    export = _write_patient_file(tmp_path, *identifiers)
+    with pytest.raises(ValueError, match="Pinnacle plan identifier$"):
+        _ = export.plans
+    construct.assert_not_called()
 
 
 @pytest.mark.parametrize("plan_ids", ([1, "1"], ["A", "2", "a"]))

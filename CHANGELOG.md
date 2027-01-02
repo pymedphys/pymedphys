@@ -722,7 +722,8 @@ stored as zeros count towards the mean.
 - **Pinnacle plan folders.** Listing and export now check every plan
   identifier before loading any plans. Invalid names, including names
   ending in a space or period, duplicate identifiers, and linked
-  `Plan_<id>` directories can stop processing. Use a complete, trusted copy with ordinary plan
+  `Plan_<id>` directories can stop processing. The folder name keeps the
+  identifier exactly as the patient file writes it. Use a complete, trusted copy with ordinary plan
   directories. If an earlier export used an unexpected folder, verify
   the selected plan against the original before reusing it.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804)
