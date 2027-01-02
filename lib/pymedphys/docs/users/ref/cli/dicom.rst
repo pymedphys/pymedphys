@@ -38,6 +38,13 @@ When pydicom's dataset JSON matches, the listener checks the stored media
 storage SOP class and instance UIDs. It refuses the transfer if either is
 missing or inconsistent. Check the stored file before retrying.
 
+The listener writes each value that it hasn't decoded as it arrived. It
+still writes its own file header, and can change padding or the order of
+elements, so the file isn't a copy of the whole byte stream. It decodes
+values to compare an object with a stored one. Text that its character set
+can't decode is never treated as a match. Decimal strings that differ only
+beyond double precision, in about the sixteenth digit, are.
+
 The listener keeps one copy when the datasets match and both transfer
 syntaxes use the same known native byte order. For example, a retransmission
 with explicit VR can keep the original implicit VR little-endian file.
