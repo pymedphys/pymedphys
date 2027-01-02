@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -992,24 +992,34 @@ class WorkflowContractTests(unittest.TestCase):
         # A missing package fails here, where pytest would only skip.
         self.assertIn('python -c "import anthropic, httpx2, streamlit, trio"\n', step)
         chat = "streamlit/test_mosaiq_claude_chat_security.py"
-        self.assertIn(
-            f"pytest -v lib/pymedphys/tests/claude lib/pymedphys/tests/{chat}\n",
-            step,
+        imports = "imports/test_optional_dependencies.py"
+        case = "test_modules_that_need_an_extra_import_with_it[ai]"
+        tests = "            lib/pymedphys/tests"
+        self.assertTrue(
+            step.endswith(
+                "uv run -- pytest -v \\\n"
+                f"{tests}/claude \\\n"
+                f"{tests}/{chat} \\\n"
+                f"            'lib/pymedphys/tests/{imports}::{case}'\n"
+            )
         )
         self.assertNotIn("continue-on-error", step)
-        # Every module that needs one of the packages is in that command.
-        tests = WORKFLOWS.parents[1] / "lib/pymedphys/tests"
-        needs = re.compile(
-            r"(?:importorskip\(\s*|for module in \([^)]*)\"(?:anthropic|trio)\""
-        )
+        # Each other module that names one of the packages in quotes, as a skip
+        # must, is in that command or works without them.
+        folder = WORKFLOWS.parents[1] / "lib/pymedphys/tests"
         found = {
-            path.relative_to(tests)
-            for path in tests.rglob("test_*.py")
-            if needs.search(path.read_text(encoding="utf-8"))
+            path.relative_to(folder).as_posix()
+            for path in folder.rglob("test_*.py")
+            if re.search(
+                r"[\"'](?:anthropic|httpx2|trio)[\"'.]",
+                path.read_text(encoding="utf-8"),
+            )
         }
-        elsewhere = {path.as_posix() for path in found if path.parts[0] != "claude"}
-        self.assertEqual(elsewhere, {chat})
-        self.assertTrue(len(found) > 1)
+        elsewhere = {name for name in found if not name.startswith("claude/")}
+        # This one replaces the packages to test the app's messages.
+        without_them = {"streamlit/test_ai_extra.py"}
+        self.assertEqual(elsewhere, {chat, imports} | without_them)
+        self.assertLess(elsewhere, found)
 
     def test_the_model_pin_check_reads_only_and_holds_no_secret(self):
         text = (WORKFLOWS / "text-detection-model-pins.yml").read_text(encoding="utf-8")
