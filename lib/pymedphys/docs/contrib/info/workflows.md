@@ -236,9 +236,11 @@ Static type checking for type safety.
     scripts cannot be part of the root project. Each run fails unless it
     checks every Python file in its tree, so a project that stops finding its
     files cannot pass silently. The job then runs the tests in
-    `lib/pymedphys/tests/claude` and the Claude Chat's tests in
-    `lib/pymedphys/tests/streamlit`. The unit-test jobs skip these because they
-    don't install the `ai` extra.
+    `lib/pymedphys/tests/claude`, the Claude Chat's tests in
+    `lib/pymedphys/tests/streamlit`, and the import check for the `ai`
+    extra's modules in `lib/pymedphys/tests/imports`. The unit-test jobs
+    don't install the `ai` extra, so they skip the tests there that need it.
+    The test of the live Anthropic API needs a key and is skipped here too.
 - Runs when the selector chooses the Python checks, even if pre-commit fails
 
 #### `unit-tests.yml`

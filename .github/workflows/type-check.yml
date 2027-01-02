@@ -58,12 +58,15 @@ jobs:
         continue-on-error: true
         run: uv run mypy lib/pymedphys
 
-      # The unit-test jobs install the tests extra alone, so they skip these
-      # modules. This is the one environment of every run that has the ai
+      # The unit-test jobs install the tests extra alone, so they skip the tests
+      # here that need the ai extra. This is the one environment of every run that has the ai
       # extra too. The import fails the step if a package is missing, where
       # pytest would skip the modules without failing.
       - name: Run the tests that need the ai extra
         if: ${{ !cancelled() }}
         run: |
           uv run -- python -c "import anthropic, httpx2, streamlit, trio"
-          uv run -- pytest -v lib/pymedphys/tests/claude lib/pymedphys/tests/streamlit/test_mosaiq_claude_chat_security.py
+          uv run -- pytest -v \
+            lib/pymedphys/tests/claude \
+            lib/pymedphys/tests/streamlit/test_mosaiq_claude_chat_security.py \
+            'lib/pymedphys/tests/imports/test_optional_dependencies.py::test_modules_that_need_an_extra_import_with_it[ai]'
