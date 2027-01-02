@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +15,11 @@
 # limitations under the License.
 
 
+import io
+import os
+import struct
+from typing import BinaryIO
+
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
 
@@ -24,6 +31,7 @@ from pymedphys._streamlit.apps.metersetmap import (
     _patient_pattern,
 )
 from pymedphys._streamlit.utilities import exceptions as _exceptions
+from pymedphys._streamlit.utilities import misc as st_misc
 from pymedphys._streamlit.utilities import mosaiq as st_mosaiq
 from pymedphys._trf.decode import header as _header
 from pymedphys._trf.decode import partition as _partition
@@ -185,9 +193,9 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
             )
             return {}
 
-        patient_id = st.text_input(
-            "Patient ID", patient_id, key=f"{key_namespace}_patient_id"
-        )
+        patient_id_key = f"{key_namespace}_patient_id"
+        st_misc.follow_default(patient_id_key, patient_id)
+        patient_id = st.text_input("Patient ID", key=patient_id_key)
         st.write(patient_id)
 
         try:
@@ -203,15 +211,18 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
         raw_timestamps = [
             "_".join(path.parent.name.split("_")[0:2]) for path in filepaths
         ]
-        timestamps = list(
-            pd.to_datetime(raw_timestamps, format="%Y-%m-%d_%H%M%S").astype(str)
+        recordings = _utilities.label_recordings(
+            raw_timestamps, filepaths, "%Y-%m-%d_%H%M%S"
         )
 
-        timestamp_filepath_map = dict(zip(timestamps, filepaths))
+        selected_trf_deliveries = _utilities.select_recordings(
+            "Select TRF delivery timestamp(s)",
+            recordings,
+            patient_id=patient_id,
+            key=f"{key_namespace}_trf_deliveries",
+        )
 
-        timestamps = sorted(timestamps, reverse=True)
-
-        if len(timestamps) == 0:
+        if not recordings:
             if patient_id != "":
                 st.write(
                     _exceptions.NoRecordsFound(
@@ -220,20 +231,8 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
                 )
             return {"patient_id": patient_id}
 
-        if len(timestamps) == 1:
-            default_timestamp = timestamps[0]
-        else:
-            default_timestamp = []
-
-        selected_trf_deliveries = st.multiselect(
-            "Select TRF delivery timestamp(s)",
-            timestamps,
-            default=default_timestamp,
-            key=f"{key_namespace}_trf_deliveries",
-        )
-
         if not selected_trf_deliveries:
-            return {}
+            return {"patient_id": patient_id}
 
         st.write(
             """
@@ -241,9 +240,7 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
             """
         )
 
-        selected_files = [
-            timestamp_filepath_map[timestamp] for timestamp in selected_trf_deliveries
-        ]
+        selected_files = [recordings[selected] for selected in selected_trf_deliveries]
         st.write([str(path.resolve()) for path in selected_files])
 
         data_paths = selected_files
@@ -257,28 +254,27 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
     )
 
     headers = []
-    tables = []
+    deliveries = []
     digests = []
-    for path_or_binary in selected_files:
+    for number, path_or_binary in enumerate(selected_files, start=1):
         try:
-            path_or_binary.seek(0)
-        except AttributeError:
-            pass
-
-        header, table, digest = _read_trf(path_or_binary)
+            header, delivery, digest = _load_trf(path_or_binary)
+        except _TrfInputError as error:
+            st.error(
+                f"Cannot load TRF file {number} in this selection. {error}. "
+                "Check the original log and reselect complete recordings "
+                "of up to 512 MiB each. Keep all parts of the fraction together."
+            )
+            st.stop()
+        deliveries.append(delivery)
         digests.append(digest)
         headers.append(header)
-        tables.append(table)
 
     headers = pd.concat(headers)
     headers.reset_index(inplace=True)
     headers.drop("index", axis=1, inplace=True)
 
     st.write(headers)
-
-    deliveries = _deliveries.cached_deliveries_loading(
-        tables, _deliveries.delivery_from_trf
-    )
 
     identifier = _deliveries.recording_label("TRF", digests)
 
@@ -294,21 +290,99 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
     }
 
 
-def _read_trf(path_or_binary):
+# At 25 Hz four hours of version 4 samples with 351 four-byte fields
+# and an eight-byte timestamp take about 485 MiB, before the header.
+# This per-file input limit excludes decoded tables and other selections.
+MAX_TRF_INPUT_BYTES = 512 * 1024 * 1024
+_READ_CHUNK_BYTES = 64 * 1024
+
+
+class _TrfInputError(ValueError):
+    """A selected recording could not be read in full."""
+
+
+def _read_limited_trf_bytes(path_or_binary) -> bytes:
     try:
-        path_or_binary.seek(0)
-        trf_contents = path_or_binary.read()
-    except AttributeError:
-        with open(path_or_binary, "rb") as f:
-            trf_contents = f.read()
+        if hasattr(path_or_binary, "seek"):
+            path_or_binary.seek(0)
+            return _read_stream(path_or_binary)
+        with open(path_or_binary, "rb", buffering=0) as stream:
+            before = _size_and_time(stream)
+            contents = _read_stream(stream)
+            # Another program can still be copying or rewriting the file.
+            changed = _size_and_time(stream) != before
+        if changed:
+            raise _TrfInputError("The file changed while it was read")
+        return contents
+    except _TrfInputError:
+        raise
+    except (OSError, ValueError):
+        raise _TrfInputError("Cannot read this recording") from None
+    except MemoryError:
+        raise _TrfInputError("The server doesn't have enough memory") from None
 
-    trf_header_contents, trf_table_contents = _partition.split_into_header_table(
-        trf_contents
-    )
 
-    header = _header.decode_header(trf_header_contents)
-    header_dataframe = pd.DataFrame([header], columns=_header.Header._fields)
+def _size_and_time(stream) -> tuple[int, int]:
+    status = os.fstat(stream.fileno())
+    return status.st_size, status.st_mtime_ns
 
-    table_dataframe = _table.decode_trf_table(trf_table_contents, header_dataframe)
+
+def _read_stream(stream: BinaryIO) -> bytes:
+    """Read to EOF, allowing one extra byte to detect overflow."""
+    with io.BytesIO() as contents:
+        while True:
+            remaining = MAX_TRF_INPUT_BYTES - contents.tell()
+            chunk = stream.read(min(_READ_CHUNK_BYTES, remaining + 1))
+            if not chunk:
+                return contents.getvalue()
+            if len(chunk) > remaining:
+                raise _TrfInputError("TRF logfile exceeds the allowed input size")
+            contents.write(chunk)
+
+
+def _delivery_from_table(table):
+    try:
+        return _deliveries.delivery_from_trf(table)
+    except (ValueError, LookupError, TypeError, ArithmeticError, AttributeError):
+        raise _TrfInputError("The file is damaged or isn't a TRF logfile") from None
+    except MemoryError:
+        raise _TrfInputError("The server doesn't have enough memory") from None
+
+
+def _load_trf(path_or_binary):
+    # The decoded table can be much larger than the file. It goes when this
+    # returns, before the next file is read.
+    header, table, digest = _read_trf(path_or_binary)
+    return header, _delivery_from_table(table), digest
+
+
+def _read_trf(path_or_binary):
+    # Read the current contents on every selection. Keep the full decoded
+    # header and table out of process-wide caches.
+    trf_contents = _read_limited_trf_bytes(path_or_binary)
+
+    try:
+        trf_header_contents, trf_table_contents = _partition.split_into_header_table(
+            trf_contents
+        )
+
+        header = _header.decode_header(trf_header_contents)
+        header_dataframe = pd.DataFrame([header], columns=_header.Header._fields)
+
+        # The decoder refuses a table that ends partway through a row too, but
+        # with its own message, and it accepts a file without rows.
+        row_length = _table.row_length(header.version, header.item_parts_length)
+        if not row_length:
+            raise ValueError("The header lists no columns")
+        if not trf_table_contents or len(trf_table_contents) % row_length:
+            raise _TrfInputError("The file is incomplete")
+
+        table_dataframe = _table.decode_trf_table(trf_table_contents, header_dataframe)
+    except _TrfInputError:
+        raise
+    except (ValueError, LookupError, TypeError, OverflowError, struct.error):
+        raise _TrfInputError("The file is damaged or isn't a TRF logfile") from None
+    except MemoryError:
+        raise _TrfInputError("The server doesn't have enough memory") from None
 
     return header_dataframe, table_dataframe, _deliveries.recording_digest(trf_contents)

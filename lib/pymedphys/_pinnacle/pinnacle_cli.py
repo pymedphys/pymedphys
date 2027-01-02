@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -39,6 +39,7 @@
 # SOFTWARE.
 
 
+import contextlib
 import logging
 import os
 import sys
@@ -47,7 +48,7 @@ import tempfile
 from pathlib import Path
 
 from .image import _preflight_image, _safe_dicom_export_path
-from .pinnacle import PinnacleExport
+from .pinnacle import PinnacleExport, _shown
 
 
 def extract_tar(archive_path, destination):
@@ -92,9 +93,13 @@ def extract_tar(archive_path, destination):
 
 
 def export_cli(args):
-    """
-    expose a cli to allow export of Pinnacle raw data to DICOM objects
-    """
+    """Export Pinnacle data and clean up the temporary TAR extraction on exit."""
+    with contextlib.ExitStack() as scratch:
+        return _export_cli(args, scratch)
+
+
+def _export_cli(args, scratch):
+    """Keep extracted files available until the command finishes."""
 
     output_directory = args.output_directory
     verbose = args.verbose
@@ -129,9 +134,11 @@ def export_cli(args):
     # If a TAR archive was supplied, extract it and determine the path
     # to the patient directory
     if os.path.isfile(input_path) and tarfile.is_tarfile(input_path):
-        tmp_dir = tempfile.mkdtemp()
+        tmp_dir = scratch.enter_context(
+            tempfile.TemporaryDirectory(prefix="pymedphys-pinnacle-")
+        )
 
-        logger.info("Extracting TAR archive to: %s", tmp_dir)
+        logger.info("Extracting the Pinnacle TAR archive.")
 
         extract_tar(input_path, tmp_dir)
 
@@ -163,7 +170,7 @@ def export_cli(args):
 
         input_path = pat_dirs[0]
 
-        logger.info("Using Patient directory: %s", input_path)
+        logger.info("Using the extracted Pinnacle patient directory.")
 
     # Create Pinnacle object given input path
     p = PinnacleExport(input_path, logger)
@@ -177,35 +184,50 @@ def export_cli(args):
 
     logger.info("Will export modalities: %s", modality)
 
-    # Check that the plan exists, if not select first plan
     plans = p.plans
-    plan = None
 
-    for pl in plans:
-        if pl.plan_info["PlanName"] == plan_name:
-            plan = pl
-
-    if not plan:
-        if plan_name:
-            logger.error("Plan not found (%s)", plan_name)
-            sys.exit()
-
-        # Select a default plan if user didn't pass in a plan name
+    if plan_name is not None:
+        # An empty name is a request too. A plan without a name never matches it.
+        matches = [pl for pl in plans if pl.plan_info.get("PlanName") == plan_name]
+        if not matches:
+            logger.error("Plan not found (%s). Nothing was exported.", plan_name)
+            sys.exit(1)
+        if len(matches) > 1:
+            logger.error(
+                "%d plans have this name (%s). Nothing was exported. Export a copy "
+                "of the patient in which each plan has its own name.",
+                len(matches),
+                plan_name,
+            )
+            sys.exit(1)
+        plan = matches[0]
+    else:
         plan = plans[0]
         logger.warning(
             "No plan name supplied, selecting first plan: %s",
-            plan.plan_info["PlanName"],
+            _shown(plan.plan_info, "PlanName"),
         )
 
     # Set the Trial if it was given
-    if trial:
-        try:
-            plan.active_trial = trial
-        except KeyError:
+    if trial is not None:
+        count = sum(item.get("Name") == trial for item in plan.trials)
+        if not count:
             logger.error(
-                "No Trial: %s found in Plan: %s", trial, plan.plan_info["PlanName"]
+                "No Trial: %s found in Plan: %s. Nothing was exported.",
+                trial,
+                _shown(plan.plan_info, "PlanName"),
             )
-            sys.exit()
+            sys.exit(1)
+        if count > 1:
+            logger.error(
+                "%d trials in Plan: %s have this name (%s). Nothing was exported. "
+                "Export a copy of the patient in which each trial has its own name.",
+                count,
+                _shown(plan.plan_info, "PlanName"),
+                trial,
+            )
+            sys.exit(1)
+        plan.active_trial = trial
 
     # If we got up to here, we are exporting something, so make sure the
     #  output_directory was specified

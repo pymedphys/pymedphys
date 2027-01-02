@@ -17,6 +17,7 @@
 # pylint: disable = redefined-outer-name
 
 import pathlib
+import sys
 from typing import Iterator
 
 import pytest
@@ -32,6 +33,20 @@ from . import apptest_utilities as utl
 from ..dicom.conftest import (  # pylint: disable = unused-import
     fixture_pydicom_behaviour,
 )
+
+
+@pytest.fixture(autouse=True)
+def restore_main_after_app_test() -> Iterator[None]:
+    """Keep later multiprocessing workers from running the last app.
+
+    Streamlit installs the app as ``__main__``. A worker that imports that
+    script at startup has none of the session state supplied by the test.
+    """
+    original_main = sys.modules["__main__"]
+    try:
+        yield
+    finally:
+        sys.modules["__main__"] = original_main
 
 
 @pytest.fixture(scope="session", autouse=True)

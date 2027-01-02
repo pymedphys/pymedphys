@@ -1,3 +1,5 @@
+# Copyright (C) 2026-2027 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2024 Simon Biggs
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -15,6 +17,8 @@
 
 import json
 import os
+import re
+import uuid
 
 import httpx2
 import trio
@@ -31,16 +35,12 @@ from pymedphys._mosaiq.mock.utilities import SA_PASSWORD, SA_USER
 
 USER = "user"
 
-# The default Anthropic plan limits API keys to only being able to call the API twice at the same time.
-# Even this Mosaiq chat application tries to call the API up to 6 times concurrently (at least). This limiter
-# constant is utilised to make it so that client side the API is only ever called 2 times at once. This limiter
-# is not needed if your Anthropic plan does not have a max number of concurrent limit in place, and
-# if your plan is not limited this application will run and work much faster without this limiter in place.
+# Each session's client has its own HTTP connection pool, even with a shared key.
 ANTHROPIC_API_LIMIT = 2
 
 
 def main():
-    _key_handling()
+    anthropic_api_key = _key_handling()
 
     _initialise_state()
 
@@ -49,7 +49,15 @@ def main():
             create_db_with_tables_from_csv()
 
         anthropic_api_limit = int(
-            st.number_input("Anthropic API concurrency limit", value=2)
+            st.number_input(
+                "Anthropic connections per session",
+                min_value=1,
+                value=ANTHROPIC_API_LIMIT,
+                help=(
+                    "Limits this client's HTTP connections. Other sessions using "
+                    "the same key have separate pools and share the account quota."
+                ),
+            )
         )
 
         if st.button("Remove last message"):
@@ -87,7 +95,7 @@ def main():
 
     trio.run(
         recursively_append_message_responses,
-        _async_anthropic(anthropic_api_limit),
+        _async_anthropic(anthropic_api_limit, anthropic_api_key),
         _mosaiq_connection(),
         st.session_state.messages,
     )
@@ -95,11 +103,11 @@ def main():
     st.rerun()
 
 
-@st.cache_resource
-def _async_anthropic(anthropic_api_limit: int):
+@st.cache_resource(scope="session")
+def _async_anthropic(anthropic_api_limit: int, anthropic_api_key: str):
     limits = httpx2.Limits(max_connections=anthropic_api_limit)
     client = httpx2.AsyncClient(limits=limits)
-    return AsyncAnthropic(http_client=client, max_retries=10)
+    return AsyncAnthropic(api_key=anthropic_api_key, http_client=client, max_retries=10)
 
 
 @st.cache_resource
@@ -128,14 +136,28 @@ def _key_handling():
     anthropic_api_key = os.getenv("ANTHROPIC_API_KEY")
 
     if not anthropic_api_key:
-        anthropic_api_key = st.text_input("Anthropic API key", type="password")
-        os.environ["ANTHROPIC_API_KEY"] = anthropic_api_key
+        # Password widgets retain their values within the Streamlit session.
+        # Writing here to os.environ would expose this user's key to all sessions.
+        anthropic_api_key = st.text_input(
+            "Anthropic API key", type="password", key="anthropic_api_key"
+        )
     if not anthropic_api_key:
         st.write(
-            "To continue, please make sure the `ANTHROPIC_API_KEY`"
-            " environment variable is set"
+            "Enter a key for this session or ask the operator to configure "
+            "a shared key with `ANTHROPIC_API_KEY`."
         )
         st.stop()
+
+    # A copied key often ends with a space or a line break.
+    anthropic_api_key = anthropic_api_key.strip()
+    if not re.fullmatch(r"[!-~]+", anthropic_api_key):
+        st.error(
+            "The Anthropic API key contains a space or another character that a "
+            "key can't have. Copy the whole key again."
+        )
+        st.stop()
+
+    return anthropic_api_key
 
 
 def _transcript_downloads():
@@ -147,13 +169,18 @@ def _transcript_downloads():
     plain_text_transcript = "\n\n".join(transcript_items)
     raw_transcript = json.dumps(st.session_state.messages, indent=2)
 
+    # Streamlit identifies a large download by samples of its contents and its
+    # name, so give each chat's files their own names.
+    chat = st.session_state.setdefault("transcript_id", uuid.uuid4().hex)
     st.download_button(
         "Download plain text transcript",
         plain_text_transcript,
-        file_name="plain_text_transcript.txt",
+        file_name=f"plain_text_transcript_{chat}.txt",
     )
     st.download_button(
-        "Download raw transcript", raw_transcript, file_name="raw_api_transcript.json"
+        "Download raw transcript",
+        raw_transcript,
+        file_name=f"raw_api_transcript_{chat}.json",
     )
 
 

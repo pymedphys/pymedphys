@@ -237,7 +237,7 @@ def _load_file_upload_metersetmap():
     return app_test
 
 
-def open_field_plan(patient_name="SYNTHETIC^PLAN") -> bytes:
+def open_field_plan(patient_name="SYNTHETIC^PLAN", *, charset="ISO_IR 192") -> bytes:
     """A synthetic RT Plan file: one beam of 100 MU through a 100 mm x 100 mm field.
 
     It holds what ``Delivery.from_dicom`` reads, with the 80 leaf pair MLCX
@@ -255,7 +255,7 @@ def open_field_plan(patient_name="SYNTHETIC^PLAN") -> bytes:
             "SOPClassUID": pydicom.uid.RTPlanStorage,
             "SOPInstanceUID": pydicom.uid.generate_uid(),
             "PatientID": "SYNTHETIC",
-            "SpecificCharacterSet": "ISO_IR 192",
+            "SpecificCharacterSet": charset,
             "PatientName": patient_name,
             "RTPlanName": "OPEN FIELD",
             "FractionGroupSequence": [
@@ -319,6 +319,21 @@ def test_run_calculation_without_deliveries_asks_for_both():
 
     utl.widget(app_test.button, "Run Calculation").click().run()
 
+    _assert_calculation_asks_for(app_test, "reference or evaluation")
+
+
+def test_run_calculation_waits_after_a_run_that_the_click_interrupted():
+    app_test = _load_file_upload_metersetmap()
+    # The interrupted run selected a recording but never reached the button.
+    app_test.session_state["selected_by_default"] = True
+
+    utl.widget(app_test.button, "Run Calculation").click().run()
+    assert any(
+        "click Run Calculation again" in item for item in app_test.warning.values
+    )
+    assert not app_test.exception
+
+    utl.widget(app_test.button, "Run Calculation").click().run()
     _assert_calculation_asks_for(app_test, "reference or evaluation")
 
 

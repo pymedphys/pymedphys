@@ -235,7 +235,12 @@ Static type checking for type safety.
     dot-directories below its project root, whatever `exclude` says, so the
     scripts cannot be part of the root project. Each run fails unless it
     checks every Python file in its tree, so a project that stops finding its
-    files cannot pass silently.
+    files cannot pass silently. The job then runs the tests in
+    `lib/pymedphys/tests/claude`, the Claude Chat's tests in
+    `lib/pymedphys/tests/streamlit`, and the import check for the `ai`
+    extra's modules in `lib/pymedphys/tests/imports`. The unit-test jobs
+    don't install the `ai` extra, so they skip the tests there that need it.
+    The test of the live Anthropic API needs a key and is skipped here too.
 - Runs when the selector chooses the Python checks, even if pre-commit fails
 
 #### `unit-tests.yml`
@@ -748,8 +753,8 @@ Courtesy of the U.S. National Library of Medicine.
   that the check pins. Each listing page may contain up to 8 MiB of XML.
   The downloader checks all filenames before it downloads any files of
   that series. A rejected listing leaves no new folder for that series,
-  and a refused series can be retried on its own with the same
-  output directory. Use a fresh one after a partial download, or to
+  so a series whose listing was refused can be retried on its own with
+  the same output directory. Use a fresh one after a partial download, or to
   restart the whole set, since a series that is already there is refused.
   Its job can only read the repository
 - **Results**: the job summary shows `face-validation-vhp.md`, and the

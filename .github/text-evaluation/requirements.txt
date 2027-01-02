@@ -5,7 +5,7 @@
 # GitHub-hosted Ubuntu x86-64 runner with Python 3.14 takes, and installed
 # with --require-hashes --no-deps into the project's environment after it is
 # synced. None is listed in pyproject.toml, and only pyarrow is in uv.lock.
-# NumPy, which OpenCV and pyarrow need, comes from the lock.
+# NumPy comes from the lock and satisfies OpenCV's requirement.
 #
 # pyarrow reads IDC's index from idc-index-data's Parquet file (Apache-2.0);
 # its version and hash are the lock's own, where Streamlit pulls it in.

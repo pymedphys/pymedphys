@@ -1,4 +1,5 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -39,6 +40,7 @@
 # SOFTWARE.
 
 
+import datetime
 import logging
 import os
 import sys
@@ -51,6 +53,28 @@ from .pinnacle_plan import PinnaclePlan
 from .rtdose import convert_dose
 from .rtplan import convert_plan
 from .rtstruct import convert_struct
+
+
+def _is_date(text: str) -> bool:
+    """Whether a text is a date that DICOM can hold, such as 20200701."""
+    if len(text) != 8 or not (text.isascii() and text.isdigit()):
+        return False
+    try:
+        datetime.date(int(text[:4]), int(text[4:6]), int(text[6:]))
+    except ValueError:
+        return False
+    return True
+
+
+def _shown(item, key):
+    """Return a name for display, as distinct from a missing or empty one."""
+    missing, empty = "(no name)", '(empty name, "")'
+    name = item.get(key)
+    if name is None:
+        return missing
+    # Quote a name that reads like one of these two.
+    quoted = str(name).strip('"') in (missing, empty)
+    return empty if name == "" else f'"{name}"' if quoted else name
 
 
 class PinnacleExport:
@@ -135,7 +159,7 @@ class PinnacleExport:
             self._patient_info["FullName"] = f"{last_name}^{first_name}^{middle_name}^"
 
             # gets birthday string with numbers and dashes
-            dobstr = self._patient_info["DateOfBirth"]
+            dobstr = str(self._patient_info["DateOfBirth"])
             if "-" in dobstr:
                 dob_list = dobstr.split("-")
             elif "/" in dobstr:
@@ -149,6 +173,14 @@ class PinnacleExport:
                     num = f"0{num}"
                 dob = f"{dob}{num}"
 
+            # Pinnacle writes the year first. DICOM needs such a date, and the
+            # day and month of another one can't be told apart.
+            if dob and not _is_date(dob):
+                dob = ""
+                self.logger.warning(
+                    "The patient's birth date isn't written as year, month, and "
+                    "day, so it was left out."
+                )
             self._patient_info["DOB"] = dob
 
         return self._patient_info
@@ -160,16 +192,64 @@ class PinnacleExport:
         Returns
         -------
         plans : list
-            List of PinnaclePlan's available within the Pinnacle raw data in the path
-            configured.
+            Plans in the order recorded in the patient file. Plan paths
+            retain the supplied spelling of the patient directory.
+
+        Raises
+        ------
+        ValueError
+            If any plan identifier or directory is unsafe, or if two
+            identifiers are equal when case is ignored. All entries are
+            checked before creating the first plan, including when selecting
+            a single plan. Keep the source tree stable during use.
         """
 
         # Read patient info to populate patients plans
         if not self._plans:
-            self._plans = []
+            # PlanID originates in an exported patient file. Validate every
+            # directory name before instantiating a plan or reading plan data.
+            # A separator could make Plan_<id> traverse outside this patient.
+            root = os.path.realpath(self._path)
+            safe_plans = []
+            seen = set()
             for plan in self.patient_info["PlanList"]:
-                path_plan = os.path.join(self._path, f"Plan_{plan['PlanID']}")
-                self._plans.append(PinnaclePlan(self, path_plan, plan))
+                raw_id = plan.get("PlanID")
+                plan_id = "" if raw_id is None else str(raw_id)
+                invalid_characters = {"/", "\\", ":", "*", "?", '"', "<", ">", "|"}
+                if (
+                    # Pinnacle writes whole numbers counted from 0. The reader
+                    # keeps any other unquoted spelling as text.
+                    isinstance(raw_id, bool)
+                    or not isinstance(raw_id, (int, str))
+                    or not plan_id
+                    or plan_id.endswith((" ", "."))
+                    or any(
+                        character in invalid_characters or ord(character) < 32
+                        for character in plan_id
+                    )
+                ):
+                    raise ValueError("Unsafe Pinnacle plan identifier")
+                # Two entries would share one folder. Some filesystems also
+                # ignore case.
+                if plan_id.casefold() in seen:
+                    raise ValueError("Duplicate Pinnacle plan identifier")
+                seen.add(plan_id.casefold())
+                name = f"Plan_{plan_id}"
+                path_plan = os.path.join(self._path, name)
+                # Reject pre-existing symlink/junction aliases as well as
+                # traversal, even when the alias resolves to a sibling plan.
+                if (
+                    os.path.islink(path_plan)
+                    or os.path.isjunction(path_plan)
+                    or os.path.normcase(os.path.realpath(path_plan))
+                    != os.path.normcase(os.path.join(root, name))
+                ):
+                    raise ValueError("Unsafe Pinnacle plan directory")
+                safe_plans.append((plan, path_plan))
+
+            self._plans = [
+                PinnaclePlan(self, path_plan, plan) for plan, path_plan in safe_plans
+            ]
 
         return self._plans
 
@@ -371,15 +451,15 @@ class PinnacleExport:
         """Outputs all plans found in the Pinnacle data to the log."""
 
         for p in self.plans:
-            self.logger.info(p.plan_info["PlanName"])
+            self.logger.info(_shown(p.plan_info, "PlanName"))
 
     def log_trial_names(self):
         """Outputs all trials found in the Pinnacle data to the log."""
 
         for p in self.plans:
-            self.logger.info("### %s ###", p.plan_info["PlanName"])
+            self.logger.info("### %s ###", _shown(p.plan_info, "PlanName"))
             for t in p.trials:
-                self.logger.info("- %s", t["Name"])
+                self.logger.info("- %s", _shown(t, "Name"))
 
     def log_trial_names_in_plan(self, plan):
         """Outputs all trials found within a plan to the log.
@@ -390,7 +470,7 @@ class PinnacleExport:
                 The plan for which to log the trials.
         """
 
-        self.logger.info("### %s ###", plan.plan_info["PlanName"])
+        self.logger.info("### %s ###", _shown(plan.plan_info, "PlanName"))
         self.logger.info(plan.path)
         for trial in plan.trials:
-            self.logger.info("- %s", trial["Name"])
+            self.logger.info("- %s", _shown(trial, "Name"))

@@ -15,22 +15,20 @@
 
 import collections
 import datetime
-import lzma
 
 from pymedphys._imports import altair as alt
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
 
+from pymedphys._icom.archive import read_icom_archive
+
 import pymedphys._icom.delivery as pmp_icom_delivery
 import pymedphys._icom.extract as pmp_icom_extract
 
 
 def read_icom_log(filepath):
-    with lzma.open(filepath, "r") as f:
-        icom_stream = f.read()
-
-    return icom_stream
+    return read_icom_archive(filepath)
 
 
 def get_paths_by_date(icom_patients_directory, selected_date=None):
@@ -126,7 +124,7 @@ def _get_file_datetimes(icom_paths):
     return timestamps
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, scope="session")
 def _get_relevant_times(filepath):
     icom_datetime, meterset, machine_id = get_icom_datetimes_meterset_machine(filepath)
 
@@ -153,7 +151,7 @@ def _get_relevant_times(filepath):
     return machine_id, pd.Series(relevant_times, name="datetime")
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, scope="session")
 def get_icom_datetimes_meterset_machine(filepath):
     icom_stream = read_icom_log(filepath)
 
@@ -193,7 +191,7 @@ def _adjust_icom_datetime_to_remove_duplicates(icom_datetime):
 
 # TODO: Remove "allow_output_mutation" once determine what is causing
 # the issue here.
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, scope="session")
 def get_icom_dataset(filepath):
     icom_stream = read_icom_log(filepath)
     icom_data_points = pmp_icom_extract.get_data_points(icom_stream)

@@ -12,6 +12,14 @@ Elekta Binary Logfiles
 Before exporting CSV files
 --------------------------
 
+The ``to-csv`` command refuses a logfile that ends within its header or
+partway through a row, as an interrupted copy can. It names each file that it
+can't convert, converts the others, and then exits with status 1. The status is
+also 1 if a name or pattern matches no file. It can't recognise a file that is cut
+exactly after the header or between rows, so compare the monitor units with the
+original delivery record. Delete any CSV file that an earlier version wrote
+from a logfile that is now refused, as the command leaves it in place.
+
 Use a private output directory and give the exporting account permission
 to create and replace files there. Check the directory access control list
 on Windows. On POSIX, new and replaced CSV files are readable and writable
@@ -30,7 +38,9 @@ reading the pair. If a conversion fails, repeat it and check both files.
 
 Conversion progress can identify local files. Set
 ``PYMEDPHYS_REDACT_TRF_PATHS=1`` before conversion to omit paths from
-progress messages. Keep the CSV files and other diagnostics private.
+progress messages. A file that can't be converted is then named by its
+position instead, in the order given, with the matches of each wildcard
+sorted by name. Keep the CSV files and other diagnostics private.
 
 Before indexing logfiles
 ------------------------
@@ -74,7 +84,8 @@ After a failure, check what remains before you run the command again:
 - **A logfile could not be set aside.** Logfiles without a field label or a
   Mosaiq record, and those that cannot be read, move to separate folders. If
   a different file with the same name is already there, both files remain.
-  Rename one of them before retrying.
+  Rename one of them before retrying. If the same logfile is already there,
+  only the incoming copy is deleted.
 
 If the process is stopped abruptly, hidden temporary files ending in
 ``.tmp`` can also remain beside the index or the CSV files. On Windows

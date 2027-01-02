@@ -25,6 +25,8 @@ from pymedphys._utilities import patient as utl_patient
 
 
 def load_dicom_file_if_plan(filepath):
+    # Export files may be replaced under the same name as plans are revised.
+    # Never reuse a potentially stale, patient-bearing DICOM plan across sessions.
     dcm = pydicom.dcmread(str(filepath), force=True, stop_before_pixels=True)
     if dcm.get("SOPClassUID") == DICOM_PLAN_UID:
         return dcm
@@ -93,9 +95,9 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
         monaco_export_directory = dicom_export_locations[monaco_site]
         st.write(monaco_export_directory.resolve())
 
-        patient_id = st.text_input(
-            "Patient ID", patient_id, key=f"{key_namespace}_patient_id"
-        )
+        patient_id_key = f"{key_namespace}_patient_id"
+        st_misc.follow_default(patient_id_key, patient_id)
+        patient_id = st.text_input("Patient ID", key=patient_id_key)
 
         try:
             literal_patient_id = _patient_pattern.escape_patient_id(patient_id)
@@ -114,7 +116,7 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
             if dcm is not None:
                 dicom_plans[path.name] = dcm
 
-        dicom_plan_options = list(dicom_plans.keys())
+        dicom_plan_options = sorted(dicom_plans)
 
         if not dicom_plan_options:
             if not patient_id:
@@ -127,14 +129,15 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
             )
             return {"patient_id": patient_id}
 
-        if len(dicom_plan_options) == 1:
-            selected_plan = dicom_plan_options[0]
-        else:
-            selected_plan = st.radio(
-                "Select DICOM Plan",
-                dicom_plan_options,
-                key=f"{key_namespace}_select_monaco_export_plan",
-            )
+        selected_plan = st_misc.keep_choice(
+            "Select DICOM Plan",
+            dicom_plan_options,
+            key=f"{key_namespace}_select_monaco_export_plan",
+            basis=(str(monaco_export_directory), patient_id),
+            noun="DICOM plan",
+        )
+        if selected_plan is None:
+            return {"patient_id": patient_id}
 
         st.write(f"DICOM file being used: `{selected_plan}`")
 
@@ -160,7 +163,7 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
         )
     except AttributeError:
         st.write(_exceptions.WrongFileType("Does not appear to be a photon DICOM plan"))
-        return {}
+        return {"patient_id": patient_id}
     except ValueError as e:
         st.warning(
             """While extracting the delivery information out of the
@@ -173,7 +176,7 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
 
     if not deliveries_all_fractions:
         st.warning("No treatment deliveries were found in the uploaded plan.")
-        return {}
+        return {"patient_id": patient_id}
 
     fraction_groups = list(deliveries_all_fractions.keys())
     if len(fraction_groups) == 1:
@@ -188,11 +191,16 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
                 fraction
             )
 
-        fraction_group_selection = st.radio(
+        fraction_group_options = list(fraction_group_choices)
+        fraction_group_selection = st_misc.keep_choice(
             "Select relevant perscription",
-            list(fraction_group_choices.keys()),
+            fraction_group_options,
             key=f"{key_namespace}_dicom_perscription_chooser",
+            basis=str(dicom_plan.get("SOPInstanceUID")),
+            noun="prescription",
         )
+        if fraction_group_selection is None:
+            return {"patient_id": patient_id}
 
         fraction_group_number = fraction_group_choices[fraction_group_selection]
         delivery = deliveries_all_fractions[fraction_group_number]

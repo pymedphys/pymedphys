@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -52,7 +52,16 @@ from pymedphys._pinnacle.pinnacle_exceptions import (
 from pymedphys._dicom.compat import format_decimal_string
 
 from ._geometry import _patient_position
-from ._metadata import _check_image_uids, _set_study_attributes, _series_uid
+from ._metadata import (
+    _check_image_uids,
+    _check_single_values,
+    _date_and_time,
+    _plan_label,
+    _plan_name,
+    _series_uid,
+    _set_description,
+    _set_study_attributes,
+)
 from .constants import (
     GImplementationClassUID,
     GTransferSyntaxUID,
@@ -68,6 +77,25 @@ from .rtdose import _normalise_beam, _read_beam_data
 
 def _positive(value) -> bool:
     return isinstance(value, (int, float)) and math.isfinite(value) and value > 0
+
+
+def _beam_machine(machines, beam: dict) -> dict:
+    """Return the beam's machine from a plan that has one machine or several.
+
+    The order of two records that differ must not decide the calibration.
+    """
+    if isinstance(machines, dict):
+        return machines
+    matches = [
+        machine
+        for machine in machines
+        if isinstance(machine, dict)
+        and beam["MachineNameAndVersion"]
+        == f"{machine.get('Name')}: {machine.get('VersionTimestamp')}"
+    ]
+    if not matches or any(machine != matches[0] for machine in matches):
+        raise ValueError("Missing or inconsistent Pinnacle machine calibration.")
+    return matches[0]
 
 
 def _calibrated_energy(machine: dict, beam: dict) -> float:
@@ -218,6 +246,7 @@ def _beam_meterset(plan, beam, machine):
 
 
 def _add_static_beam(plan, ds, beam, machine, number: int) -> int:
+    machine = _beam_machine(machine, beam)
     energy = _calibrated_energy(machine, beam)
     cp = _static_point(beam)
     devices = _aperture(machine, beam, cp)
@@ -342,15 +371,7 @@ def convert_plan(plan, export_path):
     ds.SOPClassUID = RTPlanSOPClassUID  # RT Plan Storage
     ds.SOPInstanceUID = planInstanceUID
 
-    datetimesplit = plan_info["ObjectVersion"]["WriteTimeStamp"].split()
-
-    # Read more accurate date from trial file if it is available
-    trial_info = plan.trial_info
-    if trial_info:
-        datetimesplit = trial_info["ObjectVersion"]["WriteTimeStamp"].split()
-
-    ds.StudyDate = datetimesplit[0].replace("-", "")
-    ds.StudyTime = datetimesplit[1].replace(":", "")
+    ds.StudyDate, ds.StudyTime = _date_and_time(plan)
     ds.AccessionNumber = ""
     ds.Modality = RTPLANModality
     ds.Manufacturer = Manufacturer
@@ -369,9 +390,10 @@ def convert_plan(plan, export_path):
     ds.FrameOfReferenceUID = image_info["FrameUID"]
     ds.PositionReferenceIndicator = ""
 
-    ds.RTPlanLabel = f"{plan.plan_info['PlanName']}.0"
-    ds.RTPlanName = plan.plan_info["PlanName"]
-    ds.RTPlanDescription = plan.pinnacle.patient_info["Comment"]
+    label = _plan_label(plan)
+    ds.RTPlanLabel = f"{label}.0"
+    ds.RTPlanName = _plan_name(plan, "LO") or label
+    _set_description(ds, "RTPlanDescription", plan)
     ds.RTPlanDate = ds.StudyDate
     ds.RTPlanTime = ds.StudyTime
 
@@ -406,4 +428,5 @@ def convert_plan(plan, export_path):
     group.NumberOfBeams = len(beam_list)
     group.NumberOfBrachyApplicationSetups = 0
     plan.logger.info("Creating RT Plan file.")
+    _check_single_values(ds)
     ds.save_as(os.path.join(export_path, RPfilename), enforce_file_format=True)

@@ -15,30 +15,28 @@
 # limitations under the License.
 
 
-def convert_patient_name_from_split(last_name, first_name):
+def convert_patient_name_from_split(last_name: object, first_name: object) -> str:
     patient_name = f"{str(last_name).upper()}, {str(first_name).lower().capitalize()}"
 
     return patient_name
 
 
-def convert_patient_name(original_patient_name):
-    original_patient_name = str(original_patient_name)
-
+def convert_patient_name(original_patient_name: object) -> str:
     # "=" separates the alphabetic, ideographic, and phonetic component groups
     # of a DICOM Person Name (DICOM PS3.5 Section 6.2.1.2). Only the
     # alphabetic group is split into names.
-    original_patient_name = original_patient_name.partition("=")[0]
+    return format_single_name(str(original_patient_name).partition("=")[0])
 
+
+def format_single_name(original_patient_name: str) -> str:
+    """Format one name, preserving literal equals signs in non-DICOM text."""
     if "^" in original_patient_name:
         patient_split = original_patient_name.split("^")
     elif ", " in original_patient_name:
         patient_split = original_patient_name.split(", ")
     else:
         raise ValueError(
-            "Expected input to be either "
-            "LASTNAME^FIRSTNAME or LASTNAME, FIRSTNAME. "
-            "Only the alphabetic component group of a DICOM Person Name, "
-            "before any '=', is used."
+            "Expected input to be either LASTNAME^FIRSTNAME or LASTNAME, FIRSTNAME."
         )
 
     # TODO: In the future it would be "nice" to handle multiple names here
@@ -50,13 +48,12 @@ def convert_patient_name(original_patient_name):
 NO_PATIENT_NAME_LABEL = "(no patient name)"
 
 
-def _has_family_or_given_name(group):
+def _has_family_or_given_name(group: str) -> bool:
     # A middle name, prefix, or suffix alone would format as just ", ".
-    separator = "^" if "^" in group else ", "
-    return any(part.strip() for part in group.split(separator, 2)[:2])
+    return any(part.strip() for part in group.split("^", 2)[:2])
 
 
-def convert_dicom_patient_name_for_display(person_name):
+def convert_dicom_patient_name_for_display(person_name: object) -> str:
     """Format a DICOM Person Name as a label, whatever component groups it has.
 
     Prefer the alphabetic group, including a family name on its own.
@@ -78,10 +75,11 @@ def convert_dicom_patient_name_for_display(person_name):
     """
     alphabetic, *other_groups = str(person_name).split("=")
     if _has_family_or_given_name(alphabetic):
-        try:
+        # Only a caret separates DICOM components. A comma and space can
+        # be part of the family name, even when there is no given name.
+        if "^" in alphabetic:
             return convert_patient_name(alphabetic)
-        except ValueError:
-            return alphabetic.strip().upper()
+        return alphabetic.strip().upper()
 
     groups = [group for group in other_groups if _has_family_or_given_name(group)]
     for group in groups:

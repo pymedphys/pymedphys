@@ -586,6 +586,25 @@ def test_directly_assigned_integer_positions_interpolate_without_wrapping():
     assert profile.get_y(0) == pytest.approx(100)
 
 
+def test_directly_assigned_integer_positions_match_floats():
+    positions = np.arange(-50, 51, 10)
+    dose = [0, 0, 50, 100, 101, 102, 103, 100, 50, 0, 0]
+    wide = Profile(x=positions.astype(float), y=dose)
+    narrow = Profile(x=np.arange(11), y=dose)
+    given = positions.astype(np.int8)
+    narrow.x = given
+    given[:] = 0  # the profile keeps its own copy
+    np.testing.assert_array_equal(narrow.x, positions)
+    np.testing.assert_array_equal((narrow - 100).x, positions - 100.0)
+    assert narrow.get_increment() == 10
+    for method in ("make_flipped", "make_normal_x", "make_symmetric", "make_centered"):
+        np.testing.assert_array_equal(
+            getattr(narrow, method)().x, getattr(wide, method)().x
+        )
+    target = wide - 10
+    np.testing.assert_array_equal(narrow.align_to(target).x, target.x)
+
+
 def test_narrow_integer_positions_shift_and_step_like_floats():
     dose = [0, 0, 50, 100, 100, 100, 100, 100, 100, 100, 100, 50, 0, 0]
     x = [-110, -105, -100, -95, -75, -70, -64, 64, 70, 75, 95, 100, 105, 110]
@@ -602,13 +621,23 @@ def test_narrow_integer_positions_shift_and_step_like_floats():
     np.testing.assert_array_equal((unsigned - 1).x, [-1, 0, 1])
 
 
-def test_narrow_integer_positions_normalise_and_align_like_floats():
+def test_narrow_integer_positions_normalise_like_floats():
     x = np.arange(60, 111, 5)
     dose = [0, 0, 50, 100, 101, 102, 103, 100, 50, 0, 0]
     narrow, wide = (Profile(x=x.astype(dtype), y=dose) for dtype in (np.int8, float))
     np.testing.assert_array_equal(narrow.make_normal_x().x, wide.make_normal_x().x)
-    target = wide - 5
-    np.testing.assert_allclose(narrow.align_to(target).x, wide.align_to(target).x)
+
+
+def test_narrow_integer_positions_align_to_the_shifted_target():
+    x = np.arange(-50, 51, 10)
+    dose = [0, 0, 50, 100, 101, 102, 103, 100, 50, 0, 0]
+    target = Profile(x=x - 10.0, y=dose)
+    aligned = Profile(x=x.astype(np.int8), y=dose).align_to(target)
+    # The search reaches 3 * 50, which is -106 in int8. The best match is
+    # the sum of the squared doses, without flipping.
+    assert np.dot(dose, dose) == 56214
+    np.testing.assert_array_equal(aligned.x, target.x)
+    np.testing.assert_array_equal(aligned.y, dose)
 
 
 @pytest.mark.parametrize("shift_cm", [0, -5], ids=["half-beam", "centred"])

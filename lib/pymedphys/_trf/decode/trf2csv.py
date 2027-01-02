@@ -20,6 +20,7 @@
 import logging
 import os
 import pathlib
+import sys
 import tempfile
 from contextlib import ExitStack, contextmanager
 from glob import glob
@@ -120,6 +121,8 @@ def trf2csv(trf_filepath, output_directory=None):
 
 
 def trf2csv_cli(args):
+    """Convert every file. The status is 1 if any was refused or not found."""
+    count = failed = missing = 0
     for glob_string in args.filepaths:
         glob_string = glob_string.replace("[", "<[>")
         glob_string = glob_string.replace("]", "<]>")
@@ -128,7 +131,31 @@ def trf2csv_cli(args):
         glob_string = glob_string.replace("<[>", "[[]")
         glob_string = glob_string.replace("<]>", "[]]")
 
-        filepaths = glob(glob_string)
+        filepaths = sorted(glob(glob_string))
+        missing += not filepaths
 
         for filepath in filepaths:
-            trf2csv(filepath)
+            count += 1
+            try:
+                trf2csv(filepath)
+            except (ValueError, LookupError, OSError) as error:
+                failed += 1
+                redact = _redact_progress_paths()
+                name = f"TRF file {count}" if redact else filepath
+                reason = str(error)
+                if not isinstance(error, ValueError):
+                    # The message of an OSError can hold the path.
+                    detail = "" if redact else f": {error}"
+                    reason = f"{type(error).__name__}{detail}"
+                logging.error("Could not convert %s: %s", name, reason)
+
+    if missing:
+        logging.error(
+            "No TRF files were found for %d of %d names or patterns.",
+            missing,
+            len(args.filepaths),
+        )
+    if failed:
+        logging.error("%d of %d TRF files were not converted.", failed, count)
+    if failed or missing:
+        sys.exit(1)

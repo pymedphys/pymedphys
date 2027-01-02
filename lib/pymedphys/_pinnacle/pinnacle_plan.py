@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2019 South Western Sydney Local Health District,
 # University of New South Wales
 
@@ -153,7 +153,8 @@ class PinnaclePlan:
         Returns
         -------
         machine_info : dict
-            Machine info read from 'plan.Pinnacle.Machines' file.
+            Machine info read from 'plan.Pinnacle.Machines' file, or a list of
+            these if the file holds several machines.
         """
 
         if not self._machine_info:
@@ -185,7 +186,7 @@ class PinnaclePlan:
                 self._trial_info = self._trials[0]
 
             self.logger.debug("Number of trials read: %s", len(self._trials))
-            self.logger.debug("Active Trial: %s", self._trial_info["Name"])
+            self.logger.debug("Active Trial: %s", self._trial_info.get("Name"))
 
         return self._trials
 
@@ -203,7 +204,7 @@ class PinnaclePlan:
     def active_trial(self, trial_name):
         if isinstance(trial_name, str):
             for trial in self.trials:
-                if trial["Name"] == trial_name:
+                if trial.get("Name") == trial_name:
                     if self._trial_info is not trial:
                         self._clear_uids()
                         self._trial_info = trial

@@ -17,7 +17,7 @@
 AAPM publishes the TG-263 structure names as an Excel 97-2003 workbook on its
 Radiation Oncology Nomenclature Resource Page. PyMedPhys does not include the
 workbook: :mod:`~pymedphys._nomenclature.tg263_published` downloads the pinned
-edition, :func:`read_spreadsheet` reads it or any other copy, and
+edition, :func:`read_spreadsheet` accepts workbooks up to 16 MiB, and
 :func:`to_json` writes it as JSON that records its source, the source file's
 SHA-256, and AAPM's attribution. :func:`load_json` reads that JSON back and
 rejects a file edited without updating its content digest.
@@ -158,7 +158,14 @@ def content_sha256(structures: Sequence[Mapping[str, object]]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def read_spreadsheet(path: pathlib.Path) -> Nomenclature:
+# The published sheet is small; provide generous headroom for local copies
+# while rejecting implausibly large or hostile workbook inputs before parsing.
+MAX_TG263_WORKBOOK_BYTES = 16 * 1024 * 1024
+
+
+def read_spreadsheet(
+    path: pathlib.Path, *, expected_sha256: str | None = None
+) -> Nomenclature:
     """Read a TG-263 Structure Spreadsheet.
 
     Parameters
@@ -166,6 +173,8 @@ def read_spreadsheet(path: pathlib.Path) -> Nomenclature:
     path : pathlib.Path
         An ``.xls`` workbook, such as the one AAPM publishes. Exactly one of
         its worksheets must have a "TG263-Primary Name" column.
+    expected_sha256 : str, optional
+        If supplied, verify the bytes against this digest before parsing.
 
     Returns
     -------
@@ -174,12 +183,21 @@ def read_spreadsheet(path: pathlib.Path) -> Nomenclature:
     Raises
     ------
     TG263Error
-        If the file is not a readable ``.xls`` workbook, if no worksheet or
-        more than one holds the nomenclature, if a cell holds a date, a
-        Boolean, or an error, or for any problem :func:`parse_sheet` rejects.
+        If the workbook exceeds 16 MiB, fails the digest check, or is
+        unreadable. Exactly one worksheet must hold the nomenclature.
+        Dates, Booleans, errors, and any problem :func:`parse_sheet`
+        rejects also raise this error.
     """
     path = pathlib.Path(path)
-    data = path.read_bytes()
+    # Unpinned local .xls files can be arbitrarily large or malformed. Cap
+    # them before xlrd parses their compound-document streams in memory.
+    with path.open("rb") as spreadsheet:
+        data = spreadsheet.read(MAX_TG263_WORKBOOK_BYTES + 1)
+    if len(data) > MAX_TG263_WORKBOOK_BYTES:
+        raise TG263Error("TG-263 spreadsheet exceeds the 16 MiB size limit")
+    digest = hashlib.sha256(data).hexdigest()
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise TG263Error("The workbook does not have the pinned SHA-256")
     try:
         book = xlrd.open_workbook(file_contents=data)
     except (xlrd.XLRDError, xlrd.compdoc.CompDocError) as error:
@@ -193,9 +211,7 @@ def read_spreadsheet(path: pathlib.Path) -> Nomenclature:
         for row in range(sheet.nrows)
     ]
     return Nomenclature(
-        source=Source(
-            file=path.name, sha256=hashlib.sha256(data).hexdigest(), sheet=sheet.name
-        ),
+        source=Source(file=path.name, sha256=digest, sheet=sheet.name),
         attribution=ATTRIBUTION,
         structures=parse_sheet(rows),
     )

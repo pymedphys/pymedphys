@@ -308,8 +308,12 @@ def test_failed_download_preserves_existing_target(tmp_path, monkeypatch, connec
     assert delays == ([] if connected else [2, 4, 8, 16])
 
 
-@pytest.mark.parametrize("fails_on_close", [True, False])
-def test_full_disk_is_reported_without_a_retry(tmp_path, monkeypatch, fails_on_close):
+@pytest.mark.parametrize(
+    ("fails_on_close", "interrupted"), [(False, False), (True, False), (True, True)]
+)
+def test_full_disk_is_reported_without_a_retry(
+    tmp_path, monkeypatch, fails_on_close, interrupted
+):
     path = tmp_path / "SYNTHETIC-PRIVATE.dcm"
 
     class FullDisk(io.BytesIO):
@@ -324,7 +328,13 @@ def test_full_disk_is_reported_without_a_retry(tmp_path, monkeypatch, fails_on_c
             if fails_on_close:
                 raise OSError(errno.ENOSPC, "No space left on device", str(path))
 
-    opened = mock.Mock(return_value=io.BytesIO(b"valid"))
+    # The transfer can fail as well. The disk's error is the useful one.
+    response = (
+        _response(b"Transfer-Encoding: chunked", b"5\r\nab")
+        if interrupted
+        else io.BytesIO(b"valid")
+    )
+    opened = mock.Mock(return_value=response)
     sleep = mock.Mock()
     monkeypatch.setattr(IDCMODULE.urllib.request, "urlopen", opened)
     monkeypatch.setattr(IDCMODULE.time, "sleep", sleep)

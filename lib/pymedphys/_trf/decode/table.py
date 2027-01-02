@@ -25,6 +25,15 @@ def decode_trf_table(trf_table_contents, header_table_contents):
     item_parts_length = header_table_contents["item_parts_length"].values[0].astype(int)
     item_parts = header_table_contents["item_parts"].values[0]
 
+    # A file ends partway through a row if a copy of it was interrupted. The
+    # rows that are there would give too few monitor units.
+    bytes_per_row = row_length(version, item_parts_length)
+    if bytes_per_row and len(trf_table_contents) % bytes_per_row:
+        raise ValueError(
+            "The TRF logfile is incomplete: it ends partway through a row. "
+            "Use a complete copy of the original file."
+        )
+
     decoded_rows, column_names = decode_rows(
         trf_table_contents, version, item_parts_length, item_parts
     )

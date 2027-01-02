@@ -43,13 +43,14 @@
 import logging
 import struct
 from pathlib import Path
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 from pymedphys._imports import numpy as np
 from pymedphys._imports import pydicom, pytest
 
 from pymedphys._pinnacle.image import convert_image
 from pymedphys._pinnacle.pinnacle_cli import export_cli
+from pymedphys._pinnacle.pinnacle_plan import PinnaclePlan
 from pymedphys.pinnacle import PinnacleExport
 from pymedphys.tests.dicom._synthetic_rtdose import ORIENTATIONS, voxel_positions
 from pymedphys.tests.dicom.conftest import (  # pylint: disable=unused-import
@@ -632,3 +633,301 @@ def test_cli_does_not_publish_a_set_when_the_dose_is_missing(tmp_path, monkeypat
     with pytest.raises(ValueError, match="requested RT Dose"):
         export_cli(_cli_args(output, "all", []))
     assert not list(output.iterdir())
+
+
+def _plan_with_structures(tmp_path):
+    plan = _static_plan(tmp_path)
+    (tmp_path / "plan.roi").write_text("")
+    plan.convert_point = MethodType(PinnaclePlan.convert_point, plan)
+    plan.points[0]["Color"] = "red"
+    plan.primary_image.image_header = {"patient_position": "HFS"}
+    plan.primary_image.image_info[0].update(
+        TablePosition=0, SeriesUID="1.2.3.9", InstanceUID="1.2.3.10"
+    )
+    return plan
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "name, label, long_name, description",
+    [
+        ("A = B", "A = B", "A = B", None),
+        # The RT Plan's label, with ".0", has up to 16 characters.
+        ("A plan nam {1}", "A plan nam {1}", "A plan nam {1}", None),
+        ("A plan name {1}", "Folder 7", "A plan name {1}", "A plan name {1}"),
+        ("N" * 64, "Folder 7", "N" * 64, "N" * 64),
+        ("N" * 65, "Folder 7", "Folder 7", "N" * 65),
+        ("N" * 1025, "Folder 7", "Folder 7", None),
+        # A label needs one value, which a backslash would split.
+        ("A\\B", "Folder 7", "Folder 7", "A\\B"),
+        ("A\tB", "Folder 7", "Folder 7", "A\tB"),
+        ("A\nB", "Folder 7", "Folder 7", "A\nB"),
+        ("A\x85B", "Folder 7", "Folder 7", None),
+        ("", "Folder 7", "Folder 7", None),
+        (" ", "Folder 7", "Folder 7", None),
+        (None, "Folder 7", "Folder 7", None),
+    ],
+)
+def test_saved_labels_fit_dicom(tmp_path, caplog, name, label, long_name, description):
+    plan = _plan_with_structures(tmp_path)
+    plan.plan_info["PlanID"] = 7
+    if name is None:
+        del plan.plan_info["PlanName"]
+    else:
+        plan.plan_info["PlanName"] = name
+
+    PinnacleExport.export_struct(plan, export_path=tmp_path)
+    PinnacleExport.export_plan(plan, tmp_path)
+
+    structures = pydicom.dcmread(next(tmp_path.glob("RS.*.dcm")))
+    saved = pydicom.dcmread(next(tmp_path.glob("RP.*.dcm")))
+    assert structures.StructureSetLabel == label
+    assert saved.RTPlanLabel == f"{label}.0"
+    assert saved.RTPlanName == long_name
+    assert structures.get("StructureSetDescription") == description
+    assert ("so the label is" in caplog.text) is (label != name)
+
+
+@pytest.mark.pydicom
+def test_a_label_from_the_folder_fits_dicom(tmp_path):
+    plan = _plan_with_structures(tmp_path)
+    plan.plan_info.update(PlanName="", PlanID=1234567)
+    PinnacleExport.export_plan(plan, tmp_path)
+    (path,) = tmp_path.glob("RP.*.dcm")
+    assert pydicom.dcmread(path).RTPlanLabel == "Folder 1234567.0"
+    assert len("Folder 1234567.0") == 16
+    path.unlink()
+
+    plan.plan_info["PlanID"] = 12345678
+    for export in (PinnacleExport.export_plan, PinnacleExport.export_struct):
+        with pytest.raises(ValueError, match="identifier is too long"):
+            export(plan, export_path=tmp_path)
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.pydicom
+def test_a_comment_over_several_lines_is_saved_on_one(tmp_path):
+    plan = _plan_with_structures(tmp_path)
+    plan.pinnacle.patient_info["Comment"] = "Synthetic \n\n comment\x85at\tend"
+    PinnacleExport.export_struct(plan, export_path=tmp_path)
+    PinnacleExport.export_plan(plan, tmp_path)
+    (structures,) = tmp_path.glob("RS.*.dcm")
+    (saved,) = tmp_path.glob("RP.*.dcm")
+    expected = "Synthetic comment at end"
+    assert pydicom.dcmread(structures).StudyDescription == expected
+    assert pydicom.dcmread(saved).RTPlanDescription == expected
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize("length", [64, 65, 1024, 1025])
+def test_a_long_comment_is_kept_where_dicom_can_hold_it(tmp_path, caplog, length):
+    plan = _plan_with_structures(tmp_path)
+    comment = plan.pinnacle.patient_info["Comment"] = "C" * length
+    PinnacleExport.export_struct(plan, export_path=tmp_path)
+    PinnacleExport.export_plan(plan, tmp_path)
+    (structures,) = tmp_path.glob("RS.*.dcm")
+    (saved,) = tmp_path.glob("RP.*.dcm")
+
+    for path, keyword, longest in (
+        (structures, "StudyDescription", 64),
+        (saved, "RTPlanDescription", 1024),
+    ):
+        fits = length <= longest
+        expected = comment if fits else None
+        assert pydicom.dcmread(path).get(keyword) == expected
+        warning = f"as the {keyword}, because it has more than {longest} characters"
+        assert (warning in caplog.text) is not fits
+    assert comment not in caplog.text
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "text, longest, fits",
+    [
+        ("TreatmentMachineName", 16, True),
+        ("TreatmentMachineName", 16, False),
+        ("PatientID", 64, True),
+        ("PatientID", 64, False),
+    ],
+)
+def test_a_text_longer_than_dicom_allows_is_refused(tmp_path, text, longest, fits):
+    plan = _plan_with_structures(tmp_path)
+    value = "N" * (longest if fits else longest + 1)
+    if text == "TreatmentMachineName":
+        plan.machine_info["Name"] = value
+        version = plan.machine_info["VersionTimestamp"]
+        (beam,) = plan.trial_info["BeamList"]
+        beam["MachineNameAndVersion"] = f"{value}: {version}"
+    else:
+        plan.pinnacle.patient_info["MedicalRecordNumber"] = value
+
+    if fits:
+        PinnacleExport.export_plan(plan, tmp_path)
+        (path,) = tmp_path.glob("RP.*.dcm")
+        saved = pydicom.dcmread(path)
+        holder = saved.BeamSequence[0] if text not in saved else saved
+        assert holder[text].value == value
+    else:
+        message = f"this plan's {text}, because it has more than {longest} characters"
+        with pytest.raises(ValueError, match=message) as error:
+            PinnacleExport.export_plan(plan, tmp_path)
+        assert value not in str(error.value)
+        assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "writer",
+    [
+        PinnacleExport.export_plan,
+        PinnacleExport.export_dose,
+        PinnacleExport.export_struct,
+    ],
+)
+@pytest.mark.parametrize("key", ["FullName", "ReferringPhysician"])
+@pytest.mark.parametrize(
+    "name, fault",
+    [
+        # The limit of 64 characters includes the "=" that ends a group.
+        ("N" * 64, None),
+        ("N" * 65, "64 characters in a group"),
+        ("=".join(["A" * 63, "B" * 63, "C" * 64]), None),
+        # So does the space that gives the whole name an even length.
+        ("AB=" + "C" * 64, "64 characters in a group"),
+        ("AB=" + "C" * 63, None),
+        ("A=" + "C" * 64, None),
+        ("=".join(["A" * 64, "B"]), "64 characters in a group"),
+        ("=".join(["A", "B" * 64, "C"]), "64 characters in a group"),
+        ("=".join(["A", "B", "C" * 65]), "64 characters in a group"),
+        ("A^B^C^D^E=^F", None),
+        ("A^B^C^D^E^F", "three groups, or five parts"),
+        ("A=B=C=D", "three groups, or five parts"),
+    ],
+)
+def test_names_of_people_fit_dicom(tmp_path, writer, key, name, fault):
+    plan = _plan_with_structures(tmp_path)
+    plan.pinnacle.patient_info[key] = name
+    keyword = {"FullName": "PatientName"}.get(key, "ReferringPhysicianName")
+
+    if fault is None:
+        writer(plan, export_path=tmp_path)
+        (path,) = tmp_path.glob("*.dcm")
+        saved = pydicom.dcmread(path)
+        written = saved.get_item(keyword).value
+        assert len(written) % 2 == 0
+        *groups, last = written.decode("latin-1").split("=")
+        assert len(last) <= 64 and all(len(group) < 64 for group in groups)
+        assert str(saved[keyword].value) == name
+    else:
+        with pytest.raises(
+            ValueError, match=f"this plan's {keyword}.*{fault}"
+        ) as error:
+            writer(plan, export_path=tmp_path)
+        assert name not in str(error.value)
+        assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.pydicom
+def test_the_last_of_several_names_can_fill_its_group(tmp_path):
+    """The space that ends the whole text doesn't count then (PS3.5, 6.4)."""
+    plan = _plan_with_structures(tmp_path)
+    names = ["ABCD", "AB=" + "C" * 64]
+    plan.pinnacle.patient_info["RadiationOncologist"] = "\\".join(names)
+    PinnacleExport.export_plan(plan, tmp_path)
+    (path,) = tmp_path.glob("RP.*.dcm")
+    saved = pydicom.dcmread(path)
+    assert [str(name) for name in saved.PhysiciansOfRecord] == names
+
+    plan.pinnacle.patient_info["RadiationOncologist"] = names[1]
+    with pytest.raises(ValueError, match="this plan's PhysiciansOfRecord"):
+        PinnacleExport.export_plan(plan, tmp_path)
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "written, expected",
+    [
+        ("2019-06-26 07:49:35", ("20190626", "074935")),
+        ("2019-6-6 7:4:5", ("20190606", "070405")),
+        ("2019-06-26 07:49:35.25", ("20190626", "074935.25")),
+        ("2019-06-26 7:49", ("20190626", "0749")),
+        ("2019-13-26 07:49:35", ("", "")),
+        (None, ("", "")),
+        ("26/06/2019 07:49", ("", "")),
+        ("", ("", "")),
+    ],
+)
+def test_saved_dates_and_times_fit_dicom(tmp_path, caplog, written, expected):
+    plan = _plan_with_structures(tmp_path)
+    plan.trial_info["ObjectVersion"] = (
+        {} if written is None else {"WriteTimeStamp": written}
+    )
+    for writer in (
+        PinnacleExport.export_plan,
+        PinnacleExport.export_dose,
+        PinnacleExport.export_struct,
+    ):
+        writer(plan, export_path=tmp_path)
+    paths = list(tmp_path.glob("*.dcm"))
+    assert len(paths) == 3
+    for path in paths:
+        saved = pydicom.dcmread(path)
+        assert (saved.StudyDate, saved.StudyTime) == expected
+    assert ("saved can't be read" in caplog.text) is (expected == ("", ""))
+
+
+@pytest.mark.pydicom
+def test_a_comment_with_a_backslash_is_left_out(tmp_path, caplog):
+    for comment in ("Synthetic\\comment", "Synthetic comment"):
+        plan = _plan_with_structures(tmp_path)
+        plan.pinnacle.patient_info["Comment"] = comment
+        PinnacleExport.export_struct(plan, export_path=tmp_path)
+        (path,) = tmp_path.glob("RS.*.dcm")
+        described = pydicom.dcmread(path).get("StudyDescription")
+        assert described == (None if "\\" in comment else comment)
+        assert ("it was left out" in caplog.text) is ("\\" in comment)
+        assert comment not in caplog.text
+        caplog.clear()
+        path.unlink()
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "writer",
+    [
+        PinnacleExport.export_plan,
+        PinnacleExport.export_dose,
+        PinnacleExport.export_struct,
+    ],
+)
+@pytest.mark.parametrize("separator", ["\\", "\n", "\x85", "\t"])
+def test_another_text_that_dicom_cannot_hold_is_refused(tmp_path, writer, separator):
+    plan = _plan_with_structures(tmp_path)
+    plan.pinnacle.patient_info["MedicalRecordNumber"] = f"SYNTHETIC{separator}1"
+
+    with pytest.raises(ValueError, match="this plan's PatientID") as error:
+        writer(plan, export_path=tmp_path)
+
+    assert "SYNTHETIC" not in str(error.value)
+    assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.pydicom
+def test_control_characters_follow_the_kind_of_text(tmp_path):
+    plan = _plan_with_structures(tmp_path)
+    beam = plan.trial_info["BeamList"][0]
+    beam["Name"] = "Synthetic\tbeam"
+    PinnacleExport.export_plan(plan, tmp_path)
+    (path,) = tmp_path.glob("RP.*.dcm")
+    (saved,) = pydicom.dcmread(path).BeamSequence
+    assert saved.BeamDescription == "Synthetic\tbeam"
+    path.unlink()
+
+    beam["Name"] = "Synthetic\x85beam"
+    with pytest.raises(ValueError, match="this plan's BeamDescription"):
+        PinnacleExport.export_plan(plan, tmp_path)
+    beam["Name"] = "Synthetic beam"
+    plan.pinnacle.patient_info["DOB"] = "20000101\t"
+    with pytest.raises(ValueError, match="this plan's PatientBirthDate"):
+        PinnacleExport.export_plan(plan, tmp_path)
+    assert not list(tmp_path.glob("*.dcm"))

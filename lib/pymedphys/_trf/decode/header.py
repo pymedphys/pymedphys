@@ -84,8 +84,17 @@ def determine_header_length(trf_contents: bytes) -> int:
     else:
         raise ValueError("Unexpected header content found")
 
+    # Without this check, a file that is cut here would seem to have no rows.
+    incomplete = ValueError(
+        "The TRF logfile is incomplete: it ends within its header. "
+        "Use a complete copy of the original file."
+    )
+    if len(groups[4]) < 16:
+        raise incomplete
     item_parts_number = np.frombuffer(groups[4][12:16], dtype=np.int32).item()
     final_header_length = len(groups[4][0 : 16 + 4 * item_parts_number])
+    if final_header_length < 16 + 4 * item_parts_number:
+        raise incomplete
 
     header_length = start_header_length + final_header_length
 

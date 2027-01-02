@@ -18,6 +18,14 @@ This project adheres to
 Check the following inputs before reusing a result. The examples give the
 scale of individual changes.**
 
+- **[Security]** **Mosaiq logins on a shared server.** A Mosaiq login saved
+  by the PyMedPhys GUI belongs to the server, not to one person. Everyone who
+  opens the GUI there uses it, in 0.41.0 and in this release. If several
+  people can reach your server, let each person run the GUI on their own
+  computer instead, or let only people who may see that Mosaiq data reach
+  the server. Use a Mosaiq account with read-only access. The guide
+  says how to remove a saved login.
+  [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
 - **CT extension.** If you used the private CT extension helper, verify
   the added planes against the original end spacing. With pydicom's
   Decimal reader at precision 3, extending a 0.8 mm stack could place a
@@ -92,11 +100,54 @@ scale of individual changes.**
   Repeat earlier depth doses and profiles if the geometry was incomplete
   or tilted. The vertical sampler now rejects tilt and conflicting
   descriptions of the entrance.
+- **iCOM archives.** Repeat MetersetMap comparisons and experimental
+  iCOM analyses that used an XZ file with padding between streams.
+  In 0.41.0 the reader could stop at the padding and silently omit
+  the rest of the recording. For example, it could report 10 of 15 MU.
+  The PyMedPhys listener writes a single stream, so check files that were
+  joined from separately compressed parts. Look for padding before the
+  last stream in `xz -lv`.
+  Check the total and each part of the fraction against the original
+  delivery record. [PR #2778](https://github.com/pymedphys/pymedphys/pull/2778)
+- **Cut-off TRF logfiles.** Check the monitor units of earlier results
+  from TRF files: comparisons in the MetersetMap app, `pymedphys.trf.read`,
+  `Delivery.from_trf`, and `pymedphys trf to-csv`. If a file ended partway
+  through a row, as an interrupted copy can, 0.41.0 could read the part that
+  was there, without a message. One public recording of 426.6 MU, cut short,
+  gave 191.5 MU. All four now refuse such a file, and one cut within its
+  header. `to-csv` names it, converts the other files, and exits with status 1,
+  as it now does if a name or pattern matches no file.
+  None of them can recognise a file that is cut exactly between rows, so
+  compare each part with the original delivery record.
+  [PR #2900](https://github.com/pymedphys/pymedphys/pull/2900),
+  [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
+- **MetersetMap selections.** In 0.41.0 the iCOM and indexed TRF
+  selectors could lose part of a selection, or swap a recording for
+  another from the same second, without a message. This could happen if
+  a file was moved, deleted, or replaced before the calculation. The
+  comparison then used different monitor units. Check the files listed at
+  the foot of earlier reports, and load them again to check the total.
+  MetersetMap now keeps each patient's selection. If a selected file has
+  gone, or a selected Mosaiq field is no longer listed, it clears the
+  selection and asks you to choose again. It does the same for a Monaco
+  plan, or a DICOM plan in the Monaco export folder, where 0.41.0 selected
+  another one instead. It also warns when the
+  reference and the evaluation have different patient IDs.
+  [PR #2899](https://github.com/pymedphys/pymedphys/pull/2899),
+  [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
 - **TRF couch angles.** Decode the original logfiles again if you used
   isocentric table angles from `pymedphys.trf.read` or `pymedphys trf to-csv`
   in v0.40.0 or v0.41.0. A recorded 359° could appear as 358°. Regenerate
   affected table CSV files too.
   [PR #2830](https://github.com/pymedphys/pymedphys/pull/2830)
+- **Updated delivery records.** Repeat MetersetMap comparisons if
+  someone replaced a file at the same path or corrected a Mosaiq
+  field after it was first loaded. In 0.41.0 cached data could still
+  describe the earlier delivery. For example, a TRF step dose could
+  stay at 1.5 MU after a change to 2 MU. Check the selected revision
+  and monitor units against the source.
+  [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
+  [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
 - **Very small meterset scales.** Check the original Final Cumulative
   Meterset Weight (300A,010E). Below about 2.2 × 10⁻³⁰⁸, rounding could
   turn 70 MU into 50 MU at an intermediate control point and 65 MU
@@ -122,11 +173,18 @@ scale of individual changes.**
   reuse the preceding score. Check beam types and control point order
   against the original plan. The supported geometry requires Millennium
   120 leaf boundaries.
-- **MetersetMap searches.** Recheck the files selected for comparisons
-  that used wildcards or brackets in a patient ID. A search for `PAT*`
-  could include another patient’s records. Repeat any uncertain comparison
-  with one full ID as stored in the filename or folder.
-  [PR #2787](https://github.com/pymedphys/pymedphys/pull/2787)
+- **Plan and field selection.** Verify the records used in earlier
+  MetersetMap comparisons, electron insert calculations, and Monaco
+  exports if IDs or plan names contained brackets or wildcards. A
+  pattern could select another record. Recheck comparisons made after
+  a DICOM plan was replaced at the same path or a Mosaiq field list
+  changed. An earlier revision could still appear. The difference in
+  results depends on the deliveries. Repeat uncertain cases with the
+  intended inputs.
+  [PR #2787](https://github.com/pymedphys/pymedphys/pull/2787),
+  [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
+  [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
+  [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793)
 - **MetersetMaps.** Recompute integer sweeps, crossed apertures, and
   unequal-width leaf banks. A 200 mm sweep over 100 MU could give
   100 MU at the centre instead of 50 MU. Its corrected integral is
@@ -150,6 +208,16 @@ scale of individual changes.**
   including the messages that delimit the delivery. Only the latest 256
   messages per linac are kept. See "iCOM fields 10 bytes long" below.
   [PR #2826](https://github.com/pymedphys/pymedphys/pull/2826)
+- **iView and iCOM alignments.** If you aligned images from an export
+  without `FRAME.DBF`, check that each frame belongs to its series. Frames
+  could be listed under two series, given to the wrong one, or dropped if
+  two selected series shared a DICOM UID or a `_Frame.xml` was copied
+  between series. Two series with one UID and one frame each, for example,
+  gave four rows. This also affects tables from the experimental
+  `xml_frame_based_database`. Repeat the alignment from an export where each
+  series has its own UID and frame document.
+  [PR #2782](https://github.com/pymedphys/pymedphys/pull/2782),
+  [PR #2897](https://github.com/pymedphys/pymedphys/pull/2897)
 - **Pinnacle.** Re-export CT, RT Dose, and RT Structure Set together.
   Check the prescription point, the first and last planes, and referenced
   CT instances against original images. Recheck unequal spacing,
@@ -172,6 +240,21 @@ scale of individual changes.**
   or include one you meant to skip. Check for names that now coincide
   and regenerate affected linked files together.
   [PR #2796](https://github.com/pymedphys/pymedphys/pull/2796)
+- **Pinnacle plan selection.** Check which plan each earlier export holds
+  if the `Patient` file has an unquoted plan identifier with leading zeros,
+  two plans with one identifier or name, two trials in a plan with one name,
+  or a linked `Plan_<id>` folder. Check too if you gave an empty plan or
+  trial name, or if a name contains ` = `, a brace, or a backslash. Without
+  a message, PyMedPhys could read another plan's folder, export the last of
+  several plans or the first of several trials with the requested name, or
+  take an empty trial name to mean the first one. If no plan matched an
+  empty plan name, it took the first and only logged a warning. It could
+  also change such a name, so that the command refused the right one and
+  accepted another spelling. Names are now read as written, whatever the
+  spacing around the equals sign. Otherwise,
+  plans numbered 0, 1, 2, and so on aren't affected.
+  [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),
+  [PR #2895](https://github.com/pymedphys/pymedphys/pull/2895)
 - **Pinnacle RT Plans.** Compare every earlier export with the native
   plan before reuse. The last aperture could replace the entire arc.
   Static exports could place leaves on the wrong bank, encode the wrong
@@ -217,12 +300,14 @@ scale of individual changes.**
   the original unchanged.
   [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
 - **Beam profiles with integer positions.** Repeat results from an
-  experimental `Profile` created with positions in a small or unsigned
-  integer type, such as `int8` or `uint8`. In 0.41.0 sums and differences
-  of positions could wrap. For example, shifting `uint8` positions 0, 1,
-  and 2 by −1 gave 255, 0, and 1. Integer positions are now stored as
-  floating point.
-  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
+  experimental `Profile` given positions in a small or unsigned integer
+  type, such as `int8` or `uint8`, either when it was created or by
+  setting `x` later. In 0.41.0 sums and differences of positions could
+  wrap. For example, shifting `uint8` positions 0, 1, and 2 by −1 gave
+  255, 0, and 1. Both ways now store integer positions as floating
+  point.
+  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905),
+  [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
 - **Grid queries.** Subtract a common integer origin before building a
   grid or querying it when positions exceed the exact range of float64.
   `sel`, `sample`, and `interp` reject integer or extended-precision queries
@@ -258,7 +343,19 @@ scale of individual changes.**
   anonymising or pseudonymising files, check that the originals still
   exist. Earlier versions treated that flag as permission to delete them.
   Recover missing originals from a verified backup.
-  [PR #2648](https://github.com/pymedphys/pymedphys/pull/2648)
+  Directory names containing brackets or wildcards could select other
+  files. Check earlier output, sources, and backups. The writer now takes
+  the directory literally, still skips dot-prefixed entries, and still
+  follows directory links. Check the tree before enabling deletion.
+  [PR #2648](https://github.com/pymedphys/pymedphys/pull/2648),
+  [PR #2770](https://github.com/pymedphys/pymedphys/pull/2770)
+- **DICOM listener.** Compare repeated RT Dose transfers to the same
+  destination with the original files. In 0.41.0 with pydicom 2.4.4,
+  a change of byte order could silently replace the first dose. For an
+  unsigned 16-bit pixel at 0.01 Gy per count, the bytes `01 00` mean
+  0.01 Gy in little endian and 2.56 Gy in big endian. Recover any
+  missing dose from the original. For new conflicts, check `orphan`.
+  [PR #2744](https://github.com/pymedphys/pymedphys/pull/2744)
 - **Patient files.** Restrict access to old Streamlit hosts. Check each
   installed Streamlit package for `static/downloads/RD.Summed.dcm`,
   cached URLs, backups, and copies. Review previous errors and logs for
@@ -366,9 +463,11 @@ and the mean.
 [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
 
 **A symmetric field can still appear asymmetric.** Each detected edge is
-a sample position, so the field centre can be wrong. With evenly spaced
-samples and no noise, the error is up to half the sample spacing. Uneven
-spacing or other steep gradients can make it larger. In synthetic
+a sample position, so the field centre can be wrong. In tests with evenly
+spaced samples, no noise, and both edges well inside the scan, the error
+was at most half the sample spacing. An edge near the end of the scan,
+uneven spacing, several samples that share the steepest gradient, or
+other steep gradients can make it larger. In synthetic
 symmetric flat fields with a penumbra of about 5 mm (20% to 80%), the
 worst false symmetry value for a 5 cm field was 3.3% at 1 mm spacing and
 8.6% at 2.5 mm. For a 10 cm field it was below 0.2% at both spacings.
@@ -662,6 +761,19 @@ stored as zeros count towards the mean.
   Complete files with odd counts now load. A partial 256-byte projection
   raises `ValueError`. Recover the complete file before retrying.
   [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
+- **DICOM sender verification.** A refusal could previously let
+  `pymedphys dicom send` try to send files. The command now requires
+  a C-ECHO success response (`0x0000`) before reading the files.
+  Check the host, port, AE title, and support for C-ECHO at the
+  receiver. The command now exits with status 1, not 0, if verification
+  fails, an input isn't a DICOM file, or the receiver refuses an object or
+  doesn't confirm that it stored it. It exits with status 2 if you give no
+  file. Scripts that ignored a failure can now stop. Confirm storage at the destination even
+  when the command succeeds. Verification uses a separate connection and
+  cannot authenticate the receiver. Direct Python calls to
+  `DicomSender.send` still negotiate storage without an echo.
+  [PR #2761](https://github.com/pymedphys/pymedphys/pull/2761),
+  [PR #2896](https://github.com/pymedphys/pymedphys/pull/2896)
 - **DICOM deletion.** `pymedphys dicom anonymise`,
   `pymedphys experimental dicom anonymise`, and
   `pymedphys experimental dicom pseudonymise` reject trailing `-d`
@@ -669,6 +781,22 @@ stored as zeros count towards the mean.
   `pymedphys`. To delete originals deliberately, replace trailing `-d`
   with `--delete_original_files`. By default the commands keep originals.
   [PR #2648](https://github.com/pymedphys/pymedphys/pull/2648)
+- **Legacy DICOM directory checks.** Repeat earlier checks of paths
+  containing brackets or wildcards. `is_anonymised_directory` now checks
+  the literal directory, including dot-prefixed entries. Linked child
+  directories, linked DICOM files, and inaccessible trees can give
+  `False`. A missing DICOM file header now gives `False` instead of
+  raising `InvalidDicomError`. An accessible tree with no matches still
+  gives `True`.
+  Check the actual files before sharing.
+  [PR #2776](https://github.com/pymedphys/pymedphys/pull/2776)
+- **DICOM file permissions.** On POSIX, `DicomBase.to_file` and wrappers
+  such as `DicomDose` now stage files privately before replacement.
+  Check create and rename permissions on the directory and access for
+  other accounts after writing. Replacement changes permissions and
+  replaces a final symlink. Windows paths and open streams keep direct
+  writes. Check incomplete output after a failure there.
+  [PR #2780](https://github.com/pymedphys/pymedphys/pull/2780)
 - **RT Plan control points.** Delivery and experimental complexity now
   require complete participating sequences of at least two points with
   matching counts and consecutive indices from zero. Both readers
@@ -708,6 +836,14 @@ stored as zeros count towards the mean.
   from both gamma counts. MetersetMap report
   labels identify the complete ordered iCOM or TRF selection.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **iCOM archives.** MetersetMap and the experimental iCOM tools read
+  all streams separated by valid XZ padding. They reject incomplete
+  streams, invalid padding, and files exceeding 128 MiB on disk, 128 MiB
+  of decoder memory, or 256 MiB after decompression. Each MetersetMap
+  selection also has a 256 MiB total after decompression. Check the
+  archive or use another complete source if a selection fails. Keep
+  all parts of a fraction together.
+  [PR #2778](https://github.com/pymedphys/pymedphys/pull/2778)
 - **Compatibility period.** Use `dicom.dose_grid`, named `Grid.interp`
   for Cartesian products, `Grid.sample` for paired positions, and
   `Delivery.metersetmap_grid(spacing=...)` for new work. Retain the old
@@ -720,6 +856,17 @@ stored as zeros count towards the mean.
   on a selected `GammaGrid` before deriving other fields.
   [PR #2870](https://github.com/pymedphys/pymedphys/pull/2870),
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **Delivery imports.** MetersetMap and the experimental TRF Explorer
+  accept up to 512 MiB per uploaded or indexed TRF file. Streamlit can
+  set a lower upload limit. If a file is refused, check its size and
+  select a complete record of the fraction. MetersetMap now refuses a TRF
+  that ends partway through a row; see “Cut-off TRF logfiles” above. Both
+  apps read TRF headers
+  and tables again. MetersetMap converts the supplied TRF, iCOM, Monaco
+  TEL, and Mosaiq inputs again on each load. Reruns can take longer.
+  MetersetMap and gamma calculations still use shared caches.
+  [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
+  [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
 - **Angles and assignment.** Supply distinct spatial targets. Signed
   ±180° denote one spatial position. Selection uses shortest circular
   distance and keeps a whole positive-MU run together. Splits require
@@ -731,6 +878,28 @@ stored as zeros count towards the mean.
   [#2765](https://github.com/pymedphys/pymedphys/pull/2765),
   [#2843](https://github.com/pymedphys/pymedphys/pull/2843),
   [#2815](https://github.com/pymedphys/pymedphys/pull/2815)
+- **Patient names.** MetersetMap takes the family and given name from one
+  representation of a DICOM name. It keeps an alphabetic surname that
+  stands alone (`Sample=Example^Test` gives `SAMPLE`), with any commas in
+  it. If the alphabetic form has neither a family nor a given name, the app
+  uses another form (`=山田=^^ミドル` gives `山田`) or shows
+  `(no patient name)`. Names in native Monaco files keep literal equals
+  signs. The private `convert_patient_name` still reads only the part before
+  the first `=`, and raises `ValueError` if that has no recognised separator.
+  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829),
+  [PR #2884](https://github.com/pymedphys/pymedphys/pull/2884)
+- **MetersetMap report headers.** If the report's primary font lacks a
+  character in the patient's name, the PNG and PDF show
+  `(name unavailable in report font)`. The PDF embeds the selected font, so
+  that distinct characters stay visible even when `pdf.use14corefonts` is
+  enabled. Dollar signs are literal. The report reduces the text size or
+  shows `(name too long for report)` instead of cutting off a name. If the
+  patient ID or plan labels can't fit, or use a character that the report's
+  fonts lack, neither report is saved. That includes a letter whose accents
+  would be drawn over each other, over the letter, or beside it. A letter and its accents
+  have several equal spellings, and the report uses one that its fonts can
+  draw. Rendering failures no longer expose the label in the error.
+  [PR #2884](https://github.com/pymedphys/pymedphys/pull/2884)
 - **Monaco static segments.** `Delivery.from_monaco` now converts each
   static segment independently. A four-field box at 0°, 90°, 180°, and
   270° now loads instead of raising `ValueError`. Neighbouring beams could
@@ -749,10 +918,97 @@ stored as zeros count towards the mean.
   Recalculate maps that select control points by gantry angle from
   affected Monaco deliveries.
   [PR #2842](https://github.com/pymedphys/pymedphys/pull/2842)
+- **Pinnacle plan folders.** Listing and export now check every plan
+  identifier before loading any plans. Invalid names, including names
+  ending in a space or period, duplicate identifiers, and linked
+  `Plan_<id>` directories can stop processing. The folder name keeps the
+  identifier exactly as the patient file writes it. An ordinary whole
+  number is still an integer in `plan_info["PlanID"]`. Another unquoted
+  spelling, such as `010`, is now text. Use a complete, trusted copy with
+  ordinary plan directories. `pymedphys pinnacle export --plan` now stops
+  when several plans have the given name; it exported the last of them
+  without saying so. `--trial` stops in the same way; it exported the first.
+  An empty name is now a request like any other. The command gives status 1,
+  not 0, when it finds no plan or trial of the given name. `--list` tells a
+  missing name from an empty one. An RT Structure Set or RT Plan whose plan
+  name can't be a DICOM label, because it has more than 14 characters, is empty
+  or missing, or contains a backslash or a tab, takes its folder's number, such
+  as `Folder 3`. The RT Plan Name and the Structure Set Description then hold
+  the whole name, where DICOM allows it. A patient's comment that is too long
+  for a description is left out with a warning. Another text that DICOM can't
+  hold, such as a patient ID with a tab or a machine name of more than 16
+  characters, stops the export. A birth date without the year first, such as
+  `31/12/1950`, is left out with a warning; it was saved as `31121950`. So is
+  a trial's date and time that can't be read. A file is refused if a line has two statements,
+  an object isn't complete, an object repeats a name with another value, or
+  there is other content between two trials; some content was lost before. An
+  RT Plan from a plan with several machines takes each beam's own, and is
+  refused if two records of that machine differ. If an earlier
+  export used an unexpected folder, verify the selected plan against the
+  original before reusing it.
+  [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),
+  [PR #2895](https://github.com/pymedphys/pymedphys/pull/2895)
 - `pymedphys.trf.read` and `pymedphys trf to-csv` return the recorded couch
   angle for values previously reported one degree too small in magnitude.
   See "TRF isocentric table angles" above.
   [PR #2830](https://github.com/pymedphys/pymedphys/pull/2830)
+- **Monaco plan folders.** The MetersetMap, Electrons, and Monaco
+  anonymisation apps now match literal folder suffixes using platform
+  case rules. The plan picker rereads the demographic file each time
+  it displays a name. Recheck previous selections if a record changed.
+  Select the full ID and the exact plan name. Use a stable
+  export with ordinary patient and plan folders. Linked folders, plans
+  resolving outside the plan tree, plans with multiple hard links,
+  and linked demographic files can stop selection. Obtain a fresh
+  copy if the layout is uncertain.
+  [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
+  [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
+- **MetersetMap inputs.** Search Monaco file export location now
+  rereads the RT Plan when you select a previously used path. Check
+  which revision earlier comparisons used. The Mosaiq input reads names,
+  fields, and deliveries on a separate connection for each request.
+  TRF lookups still use the current session's connection. Allow
+  for additional connections and recheck selections if records changed.
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880),
+  [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
+  [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793)
+- **iView/iCOM alignment.** This changes the experimental
+  `xml_frame_based_database`, which the alignment utility uses when
+  `FRAME.DBF` is missing. One unsafe patient ID, DICOM UID, or frame
+  sequence can stop the whole selection. Check that each `_Frame.xml` resolves to a readable file inside the
+  database. Replace multiple hard links with separate copies.
+  A file over 16 MiB stops the selection before parsing, with
+  a `ValueError` that omits the filename and contents. Exactly 16 MiB
+  goes to the parser. Check the export size and XML encoding locally.
+  This PyMedPhys limit applies to each raw document. An empty sequence
+  still leaves the frame's JPG path missing. The selection now also stops
+  if a document names a different series from the one that lists it, or if
+  two selected series share a DICOM UID. Before, the misnamed document's
+  frames went to the series that it names, or were dropped, and each frame of
+  two series with one UID was listed under both of them. Neither gave a
+  message. Verify the earlier series and image selection before reusing an
+  alignment if identifiers contained path separators or were repeated, links
+  led outside the export, or a frame document was copied between series.
+  [PR #2782](https://github.com/pymedphys/pymedphys/pull/2782),
+  [PR #2783](https://github.com/pymedphys/pymedphys/pull/2783)
+- **iView table lookups.** The experimental DBF reader now opens
+  headers afresh on each call. Its cache could fail on a valid table with
+  the package versions in this release. A missing table raises `FileNotFoundError`
+  without the source path. Check the configured directory and table
+  name. The Explorer's file lists and the alignment utility's parsed
+  tables still have separate caches within each session. An error in
+  either app for a damaged record no longer quotes it.
+  [PR #2791](https://github.com/pymedphys/pymedphys/pull/2791),
+  [PR #2897](https://github.com/pymedphys/pymedphys/pull/2897)
+- **iView Database Explorer.** The experimental Explorer skips XML
+  and JPG files it cannot verify inside the export, including files with
+  multiple hard links. Use separate copies and keep that tree stable
+  while viewing. The XML preview rechecks the selection, reads
+  up to 32 MiB plus one byte to detect larger files, and uses XML
+  encoding rules. Use an approved local viewer for larger exports.
+  Check the encoding declaration if text no longer displays.
+  [PR #2772](https://github.com/pymedphys/pymedphys/pull/2772),
+  [PR #2773](https://github.com/pymedphys/pymedphys/pull/2773)
 - **Apertures.** The named and array interfaces now use the same
   floating-point motion, cumulative leaf boundaries, and independent
   jaw and leaf clipping. Check crossings against device-specific
@@ -884,14 +1140,6 @@ stored as zeros count towards the mean.
   [#2818](https://github.com/pymedphys/pymedphys/pull/2818),
   [#2857](https://github.com/pymedphys/pymedphys/pull/2857)
 
-- **Patient names.** The MetersetMap and experimental Electrons apps
-  format only the part before the first `=` in a multipart name.
-  The MetersetMap DICOM importer keeps an alphabetic surname alone
-  (`Yamada=山田^太郎` gives `YAMADA`). It skips forms without a family
-  or given name (`=山田=^^ミドル` gives `山田`). If none qualifies, it
-  shows `(no patient name)`. The private `convert_patient_name` raises
-  `ValueError` if the first group lacks a recognised separator.
-  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define exactly one ASYMY and one MLCX device and no other limiting device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
@@ -1021,6 +1269,37 @@ stored as zeros count towards the mean.
 - New `pymedphys.coordinate_systems` converts positions between the "DICOM patient", "IEC patient", and "IEC fixed" coordinate systems: `convert_points` converts points, and `transform` gives the 4 by 4 matrix of a conversion. A conversion between "IEC fixed" and either patient system takes a `PatientSetup`, which holds the Patient Position (one of the eight recumbent head first and feet first positions), the isocentre, and the patient support, table top eccentric, table top pitch, and table top roll angles. Those conversions support a Table Top Eccentric Angle of zero or a whole number of turns, and refuse other values. Points are a NumPy array (an `ndarray`, a `memmap`, or a `MaskedArray` of either with nothing masked), or a list or a tuple of real numbers (Python's `int` and `float`, and NumPy's integer and floating-point scalars), of NumPy arrays, or of such lists or tuples, each of these types itself, not a subclass. Anything else is refused: find which of its values give each point's x, y, and z in mm, by name for a structured array or a DataFrame, whose fields or columns may be stored in another order, deal with any masked or missing values, and give them in that order, as floats or as a NumPy array of floats; convert values such as pydicom's `DSfloat`, in mm, with `float()`. `PatientSetup` takes the isocentre as a list, a tuple, or a pydicom `MultiValue`, or as a NumPy array, each itself, not a subclass, read by position as x, y, and z, so an Isocenter Position read with pydicom's default float values is taken as it is; any other sequence, such as a named tuple, a `sqlite3.Row`, or psycopg2's `DictRow`, which may hold its values in another order, and an `ndarray` subclass or a masked array of one, whose values may be in other units, are refused, with the isocentre's form of the advice for points. By the module's convention, the two patient systems share the origin of "DICOM patient". A conversion between "IEC fixed" and either patient system is for isocentric equipment in the nominal pose, with the patient's axes along the table top's as the Patient Position says (a patient turned relative to the table top by other angles, such as on a pitched or rolled fixation device, is not covered), and takes the setup's isocentre to the origin of "IEC fixed", so the points and the isocentre must be in the same patient frame. The [reference page](https://docs.pymedphys.com/en/latest/users/ref/lib/coordinate-systems.html) gives each definition and its source in DICOM PS3.3, shows how to convert data in a patient frame centred elsewhere, and lists the points that DICOM's text does not settle, with how far each was checked against IEC 61217:2011, which defines the IEC systems. [PR #2845](https://github.com/pymedphys/pymedphys/pull/2845)
 - **[Privacy]** Set `PYMEDPHYS_REDACT_TRF_PATHS=1` to omit patient-bearing file paths from TRF-to-CSV conversion progress logs. The default preserves local file-identifying diagnostics for clinical operators. [PR #2642](https://github.com/pymedphys/pymedphys/pull/2642)
 - The experimental Mosaiq to CSV app asks for the Mosaiq server's hostname, port, database and site name when no Mosaiq site is configured, instead of failing. After the first successful connection it can save these settings, but not the credentials, to the `config.toml` that PyMedPhys reads, following any `redirect`; settings that fail to connect stay editable in the app. Sites configured in `config.toml` now connect to their `database` entry, which defaults to `MOSAIQ`, and each site's login prompt names its hostname, port and database, so sites that share an alias keep separate logins. [PR #1975](https://github.com/pymedphys/pymedphys/pull/1975)
+- **[Security]** Experimental iCOM and iView apps now keep cached
+  data and file lists within a browser session. Start a new session
+  after replacing an export. Allow memory for separate copies when
+  several people use the apps at once.
+  [PR #2702](https://github.com/pymedphys/pymedphys/pull/2702),
+  [PR #2781](https://github.com/pymedphys/pymedphys/pull/2781)
+- **[Privacy]** The Monaco plan picker could reuse an earlier name
+  after an export changed. Each session now checks the record on
+  every selection. Verify the identity against the source before
+  using a plan after replacing an export.
+  [PR #2774](https://github.com/pymedphys/pymedphys/pull/2774)
+- **[Security]** MOSAIQ Claude Chat keeps user-entered keys and
+  clients in the current session. A configured server key still
+  applies to everyone. Allow for separate connection pools when several
+  sessions use that key. Restart shared servers and rotate keys that
+  may have been shared before upgrading.
+  [PR #2769](https://github.com/pymedphys/pymedphys/pull/2769)
+- **[Privacy]** The MOSAIQ SQL agent behind Claude Chat no longer prints
+  prompts, model responses, or SQL results to standard output. Console
+  logs kept from 0.41.0 can hold patient data, so store or delete them
+  accordingly. [PR #2651](https://github.com/pymedphys/pymedphys/pull/2651)
+- **Shared Streamlit servers.** The Mosaiq login form and Claude Chat keep
+  sessions on one server further apart. Several chats can run at the same
+  time, and their database queries take turns. Chat transcripts have names of their own. The experimental iView
+  Explorer opens database tables again.
+  [PR #2892](https://github.com/pymedphys/pymedphys/pull/2892)
+- **[Security]** DICOM Pseudonymisation offers a numbered download
+  button for each successful part. ZIP names now include a random
+  preparation identifier. Save all parts before refreshing and check
+  their contents before sharing them.
+  [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795)
 - A reusable gamma benchmark in `examples/gamma_benchmark` compares PyMedPhys versions and branches, or the SciPy and PyMedPhys interpolators in one checkout. Saved workload plans cover grid size, above-cutoff fraction, search settings and resource budgets, with numerical verification and illustrated offline reports. Follow the [comparison guide](https://docs.pymedphys.com/en/latest/contrib/info/gamma-benchmark.html) to prepare a study and run it when ready to measure. [PR #2183](https://github.com/pymedphys/pymedphys/pull/2183)
 - Use `exclude_nan_reference=True` in `pymedphys.gamma` for unmeasured reference points represented by NaN. They are excluded from the default normalisation and counts, and their results remain NaN. For missing evaluation points, crop to a valid region or use the measurement as the reference where appropriate. [PR #2124](https://github.com/pymedphys/pymedphys/pull/2124)
 - New `pymedphys.gamma_pass_counts` counts the analysed reference points of a gamma array and those that pass (gamma at most 1), and new `pymedphys.gamma_percent_passed` gives the passing points as a percentage of the analysed points. A result from `pymedphys.gamma` carries these counts already; the functions apply the same counting rules to any other gamma array, such as the part of `result.values` within a region of interest. Both leave out the NaN points that were not analysed and any masked values of a masked array. `gamma_pass_counts` returns a `pymedphys.GammaPassCounts` holding `passed`, `analysed`, and `percent_passed`; report the counts with a percentage wherever the number of analysed points could be small. Both count positive infinity as an analysed point that failed. A negative unmasked gamma value raises `ValueError`. A result, a tuple of results, or a mapping raises `TypeError`. Pass the array for the comparison you want to count. When no point was analysed the counts are zero, and asking for the percentage raises `ValueError`. Gamma from other software, or from earlier versions of `pymedphys.gamma`, can be NaN at analysed points, which the counts would leave out; recalculate such gamma with `pymedphys.gamma` first. They replace a private helper that counted only gamma below 1 and divided by zero when there were no points. [PR #2120](https://github.com/pymedphys/pymedphys/pull/2120), [PR #2127](https://github.com/pymedphys/pymedphys/pull/2127), [PR #2658](https://github.com/pymedphys/pymedphys/pull/2658), [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661)
@@ -1169,8 +1448,69 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
 - `pymedphys.gamma` no longer prints a `--- Logging error ---` traceback on every call when INFO logging is enabled. Its dose-threshold message formatted the threshold arrays as single numbers, which NumPy 2 rejects. A memory budget of `None` (`memory_budget_bytes`, named `ram_available` in v0.41.0) now means the default budget; `ram_available=None` raised `TypeError` when a reference point lay outside the evaluation grid. [PR #2125](https://github.com/pymedphys/pymedphys/pull/2125)
 - The experimental iView/iCOM alignment utility again makes iCOM gantry and collimator angles continuous where they cross ±180° when used with pandas 3. It adjusted the angles in place in arrays that pandas 3 makes read-only, so it raised `ValueError: assignment destination is read-only`; it now works on a copy and leaves its input unchanged. [PR #2107](https://github.com/pymedphys/pymedphys/pull/2107)
 - `pymedphys.electronfactors.plot_model` and the experimental Electrons app work with pandas 3. They called `Series.ravel`, which pandas 3 removed, so with pandas 3 they failed when given DataFrame columns, as the app does. [PR #2107](https://github.com/pymedphys/pymedphys/pull/2107)
-- `pymedphys dicom listen` now stores objects received with the Explicit VR Big Endian transfer syntax, which it accepts by default. Previously writing the file raised an error, so the sender received a failure status. The listener also no longer logs three pydicom deprecation warnings for every object it receives. [PR #2106](https://github.com/pymedphys/pymedphys/pull/2106)
-- `pymedphys dicom listen` now keeps every object it receives inside its storage folder. It names each object's folders and file after its Patient ID and its Study, Series, and SOP Instance UIDs, and previously used these values unchanged, so a value such as `../other` or `/other` stored the file outside the storage folder. In these names, the characters `% / \ : * ? " < > |` and control characters are now written as `%` and their two-digit hexadecimal code, and the names `.` and `..` as `%2E` and `%2E%2E`. `pymedphys dicom listen --help` now describes the folder layout. [PR #2152](https://github.com/pymedphys/pymedphys/pull/2152)
+- With pydicom 3, `pymedphys dicom listen` now stores objects received
+  with the Explicit VR Big Endian transfer syntax, which it accepts by
+  default. Previously, writing the file with pydicom 3 raised an error,
+  so the sender received a failure status. The listener also no longer
+  logs three pydicom deprecation warnings for every object it receives.
+  [PR #2106](https://github.com/pymedphys/pymedphys/pull/2106)
+- `pymedphys dicom listen` encodes directory separators, control
+  characters, and other unsafe characters in the identifiers it uses
+  for storage. Previously, some values could cause writes outside
+  storage. Check the layout with `pymedphys dicom listen --help`.
+  The listener now refuses series directories resolving outside storage,
+  linked conflict folders, and final symlinks. It writes a temporary file
+  before installing each object without replacement. On POSIX, check hard
+  link support and access to new owner-only files. On Windows, check the
+  folder permissions. At a given destination, matching datasets with the
+  same known native byte order keep the existing file and its encoding.
+  For example, an explicit VR little-endian retransmission preserves
+  the original implicit VR little-endian file.
+  In 0.41.0 with pydicom 2.4.4, identical pixel bytes in opposite byte
+  orders could lead to one file replacing another even when they represented
+  different doses.
+  Recheck affected receipts against the originals. The listener now
+  retains the second object as a conflict. It does the same when a dataset
+  has decoded text with characters that its character set lacks, because two
+  different texts could look the same. Values kept as bytes are compared as
+  bytes. Check for reused instance UIDs
+  across destinations separately. It refuses a duplicate if the file's media
+  storage SOP class or instance UID is missing or inconsistent.
+  Inspect the `orphan` directory before retrying a conflict. Each retry
+  can add another copy. Check for temporary files after an interruption.
+  Keep the storage tree private and stable during transfers.
+  [PR #2152](https://github.com/pymedphys/pymedphys/pull/2152),
+  [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742),
+  [PR #2744](https://github.com/pymedphys/pymedphys/pull/2744),
+  [PR #2763](https://github.com/pymedphys/pymedphys/pull/2763),
+  [PR #2764](https://github.com/pymedphys/pymedphys/pull/2764)
+- The DICOM listener now sleeps between foreground checks while its
+  background server handles requests. Previously the idle loop could
+  occupy a CPU core. Start the listener as before.
+  [PR #2708](https://github.com/pymedphys/pymedphys/pull/2708)
+- The DICOM sender now attempts to release each established connection
+  even after failed checks, reads, or sends. Earlier objects may have
+  arrived. Check the receiver before retrying a batch. If release also
+  fails, Python callers still receive the original transfer error.
+  [PR #2712](https://github.com/pymedphys/pymedphys/pull/2712),
+  [PR #2759](https://github.com/pymedphys/pymedphys/pull/2759)
+- **DICOM transfer diagnostics.** The send and listen commands leave an
+  object's identifiers and other values out of their logs, including
+  messages from pydicom and pynetdicom. The sender identifies each object
+  by its position in the input. An unsuccessful status is now a warning,
+  so it shows by default. Use `--verbose` before `dicom` to see successful
+  transfers too. Protect earlier logs and review all logs before sharing.
+  Python code that uses the transfer classes still receives pynetdicom's
+  messages, and other systems can record identifiers.
+  [PR #2762](https://github.com/pymedphys/pymedphys/pull/2762)
+- DICOM Explorer now stops with a generic upload error. Its server
+  warning gives only the exception class. Check earlier screenshots
+  and logs for filenames and decoder messages before sharing them.
+  The file picker and successfully read headers still show details.
+  An upload without a Patient ID or Patient's Name attribute, or with
+  more than one Patient ID, also stops with this error.
+  [PR #2785](https://github.com/pymedphys/pymedphys/pull/2785),
+  [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
 - `pymedphys icom listen` no longer stops recording when it cannot save a delivery to its patient archive. Previously the error ended the connection to the linac, and the listener waited 15 minutes before reconnecting, so nothing from that linac was recorded in that time. On Windows this happened after every delivery for a patient whose ID or name contains a double quote, which Windows does not allow in folder names. The listener now writes a double quote in the archive folder's name as `%22`, and logs any delivery it cannot archive and keeps recording. [PR #2154](https://github.com/pymedphys/pymedphys/pull/2154)
 - **[Security]** `pymedphys pinnacle export` given a TAR archive now checks the whole archive before extracting anything, and refuses it if any member is a link or special file, or would be extracted outside its temporary extraction directory, such as a `../` path. Pinnacle archives contain only files and directories. Previously, on Python 3.13 and earlier, such a member was written wherever it pointed. A leading `/` on a member name is stripped, so the member is extracted inside the directory. The members are then extracted with tarfile's `data` filter, which relies on a Python with CPython's June 2025 tarfile security fixes (3.12.11, 3.13.4, or later, or a distribution build that includes them); refusing links does not depend on those fixes. A regression test imports an original Pinnacle 16.0 TAR from Zenodo and checks its DICOM export against the reference plan and dose. [PR #2098](https://github.com/pymedphys/pymedphys/pull/2098), [PR #2408](https://github.com/pymedphys/pymedphys/pull/2408)
 - PyMedPhys now works with NumPy 2. v0.41.0 allowed NumPy 2 to be installed, but several functions could fail under it: Pinnacle DICOM export called `ndarray.tostring()`, which NumPy 2 removed; building a structure mask on a dose grid called `int()` on a one-element array, which NumPy 2 rejects; `pymedphys.electronfactors.parameterise_insert` passed a one-element array as SciPy's basin-hopping temperature and step size, which fails under NumPy 2.4 and later; and delivery, MetersetMap, dose, and mock-profile helpers called `np.array(..., copy=False)`, which NumPy 2 rejects whenever a copy is needed, for example for list input. `Delivery.to_dicom` now writes gantry and beam limiting device rotation directions as plain strings rather than NumPy strings, which NumPy 2 prints as `np.str_('NONE')` when a dataset is displayed. Converting delivery gantry and collimator angles to DICOM also no longer replaces negative angles in a NumPy array passed in. [PR #2097](https://github.com/pymedphys/pymedphys/pull/2097)
@@ -1287,6 +1627,12 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   identifiers.
   [PR #2623](https://github.com/pymedphys/pymedphys/pull/2623)
 
+- The Pinnacle CLI now removes its temporary copy of the contents of a
+  TAR archive when listing or export finishes, including on errors.
+  Protect the temporary directory and check for files left by earlier
+  versions or interrupted processes.
+  [PR #2775](https://github.com/pymedphys/pymedphys/pull/2775)
+
 ### iCOM listener buffering and closed connections
 
 While waiting for the first complete timestamp, `pymedphys icom listen`
@@ -1302,6 +1648,12 @@ the local socket. The command-line listener then uses its existing delayed
 reconnection path. A closed connection no longer leaves the receive loop
 running continuously without new data.
 [PR #2707](https://github.com/pymedphys/pymedphys/pull/2707)
+
+The iCOM listener now sets the ten-second socket timeout before
+connecting and closes the socket if setup fails. If connection attempts
+time out, check the linac address and network route. The command-line
+listener waits fifteen minutes before retrying a failed connection.
+[PR #2718](https://github.com/pymedphys/pymedphys/pull/2718)
 
 ### Oversized DICOM contours
 
@@ -1361,13 +1713,17 @@ can change. An archive is refused if two TRF names differ only in case,
 or if one is also used as a folder. In 0.41.0 a diagnostic ZIP could
 replace an archived ZIP or a waiting TRF of the same name. On Linux and
 macOS, setting aside a logfile that could not be indexed could replace an
-earlier one of the same name. Both files now stay in place and the command
-stops. Rename one before retrying. Check for unexpected directories,
+earlier one of the same name. If a different TRF, or any archived ZIP,
+already has the name, both files now stay in place and the command stops.
+Rename one before retrying. A waiting TRF with the same bytes is skipped
+instead. Setting aside a copy of a logfile that is already there deletes
+only the incoming copy. Check for unexpected directories,
 links, or invalid names if extraction stops. Inspect any files left by
 earlier attempts.
 [PR #2736](https://github.com/pymedphys/pymedphys/pull/2736),
 [PR #2737](https://github.com/pymedphys/pymedphys/pull/2737),
-[PR #2893](https://github.com/pymedphys/pymedphys/pull/2893)
+[PR #2893](https://github.com/pymedphys/pymedphys/pull/2893),
+[PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
 
 ### DICOM listener CLI defaults to local-only binding
 
@@ -1398,6 +1754,14 @@ credential and endpoint fields. Passwords containing reserved URL characters
 (such as `@`, `:`, `/`, `#` and `%`) are preserved instead of being parsed as
 URL delimiters, avoiding connection failures or unintended destinations.
 [PR #2634](https://github.com/pymedphys/pymedphys/pull/2634)
+
+### Removing saved Mosaiq credentials
+
+PyMedPhys now tries to delete both the username and the password from
+the operating system keyring, even when deleting the username fails.
+If removal reported an error, check both entries in the keyring before
+signing in again. A missing entry can still raise an error.
+[PR #2715](https://github.com/pymedphys/pymedphys/pull/2715)
 
 ### Dependency changes
 
@@ -1463,6 +1827,11 @@ Shapely 2.1 or later, and toml.
 
 #### Contributor acknowledgements
 
+We thank [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+for separating the written forms of DICOM names in MetersetMap and
+testing the labels in saved reports.
+[PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
+
 Marchant Van der Walt corrected the central region and symmetry
 calculation for experimental beam profiles and tested shifted fields
 against known shapes.
@@ -1471,6 +1840,22 @@ against known shapes.
 We thank the contributors whose work came together in
 [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880).
 
+- [Jeffrey D. Cooney](https://github.com/jdotc1) separated clinical app
+  caches and chat credentials by session, stopped the SQL agent printing
+  conversations, tightened Monaco and iView file selection, checked that
+  revised records are read, and replaced hand-written download links in the
+  DICOM Pseudonymisation app.
+  [PR #2651](https://github.com/pymedphys/pymedphys/pull/2651),
+  [PR #2702](https://github.com/pymedphys/pymedphys/pull/2702),
+  [PR #2769](https://github.com/pymedphys/pymedphys/pull/2769),
+  [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
+  [PR #2772](https://github.com/pymedphys/pymedphys/pull/2772),
+  [PR #2773](https://github.com/pymedphys/pymedphys/pull/2773),
+  [PR #2781](https://github.com/pymedphys/pymedphys/pull/2781),
+  [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
+  [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793),
+  [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795),
+  [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
 - [Vishu](https://github.com/httpsVishu) reported that electron insert
   widths could be too small, and replaced the random search.
   [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527)
@@ -1552,11 +1937,34 @@ remote catalogue and archive reads.
 [PR #2801](https://github.com/pymedphys/pymedphys/pull/2801),
 [PR #2802](https://github.com/pymedphys/pymedphys/pull/2802)
 
+[Jeffrey D. Cooney](https://github.com/jdotc1) reduced idle listener CPU
+use, improved DICOM connection cleanup and storage, protected directory
+selection and checks, and made exports and upload errors safer.
+[PR #2708](https://github.com/pymedphys/pymedphys/pull/2708),
+[PR #2712](https://github.com/pymedphys/pymedphys/pull/2712),
+[PR #2744](https://github.com/pymedphys/pymedphys/pull/2744),
+[PR #2764](https://github.com/pymedphys/pymedphys/pull/2764),
+[PR #2770](https://github.com/pymedphys/pymedphys/pull/2770),
+[PR #2776](https://github.com/pymedphys/pymedphys/pull/2776),
+[PR #2780](https://github.com/pymedphys/pymedphys/pull/2780),
+[PR #2785](https://github.com/pymedphys/pymedphys/pull/2785)
+
+Jeffrey D. Cooney also checked C-ECHO responses, removed filenames
+and identifiers from transfer messages, and tested failed sends and
+duplicate deliveries.
+[PR #2759](https://github.com/pymedphys/pymedphys/pull/2759),
+[PR #2761](https://github.com/pymedphys/pymedphys/pull/2761),
+[PR #2762](https://github.com/pymedphys/pymedphys/pull/2762),
+[PR #2763](https://github.com/pymedphys/pymedphys/pull/2763)
+
 - [Vishu](https://github.com/httpsVishu) made the spline bounds explicit
   for both adjusted fits in `calculate_deformability`. The bounds match
   those SciPy inferred in 0.41.0 from the data and the test point.
-  The initial fit already used these bounds.
-  [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255)
+  The initial fit already used these bounds. Vishu also reported that
+  electron insert widths could be too small, and replaced the random search.
+  [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255),
+  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527),
+  [PR #2914](https://github.com/pymedphys/pymedphys/pull/2914)
 - Jeffrey D. Cooney added checks on the files Pinnacle reads and
   writes when exporting images.
   [PR #2805](https://github.com/pymedphys/pymedphys/pull/2805),
@@ -1573,11 +1981,27 @@ remote catalogue and archive reads.
   keeps before the first complete timestamp and tested every split
   within the header.
   [PR #2709](https://github.com/pymedphys/pymedphys/pull/2709)
+- Jeffrey D. Cooney added a shared reader for compressed iCOM archives
+  and tested limits on both individual recordings and selections.
+  [PR #2778](https://github.com/pymedphys/pymedphys/pull/2778)
+- Jeffrey D. Cooney also checked iView frame paths, limited the size
+  of frame XML reads, removed caching of DBF readers, and added checks
+  against sharing Monaco names between sessions.
+  [PR #2774](https://github.com/pymedphys/pymedphys/pull/2774),
+  [PR #2782](https://github.com/pymedphys/pymedphys/pull/2782),
+  [PR #2783](https://github.com/pymedphys/pymedphys/pull/2783),
+  [PR #2791](https://github.com/pymedphys/pymedphys/pull/2791)
 - Jeffrey also limited reuse of Mosaiq connections to the current
   Streamlit session and removed shared caching of query rows in the
-  Mosaiq to CSV app. Sites still control access to the database.
+  Mosaiq to CSV app. The app also reads a table's column names for each export.
+  It could previously show another site's column names after a change of
+  connection. Sites still control access to the database.
   [PR #2750](https://github.com/pymedphys/pymedphys/pull/2750),
   [PR #2752](https://github.com/pymedphys/pymedphys/pull/2752)
+- Jeffrey D. Cooney limited the size of TRF imports and removed shared
+  caching from delivery conversion in MetersetMap.
+  [PR #2789](https://github.com/pymedphys/pymedphys/pull/2789),
+  [PR #2794](https://github.com/pymedphys/pymedphys/pull/2794)
 - [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
   corrected the width and byte order used to read TomoTherapy BIN data
   and tested the positions of individual leaves.
@@ -1611,6 +2035,22 @@ loading errors.
 
 #### Project news
 
+- [Jeffrey D. Cooney](https://github.com/jdotc1) limited iCOM connection
+  attempts, improved Mosaiq credential removal, checked Pinnacle plan
+  folders, and arranged cleanup of temporary TAR extracts. He also
+  bounded reads of TG-263 workbooks and added regression tests for
+  Mosaiq exports, Monaco paths, and pseudonymisation.
+  [PR #2718](https://github.com/pymedphys/pymedphys/pull/2718),
+  [PR #2715](https://github.com/pymedphys/pymedphys/pull/2715),
+  [PR #2775](https://github.com/pymedphys/pymedphys/pull/2775),
+  [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),
+  [PR #2808](https://github.com/pymedphys/pymedphys/pull/2808),
+  [PR #2810](https://github.com/pymedphys/pymedphys/pull/2810),
+  [PR #2704](https://github.com/pymedphys/pymedphys/pull/2704),
+  [PR #2705](https://github.com/pymedphys/pymedphys/pull/2705),
+  [PR #2717](https://github.com/pymedphys/pymedphys/pull/2717),
+  [PR #2719](https://github.com/pymedphys/pymedphys/pull/2719),
+  [PR #2720](https://github.com/pymedphys/pymedphys/pull/2720)
 - The project overview now links to the gamma stability policy and migration examples for 0.41.0 scripts. Its licence summary identifies the terms covering the bundled code and data. [PR #2855](https://github.com/pymedphys/pymedphys/pull/2855)
 
 - The README and documentation home page share a team roster that lists the
@@ -1662,6 +2102,17 @@ loading errors.
   path limits and numerical baseline. [PR #2308](https://github.com/pymedphys/pymedphys/pull/2308), [PR #2356](https://github.com/pymedphys/pymedphys/pull/2356)
 - **[Contributor facing only]** CI and the security scan run no jobs on draft pull requests. Marking a pull request ready for review starts both on its current commit, and converting it back to a draft cancels any run in progress, so work in progress uses no Actions runners. The merge queue still runs every check before a change reaches `main`. [PR #2269](https://github.com/pymedphys/pymedphys/pull/2269)
 - **[Contributor facing only]** Merge-queue validation uses the quick Ubuntu/Python 3.14 unit matrix while retaining every integration, database and security check. Main, releases and PRs labelled `full-test` retain the full OS/Python matrix. This avoids repeating all 12 environments immediately before and after each merge; platform failures discovered on main are corrected or reverted there. [PR #2249](https://github.com/pymedphys/pymedphys/pull/2249)
+- Tests for the experimental Mosaiq CSV exporter check which tables and
+  columns can be queried, how filter values reach the database, and
+  what replaces password bytes in the saved CSV. Other tests cover
+  Monaco export folders with similar names, saved pseudonymisation
+  secrets, and failed batches between successful downloads. These
+  tests use synthetic data and require no changes to user workflows.
+  [PR #2704](https://github.com/pymedphys/pymedphys/pull/2704),
+  [PR #2717](https://github.com/pymedphys/pymedphys/pull/2717),
+  [PR #2719](https://github.com/pymedphys/pymedphys/pull/2719),
+  [PR #2705](https://github.com/pymedphys/pymedphys/pull/2705),
+  [PR #2720](https://github.com/pymedphys/pymedphys/pull/2720)
 - **[Contributor facing only]** CI no longer runs on a push to `main`: the merge queue updates `main` to the commit its merge group already tested, and each merge's run had put the full OS/Python matrix's jobs ahead of the next merge group, which then reached the queue's two-hour limit. The full matrix, with every other CI check, runs on `main` each night at 15:37 UTC instead, and anyone with write access can start the same run on any branch from the **Actions** tab. A failure of the nightly or a manual run on `main` opens or comments on the "CI failed on main" issue, and a later run waits for a running nightly or manual run instead of cancelling it. The security scan still runs on each push to `main`, and no time limit changes. [PR #2591](https://github.com/pymedphys/pymedphys/pull/2591)
 - **[Contributor facing only]** When a merge group drops out of the queue,
   Merge Queue Cleanup cancels its unfinished CI and security runs. This
@@ -1923,6 +2374,11 @@ loading errors.
   are not positive integers, and repeated names; and records the spreadsheet's
   file name, worksheet version, SHA-256, and AAPM's attribution. Its loader
   rejects a file edited without updating its content digest.
+  Use a workbook of at most 16 MiB. The reader checks the size before
+  parsing. For the published edition it also checks those same bytes
+  against the expected digest. The cache check reads in chunks.
+  [PR #2808](https://github.com/pymedphys/pymedphys/pull/2808),
+  [PR #2810](https://github.com/pymedphys/pymedphys/pull/2810),
   [PR #2108](https://github.com/pymedphys/pymedphys/pull/2108)
 - **[Contributor facing only]** Private modules `pymedphys._dicom.deidentify.keys` and `pymedphys._dicom.deidentify.uids` hold the keys and replacement UIDs of the de-identification engine. A key is 256 bits from the operating system's secure generator, with a non-secret identifier for reports, and derives each value as a domain-separated HMAC-SHA256. A key file is created exclusively, readable only by its owner where the platform enforces file modes, and never inside the PyMedPhys configuration directory or a protected output directory. A replacement UID is the `2.25.` form of a version 5 UUID whose name is the keyed hash of the source UID, so the same key replaces a UID the same way in every file and run without a stored map. Patient ID and Patient's Name are replaced by keyed pseudonyms, `DEID-<code>` and `DEIDENTIFIED^<code>`, derived from the Patient ID and its issuer, or from a curated subject identifier, in `pymedphys._dicom.deidentify.pseudonyms`. Each subject's date offset, 52 to 520 whole weeks backwards and never zero, is derived at first export and persisted in a subject profile, a custodian-held store tied to one key that records subjects under keyed tokens rather than identifiers; `pymedphys._dicom.deidentify.dates` shifts DA values and the dates of DT values by it, keeping times. Reviewed supplementary rules give every UI attribute of the pinned data dictionary a role, `instance` or `definition`, and every date, time, and datetime attribute a role that decides whether Modified Dates shifts it (subject events and radiation sources) or replaces it with a fixed dummy value (device, vocabulary version, and other); Modified Dates writes every time zone offset as `+0000` once each DT value with its own offset is in the instance's local time, which keeps every interval and hides the season that daylight saving would reveal, and shifts the IEEE 1588 seconds of Frame Origin Timestamp; a UID that the pinned tables register is retained whatever the role, and any other UID is replaced; the replaced UIDs of `definition` attributes, which may name a local coding scheme or one that only an earlier edition of DICOM registered, are counted by attribute, without their values, in the release report (format `pymedphys-deid-release-report/88`). `pymedphys._dicom.deidentify.actions` gives each attribute of Table E.1-1 its action under the Basic Profile and the selected options, an option's action overriding the profile's; it reports each attribute to which two selected options give different actions, such as the calibration dates that Retain Device Identity keeps and Retain Longitudinal Temporal Information with Modified Dates cleans, and rejects a selection of both Modified Dates and Full Dates, which PS3.15 makes mutually exclusive. `pymedphys._dicom.deidentify.policy` defines the `basic`, `basic-clean-descriptors`, `tps-import`, and `public-release` presets as their target option sets and validates each policy before processing, rejecting options outside the supported scope, a Table E.1-1 of another edition than the data dictionary, and every conflict between options except the eleven device and beam hold dates and times that `tps-import` deliberately modifies by their temporal role, for which it claims no PS3.15 conformance. No preset is enabled yet, and a custom option set is validated but not enabled. `pymedphys._dicom.deidentify.values` checks a value against the definition of its VR in PS3.5 Table 6.2-1, and a number of values against a VM from PS3.6, and says what is wrong without quoting the value, so that replacement and dummy values can be checked before they are written. `pymedphys._dicom.deidentify.dummy_values` gives the values that the Z and D actions write: Z writes a zero-length value, and D, in general, one conspicuous constant for each VR, the same whatever the source value, such as `DEIDENTIFIED` for text and person names, `19000101` for dates, `000000` for times, and zero for numbers, repeated where the attribute's VM needs several values. Where a source value equals the constant in any form, such as a padded, lower-case, or reduced-precision form, or `0.0` for zero, D writes a second constant, such as `DE-IDENTIFIED`, `19000102`, or one, so the value always changes. A UI value takes its keyed replacement, and D on an attribute of any other VR, such as CS or SQ, is refused, so that the attribute gets a reviewed rule or its instance is sequestered. A required Tracking ID (0062,0020) and the Text Value of a Structured Report's Tracking Identifier (112039, DCM) are the exception to the one constant: D writes `TRACK-` and 32 letters derived with the run's key from each label, without its trailing spaces, whose letters encode the label with its case folded and whose case encodes the label as it is, so that equal labels give equal tokens, labels equal only when case is ignored give tokens equal only when case is ignored, as PS3.16 TID 4108 compares tracking identifiers, and other labels give different tokens, and one label has the same token in every object of a run, as DICOM requires the label to be unique within its domain; an empty label takes the constant. `pymedphys._dicom.deidentify.supplementary_actions` gives reviewed actions to attributes that Table E.1-1 omits, so that every person name the table omits is removed or replaced, and Burned In Annotation and Recognizable Visual Features are kept as received rather than set to NO. It also gives one, with a note giving its reason, to each of the text attributes, 111 in DICOM 2026e, that the CT Image, RT Dose, RT Structure Set, and RT Plan IODs use and the table omits, and refuses to load until every such attribute has one: operator-typed labels and text, such as Beam Name and Dose Comment, are removed by Type and cleaned under Clean Descriptors; accessory and equipment identifiers, such as Wedge ID, are removed, but kept under Retain Device Identity; coded and technical values, such as Code Value, Manufacturer, and Convolution Kernel, are kept; names and identifiers of people, organisations, records, and networks, accessory codes that a device reads, overlay text, and the patient's dates in an alternative calendar are removed under every option; and De-identification Method is kept for the engine to add to. Each of the 15 date, time, and datetime attributes that the table omits, such as Study Update DateTime and dates that PS3.6 marks DICONDE or DICOS, is removed by Type under the Basic Profile, kept under Retain Longitudinal Temporal Information with Full Dates, and cleaned under Modified Dates by its temporal role, and the rules refuse to load until every such attribute has one. Like a row of Table E.1-1, a rule can give an action under an option: only C under Clean Descriptors or K under Retain Device Identity to a text attribute, and only K under Full Dates or C under Modified Dates to a date or time. Each composed policy carries every rule's action under its options. `pymedphys._dicom.deidentify.output_names` gives each instance its path below the output directory, `<Patient ID>/<Study Instance UID>/<Series Instance UID>/<SOP Instance UID>.dcm`, from its replacement values, so no output name contains a source path, file name, or value; it refuses any value that is not a replacement, and reports instances that share a SOP Instance UID rather than renaming them. `pymedphys._dicom.deidentify.file_layout` reads a written file's structure independently of the library that wrote it, and maps each byte to the preamble, a File Meta Information element, a data set element by its path, Data Set Trailing Padding, or the bytes after the last element it could read, so that later checks can say where in the file they find something. Without Retain Safe Private, the engine's rules remove every element of an odd group, including private creators, whether or not they reserve any elements, and the elements that PS3.5 does not allow in private groups, at the top level and in the items of every standard sequence, including a sequence written as UN or without a VR, whose items it reads where the pinned data dictionary gives the attribute VR SQ, and remove a private sequence with everything in it. A source file in which such a sequence's value does not hold only items is refused, and a kept standard sequence that a file stores with a VR that the dictionary does not give it sequesters its instance; a policy that gives Private Attributes another action than X without the option is refused. Under Retain Safe Private, a private attribute is retained only where a safe private rule for its private creator, group, and element retains it, from the reviewed rules or, where a run chooses it, TCIA's Private Tag Dictionary, or the instance's Private Data Element Characteristics Sequence declares it safe and the handling of its VR retains it, and its value passes the check, unless that sequence declares that it may identify, and a private creator only where its block retains something; a private sequence that no rule lists is parsed, and kept only where something in its items is kept or replaced. `pymedphys._dicom.deidentify.compound_actions` resolves each compound action of Table E.1-1a, such as X/Z/D, from the strictest Type that the instance's IOD gives the attribute at its place in the data set, in modules of every usage and with 1C counted as 1 and 2C as 2: Type 1 gives a dummy value (D), Type 2 an empty value (Z), and Type 3 removal (X), or else the next of these that the compound action offers, with U in place of D in X/Z/U*. An attribute that the IOD does not define there counts as Type 3, and X/Z on a Type 1 attribute raises an exception requiring the instance to be sequestered, so a compound action never removes an attribute that the IOD requires. `pymedphys._dicom.deidentify.method_digest` gives the de-identification method digest, which identifies a policy and the PyMedPhys implementation that applies it, and which every de-identified instance is to record in De-identification Method as 64 lowercase hexadecimal digits. It is the SHA-256 of a documented canonical JSON form, labelled `pymedphys-deid-method-digest/1`, of the policy and of everything the engine could apply, whether or not the policy's options use it: PyMedPhys's version, the content digest of every generated table, every reviewed supplementary rule, the entries of the TG-263 vocabulary or the absence of one, the parameters of generated values, such as the dummy values and the range of date offsets, and the engine's own source and rule files, read once per process with LF line endings, so that a change to any of these changes the digest, even between development builds that share a version. The digest stays the same across runtime environments: an unmodified release gives a policy the same digest under any version of Python, pydicom, or tomlkit, and those versions are to be recorded separately, as provenance of each run, in Software Versions of the de-identifying equipment and in the release report. Equal digests identify equal policies and implementations; reproducing a run also needs its recorded runtime environment. Continuous integration runs the de-identification tests with pydicom 3.0.2, the lowest release that `pydicom>=3.0.2` allows, and with the latest pydicom release, which it resolves from PyPI each time, as well as with the locked version. `pymedphys._dicom.deidentify.markers` gives the markers that each de-identified instance is to carry, from its policy, the method digest, and the options the instance satisfies, and adds them to a copy of a data set without changing anything else: Patient Identity Removed set to YES; two values added to De-identification Method after any already there, the method digest and then a readable value such as `PyMedPhys 0.42.0; PS3.15 2026e; basic`; the CID 7050 codes of the Basic Profile and of each satisfied option, added to De-identification Method Code Sequence; Longitudinal Temporal Information Modified set to MODIFIED where Modified Dates is applied, and to REMOVED otherwise; and a Contributing Equipment Sequence item that names PyMedPhys as Manufacturer, gives in Software Versions its full version and then the Python implementation and version, pydicom's version, and tomlkit's version, such as `CPython 3.14.0`, `pydicom 3.0.2`, and `tomlkit 0.15.1`, read when the markers are computed, and has the purpose DCM 109104 "De-identifying Equipment". `tps-import`, which claims no PS3.15 conformance, adds no code and writes `PyMedPhys <version>; no PS3.15 claim; tps-import`. Under every other policy, each selected option must be satisfied except Clean Descriptors, which output whose descriptors receive the Basic Profile's actions does not satisfy, so that the codes name every option whose actions the instance carries. Every value is checked against its VR and VM when the markers are computed and again before they are written, and a readable value longer than 63 characters is refused rather than shortened. The readable value comes last and leaves room for the padding space that can follow it, and the markers are refused where an attribute they write would end in a value of its VR's maximum length with that padding, so that output reads cleanly with pydicom's strict reading. On output that already carries markers, the digest and readable value are added only where that pair is not already present as two consecutive values, and a code or Contributing Equipment Sequence item only where no equal one is present, so output de-identified twice by the same release and policy carries the markers of one run, apart from a Contributing Equipment Sequence item for each other runtime environment; Longitudinal Temporal Information Modified becomes the stricter of the value already present and the new one, in the order UNMODIFIED, MODIFIED, REMOVED, and a present value that is none of these is refused. `pymedphys._dicom.deidentify.elements` reads each element with the VR that the pinned data dictionary gives its attribute, not pydicom's: an element that pydicom reads as UN, such as an RT Plan's RT Assertions Sequence from an Implicit VR file, is decoded as Implicit VR Little Endian, and as a sequence only if, as `file_layout` reads it, items fill it; US or SS follows Pixel Representation, except in a VOI LUT Descriptor, which follows the input to the VOI LUT as PS3.3 Section C.11.2.1.1 gives it, and in a Presentation LUT Descriptor, which is always US, and a LUT Descriptor's first and third values are unsigned even where its VR is SS; OB or OW follows the transfer syntax and Bits Allocated; and text is decoded in the Specific Character Set of its data set, or of the sequence item that has its own. An element whose VR conflicts with the dictionary or with the one the standard decides, that pydicom has already decoded, whose value does not decode exactly, such as a DS that is not a number or text outside ISO 646 where the Default Character Repertoire is the only character set, whose text could not be written back in its character set, as a whole value that pydicom's writer encodes and reads back unchanged, or whose Specific Character Set is neither a Defined Term that pydicom can decode nor `ISO_IR 6` alone, which real data commonly uses for the Default Character Repertoire, is refused with its path and the reason but never its value, and pydicom's warnings and log records while it decodes are redacted. The module also builds each element to be written with a VR from the dictionary and pydicom's own checks off, once its values have been checked against that VR and the attribute's VM, the data set's character set, and the repertoire of a person name's first component group. `pymedphys._dicom.deidentify.source` admits a source file only once `file_layout` has read every byte of it, from the preamble to the end of its data set, in Implicit or Explicit VR Little Endian, with nothing after its last element, and keeps an immutable copy of its bytes with where each element's header and Value Field are and its VR as written, so that the engine reads source values from the file's own bytes even after pydicom has decoded a data set read from it, decodes their text in the character set the source declares, and refuses an element still encoded whose bytes or VR differ from them, an element set in memory, and a decoded sequence with another number of items; a refused file is reported by a reason code and an offset, never a value. `pymedphys._dicom.deidentify.residuals` searches every byte of a written file, from the preamble to any bytes after its last readable element, for the source values that had to be removed or replaced: person names whole and by their parts and words, dates also as YYYY-MM-DD, YYYY:MM:DD, DD/MM/YYYY, MM/DD/YYYY, and DD.MM.YYYY, and UIDs and other text as they are, each as given, composed, decomposed, and with half-width and full-width characters in their other width, in UTF-8, ISO 8859-1, UTF-16LE, and the source's character set, with ASCII letters in either case and other letters in upper, lower, and title case. It reports each value it finds by its kind, source attribute, form, encoding, and place in the file, never by the value itself, and lists what it did not search, such as forms shorter than four characters, and spellings with ISO 2022 escape sequences other than those the character set's codec writes; whether the file may be released is for its caller to decide. It groups the forms of a set of values once, and keeps them grouped until it searches for another set and only while those values are alive, so a subject's values are grouped once rather than once for each of its files; it still judges each match in the order the values are given. `pymedphys._dicom.deidentify.file_meta` builds the File Meta Information that replaces a source file's, as PS3.15 E.1.1 requires: only the six elements that PS3.10 requires and Implementation Version Name, which name the de-identifier by a fixed Implementation Class UID under the PyMedPhys root and by `PYMEDPHYS` with the version where that fits 16 characters, and no Application Entity Title, Presentation Address, or private element. It writes a data set with that File Meta Information and a preamble of 128 zero bytes, whatever the source file held. Hypothesis joins the `tests` and `all` extras for their property tests. [PR #2113](https://github.com/pymedphys/pymedphys/pull/2113), [PR #2116](https://github.com/pymedphys/pymedphys/pull/2116), [PR #2117](https://github.com/pymedphys/pymedphys/pull/2117), [PR #2118](https://github.com/pymedphys/pymedphys/pull/2118), [PR #2123](https://github.com/pymedphys/pymedphys/pull/2123), [PR #2159](https://github.com/pymedphys/pymedphys/pull/2159), [PR #2160](https://github.com/pymedphys/pymedphys/pull/2160), [PR #2161](https://github.com/pymedphys/pymedphys/pull/2161), [PR #2165](https://github.com/pymedphys/pymedphys/pull/2165), [PR #2168](https://github.com/pymedphys/pymedphys/pull/2168), [PR #2171](https://github.com/pymedphys/pymedphys/pull/2171), [PR #2172](https://github.com/pymedphys/pymedphys/pull/2172), [PR #2174](https://github.com/pymedphys/pymedphys/pull/2174), [PR #2175](https://github.com/pymedphys/pymedphys/pull/2175), [PR #2176](https://github.com/pymedphys/pymedphys/pull/2176), [PR #2179](https://github.com/pymedphys/pymedphys/pull/2179), [PR #2180](https://github.com/pymedphys/pymedphys/pull/2180), [PR #2185](https://github.com/pymedphys/pymedphys/pull/2185), [PR #2186](https://github.com/pymedphys/pymedphys/pull/2186), [PR #2187](https://github.com/pymedphys/pymedphys/pull/2187), [PR #2191](https://github.com/pymedphys/pymedphys/pull/2191), [PR #2193](https://github.com/pymedphys/pymedphys/pull/2193), [PR #2195](https://github.com/pymedphys/pymedphys/pull/2195), [PR #2199](https://github.com/pymedphys/pymedphys/pull/2199), [PR #2407](https://github.com/pymedphys/pymedphys/pull/2407), [PR #2852](https://github.com/pymedphys/pymedphys/pull/2852)
 - **[Contributor facing only]** Private modules `pymedphys._dicom.deidentify.references` and `pymedphys._dicom.deidentify.reference_graph` hold the first pass of the de-identification engine, which builds a graph of a collection's instances and the references between them before anything is written. It follows each reference that PS3.3 defines inside a sequence of an instance of any IOD whose Types are generated, such as CT Image, RT Plan, or MR Image, finding the places from the generated module tables, and reports each reference that names no instance, series, or study in the collection and each instance without a single SOP Instance UID, Series Instance UID, or Study Instance UID. Referenced SOP Instance UID in a Referenced Study Sequence or RT Referenced Study Sequence names a study, and resolves against the collection's Study Instance UIDs whatever its Referenced SOP Class UID. Elsewhere, a reference whose Referenced SOP Class UID is not a Standard Storage SOP Class of PS3.4 Table B.5-1, such as a Private or retired SOP Class, resolves if it names an instance in the collection; otherwise it is not reported, because such a class may name something that is not a stored instance, such as a performed procedure step, or a patient through a retired or private management class. A UID that the pinned tables register is never reported as dangling, and an empty value where PS3.3 makes the reference optional (Type 3) counts as absent. Sequences that pydicom does not know, which it reads from Implicit VR Little Endian files as UN, are decoded with their VR in the pinned data dictionary, so that references inside them, such as in an RT Plan's RT Assertions Sequence, are found. The first pass also reports an inconsistent hierarchy: instances that share a SOP Instance UID, as identical duplicates where their decoded data sets are equal without the File Meta Information and the preamble, and as conflicting copies otherwise; a series whose instances name several studies; and a study whose instances name several patients, where a patient is a Patient ID with its Issuer of Patient ID (0010,0021), and the instances without a Patient ID together count as one more patient. Copies of an instance are identical only when their data sets, read in full, decode to the same elements with the same VRs and values, without group lengths, so copies in Implicit VR and Explicit VR Little Endian files, or with sequences of defined and undefined length, are identical when a data dictionary gives every element's VR. Copies whose equality cannot be shown are reported as conflicting: any changed value or VR, added or removed element, or changed private element makes copies conflict, as do a private element that pydicom reads from an Implicit VR file as UN, without its VR, the same bytes in another byte order, and compressed and uncompressed Pixel Data. Findings are typed data that name inputs by their position and attributes by their tags, and contain no values. [PR #2169](https://github.com/pymedphys/pymedphys/pull/2169), [PR #2184](https://github.com/pymedphys/pymedphys/pull/2184)

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2020 Cancer Care Associates
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,12 +15,15 @@
 # limitations under the License.
 
 
-import lzma
 import pathlib
 
-from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
 
+from pymedphys._icom.archive import (
+    IcomArchiveError,
+    MAX_DECOMPRESSED_ICOM_BYTES,
+    read_icom_archive,
+)
 from pymedphys._streamlit.apps.metersetmap import (
     _config,
     _deliveries,
@@ -26,21 +31,32 @@ from pymedphys._streamlit.apps.metersetmap import (
     _patient_pattern,
 )
 from pymedphys._streamlit.utilities import exceptions as _exceptions
+from pymedphys._streamlit.utilities import misc as st_misc
 from pymedphys._utilities import patient as utl_patient
 
 
-def load_icom_stream(icom_path):
-    with lzma.open(icom_path, "r") as f:
-        contents = f.read()
+MAX_SELECTED_ICOM_BYTES = 256 * 1024 * 1024
 
-    return contents
+
+def load_icom_stream(icom_path, limit=MAX_DECOMPRESSED_ICOM_BYTES):
+    return read_icom_archive(icom_path, limit=limit)
 
 
 def load_icom_streams(icom_paths):
     icom_streams = []
+    remaining = MAX_SELECTED_ICOM_BYTES
 
-    for icom_path in icom_paths:
-        icom_streams += [load_icom_stream(icom_path)]
+    for number, icom_path in enumerate(icom_paths, start=1):
+        try:
+            data = load_icom_stream(
+                icom_path, limit=min(MAX_DECOMPRESSED_ICOM_BYTES, remaining)
+            )
+        except IcomArchiveError as error:
+            raise IcomArchiveError(
+                f"Cannot load iCOM recording {number} in this selection. {error}."
+            ) from None
+        icom_streams.append(data)
+        remaining -= len(data)
 
     return icom_streams
 
@@ -116,9 +132,9 @@ def icom_input_method(
     icom_directories = [pathlib.Path(path) for path in icom_directories]
 
     if advanced_mode:
-        patient_id = st.text_input(
-            "Patient ID", patient_id, key=f"{key_namespace}_patient_id"
-        )
+        patient_id_key = f"{key_namespace}_patient_id"
+        st_misc.follow_default(patient_id_key, patient_id)
+        patient_id = st.text_input("Patient ID", key=patient_id_key)
         st.write(patient_id)
 
     try:
@@ -135,11 +151,9 @@ def icom_input_method(
 
     icom_files_to_choose_from = [path.stem for path in icom_deliveries]
 
-    timestamps = list(
-        pd.to_datetime(icom_files_to_choose_from, format="%Y%m%d_%H%M%S").astype(str)
+    recordings = _utilities.label_recordings(
+        icom_files_to_choose_from, icom_deliveries, "%Y%m%d_%H%M%S"
     )
-
-    choice_path_map = dict(zip(timestamps, icom_deliveries))
 
     st.write(
         """
@@ -154,7 +168,14 @@ def icom_input_method(
         """
     )
 
-    if len(timestamps) == 0:
+    selected_icom_deliveries = _utilities.select_recordings(
+        "Select iCOM delivery timestamp(s)",
+        recordings,
+        patient_id=patient_id,
+        key=f"{key_namespace}_icom_deliveries",
+    )
+
+    if not recordings:
         if patient_id != "":
             st.write(
                 _exceptions.NoRecordsFound(
@@ -163,28 +184,9 @@ def icom_input_method(
             )
         return {"patient_id": patient_id}
 
-    if len(timestamps) == 1:
-        default_timestamp = [timestamps[0]]
-    else:
-        default_timestamp = []
-
-    timestamps = sorted(timestamps, reverse=True)
-
-    try:
-        selected_icom_deliveries = st.multiselect(
-            "Select iCOM delivery timestamp(s)",
-            timestamps,
-            default=default_timestamp,
-            key=f"{key_namespace}_icom_deliveries",
-        )
-    except st.errors.StreamlitAPIException:
-        st.write(f"Default timestamp = `{default_timestamp}`")
-        st.write(f"All timestamps = `{timestamps}`")
-        raise
-
     icom_paths = []
     for selected in selected_icom_deliveries:
-        icom_paths.append(choice_path_map[selected])
+        icom_paths.append(recordings[selected])
 
     if advanced_mode:
         st.write([str(path.resolve()) for path in icom_paths])
@@ -203,7 +205,18 @@ def icom_input_method(
 
     patient_name = _utilities.filter_patient_names(patient_names)
 
-    icom_streams = load_icom_streams(icom_paths)
+    try:
+        icom_streams = load_icom_streams(icom_paths)
+    except IcomArchiveError as error:
+        st.error(
+            f"{error} Each archive must fit within 128 MiB on disk and "
+            "128 MiB of decoder memory. The complete selection must fit "
+            "within 256 MiB after decompression. Check that PyMedPhys can read "
+            "the original archives and that they are undamaged, or choose "
+            "another complete delivery source. Keep all parts of the fraction "
+            "together."
+        )
+        st.stop()
     deliveries = _deliveries.cached_deliveries_loading(
         icom_streams, _deliveries.delivery_from_icom
     )

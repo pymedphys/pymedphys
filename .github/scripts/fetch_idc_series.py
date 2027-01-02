@@ -87,16 +87,23 @@ def _download_to_file(url: str, destination: pathlib.Path, timeout: float = 120.
         try:
             with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310
                 receiving = False
+                interruption = None
                 with destination.open("xb") as target:
                     created = True
                     while True:
-                        receiving = True
-                        chunk = response.read(1 << 20)
-                        receiving = False
+                        try:
+                            chunk = response.read(1 << 20)
+                        except (OSError, http.client.HTTPException) as error:
+                            # Close the file first. If that fails too, the
+                            # destination's error is the one to report.
+                            interruption = error
+                            break
                         if not chunk:
                             break
                         target.write(chunk)
                 receiving = True
+                if interruption is not None:
+                    raise interruption
                 # Sized reads can reach EOF with a positive Content-Length
                 # balance, even though the last read returned no bytes.
                 if isinstance(response, http.client.HTTPResponse) and response.length:
