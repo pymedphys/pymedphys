@@ -264,7 +264,8 @@ def _append_filtered_table(connection, df, table, column_name, column_value):
     return df
 
 
-@st.cache_data(ttl=86400, hash_funcs={pymedphys.mosaiq.Connection: id})
+# A cache here would need a key for the connection. Python can give a new
+# connection the id of a closed one, which then gets another site's columns.
 def _get_all_columns(connection, table):
     """Get the column schema from an MSSQL table."""
     raw_columns = pymedphys.mosaiq.execute(
