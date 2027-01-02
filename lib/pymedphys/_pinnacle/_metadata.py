@@ -66,7 +66,7 @@ _SHORT_TEXTS = ("AE", "AS", "CS", "DA", "DT", "LO", "PN", "SH", "TM", "UC", "UI"
 _LONG_TEXTS = ("LT", "ST", "UT")
 _NOT_IN_LONG_TEXT = r"[\x00-\x08\x0b\x0e-\x1a\x1c-\x1f\x7f-\x9f]"
 # The most characters in one value of the texts that come from Pinnacle.
-_LONGEST_TEXTS = {"SH": 16, "LO": 64, "PN": 64, "ST": 1024}
+_LONGEST_TEXTS = {"SH": 16, "LO": 64, "ST": 1024}
 
 
 def _fault(vr: str, value) -> str | None:
@@ -77,11 +77,22 @@ def _fault(vr: str, value) -> str | None:
     # A backslash separates the values of most texts (PS3.5, 6.4).
     if vr in _SHORT_TEXTS and "\\" in value:
         return "contains a backslash"
-    # Each of the three groups of a person's name has its own limit.
-    parts = value.split("=") if vr == "PN" else [value]
+    if vr == "PN":
+        return _name_fault(value)
     longest = _LONGEST_TEXTS.get(vr)
-    if longest and max(map(len, parts)) > longest:
+    if longest and len(value) > longest:
         return f"has more than {longest} characters"
+    return None
+
+
+def _name_fault(name: str) -> str | None:
+    """Return why DICOM can't hold a person's name (PS3.5, 6.2.1), or None."""
+    groups = name.split("=")
+    if len(groups) > 3 or any(group.count("^") > 4 for group in groups):
+        return "has more than three groups, or five parts in a group"
+    # The limit of each group includes the "=" that ends it.
+    if len(groups[-1]) > 64 or any(len(group) > 63 for group in groups[:-1]):
+        return "has more than 64 characters in a group"
     return None
 
 

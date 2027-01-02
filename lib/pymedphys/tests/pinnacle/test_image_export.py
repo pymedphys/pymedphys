@@ -748,8 +748,6 @@ def test_a_long_comment_is_kept_where_dicom_can_hold_it(tmp_path, caplog, length
         ("TreatmentMachineName", 16, False),
         ("PatientID", 64, True),
         ("PatientID", 64, False),
-        ("PatientName", 64, True),
-        ("PatientName", 64, False),
     ],
 )
 def test_a_text_longer_than_dicom_allows_is_refused(tmp_path, text, longest, fits):
@@ -761,8 +759,7 @@ def test_a_text_longer_than_dicom_allows_is_refused(tmp_path, text, longest, fit
         (beam,) = plan.trial_info["BeamList"]
         beam["MachineNameAndVersion"] = f"{value}: {version}"
     else:
-        key = "MedicalRecordNumber" if text == "PatientID" else "FullName"
-        plan.pinnacle.patient_info[key] = value
+        plan.pinnacle.patient_info["MedicalRecordNumber"] = value
 
     if fits:
         PinnacleExport.export_plan(plan, tmp_path)
@@ -775,6 +772,49 @@ def test_a_text_longer_than_dicom_allows_is_refused(tmp_path, text, longest, fit
         with pytest.raises(ValueError, match=message) as error:
             PinnacleExport.export_plan(plan, tmp_path)
         assert value not in str(error.value)
+        assert not list(tmp_path.glob("*.dcm"))
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "writer",
+    [
+        PinnacleExport.export_plan,
+        PinnacleExport.export_dose,
+        PinnacleExport.export_struct,
+    ],
+)
+@pytest.mark.parametrize("key", ["FullName", "ReferringPhysician"])
+@pytest.mark.parametrize(
+    "name, fault",
+    [
+        # The limit of 64 characters includes the "=" that ends a group.
+        ("N" * 64, None),
+        ("N" * 65, "64 characters in a group"),
+        ("=".join(["A" * 63, "B" * 63, "C" * 64]), None),
+        ("=".join(["A" * 64, "B"]), "64 characters in a group"),
+        ("=".join(["A", "B" * 64, "C"]), "64 characters in a group"),
+        ("=".join(["A", "B", "C" * 65]), "64 characters in a group"),
+        ("A^B^C^D^E=^F", None),
+        ("A^B^C^D^E^F", "three groups, or five parts"),
+        ("A=B=C=D", "three groups, or five parts"),
+    ],
+)
+def test_names_of_people_fit_dicom(tmp_path, writer, key, name, fault):
+    plan = _plan_with_structures(tmp_path)
+    plan.pinnacle.patient_info[key] = name
+    keyword = {"FullName": "PatientName"}.get(key, "ReferringPhysicianName")
+
+    if fault is None:
+        writer(plan, export_path=tmp_path)
+        (path,) = tmp_path.glob("*.dcm")
+        assert str(pydicom.dcmread(path)[keyword].value) == name
+    else:
+        with pytest.raises(
+            ValueError, match=f"this plan's {keyword}.*{fault}"
+        ) as error:
+            writer(plan, export_path=tmp_path)
+        assert name not in str(error.value)
         assert not list(tmp_path.glob("*.dcm"))
 
 
