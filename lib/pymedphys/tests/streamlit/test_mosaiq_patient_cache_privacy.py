@@ -227,3 +227,34 @@ def test_mosaiq_to_csv_reads_each_connections_own_columns(monkeypatch):
     columns = [read_columns(connection, "Ident")[0] for _ in "AB"]
 
     assert columns == [["Site_A"], ["Site_B"]]
+
+
+def test_mosaiq_to_csv_matches_every_row_to_the_same_columns(monkeypatch):
+    mosaiq_to_csv = pytest.importorskip(
+        "pymedphys._experimental.streamlit.apps.mosaiq_to_csv"
+    )
+    schema = [("FLD_ID", "int"), ("SIT_Set_ID", "int"), ("Field_Name", "varchar")]
+    rows = {"1": [(1, 10, "A"), (2, 10, "B")], "2": [(3, 20, "C")]}
+    schema_reads = []
+
+    def execute(_connection, query, parameters):
+        if "INFORMATION_SCHEMA" not in query:
+            return rows[parameters["column_value"]]
+        schema_reads.append(query)
+        # Without an order, SQL Server can list the columns in any.
+        ordered = "ORDER BY ORDINAL_POSITION" in query
+        return schema if ordered and len(schema_reads) == 1 else schema[::-1]
+
+    monkeypatch.setattr(mosaiq_to_csv.pymedphys.mosaiq, "execute", execute)
+    types_map = {}
+    table = mosaiq_to_csv.get_filtered_table(
+        object(), types_map, "TxField", "Pat_ID1", [1, 2]
+    )
+
+    assert table.to_dict("list") == {
+        "FLD_ID": [1, 2, 3],
+        "SIT_Set_ID": [10, 10, 20],
+        "Field_Name": ["A", "B", "C"],
+    }
+    assert types_map == {"TxField": dict(schema)}
+    assert len(schema_reads) == 1

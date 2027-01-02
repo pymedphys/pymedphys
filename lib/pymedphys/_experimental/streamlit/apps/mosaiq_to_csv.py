@@ -246,19 +246,28 @@ def get_filtered_table(
     column_names, column_types = _get_all_columns(connection, table)
     df = pd.DataFrame(data=[], columns=column_names)
     for column_value in column_values:
-        df = _append_filtered_table(connection, df, table, column_name, column_value)
+        df = _append_filtered_table(
+            connection, df, table, column_names, column_name, column_value
+        )
 
     types_map[table] = dict(zip(column_names, column_types))
 
     return df
 
 
-def _append_filtered_table(connection, df, table, column_name, column_value):
+def _append_filtered_table(
+    connection, df, table, column_names, column_name, column_value
+):
     """Append the rows from an MSSQL table where the column_value
     matches within the given column_name.
     """
     df = pd.concat(
-        [df, _get_filtered_table(connection, table, column_name, column_value)],
+        [
+            df,
+            _get_filtered_table(
+                connection, table, column_names, column_name, column_value
+            ),
+        ],
         ignore_index=True,
     )
     return df
@@ -267,13 +276,14 @@ def _append_filtered_table(connection, df, table, column_name, column_value):
 # A cache here would need a key for the connection. Python can give a new
 # connection the id of a closed one, which then gets another site's columns.
 def _get_all_columns(connection, table):
-    """Get the column schema from an MSSQL table."""
+    """Get the column schema from an MSSQL table, in the order of ``SELECT *``."""
     raw_columns = pymedphys.mosaiq.execute(
         connection,
         """
         SELECT COLUMN_NAME, DATA_TYPE
         FROM INFORMATION_SCHEMA.COLUMNS
         WHERE TABLE_NAME = %(table)s
+        ORDER BY ORDINAL_POSITION
         """,
         {
             "table": table,
@@ -286,9 +296,10 @@ def _get_all_columns(connection, table):
     return columns, types
 
 
-def _get_filtered_table(connection, table, column_name, column_value):
+def _get_filtered_table(connection, table, column_names, column_name, column_value):
     """Get the rows from an MSSQL table where the column_value matches
-    within the given column_name."""
+    within the given column_name. The rows are tuples, so column_names must
+    be in the table's own order."""
     if table not in ALLOWLIST_TABLE_NAMES:
         raise ValueError(f"{table} must be within the allowlist")
 
@@ -296,7 +307,6 @@ def _get_filtered_table(connection, table, column_name, column_value):
         raise ValueError(f"{column_name} must be within the allowlist")
 
     column_value = str(column_value)
-    column_names, _ = _get_all_columns(connection, table)
 
     # table and column_name are validated against the allowlists above and the
     # value is parameterised.
