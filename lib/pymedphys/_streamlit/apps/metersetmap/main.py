@@ -21,6 +21,7 @@ import os
 import pathlib
 import tempfile
 import threading
+import unicodedata
 import uuid
 import warnings
 from datetime import datetime
@@ -599,9 +600,16 @@ def _fonts_can_show(text, *, fallback) -> bool:
                     )
                 )
     fonts = [font_manager.get_font(path) for path in paths]
+    # Matplotlib draws a letter and its accents together, from one font.
+    groups: list[str] = []
+    for character in text.replace("\n", ""):
+        if groups and unicodedata.category(character).startswith("M"):
+            groups[-1] += character
+        else:
+            groups.append(character)
     return all(
-        character == "\n" or any(font.get_char_index(ord(character)) for font in fonts)
-        for character in text
+        any(all(font.get_char_index(ord(item)) for item in group) for font in fonts)
+        for group in groups
     )
 
 

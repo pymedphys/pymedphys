@@ -34,7 +34,10 @@ from pymedphys._imports import numpy as np
 from pymedphys._imports import streamlit as st
 
 from pymedphys._streamlit.apps.metersetmap import _config, _dicom
-from pymedphys._streamlit.apps.metersetmap.main import run_calculation
+from pymedphys._streamlit.apps.metersetmap.main import (
+    _fonts_can_show,
+    run_calculation,
+)
 from pymedphys._streamlit.utilities import misc as st_misc
 
 from .test_metersetmap import open_field_plan
@@ -318,6 +321,20 @@ def test_report_withholds_an_id_or_label_that_its_fonts_lack(
         _save_report(directory, plan, plan["patient_name"], evaluation=evaluation)
     assert "山田" not in "".join(traceback.format_exception(exc.value))
     assert not list(directory.iterdir())
+
+
+def test_a_letter_and_its_accent_need_one_font():
+    both = ["DejaVu Sans", "STIXGeneral"]
+    accent = "\N{COMBINING EQUALS SIGN BELOW}"
+    fonts = [
+        font_manager.get_font(font_manager.findfont(family, fallback_to_default=False))
+        for family in both
+    ]
+    # Only the first font has the accent, and only the second has this letter.
+    assert [bool(font.get_char_index(ord(accent))) for font in fonts] == [True, False]
+    with matplotlib.rc_context({"font.family": both}):
+        assert _fonts_can_show(f"a{accent}の", fallback=True)
+        assert not _fonts_can_show(f"の{accent}", fallback=True)
 
 
 @pytest.mark.filterwarnings("error:Glyph .* missing from font")
