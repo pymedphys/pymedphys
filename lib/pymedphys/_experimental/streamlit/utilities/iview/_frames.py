@@ -29,7 +29,6 @@ this module. ``dbf_frame_based_database`` and
 import pathlib
 from xml.parsers.expat import ExpatError
 
-from pymedphys._imports import numpy as np
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
 from pymedphys._imports import xmltodict
@@ -202,13 +201,12 @@ def xml_frame_based_database(
     """
     xml_filepaths = _calc_xml_filepaths(filtered_table)
 
-    xml_docs = [
-        _load_xml(_safe_iview_xml_path(database_directory, filepath))
+    documents = [
+        _load_frames(_safe_iview_xml_path(database_directory, filepath))
         for filepath in xml_filepaths
     ]
     frame_table_rows = []
-    for dicom_uid, doc in zip(filtered_table["DICOM_UID"], xml_docs):
-        rows = _data_from_doc(doc)
+    for dicom_uid, rows in zip(filtered_table["DICOM_UID"], documents):
         # The frames belong to the series that the document names. A copied
         # or linked document would otherwise move them to another series.
         if any(row["DICOM_UID"] != str(dicom_uid) for row in rows):
@@ -271,7 +269,20 @@ def _final_frame_column_adjustment(table):
 MAX_IVIEW_FRAME_XML_BYTES = 16 * 1024 * 1024
 
 
+# An offset in milliseconds that the image times can hold, in either direction.
+_MAX_DELTA_MS = 10**12
+
+
 @st.cache_data(scope="session")
+def _load_frames(filepath):
+    """List the frames of one document. Only the list is cached.
+
+    Streamlit's cache can fail on a deeply nested document, with an error
+    that names the function instead of the problem.
+    """
+    return _data_from_doc(_load_xml(filepath))
+
+
 def _load_xml(filepath):
     """Parse one iView frame XML document with a bounded raw read.
 
@@ -300,7 +311,6 @@ def _load_xml(filepath):
         raise ValueError("Cannot read iView frame XML") from None
 
 
-@st.cache_data(scope="session")
 def _data_from_doc(doc):
     """List the frames of one document, without quoting it in an error."""
     try:
@@ -308,15 +318,18 @@ def _data_from_doc(doc):
         dicom_uid = projection_set["Image"]["DicomUID"]
         frames = projection_set["Frames"]["Frame"]
 
-        return [
+        rows = [
             {
                 "sequence": frame["Seq"],
-                "DELTA_MS": np.int64(int(frame["DeltaMs"])),
+                "DELTA_MS": int(frame["DeltaMs"]),
                 "DICOM_UID": dicom_uid,
             }
             for frame in (frames if isinstance(frames, list) else [frames])
         ]
-    except (KeyError, TypeError, ValueError, OverflowError):
+        if any(abs(row["DELTA_MS"]) > _MAX_DELTA_MS for row in rows):
+            raise ValueError
+        return rows
+    except (KeyError, TypeError, ValueError):
         raise ValueError("Unexpected content in iView frame XML") from None
 
 

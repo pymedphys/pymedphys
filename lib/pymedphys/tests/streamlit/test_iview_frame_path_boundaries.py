@@ -38,6 +38,7 @@ from pymedphys._experimental.streamlit.utilities.iview import _frames  # noqa: E
 def uncached(monkeypatch):
     for name in (
         "_load_xml",
+        "_load_frames",
         "_data_from_doc",
         "_calc_xml_filepaths",
         "_calc_xml_based_jpg_filepaths",
@@ -259,6 +260,7 @@ def test_document_from_another_series_stops_the_selection(tmp_path, both_selecte
     "before, after",
     [
         ("<DeltaMs>10<", "<DeltaMs>SYNTHETIC-PRIVATE<"),
+        ("<DeltaMs>10<", "<DeltaMs>100000000000000000<"),
         ("<DeltaMs>10<", "<DeltaMs>1234567890123456789012345<"),
         ("DeltaMs>", "PRIVATE>"),
         ("DicomUID>", "PRIVATE>"),
@@ -289,3 +291,11 @@ def test_two_patients_with_one_series_uid_stop_the_selection(tmp_path):
     table = pd.concat([_selection(), _selection().assign(patient_id="P456")])
     with pytest.raises(ValueError, match="^Two selected iView series have the same"):
         _frames.xml_frame_based_database(tmp_path, table)
+
+
+@pytest.mark.usefixtures("uncached")
+@pytest.mark.parametrize("depth", [300, 1000, 5000])
+def test_deeply_nested_xml_has_a_generic_error(tmp_path, depth):
+    _frame_path(tmp_path).write_text("<a>" * depth + "</a>" * depth, encoding="utf-8")
+    with pytest.raises(ValueError, match="iView frame XML$"):
+        _frames.xml_frame_based_database(tmp_path, _selection())
