@@ -930,18 +930,20 @@ stored as zeros count towards the mean.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880),
   [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
   [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793)
-- **iView/iCOM alignment.** When `FRAME.DBF` is missing, one unsafe
-  patient ID, DICOM UID, or frame sequence can stop the whole selection.
-  Check that each `_Frame.xml` resolves to a readable file inside the
+- **iView/iCOM alignment.** This changes the experimental
+  `xml_frame_based_database`, which the alignment utility uses when
+  `FRAME.DBF` is missing. One unsafe patient ID, DICOM UID, or frame
+  sequence can stop the whole selection. Check that each `_Frame.xml` resolves to a readable file inside the
   database. Replace multiple hard links with separate copies.
   A file over 16 MiB stops the selection before parsing, with
   a `ValueError` that omits the filename and contents. Exactly 16 MiB
   goes to the parser. Check the export size and XML encoding locally.
   This PyMedPhys limit applies to each raw document. An empty sequence
   still leaves the frame's JPG path missing. A document that names another
-  series now stops the selection, and so do two selected series with the same
-  DICOM UID, whose frames were mixed. Earlier versions gave its frames to that
-  series, or dropped them, without a message. Verify the earlier series
+  series now stops the selection. Earlier versions gave its frames to that
+  series, or dropped them, without a message. So do two selected series with
+  the same DICOM UID. Two of them with one frame each gave four rows, with
+  each frame under both series. Verify the earlier series
   and image selection before reusing an alignment if identifiers
   contained path separators, links led outside the export, or a frame
   document was copied between series.
@@ -955,7 +957,7 @@ stored as zeros count towards the mean.
   tables still have separate caches within each session. An error in
   either app for a damaged record no longer quotes it.
   [PR #2791](https://github.com/pymedphys/pymedphys/pull/2791),
-  [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
+  [PR #2897](https://github.com/pymedphys/pymedphys/pull/2897)
 - **iView Database Explorer.** The experimental Explorer skips XML
   and JPG files it cannot verify inside the export, including files with
   multiple hard links. Use separate copies and keep that tree stable
