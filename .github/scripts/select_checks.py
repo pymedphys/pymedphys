@@ -221,6 +221,7 @@ SLOW_TEST_FILES = frozenset(
         "lib/pymedphys/tests/nomenclature/test_tg263_published.py",
         "lib/pymedphys/tests/pinnacle/test_pinnacle.py",
         "lib/pymedphys/tests/pinnacle/test_pinnacle_cli.py",
+        "lib/pymedphys/tests/streamlit/test_iview_frame_associations.py",
         "lib/pymedphys/tests/trf/test_decode.py",
     }
 )

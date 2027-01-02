@@ -368,12 +368,10 @@ def get_uncached_mosaiq_connection(
             username, hostname=hostname, port=port, database=database
         )
 
-    if not password:
-        password = ""
-
+    # A saved password that the server refused stays out of the form.
     password = st.text_input(
         label="Password",
-        value=password,
+        value="",
         type="password",
         key=f"MosaiqSQLPassword_{alias}",
     )

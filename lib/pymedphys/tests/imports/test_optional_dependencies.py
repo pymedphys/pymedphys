@@ -106,7 +106,8 @@ def test_modules_without_a_required_extra_import_on_a_base_install(tmp_path):
 
 # Import names of a few packages that only each extra provides, to skip where
 # the extra is not installed. The unit test jobs install ``user`` but not
-# ``ai``, so only the ``user`` case runs there.
+# ``ai``, so only the ``user`` case runs there. The type check job runs the
+# ``ai`` case.
 _EXTRA_MARKERS = {"user": ("streamlit",), "ai": ("anthropic", "trio", "httpx2")}
 
 
