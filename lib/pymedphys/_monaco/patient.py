@@ -35,7 +35,7 @@ def read_patient_name(patient_directory):
     patient_name = contents.split("\n")[2]
 
     try:
-        patient_name = pmp_util_patient.convert_patient_name(patient_name)
+        patient_name = pmp_util_patient.format_single_name(patient_name)
     except:  # pylint: disable = bare-except  # noqa: E722
         pass
 

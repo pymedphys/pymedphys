@@ -237,7 +237,7 @@ def _load_file_upload_metersetmap():
     return app_test
 
 
-def open_field_plan(patient_name="SYNTHETIC^PLAN") -> bytes:
+def open_field_plan(patient_name="SYNTHETIC^PLAN", *, charset="ISO_IR 192") -> bytes:
     """A synthetic RT Plan file: one beam of 100 MU through a 100 mm x 100 mm field.
 
     It holds what ``Delivery.from_dicom`` reads, with the 80 leaf pair MLCX
@@ -255,7 +255,7 @@ def open_field_plan(patient_name="SYNTHETIC^PLAN") -> bytes:
             "SOPClassUID": pydicom.uid.RTPlanStorage,
             "SOPInstanceUID": pydicom.uid.generate_uid(),
             "PatientID": "SYNTHETIC",
-            "SpecificCharacterSet": "ISO_IR 192",
+            "SpecificCharacterSet": charset,
             "PatientName": patient_name,
             "RTPlanName": "OPEN FIELD",
             "FractionGroupSequence": [

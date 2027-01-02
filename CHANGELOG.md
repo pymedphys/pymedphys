@@ -731,6 +731,28 @@ stored as zeros count towards the mean.
   [#2765](https://github.com/pymedphys/pymedphys/pull/2765),
   [#2843](https://github.com/pymedphys/pymedphys/pull/2843),
   [#2815](https://github.com/pymedphys/pymedphys/pull/2815)
+- **Patient names.** MetersetMap takes the family and given name from one
+  representation of a DICOM name. It keeps an alphabetic surname that
+  stands alone (`Sample=Example^Test` gives `SAMPLE`), with any commas in
+  it. If the alphabetic form has neither a family nor a given name, the app
+  uses another form (`=山田=^^ミドル` gives `山田`) or shows
+  `(no patient name)`. Names in native Monaco files keep literal equals
+  signs. The private `convert_patient_name` still reads only the part before
+  the first `=`, and raises `ValueError` if that has no recognised separator.
+  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829),
+  [PR #2884](https://github.com/pymedphys/pymedphys/pull/2884)
+- **MetersetMap report headers.** If the report's primary font lacks a
+  character in the patient's name, the PNG and PDF show
+  `(name unavailable in report font)`. The PDF embeds the selected font, so
+  that distinct characters stay visible even when `pdf.use14corefonts` is
+  enabled. Dollar signs are literal. The report reduces the text size or
+  shows `(name too long for report)` instead of cutting off a name. If the
+  patient ID or plan labels can't fit, or use a character that the report's
+  fonts lack, neither report is saved. That includes a letter whose accents
+  would be drawn over each other, over the letter, or beside it. A letter and its accents
+  have several equal spellings, and the report uses one that its fonts can
+  draw. Rendering failures no longer expose the label in the error.
+  [PR #2884](https://github.com/pymedphys/pymedphys/pull/2884)
 - **Monaco static segments.** `Delivery.from_monaco` now converts each
   static segment independently. A four-field box at 0°, 90°, 180°, and
   270° now loads instead of raising `ValueError`. Neighbouring beams could
@@ -884,14 +906,6 @@ stored as zeros count towards the mean.
   [#2818](https://github.com/pymedphys/pymedphys/pull/2818),
   [#2857](https://github.com/pymedphys/pymedphys/pull/2857)
 
-- **Patient names.** The MetersetMap and experimental Electrons apps
-  format only the part before the first `=` in a multipart name.
-  The MetersetMap DICOM importer keeps an alphabetic surname alone
-  (`Yamada=山田^太郎` gives `YAMADA`). It skips forms without a family
-  or given name (`=山田=^^ミドル` gives `山田`). If none qualifies, it
-  shows `(no patient name)`. The private `convert_patient_name` raises
-  `ValueError` if the first group lacks a recognised separator.
-  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define exactly one ASYMY and one MLCX device and no other limiting device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
@@ -1462,6 +1476,11 @@ Shapely 2.1 or later, and toml.
 ### News around this release
 
 #### Contributor acknowledgements
+
+We thank [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+for separating the written forms of DICOM names in MetersetMap and
+testing the labels in saved reports.
+[PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 
 Marchant Van der Walt corrected the central region and symmetry
 calculation for experimental beam profiles and tested shifted fields
