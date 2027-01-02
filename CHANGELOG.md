@@ -63,6 +63,23 @@ scale of individual changes.**
   entrance coordinates. Recalculate dose grids and gamma comparisons
   read with pydicom decimal mode. A 3% comparison of 1.0451 Gy against
   1.0800 Gy could pass after rounding. The corrected comparison fails.
+- **Electron inserts.** Repeat every insert width, equivalent length, and
+  predicted factor from `pymedphys.electronfactors.parameterise_insert`
+  or the experimental Electrons app, starting from the original outline.
+  The random search for the largest circle inside the insert could stop
+  early and return a width that was too small, without a warning. In
+  20 runs, an L-shaped insert with a true width of 2.34 cm gave
+  2.00 to 2.34 cm. A rectangle 20 cm long, tapering from 4.0 to 3.5 cm,
+  gave 3.83 to 3.95 cm instead of 3.95 cm. Openings that are close to a
+  circle can be affected too: an egg-shaped opening 6.85 cm by 6 cm gave
+  5.74 to 5.97 cm instead of 5.97 cm. The exact circles, ellipses, and
+  plain rectangles that were tested gave the right width. In the
+  Electrons app's demo plan the width rises from 2.85 to 3.10 cm, the
+  length falls from 9.18 to 8.45 cm, and the predicted factor falls from
+  1.0618 to 1.0571.
+  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527),
+  [PR #2914](https://github.com/pymedphys/pymedphys/pull/2914),
+  [issue #2346](https://github.com/pymedphys/pymedphys/issues/2346)
 - **Delivery and apertures.** Re-read plans with setup or zero-MU
   beams. Recheck records that crossed 0° or ±180°, moved during a hold, or
   changed device direction. For a collimator moving from 179° to 180°,
@@ -676,6 +693,19 @@ stored as zeros count towards the mean.
   causes a mismatch, verify the entrance in the planning system and
   obtain a consistent export.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **Electron inserts.** `pymedphys.electronfactors.parameterise_insert`
+  returns larger widths and shorter lengths for some outlines, and the
+  same result on every run. Predicted factors change with them. In the
+  Electrons app's demo plan the width rises by 2.5 mm, the length falls by
+  7.3 mm, and the predicted factor falls from 1.0618 to 1.0571. See
+  "Electron inserts" under "Before upgrading from 0.41.0". The function
+  calls `callback` once, with the final centre, minus the radius, and
+  `True`, and ignores what the callback returns. Code that used it to
+  report progress or stop the search early no longer does so. The
+  `dicom`, `user`, `cli`, `tests`, and `all` extras now require Shapely 2.1
+  or later. 0.41.0 accepted 1.7.
+  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527),
+  [PR #2914](https://github.com/pymedphys/pymedphys/pull/2914)
 - **Development dose grids and counts.** Gamma and relative addition
   check equivalent dose codes. Raw Gy and cGy differ even under a common
   local code. Summation refuses to redefine retained codes, including
@@ -1436,7 +1466,7 @@ URL delimiters, avoiding connection failures or unintended destinations.
 Use Python 3.12 or later. Install `pymedphys[gamma,dicom]` for DICOM
 gamma comparisons. The extras require NumPy 2 or later and SciPy. Gamma
 also needs Numba, and DICOM requires pydicom 3.0.2 or later, pynetdicom,
-Shapely 1.7 or later, and toml.
+Shapely 2.1 or later, and toml.
 
 - Refresh pinned environments to pick up the updated `certifi` CA bundle.
   It restores unaffected emSign roots removed in 2026.10.18. [PR #2424](https://github.com/pymedphys/pymedphys/pull/2424)
@@ -1519,6 +1549,9 @@ We thank the contributors whose work came together in
   [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793),
   [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795),
   [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
+- [Vishu](https://github.com/httpsVishu) reported that electron insert
+  widths could be too small, and replaced the random search.
+  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527)
 - [Jeffrey D. Cooney](https://github.com/jdotc1) kept summed RT Dose
   downloads out of shared static files and uploaded filenames out of
   error messages in the dose summation app.
