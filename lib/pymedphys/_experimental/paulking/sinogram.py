@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Marchant Van der Walt
 # Copyright (C) 2018 King Paul
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -21,9 +23,14 @@ Sinogram Toolbox
 # The following needs to be removed before leaving the experimental module
 # pylint: skip-file
 
+from __future__ import annotations
+
 import csv
+import os
+from array import array
 from string import ascii_letters as LETTERS
 from string import digits as DIGITS
+from typing import BinaryIO
 
 from pymedphys._imports import numpy as np
 
@@ -74,7 +81,10 @@ def read_csv_file(file_name):
     return document_id, array
 
 
-def read_bin_file(file_name):
+_BIN_LEAVES = 64
+
+
+def read_bin_file(file_name: str | bytes | os.PathLike | BinaryIO) -> np.ndarray:
     """read sinogram from binary file
 
     Return sinogram np.array produced by reading an Accuray sinogram
@@ -82,26 +92,74 @@ def read_bin_file(file_name):
 
     Parameters
     ----------
-    file_name : str
-        long file name of csv file
+    file_name : str, path-like, or binary file
+        Path to the BIN file, or an open binary file. An open file is read
+        from its current position and left open.
 
     Returns
     -------
-    sinogram : np.array
+    sinogram : numpy.ndarray
+        Writable float64 array with one row per projection and one column
+        per leaf.
+
+    Raises
+    ------
+    OSError
+        If the file cannot be opened or read.
+    ValueError
+        If the data does not hold a whole number of projections.
 
     Notes
     -----
     BIN files are sinograms stored in binary format used in
-    Tomotherapy calibration plans.
+    TomoTherapy calibration plans. Each projection in turn holds
+    the leaf-open time of each of the 64 leaves, as a little-endian
+    4-byte float ranging from zero to one.
 
+    Input is read in blocks of at most 64 KiB. Allow memory for the
+    returned array (512 bytes per projection) and its growth while reading.
     """
+    try:
+        if not isinstance(file_name, (str, bytes, os.PathLike)):
+            return _decode_bin(file_name)
+        with open(os.fspath(file_name), "rb") as bin_file:
+            return _decode_bin(bin_file)
+    except OSError as error:
+        # Retain the OS error category without the path or a chained error.
+        failure = OSError(error.errno, "Could not read a TomoTherapy BIN file")
 
-    leaf_open_times = np.fromfile(file_name, dtype=float, count=-1, sep="")
-    num_leaves = 64
-    num_projections = int(len(leaf_open_times) / num_leaves)
-    sinogram = np.reshape(leaf_open_times, (num_projections, num_leaves))
+    raise failure
 
-    return sinogram
+
+def _decode_bin(stream: BinaryIO) -> np.ndarray:
+    """Decode complete projections, carrying any partial row to the next read."""
+    row_bytes = 4 * _BIN_LEAVES
+    # A growing buffer of native doubles can back the result directly, even
+    # when a non-seekable stream gives no indication of the projection count.
+    fractions = array("d")
+    pending = b""
+    while True:
+        block = stream.read(64 * 1024)
+        if block is None:
+            # A non-blocking stream without data has not reached EOF.
+            raise OSError("No BIN data available")
+        if not block:
+            break
+
+        data = pending + block
+        rows = len(data) // row_bytes
+        pending = data[rows * row_bytes :]
+        if rows:
+            values = np.frombuffer(data, dtype="<f4", count=rows * _BIN_LEAVES)
+            fractions.frombytes(values.astype(np.float64).tobytes())
+
+    if pending:
+        raise ValueError(
+            "A sinogram BIN file must hold a whole number of projections of "
+            f"{_BIN_LEAVES} four-byte leaf-open times ({row_bytes} bytes each)."
+        )
+
+    return np.frombuffer(fractions, dtype=np.float64).reshape(-1, _BIN_LEAVES)
 
 
 def crop(sinogram):

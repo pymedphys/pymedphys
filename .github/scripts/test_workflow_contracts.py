@@ -27,64 +27,23 @@ import unittest
 from pathlib import Path
 
 import pydicom_coverage
+import run_test_parts
 from select_checks import OUTPUTS, select_checks
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
-# The lines that give each listed corpus module that runs alone a part of its
-# own, the four shares of the CT defacing runs and the second half of the
-# policies' end-to-end runs, and the other listed modules to the corpus-runs
-# part, in every job that runs in parts. The ct-defacing-variants part keeps
-# each class of its tests on one worker, so that no worker makes the runs of
-# both classes.
-ALONE_SELECTION = (
-    "            alone=("
-    '"${CT_DEFACING_RUN_TEST}" "${CT_DEFACING_VARIANT_TEST}" '
-    '"${CT_DEFACING_REVIEW_TEST}" "${CT_DEFACING_DOSE_TEST}" '
-    '"${CORPUS_END_TO_END_P_Z_TEST}")\n',
-    '            for module in "${alone[@]}"; do\n',
-    '              if [[ " ${listed[*]} " != *" ${module} "* ]]; then\n',
-    '                echo "::error::Each module that runs alone must belong to '
-    'CORPUS_RUN_TESTS."\n',
-    '            if [[ "$(printf \'%s\\n\' "${alone[@]}" | sort -u | wc -l)" '
-    "-ne ${#alone[@]} ]]; then\n",
-    '              ct-defacing) selection=("${CT_DEFACING_RUN_TEST}") ;;\n',
-    "              ct-defacing-variants)\n"
-    '                selection=("${CT_DEFACING_VARIANT_TEST}")\n'
-    "                dist=loadscope\n"
-    "                ;;\n",
-    '              ct-defacing-reviews) selection=("${CT_DEFACING_REVIEW_TEST}") ;;\n',
-    '              ct-defacing-doses) selection=("${CT_DEFACING_DOSE_TEST}") ;;\n',
-    '                  if [[ " ${alone[*]} " != *" ${path} "* ]]; then\n',
-    '                    selection+=("${path}")\n',
-    "                if [[ ${#selection[@]} -eq 0 ]]; then\n",
-    '                  echo "::error::The remaining corpus part must not be empty."\n',
-    "              corpus-end-to-end-p-z) "
-    'selection=("${CORPUS_END_TO_END_P_Z_TEST}") ;;\n',
-)
-# The lines that give the de-identification modules from a to o, less the
-# listed corpus modules, to the deidentify-a-o part and ignore them in others,
-# in every job that runs in parts; one glob serves both parts.
-DEIDENTIFY_SELECTION = (
-    "            first_half=()\n",
-    "            for path in "
-    "lib/pymedphys/tests/dicom/test_deidentify_[abcdefghijklmno]*.py; do\n",
-    '              if [[ -f "${path}" && " ${listed[*]} " != *" ${path} "* ]]; then\n',
-    '                first_half+=("${path}")\n',
-    "            if [[ ${#first_half[@]} -eq 0 ]]; then\n",
-    '              echo "::error::The deidentify-a-o part must not be empty."\n',
-    '              deidentify-a-o) selection=("${first_half[@]}") ;;\n',
-    "              others)\n",
-    '                selection+=("${first_half[@]/#/--ignore=${GITHUB_WORKSPACE}/}")\n',
-)
-# How others starts from the listed modules' ignores: the test and
-# dependency-floors jobs run the whole suite, and the narrow extras add them
-# to the feature's paths.
-OTHERS_SELECTION = (
-    '                selection=("${listed[@]/#/--ignore=${GITHUB_WORKSPACE}/}")\n'
-)
-NARROW_OTHERS_SELECTION = (
-    '                selection+=("${listed[@]/#/--ignore=${GITHUB_WORKSPACE}/}")\n'
-)
+
+
+def unit_uploads() -> dict[tuple[str, str], set[str]]:
+    """Group the uploaded artefacts by the cell that should download them."""
+    return {
+        (os_name, python): {f"junit-py{python}-{part}-{os_name}" for part in parts}
+        for os_name, parts in (
+            ("ubuntu-latest", pydicom_coverage.PARTS),
+            ("windows-latest", pydicom_coverage.PARTS),
+            ("macos-latest", run_test_parts.MACOS_BATCHES),
+        )
+        for python in ("3.12", "3.13", "3.14")
+    }
 
 
 def jobs(filename: str) -> dict[str, str]:
@@ -109,32 +68,6 @@ def needs(job: str) -> set[str]:
 
 
 class WorkflowContractTests(unittest.TestCase):
-    def test_auto_fix_hooks_run_before_the_push_token_is_supplied(self):
-        job = jobs("pre-commit.yml")["pre-commit"]
-        initial, retry = job.split("      - name: Reapply auto-fixes\n")
-        retry, push = retry.split("      - name: Push auto-fixes\n")
-        push = push.split("      - name: Fail if pre-commit found issues\n")[0]
-        self.assertNotIn("PUSH_TOKEN", initial + retry)
-        self.assertIn("PUSH_TOKEN:", push)
-        self.assertIn("pre-commit run --all-files", retry)
-        self.assertNotIn("pre-commit run", push)
-        guard = retry.split("        id:", 1)[0]
-        self.assertTrue(push.startswith(guard.rstrip() + " &&"))
-        self.assertIn("steps.pre-commit.outcome == 'failure'", guard)
-        self.assertIn("github.event_name == 'pull_request'", guard)
-        self.assertIn("head.repo.full_name == github.repository", guard)
-        self.assertIn("steps.prepare.outputs.changed == 'true'", push)
-        self.assertIn("git -c core.hooksPath=/dev/null commit ", retry)
-        git_commands = [
-            line.strip()
-            for line in push.splitlines()
-            if line.lstrip().startswith("git ")
-        ]
-        self.assertEqual(len(git_commands), 1)
-        self.assertTrue(
-            git_commands[0].startswith("git -c core.hooksPath=/dev/null push ")
-        )
-
     def test_claude_checks_the_author_of_the_triggering_text(self):
         job = jobs("claude.yml")["claude"]
         condition = job.split("    runs-on:", 1)[0]
@@ -330,6 +263,66 @@ class WorkflowContractTests(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertEqual(needs(workflow[job]), {"changes"})
         self.assertIn("pre-commit", needs(workflow["summary"]))
+
+    def test_pre_commit_uses_the_app_only_to_push_tracked_fixes(self):
+        job = jobs("pre-commit.yml")["pre-commit"]
+        self.assertNotIn("contents: write", jobs("ci.yml")["pre-commit"])
+        self.assertIn("permissions:\n      contents: read", job)
+        self.assertIn("persist-credentials: false", job)
+        self.assertEqual(job.count("pre-commit run --all-files"), 1)
+        hooks, fixes = job.split("      - name: Prepare auto-fixes", 1)
+        before, push = fixes.split("      - name: Generate bot token", 1)
+        self.assertIn("pre-commit run --all-files", hooks)
+        self.assertNotIn("secrets.", hooks)
+        self.assertIn("steps.pre-commit.outcome == 'failure' &&", before)
+        self.assertIn("github.event_name == 'pull_request' &&", before)
+        self.assertIn(
+            "github.event.pull_request.head.repo.full_name == github.repository",
+            before,
+        )
+        self.assertIn('if [[ "$HAS_BOT" != true ]]', before)
+        self.assertIn("git add --update", before)
+        self.assertIn("git diff --cached --quiet", before)
+        # Compare whole lines, so that a wrapped, conditional, or second commit
+        # on the protected line also fails.
+        commits = [
+            line.strip()
+            for line in before.splitlines()
+            if re.search(r"^[^#]*\bgit\b.*\scommit\b", line)
+        ]
+        self.assertEqual(
+            commits,
+            [
+                "git -c core.hooksPath=/dev/null commit "
+                '-m "style: auto-fix pre-commit issues"'
+            ],
+        )
+        self.assertNotIn("PUSH_TOKEN", hooks + before)
+        self.assertIn("if: steps.prepare.outputs.ready == 'true'", push)
+        self.assertIn("if: steps.bot-token.outcome == 'success'", push)
+        self.assertIn("PUSH_TOKEN: ${{ steps.bot-token.outputs.token }}", push)
+        self.assertNotIn("github.token", push)
+        git_commands = [
+            line.strip()
+            for line in push.splitlines()
+            if line.lstrip().startswith("git ")
+        ]
+        self.assertEqual(len(git_commands), 1)
+        self.assertTrue(
+            git_commands[0].startswith("git -c core.hooksPath=/dev/null push ")
+        )
+        self.assertIn("if: steps.pre-commit.outcome == 'failure'", push)
+        self.assertIn("exit 1", push)
+
+    def test_opt_in_jobs_deselect_unrelated_tests_before_scheduling(self):
+        self.assertIn("--slow -m slow", jobs("integration-tests.yml")["slow-tests"])
+        self.assertIn(
+            "--mosaiqdb -m mosaiqdb", jobs("mosaiq-db-tests.yml")["test-mosaiq-db"]
+        )
+        self.assertIn(
+            "--dicom-validators -m dicom_validators",
+            jobs("unit-tests.yml")["dicom-validators"],
+        )
 
     def test_the_selector_alone_reads_labels_and_the_matrix_fails_closed(self):
         for filename in ("ci.yml", "security.yml"):
@@ -618,12 +611,7 @@ class WorkflowContractTests(unittest.TestCase):
             "junit-dependency-floors-corpus-end-to-end-p-z",
             "junit-dependency-floors-deidentify-a-o",
             "junit-dependency-floors-others",
-            *(
-                pydicom_coverage.part_artifact(part, os_name, python)
-                for part in pydicom_coverage.PARTS
-                for os_name in ("ubuntu-latest", "windows-latest", "macos-latest")
-                for python in ("3.12", "3.13", "3.14")
-            ),
+            *(name for uploads in unit_uploads().values() for name in uploads),
             "junit-pydicom-minimum",
             "junit-pydicom-latest",
         ):
@@ -634,7 +622,8 @@ class WorkflowContractTests(unittest.TestCase):
         # are the unit-test matrix's operating systems and Python versions.
         unit_tests = (WORKFLOWS / "unit-tests.yml").read_text(encoding="utf-8")
         oses = re.search(
-            r"\|\| fromJSON\('(\[[^\]]*\])'\) \}\}\n *python-version:", unit_tests
+            r"\|\| fromJSON\('(\[[^\]]*\])'\) \}\}\n *python-version:",
+            jobs("unit-tests.yml")["combined-report"],
         )[1]
         pythons = re.search(r"default: '(\[[^\]]*\])'", unit_tests)[1]
         for key, value in (("OSES", oses), ("PYTHONS", pythons)):
@@ -678,13 +667,6 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_the_split_parts_run_every_test_once(self):
         text = (WORKFLOWS / "unit-tests.yml").read_text(encoding="utf-8")
-        listed = re.search(r"\n  CORPUS_RUN_TESTS: >-\n((?: {4}\S+\n)+)", text)[1]
-        self.assertTrue(listed.split())
-        # Each listed module belongs to exactly one part.
-        self.assertEqual(len(set(listed.split())), len(listed.split()))
-        for path in listed.split():
-            with self.subTest(path=path):
-                self.assertTrue((WORKFLOWS.parents[1] / path).is_file())
         workflow = jobs("unit-tests.yml")
         floors, test = workflow["dependency-floors"], workflow["test"]
         # The dependency floors and the dicom extra's run alone run every
@@ -722,75 +704,47 @@ class WorkflowContractTests(unittest.TestCase):
             "matrix.part == 'corpus-runs') && 60 || 30 }}\n",
             test,
         )
-        # Every split job reads the modules that the workflow names to run
-        # alone, the four shares of the CT defacing runs and the second half
-        # of the policies' end-to-end runs: five different listed modules.
-        keys = (
-            "CT_DEFACING_RUN_TEST",
-            "CT_DEFACING_VARIANT_TEST",
-            "CT_DEFACING_REVIEW_TEST",
-            "CT_DEFACING_DOSE_TEST",
-            "CORPUS_END_TO_END_P_Z_TEST",
-        )
-        alone = [re.search(rf"(?m)^  {key}: (\S+)$", text)[1] for key in keys]
-        self.assertEqual(len(set(alone)), len(keys))
-        for key, module in zip(keys, alone, strict=True):
-            with self.subTest(module=module):
-                self.assertEqual(listed.split().count(module), 1)
-                self.assertEqual(text.count(f"{key}: "), 1)
-        # Every cell runs in one job for each part, which the combined
-        # report joins; no cell runs whole.
+        # Each cell emits one report per part, whether the parts run
+        # individually or share a macOS runner.
+        self.assertIn(f"        part: [{', '.join(pydicom_coverage.PARTS)}]\n", test)
+        self.assertIn('["ubuntu-latest", "windows-latest"]', test)
+        macos = workflow["test-macos"]
+        self.assertIn("    if: ${{ !inputs.quick }}\n", macos)
+        self.assertIn("      max-parallel: 4\n", macos)
+        self.assertIn("        os: [macos-latest]\n", macos)
         self.assertIn(
-            f"        part: [{', '.join(pydicom_coverage.PARTS)}]\n"
-            "    runs-on: ${{ matrix.os }}\n",
-            test,
+            "        python-version: ${{ fromJSON(inputs.python-matrix) }}\n", macos
         )
-        for key in ("exclude:", "include:"):
-            with self.subTest(key=key):
-                self.assertNotIn(key, test)
-        # Each cell's combined report covers the same operating systems and
-        # Python versions as the cells.
+        self.assertIn(
+            f"        part: [{', '.join(run_test_parts.MACOS_BATCHES)}]\n", macos
+        )
+        self.assertIn("    steps: &unit-test-steps\n", test)
+        self.assertIn("    steps: *unit-test-steps\n", macos)
+        self.assertIn("matrix.part == 'others' || matrix.part == 'batch-b'", test)
+        self.assertIn("          cache-data: ${{ matrix.part == 'others' }}\n", floors)
+        for job in (test, macos):
+            self.assertIn("      fail-fast: false\n", job)
+            self.assertNotRegex(job, r"(?m)^        (exclude|include):")
+            self.assertIn(
+                "      REPORT: junit-py${{ matrix.python-version }}-${{ matrix.part }}-${{ matrix.os }}\n",
+                job,
+            )
         combined = workflow["combined-report"]
-        for key in ("os", "python-version"):
-            with self.subTest(key=key):
-                line = re.search(rf"(?m)^        {key}: .+\n", test)[0]
-                self.assertIn(line, combined)
-        # In both jobs, each CT defacing module and the second half of the
-        # policies' end-to-end runs run alone, the other listed modules run
-        # together, and deidentify-a-o runs the de-identification modules from
-        # a to o that are not listed. Both others parts ignore every module of
-        # the other parts; missing paths fail every part before pytest starts.
-        selections = [
-            re.search(
-                r"(?ms)^          # Each part runs its share.*?^          fi\n", job
-            )[0]
-            for job in (floors, test)
-        ]
-        for line in (
-            '            if [[ ! -f "${path}" ]]; then\n',
-            *ALONE_SELECTION,
-            *DEIDENTIFY_SELECTION,
-            OTHERS_SELECTION,
-        ):
-            with self.subTest(line=line):
-                for selection in selections:
-                    self.assertIn(line, selection)
-        for name, job in (("dependency-floors", floors), ("test", test)):
-            with self.subTest(job=name):
-                self.assertIn(
-                    '-m "not slow" ${selection[@]+"${selection[@]}"} \\\n', job
-                )
-                # A skipped part would count as a success of the workflow.
-                self.assertNotIn("\n    if:", job)
-                # Parts that read no downloaded data must not save a partial
-                # data cache under the key that every part shares.
-                self.assertIn(
-                    "          cache-data: ${{ matrix.part == 'others' }}\n", job
-                )
-        # The dicom extra's run alone has the same parts, over the same paths
-        # and marks: the corpus parts and deidentify-a-o run their modules in
-        # place of the paths, and its others part adds the other parts'
-        # ignores to them.
+        self.assertIn(
+            re.search(r"(?m)^        python-version: .+\n", test)[0], combined
+        )
+        self.assertIn('["ubuntu-latest", "windows-latest", "macos-latest"]', combined)
+        for job in (test, combined):
+            self.assertIn(
+                "os: ${{ inputs.quick && fromJSON('[\"ubuntu-latest\"]')", job
+            )
+            self.assertIn(
+                "python-version: ${{ inputs.quick && fromJSON('[\"3.14\"]')", job
+            )
+        self.assertIn('--part "${PART}" --cell "${CELL_OS}" "${CELL_PYTHON}"', test)
+        self.assertIn(
+            '"${overlay[@]}" python .github/scripts/run_test_parts.py', floors
+        )
         narrow = workflow["narrow-extras"]
         self.assertIn(
             "        extra: [dicom]\n"
@@ -804,32 +758,15 @@ class WorkflowContractTests(unittest.TestCase):
         included = narrow.split("        include:\n", 1)[1]
         self.assertNotIn("part:", included)
         self.assertNotIn("extra: dicom", included)
-        for line in (
-            '            if [[ ! -f "${path}" ]]; then\n',
-            *ALONE_SELECTION,
-            *DEIDENTIFY_SELECTION,
-            NARROW_OTHERS_SELECTION,
-            "                selection=()\n",
-            # Only others and the extras that run whole read downloaded data.
-            "          cache-data: ${{ !matrix.part || matrix.part == 'others' }}\n",
-        ):
-            with self.subTest(narrow_line=line):
-                self.assertIn(line, narrow)
-        self.assertNotIn("\n    if:", narrow)
-        # Every part's workers take the next test as each frees up, except
-        # that ct-defacing-variants keeps each class of its tests on one
-        # worker; its module puts every test in one of two classes.
-        for name, job in (
-            ("dependency-floors", floors),
-            ("test", test),
-            ("narrow-extras", narrow),
-        ):
-            with self.subTest(scheduled=name):
-                head, rest = job.split('          if [[ -n "${PART}" ]]; then\n', 1)
-                self.assertTrue(head.endswith("          dist=worksteal\n"))
-                self.assertEqual(rest.count("dist="), 1)
-                self.assertEqual(job.count("--dist"), 1)
-                self.assertIn(' --dist "${dist}" --durations=15 \\\n', job)
+        self.assertIn(
+            "cache-data: ${{ !matrix.part || matrix.part == 'others' }}", narrow
+        )
+        self.assertIn('--marks "${MARKS}" "${paths[@]}"', narrow)
+        for job in (test, floors, narrow):
+            self.assertNotIn("\n    if:", job)
+            self.assertIn("python .github/scripts/run_test_parts.py", job)
+            self.assertIn("          PART: ${{ matrix.part }}", job)
+            self.assertIn('--part "${PART}"', job)
         # The release expects a report from every Python version that
         # python-matrix holds by default, so no caller may narrow it.
         self.assertIn('        default: \'["3.12", "3.13", "3.14"]\'\n', text)
@@ -879,6 +816,7 @@ class WorkflowContractTests(unittest.TestCase):
             set(workflow),
             {
                 "test",
+                "test-macos",
                 "combined-report",
                 "narrow-extras",
                 "dependency-floors",
@@ -898,33 +836,36 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("python .github/scripts/pydicom_coverage.py part", parts)
         self.assertIn("          CI_COMMIT: ${{ github.sha }}", parts)
         self.assertIn("          PART: ${{ matrix.part }}", parts)
+        self.assertIn(
+            "      - name: Upload test results\n"
+            "        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}\n",
+            parts,
+        )
         self.assertIn("          path: test-results/*\n", parts)
         # Each cell's combined report, and the Ubuntu/Python 3.14 cell's
         # evidence only when all its parts passed.
         baseline = workflow["combined-report"]
-        self.assertEqual(needs(baseline), {"test"})
+        self.assertEqual(needs(baseline), {"test", "test-macos"})
         self.assertIn("    if: ${{ !cancelled() }}\n", baseline)
         self.assertIn("    runs-on: ubuntu-latest\n", baseline)
         pattern = re.search(r"(?m)^          pattern: (.+)$", baseline)[1]
         self.assertEqual(
             pattern, "junit-py${{ matrix.python-version }}-*-${{ matrix.os }}"
         )
-        for os_name, python in (("ubuntu-latest", "3.14"), ("macos-latest", "3.12")):
+        self.assertIn(
+            "          path: test-results/\n          merge-multiple: true\n", baseline
+        )
+        uploads = unit_uploads()
+        all_names = set().union(*uploads.values())
+        for (os_name, python), expected in uploads.items():
             cell = pattern.replace("${{ matrix.python-version }}", python).replace(
                 "${{ matrix.os }}", os_name
             )
-            for part in pydicom_coverage.PARTS:
-                for other, version in (
-                    (os_name, python),
-                    ("windows-latest", python),
-                    (os_name, "3.13"),
-                ):
-                    name = pydicom_coverage.part_artifact(part, other, version)
-                    with self.subTest(cell=cell, name=name):
-                        self.assertEqual(
-                            fnmatch.fnmatchcase(name, cell),
-                            (other, version) == (os_name, python),
-                        )
+            with self.subTest(cell=cell):
+                self.assertEqual(
+                    {name for name in all_names if fnmatch.fnmatchcase(name, cell)},
+                    expected,
+                )
         self.assertIn(
             "          CELL_OS: ${{ matrix.os }}\n"
             "          CELL_PYTHON: ${{ matrix.python-version }}\n"
@@ -940,6 +881,11 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("python .github/scripts/pydicom_coverage.py baseline", baseline)
         self.assertIn("          CI_COMMIT: ${{ github.sha }}", baseline)
         self.assertNotIn("continue-on-error", baseline)
+        self.assertIn(
+            "      - name: Upload test results\n"
+            "        if: ${{ !cancelled() && steps.combine.outcome == 'success' }}\n",
+            baseline,
+        )
         self.assertIn(
             "          name: ${{ env.CELL }}\n"
             "          path: |\n"
@@ -1003,7 +949,7 @@ class WorkflowContractTests(unittest.TestCase):
             f"                {modules}.py\n",
             f"            p-z) selection=({modules}_p_z.py) ;;\n",
             '            *) echo "::error::Unknown policies ${POLICIES}."; exit 1 ;;\n',
-            '--dicom-validators "${selection[@]}" \\\n',
+            '--dicom-validators -m dicom_validators "${selection[@]}" \\\n',
             'test-results/dicom-validation-${POLICIES}.xml"\n',
             "          name: dicom-validation-${{ matrix.policies }}\n",
         ):

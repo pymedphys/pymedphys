@@ -120,6 +120,12 @@ scale of individual changes.**
   recording with the original selection. Repeat uncertain comparisons.
   New iCOM and TRF labels include a count and a short fingerprint of all
   recordings in selection order.
+- **MetersetMap report names.** Check the patient ID and reference
+  plan before filing earlier PNG or PDF reports for names with
+  multiple representations. A label could mix two forms, for example
+  `YAMADA, Tarou=山田`. Regenerate reports with misleading labels.
+  The label does not affect the MetersetMap or gamma calculation.
+  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - **iCOM.** Check for missing deliveries, unexpected folder names, and
   shortened Patient IDs. Verify suspect records against the original ID.
   A 10-byte ID could prevent archiving, and an unsupported character could
@@ -156,6 +162,13 @@ scale of individual changes.**
   even produce negative MU. Treat affected calculations as invalid.
   Recover native DICOM for dynamic beams and unsupported machines.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **TomoTherapy BIN sinograms.** Repeat analyses of files that
+  `read_bin_file` accepted in 0.41.0, including modulation factors
+  and histograms. For complete files with an even projection count
+  it combined adjacent leaves and returned half the rows, for example
+  400 instead of 800. Retry complete odd-count files, which raised
+  `ValueError`. RayStation CSV files are unaffected.
+  [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 - **Measured fields.** Re-read native PROFILER 2 and MapCHECK exports
   before gamma comparison. In `read_prs`, X positions were 5.2 cm too low
   and Y positions 5.2 cm too high. The last 26 Y detectors were missing.
@@ -164,6 +177,35 @@ scale of individual changes.**
   table, 1,802 values were at the wrong position. Against the original
   table, global 3%/3 mm with a 10% cutoff passed 216 of 661 points
   instead of all 661. Convert detector coordinates from cm to mm.
+- **Experimental beam profiles.** Recalculate `Profile.get_flatness`,
+  `get_symmetry`, and the profile slices for off-axis fields. In a
+  symmetric test field spanning 0 to 10 cm, flatness changed from
+  51.26% to 1.80% and symmetry from 51.23% to zero. Repeat symmetry
+  for centred fields with unpaired samples or integer doses too.
+  For nine central unsigned byte values from 96 to 104 in steps of
+  one, the reported difference fell from 254% to 8% of the mean.
+  [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
+- **Scaled or shifted beam profiles.** If you scaled an experimental
+  `Profile` with `*`, repeat later results from `interp`, `get_y`,
+  `get_x`, `slice_segment`, `slice_penumbra`, `slice_shoulders`,
+  `slice_tails`, `resample_x`, `resample_y`, `make_normal_y`, and
+  `make_symmetric`. In 0.41.0 these still read the unscaled doses. For
+  example, doubling a profile and then normalising it to 1 gave 2.
+  Repeat the same results, and any `align_to` that used the profile as
+  its target, if you kept using a profile after subtracting a shift from
+  it or calling `make_centered` on it. Its positions moved but its
+  interpolated doses did not. Its edges and central region were also
+  reported at the shifted positions. The profile that those two returned
+  was correct. Scaling and shifting now return a new profile and leave
+  the original unchanged.
+  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
+- **Beam profiles with integer positions.** Repeat results from an
+  experimental `Profile` created with positions in a small or unsigned
+  integer type, such as `int8` or `uint8`. In 0.41.0 sums and differences
+  of positions could wrap. For example, shifting `uint8` positions 0, 1,
+  and 2 by −1 gave 255, 0, and 1. Integer positions are now stored as
+  floating point.
+  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
 - **Grid queries.** Subtract a common integer origin before building a
   grid or querying it when positions exceed the exact range of float64.
   `sel`, `sample`, and `interp` reject integer or extended-precision queries
@@ -288,6 +330,36 @@ before repeating depth doses or profiles. The exporter refuses to rebuild
 beams with a Beam Delivery Duration Limit or planned verification images.
 Have the planning team reassess the protective limit and any acquisition
 instructions. A 20 MU exposure can outlast a revised 5 MU beam.
+
+### Flatness and symmetry of experimental profiles
+
+In 0.41.0, `Profile` in `pymedphys._experimental.paulking.profile`
+selected 0 to 8 cm for a field with edges at 0 and 10 cm. The central
+80% runs from 1 to 9 cm. Including the steep edge could make a
+symmetric field appear asymmetric. **Recalculate flatness, symmetry,
+and the umbra, penumbra, shoulder, and tail slices for off-axis fields.**
+
+**Recalculate symmetry for centred fields too** if samples lack mirror
+partners or doses use integers. Symmetry now compares each selected
+dose with the dose at the same distance across the field centre, using
+linear interpolation between samples. Previously, subtracting unsigned
+doses could turn a small difference into a large one. Check the selected
+positions. Rounding at the limits can still change the largest difference
+and the mean.
+[PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
+
+**A symmetric field can still appear asymmetric.** Each detected edge is
+a sample position, so the field centre can be wrong. With evenly spaced
+samples and no noise, the error is up to half the sample spacing. Uneven
+spacing or other steep gradients can make it larger. In synthetic
+symmetric flat fields with a penumbra of about 5 mm (20% to 80%), the
+worst false symmetry value for a 5 cm field was 3.3% at 1 mm spacing and
+8.6% at 2.5 mm. For a 10 cm field it was below 0.2% at both spacings.
+0.41.0 gave the same values for these fields. The error is largest in
+small fields, where the central 80% reaches into the penumbra. Use
+finely and evenly spaced samples, and do not compare small-field results
+with a tolerance of a few per cent.
+[PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
 
 ### TRF isocentric table angles
 
@@ -551,6 +623,28 @@ stored as zeros count towards the mean.
 
 ### (Potentially) breaking changes
 
+- The experimental `Profile` class can report different flatness and
+  symmetry. The umbra, penumbra, shoulder, and tail slices can each
+  contain a different number of samples. Recheck off-axis profiles,
+  and repeat centred symmetry calculations with unpaired samples or
+  integer doses. See “Flatness and symmetry of experimental profiles”.
+  [PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
+- **Scaling and shifting beam profiles.** `*`, `-`, and `make_centered`
+  on the experimental `Profile` no longer change the original. Assign
+  the result, for example `profile = profile.make_centered()`. With `*=`
+  and `-=`, the variable now refers to a new profile, and any other
+  variable that held the old one keeps the original values.
+  [PR #2905](https://github.com/pymedphys/pymedphys/pull/2905)
+- **TomoTherapy BIN sinograms.** The experimental `read_bin_file` in
+  `pymedphys._experimental.paulking.sinogram` now reads 64 little-endian
+  four-byte leaf-open fractions per projection. The returned `float64`
+  array has shape `(number_of_projections, 64)`. Rows follow projection
+  order and columns follow leaf order in the file. Allow at least 512
+  bytes per projection for the result. Complete files with even counts
+  now return twice as many rows with corrected values.
+  Complete files with odd counts now load. A partial 256-byte projection
+  raises `ValueError`. Recover the complete file before retrying.
+  [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 - **DICOM deletion.** `pymedphys dicom anonymise`,
   `pymedphys experimental dicom anonymise`, and
   `pymedphys experimental dicom pseudonymise` reject trailing `-d`
@@ -750,6 +844,14 @@ stored as zeros count towards the mean.
   [#2818](https://github.com/pymedphys/pymedphys/pull/2818),
   [#2857](https://github.com/pymedphys/pymedphys/pull/2857)
 
+- **Patient names.** The MetersetMap and experimental Electrons apps
+  format only the part before the first `=` in a multipart name.
+  The MetersetMap DICOM importer keeps an alphabetic surname alone
+  (`Yamada=山田^太郎` gives `YAMADA`). It skips forms without a family
+  or given name (`=山田=^^ミドル` gives `山田`). If none qualifies, it
+  shows `(no patient name)`. The private `convert_patient_name` raises
+  `ValueError` if the first group lacks a recognised separator.
+  [PR #2829](https://github.com/pymedphys/pymedphys/pull/2829)
 - `pymedphys.interpolate.interp` with `bounds_error=True` raises `ValueError` for out-of-bounds coordinates in batches where a NaN previously hid them. Use `bounds_error=False` to receive the fill value for out-of-bounds points. [PR #2816](https://github.com/pymedphys/pymedphys/pull/2816)
 - `pymedphys.Delivery.to_dicom` writes different Cumulative Meterset Weights and jaw and leaf positions for some templates, leaves the Cumulative Dose Reference Coefficients of control points after the first empty, and raises `ValueError` for a template beam that does not define exactly one ASYMY and one MLCX device and no other limiting device, or whose Final Cumulative Meterset Weight is not a positive, finite number of at least `sys.float_info.min` (about 2.2e-308); see "RT Plans written by `Delivery.to_dicom`" above. [PR #2616](https://github.com/pymedphys/pymedphys/pull/2616)
 - The private `pymedphys._mosaiq.sessions` helpers return different sessions for some sites; see "Mosaiq treatment sessions follow Mosaiq's rule" above. Session numbers count one site's sessions, so they differ from the Treatment Chart's per-patient numbers when several sites are treated in the same visit. [PR #2430](https://github.com/pymedphys/pymedphys/pull/2430)
@@ -1130,12 +1232,30 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   energy of each exported beam.
   [PR #2615](https://github.com/pymedphys/pymedphys/pull/2615)
 
+- **iCOM sequence checks.** The iCOM listener now keeps just the last
+  accepted message from each IP address for sequence checks. In 0.41.0
+  it kept every message, so this history kept growing in memory. It still
+  collects the whole active delivery separately. Existing archives need
+  no conversion. Restart `pymedphys icom listen` after upgrading, between
+  deliveries and once the last one has been archived. Stopping the
+  listener during a delivery loses the part of that delivery held in
+  memory, as it also did in 0.41.0.
+  [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
+
 - **[Privacy]** `get_file_within_data_zip()` no longer prints matching archive
   paths when it finds zero or multiple files. Those paths can include patient
   identifiers.
   [PR #2623](https://github.com/pymedphys/pymedphys/pull/2623)
 
-### iCOM listeners stop reading closed connections
+### iCOM listener buffering and closed connections
+
+While waiting for the first complete timestamp, `pymedphys icom listen`
+now keeps at most 25 bytes between reads. A long stream without a
+timestamp previously kept growing in memory. A header split across
+reads still reaches the listener intact. If data arrive but no messages
+are written, check the source and connection. Once a complete header
+arrives, the listener still keeps the whole message until the next header.
+[PR #2709](https://github.com/pymedphys/pymedphys/pull/2709)
 
 A remote closure of an iCOM connection raises `ConnectionError` and closes
 the local socket. The command-line listener then uses its existing delayed
@@ -1246,6 +1366,11 @@ Shapely 1.7 or later, and toml.
 
 #### Contributor acknowledgements
 
+Marchant Van der Walt corrected the central region and symmetry
+calculation for experimental beam profiles and tested shifted fields
+against known shapes.
+[PR #2838](https://github.com/pymedphys/pymedphys/pull/2838)
+
 We thank the contributors whose work came together in
 [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880).
 
@@ -1327,11 +1452,19 @@ remote catalogue and archive reads.
   [PR #2745](https://github.com/pymedphys/pymedphys/pull/2745),
   [PR #2747](https://github.com/pymedphys/pymedphys/pull/2747),
   [PR #2748](https://github.com/pymedphys/pymedphys/pull/2748)
+- Jeffrey D. Cooney bounded how much of an iCOM stream the listener
+  keeps before the first complete timestamp and tested every split
+  within the header.
+  [PR #2709](https://github.com/pymedphys/pymedphys/pull/2709)
 - Jeffrey also limited reuse of Mosaiq connections to the current
   Streamlit session and removed shared caching of query rows in the
   Mosaiq to CSV app. Sites still control access to the database.
   [PR #2750](https://github.com/pymedphys/pymedphys/pull/2750),
   [PR #2752](https://github.com/pymedphys/pymedphys/pull/2752)
+- [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
+  corrected the width and byte order used to read TomoTherapy BIN data
+  and tested the positions of individual leaves.
+  [PR #2836](https://github.com/pymedphys/pymedphys/pull/2836)
 - Jeffrey made new `~/.pymedphys` directories private on POSIX systems.
   Review existing permissions separately. Diagnostic ZIP copies now skip
   occupied filenames, and the DICOM listener rejects series directories
@@ -1339,6 +1472,9 @@ remote catalogue and archive reads.
   [PR #2683](https://github.com/pymedphys/pymedphys/pull/2683),
   [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
+- Jeffrey D. Cooney reduced the iCOM listener’s sequence history and
+  tested duplicate messages and independent senders.
+  [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
 
 [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
 made the opt-in Anthropic key check independent of the model and the
@@ -1469,9 +1605,11 @@ loading errors.
 - **[Contributor facing only]** Each operating system and Python version
   runs the unit tests in eight parts to limit the time on each runner.
   Four cover CT defacing, two cover the remaining corpus runs, and two
-  cover the other tests. CI combines each cell's reports so downstream
-  checks can still use a single result. The separate DICOM validation job
-  splits its policy checks into two groups by name. [PR #2425](https://github.com/pymedphys/pymedphys/pull/2425), [PR #2438](https://github.com/pymedphys/pymedphys/pull/2438), [PR #2518](https://github.com/pymedphys/pymedphys/pull/2518), [PR #2565](https://github.com/pymedphys/pymedphys/pull/2565), [PR #2589](https://github.com/pymedphys/pymedphys/pull/2589), [PR #2610](https://github.com/pymedphys/pymedphys/pull/2610), [PR #2613](https://github.com/pymedphys/pymedphys/pull/2613), [PR #2521](https://github.com/pymedphys/pymedphys/pull/2521)
+  cover the other tests. On macOS, each job runs four parts in sequence,
+  reducing the full matrix's macOS unit jobs from 24 to six. A retry
+  repeats all four parts. CI combines the eight reports for each environment
+  and rejects missing, empty, or entirely skipped parts. The separate DICOM
+  validation job splits its policy checks into two groups by name. [PR #2425](https://github.com/pymedphys/pymedphys/pull/2425), [PR #2438](https://github.com/pymedphys/pymedphys/pull/2438), [PR #2518](https://github.com/pymedphys/pymedphys/pull/2518), [PR #2565](https://github.com/pymedphys/pymedphys/pull/2565), [PR #2589](https://github.com/pymedphys/pymedphys/pull/2589), [PR #2610](https://github.com/pymedphys/pymedphys/pull/2610), [PR #2613](https://github.com/pymedphys/pymedphys/pull/2613), [PR #2521](https://github.com/pymedphys/pymedphys/pull/2521), [PR #2910](https://github.com/pymedphys/pymedphys/pull/2910)
 - **[Contributor facing only]** The `dicom` extra and minimum dependency
   jobs each run two parts by default. When CI selects the dependency
   corpus, each runs all eight parts. Check the selected parts before
