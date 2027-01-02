@@ -76,8 +76,8 @@ The sender reports each object by its input position and status code, so
 keep track of the order of your input files. A status such as ``0xB000``
 means that the receiver stored the object with a warning, for example after
 changing a value. A status such as ``0xA700`` means that it didn't store the
-object. Without a final response, or with a status that DICOM doesn't define
-for storage, the object may have arrived, and the log says ``storage not
+object. Without a final response, or with a status that isn't a success, a
+warning, or a failure, the object may have arrived, and the log says ``storage not
 confirmed``. Look for it at the receiver before sending it again. Use
 ``--verbose`` before ``dicom`` to see successful transfers too. A file that isn't DICOM is identified by its
 position. Any other error ends the command and is reported by its type
