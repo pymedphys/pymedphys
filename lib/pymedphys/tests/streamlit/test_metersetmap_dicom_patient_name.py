@@ -62,6 +62,7 @@ def _import_plan(tmp_path, monkeypatch, patient_name, method, *, charset="ISO_IR
         (tmp_path / "SYNTHETIC_plan.dcm").write_bytes(plan)
         ui.text_input.return_value = "SYNTHETIC"
         monkeypatch.setattr(st_misc, "site_picker", lambda *a, **kw: "test")
+        monkeypatch.setattr(st_misc, "keep_choice", lambda _, options, **__: options[0])
         monkeypatch.setattr(
             _config, "get_dicom_export_locations", lambda _: {"test": tmp_path}
         )

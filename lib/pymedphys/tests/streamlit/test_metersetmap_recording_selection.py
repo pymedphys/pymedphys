@@ -420,11 +420,10 @@ def test_choosing_a_label_that_has_changed_clears_the_selection(monkeypatch):
 def test_different_patients_are_shown_before_the_calculation(
     monkeypatch, reference, evaluation, warned
 ):
-    main = importlib.import_module("pymedphys._streamlit.apps.metersetmap.main")
     messages = []
-    monkeypatch.setattr(main, "st", SimpleNamespace(warning=messages.append))
+    monkeypatch.setattr(_utilities, "st", SimpleNamespace(warning=messages.append))
 
-    getattr(main, "_warn_of_different_patients")(
+    _utilities.warn_of_different_patients(
         {"patient_id": reference} if reference else {}, {"patient_id": evaluation}
     )
 

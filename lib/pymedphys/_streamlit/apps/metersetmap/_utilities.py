@@ -123,6 +123,26 @@ def select_recordings(
     return st.multiselect(label, list(recordings), key=key, on_change=confirm_selection)
 
 
+def warn_of_different_patients(reference_results, evaluation_results):
+    """Show when each side belongs to a different patient.
+
+    The patient ID of the evaluation follows the reference until the user types
+    another one. A difference isn't refused, as a delivery can be recorded
+    under another ID on purpose.
+    """
+    reference_id, evaluation_id = (
+        str(results.get("patient_id") or "").strip()
+        for results in (reference_results, evaluation_results)
+    )
+    if reference_id and evaluation_id and reference_id != evaluation_id:
+        st.warning(
+            f"The reference has patient ID `{reference_id}`, but the evaluation "
+            f"has patient ID `{evaluation_id}`. Check that this is intended "
+            "before running the calculation. The report shows only the "
+            "reference's patient ID."
+        )
+
+
 def filter_patient_names(patient_names):
     patient_names = list(set(patient_names))
 

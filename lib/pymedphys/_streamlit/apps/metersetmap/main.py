@@ -37,7 +37,7 @@ import pymedphys
 from pymedphys._streamlit.utilities import exceptions as _exceptions
 from pymedphys._streamlit.utilities import misc as st_misc
 
-from . import _config, _dicom, _icom, _monaco, _mosaiq, _trf
+from . import _config, _dicom, _icom, _monaco, _mosaiq, _trf, _utilities
 
 # pyplot has a process-wide current figure shared by Streamlit sessions.
 _PLOT_LOCK = threading.RLock()
@@ -768,26 +768,6 @@ def run_calculation(
     )
 
 
-def _warn_of_different_patients(reference_results, evaluation_results):
-    """Show when each side belongs to a different patient.
-
-    The patient ID of the evaluation follows the reference until the user types
-    another one. A difference isn't refused, as a delivery can be recorded
-    under another ID on purpose.
-    """
-    reference_id, evaluation_id = (
-        str(results.get("patient_id") or "").strip()
-        for results in (reference_results, evaluation_results)
-    )
-    if reference_id and evaluation_id and reference_id != evaluation_id:
-        st.warning(
-            f"The reference has patient ID `{reference_id}`, but the evaluation "
-            f"has patient ID `{evaluation_id}`. Check that this is intended "
-            "before running the calculation. The report shows only the "
-            "reference's patient ID."
-        )
-
-
 def main():
     st.write(
         """
@@ -971,7 +951,7 @@ def main():
         """
     )
 
-    _warn_of_different_patients(reference_results, evaluation_results)
+    _utilities.warn_of_different_patients(reference_results, evaluation_results)
 
     new_default = st_misc.take_new_default()
     if st.button("Run Calculation", disabled=gamma_options is None):
