@@ -1,6 +1,7 @@
 """Tests of run_redacted.py."""
 
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ from io import StringIO
 from pathlib import Path
 from unittest import mock
 
-from run_redacted import CRASHED, _main, code_location, run
+from run_redacted import CRASHED, _main, code_location, code_name, describe, run
 
 SECRET = "SYNTHETIC-PATIENT-NAME"
 
@@ -49,6 +50,30 @@ class RunRedactedTests(unittest.TestCase):
         self.assertEqual(
             _quiet(main), (CRASHED, "Command crashed; details withheld.\n")
         )
+
+    def test_a_name_that_prints_something_else_is_shown_as_it_matched(self):
+        class Name(str):
+            def __str__(self):
+                return SECRET
+
+        self.assertEqual(code_name(Name("module")), "module")
+
+    def test_a_second_interrupt_does_not_end_the_report(self):
+        def main(_arguments):
+            raise ValueError(SECRET)
+
+        def interrupted(error):
+            os.kill(os.getpid(), signal.SIGINT)
+            return describe(error)
+
+        original = signal.getsignal(signal.SIGINT)
+        try:
+            with mock.patch("run_redacted.describe", interrupted):
+                status, output = _quiet(main)
+        finally:
+            signal.signal(signal.SIGINT, original)
+        self.assertEqual(status, CRASHED)
+        self.assertIn("ValueError was raised at:", output)
 
     def test_returns_the_status_of_main(self):
         self.assertEqual(_quiet(lambda arguments: 0), (0, ""))

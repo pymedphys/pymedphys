@@ -35,7 +35,9 @@ import importlib
 import operator
 import os
 import re
+import signal
 import sys
+import threading
 import traceback
 from collections.abc import Callable, Sequence
 from pathlib import PurePath
@@ -85,9 +87,9 @@ def code_name(name: object) -> str:
     >>> code_name("two words")
     '<name withheld>'
     """
-    if isinstance(name, str) and _NAME.fullmatch(name):
-        return str(name)
-    return "<name withheld>"
+    match = _NAME.fullmatch(name) if isinstance(name, str) else None
+    # The text that matched, as a subclass of str can print something else.
+    return match.group() if match else "<name withheld>"
 
 
 def exit_status(value: object) -> int:
@@ -156,6 +158,7 @@ def run(
         _report(["Command refused; message withheld."], report)
         return 1
     except BaseException as error:  # pylint: disable = broad-exception-caught
+        _ignore_interrupts()
         try:
             lines = describe(error)
         except BaseException:  # pylint: disable = broad-exception-caught
@@ -163,6 +166,15 @@ def run(
             lines = ["Command crashed; details withheld."]
         _report(lines, report)
         return CRASHED
+
+
+def _ignore_interrupts() -> None:
+    """Keep a second interrupt from ending the report of the first exception.
+
+    Python would print both, with their messages.
+    """
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
 def _report(lines: Sequence[str], report: TextIO | None) -> None:
