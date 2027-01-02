@@ -63,6 +63,23 @@ scale of individual changes.**
   entrance coordinates. Recalculate dose grids and gamma comparisons
   read with pydicom decimal mode. A 3% comparison of 1.0451 Gy against
   1.0800 Gy could pass after rounding. The corrected comparison fails.
+- **Electron inserts.** Repeat every insert width, equivalent length, and
+  predicted factor from `pymedphys.electronfactors.parameterise_insert`
+  or the experimental Electrons app, starting from the original outline.
+  The random search for the largest circle inside the insert could stop
+  early and return a width that was too small, without a warning. In
+  20 runs, an L-shaped insert with a true width of 2.34 cm gave
+  2.00 to 2.34 cm. A rectangle 20 cm long, tapering from 4.0 to 3.5 cm,
+  gave 3.83 to 3.95 cm instead of 3.95 cm. Openings that are close to a
+  circle can be affected too: an egg-shaped opening 6.85 cm by 6 cm gave
+  5.74 to 5.97 cm instead of 5.97 cm. The exact circles, ellipses, and
+  plain rectangles that were tested gave the right width. In the
+  Electrons app's demo plan the width rises from 2.85 to 3.10 cm, the
+  length falls from 9.18 to 8.45 cm, and the predicted factor falls from
+  1.0618 to 1.0571.
+  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527),
+  [PR #2914](https://github.com/pymedphys/pymedphys/pull/2914),
+  [issue #2346](https://github.com/pymedphys/pymedphys/issues/2346)
 - **Delivery and apertures.** Re-read plans with setup or zero-MU
   beams. Recheck records that crossed 0° or ±180°, moved during a hold, or
   changed device direction. For a collimator moving from 179° to 180°,
@@ -669,6 +686,19 @@ stored as zeros count towards the mean.
   causes a mismatch, verify the entrance in the planning system and
   obtain a consistent export.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **Electron inserts.** `pymedphys.electronfactors.parameterise_insert`
+  returns larger widths and shorter lengths for some outlines, and the
+  same result on every run. Predicted factors change with them. In the
+  Electrons app's demo plan the width rises by 2.5 mm, the length falls by
+  7.3 mm, and the predicted factor falls from 1.0618 to 1.0571. See
+  "Electron inserts" under "Before upgrading from 0.41.0". The function
+  calls `callback` once, with the final centre, minus the radius, and
+  `True`, and ignores what the callback returns. Code that used it to
+  report progress or stop the search early no longer does so. The
+  `dicom`, `user`, `cli`, `tests`, and `all` extras now require Shapely 2.1
+  or later. 0.41.0 accepted 1.7.
+  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527),
+  [PR #2914](https://github.com/pymedphys/pymedphys/pull/2914)
 - **Development dose grids and counts.** Gamma and relative addition
   check equivalent dose codes. Raw Gy and cGy differ even under a common
   local code. Summation refuses to redefine retained codes, including
@@ -812,6 +842,16 @@ stored as zeros count towards the mean.
   Match a literal question mark with `[?]` in `--roiskip` or
   `PinnacleExport.export_struct`’s `skip_pattern`.
   [PR #2796](https://github.com/pymedphys/pymedphys/pull/2796)
+- **Pinnacle image files.** In 0.41.0 an image identifier or link
+  could send a read or write outside the selected directory. Use a
+  stable copy of the export with ordinary, singly linked files. Unsafe
+  identifiers, linked inputs, and symbolic links or devices at output
+  names stop conversion. Export to an empty, private directory with
+  space for the whole series. Repeating an export replaces each regular
+  image file by name. Other links keep the old contents. Check for an
+  incomplete set if a move fails.
+  [PR #2805](https://github.com/pymedphys/pymedphys/pull/2805),
+  [#2806](https://github.com/pymedphys/pymedphys/pull/2806)
 - **Pinnacle.** CT export requires original DICOM images and uses opaque
   filenames. Confirm demographics and recover missing planes before
   using the output. CT reconstruction from raw pixels is unsupported.
@@ -1292,6 +1332,55 @@ duplicate when Python runs with `-O`. A checksum mismatch raises the
 existing error and preserves the incoming logfile.
 [PR #2394](https://github.com/pymedphys/pymedphys/pull/2394)
 
+TRF directory conversion treats brackets in the input folder name
+literally. If you previously used such a folder, check which logfiles
+you converted and repeat the conversion if it selected a sibling folder.
+Both conversion methods finish writing the header and table before
+replacing the CSV files individually. Use a private, writable folder
+with room for both temporary files. Run one conversion at a time. If
+replacement fails, repeat it and check both outputs. New and replaced
+CSV files and the logfile index use owner-only permissions on POSIX.
+Check permissions on earlier files and Windows directory access rules.
+[PR #2777](https://github.com/pymedphys/pymedphys/pull/2777),
+[PR #2779](https://github.com/pymedphys/pymedphys/pull/2779),
+[PR #2741](https://github.com/pymedphys/pymedphys/pull/2741)
+
+TRF indexing now saves logfiles that match a Mosaiq record. In 0.41.0 it
+stopped with a `TypeError` at the first match, before updating the index
+or moving the logfile. Check the `to_be_indexed` folder for logfiles left
+behind. Indexing also treats brackets in the data folder's name
+literally. Previously it could miss every logfile in a folder such as
+`site[1]`, or remove a duplicate from a folder such as `site1`.
+[PR #2893](https://github.com/pymedphys/pymedphys/pull/2893)
+
+TRF indexing checks that paths in imported indexes resolve inside the
+configured `indexed` folder before checking duplicates. Correct outside
+paths or links and retry. New records encode separators and percent signs
+in centre names. For example, `Site/North` uses `Site%2FNorth` as one
+folder. Check scripts that depend on the old layout. Existing files stay
+where they are. Before indexing, check for older centres with literal
+percent escapes. Indexing stops if a destination is already occupied
+or a folder redirects the new file. Check both copies and the index
+before retrying. Use one indexer at a time.
+[PR #2735](https://github.com/pymedphys/pymedphys/pull/2735),
+[PR #2743](https://github.com/pymedphys/pymedphys/pull/2743),
+[PR #2739](https://github.com/pymedphys/pymedphys/pull/2739)
+
+Diagnostic ZIP extraction now checks the archive destination and each
+selected TRF path before writing. Use regular ZIP files in the intake
+folder, portable member names, and stable folders only trusted operators
+can change. An archive is refused if two TRF names differ only in case,
+or if one is also used as a folder. In 0.41.0 a diagnostic ZIP could
+replace an archived ZIP or a waiting TRF of the same name. On Linux and
+macOS, setting aside a logfile that could not be indexed could replace an
+earlier one of the same name. Both files now stay in place and the command
+stops. Rename one before retrying. Check for unexpected directories,
+links, or invalid names if extraction stops. Inspect any files left by
+earlier attempts.
+[PR #2736](https://github.com/pymedphys/pymedphys/pull/2736),
+[PR #2737](https://github.com/pymedphys/pymedphys/pull/2737),
+[PR #2893](https://github.com/pymedphys/pymedphys/pull/2893)
+
 ### DICOM listener CLI defaults to local-only binding
 
 `pymedphys dicom listen` now binds to `127.0.0.1` (the local computer)
@@ -1327,7 +1416,7 @@ URL delimiters, avoiding connection failures or unintended destinations.
 Use Python 3.12 or later. Install `pymedphys[gamma,dicom]` for DICOM
 gamma comparisons. The extras require NumPy 2 or later and SciPy. Gamma
 also needs Numba, and DICOM requires pydicom 3.0.2 or later, pynetdicom,
-Shapely 1.7 or later, and toml.
+Shapely 2.1 or later, and toml.
 
 - Refresh pinned environments to pick up the updated `certifi` CA bundle.
   It restores unaffected emSign roots removed in 2026.10.18. [PR #2424](https://github.com/pymedphys/pymedphys/pull/2424)
@@ -1399,6 +1488,9 @@ against known shapes.
 We thank the contributors whose work came together in
 [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880).
 
+- [Vishu](https://github.com/httpsVishu) reported that electron insert
+  widths could be too small, and replaced the random search.
+  [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527)
 - [Jeffrey D. Cooney](https://github.com/jdotc1) kept summed RT Dose
   downloads out of shared static files and uploaded filenames out of
   error messages in the dose summation app.
@@ -1429,6 +1521,19 @@ We thank the contributors whose work came together in
   Pinnacle CT export requires the original DICOM images.
   [PR #2819](https://github.com/pymedphys/pymedphys/pull/2819),
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+
+[Jeffrey D. Cooney](https://github.com/jdotc1) checked the paths used
+when importing TRF indexes and unpacking diagnostic ZIPs, protected
+logfile index and CSV writes, and kept directory conversion in the
+selected folder.
+[PR #2735](https://github.com/pymedphys/pymedphys/pull/2735),
+[PR #2736](https://github.com/pymedphys/pymedphys/pull/2736),
+[PR #2737](https://github.com/pymedphys/pymedphys/pull/2737),
+[PR #2739](https://github.com/pymedphys/pymedphys/pull/2739),
+[PR #2741](https://github.com/pymedphys/pymedphys/pull/2741),
+[PR #2743](https://github.com/pymedphys/pymedphys/pull/2743),
+[PR #2777](https://github.com/pymedphys/pymedphys/pull/2777),
+[PR #2779](https://github.com/pymedphys/pymedphys/pull/2779)
 
 We also thank the contributors who made these changes in separate pull requests.
 
@@ -1464,6 +1569,10 @@ remote catalogue and archive reads.
   those SciPy inferred in 0.41.0 from the data and the test point.
   The initial fit already used these bounds.
   [PR #2255](https://github.com/pymedphys/pymedphys/pull/2255)
+- Jeffrey D. Cooney added checks on the files Pinnacle reads and
+  writes when exporting images.
+  [PR #2805](https://github.com/pymedphys/pymedphys/pull/2805),
+  [#2806](https://github.com/pymedphys/pymedphys/pull/2806)
 - [Jeffrey D. Cooney](https://github.com/jdotc1) disabled disk caching in
   the RT viewer and made the dose summation app stop at the first
   patient ID mismatch. The Monaco archive filter now
