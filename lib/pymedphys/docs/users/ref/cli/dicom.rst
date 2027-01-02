@@ -17,9 +17,11 @@ provide authentication and must not be exposed to the public internet.
 The listener waits in the foreground while a background server handles
 requests. Control access to the storage directory. File and folder names
 can identify people. The listener refuses a linked destination file, a
-series directory resolving outside storage, or a symbolic link or junction
-at the conflict directory, even if the target is inside storage. Keep the
-directory tree stable during transfers.
+patient, study, or series directory that resolves outside storage or can't
+be resolved, or a symbolic link or junction at the conflict directory, even
+if the target is inside storage. It follows a patient, study, or series link
+that stays inside storage. Keep the directory tree stable during transfers.
+The listener can't detect a folder that changes while it stores a file.
 
 The listener writes a temporary file in the destination directory and closes
 it before installing it without replacing another file. On POSIX the storage

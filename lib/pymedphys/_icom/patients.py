@@ -1,5 +1,6 @@
 import logging
 import lzma
+import os
 import pathlib
 import traceback
 
@@ -42,12 +43,22 @@ def validate_data(data_to_be_saved):
 
 def _read_archive(path):
     try:
+        # A link can point to an identical recording outside the archive.
+        # Keep an independent local copy through the collision path.
+        if path.is_symlink() or not path.is_file():
+            return None
         with lzma.open(path) as f:
             return f.read()
     except (OSError, EOFError, lzma.LZMAError):
         # The listener may be able to create files in a shared directory
         # without being able to read another listener's archive.
         return None
+
+
+def _private_opener(path, flags):
+    # open(..., "xb") supplies O_CREAT and O_EXCL. Restrict the new file
+    # from the first instant, without changing an existing recording.
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
 
 
 def _write_archive(filename, data, output_dir):
@@ -62,8 +73,11 @@ def _write_archive(filename, data, output_dir):
     number = 0
     while True:
         try:
-            with lzma.open(candidate, "xb") as f:
-                f.write(data)
+            with open(candidate, "xb", opener=_private_opener) as output:
+                if os.name == "posix":
+                    os.fchmod(output.fileno(), 0o600)
+                with lzma.LZMAFile(output, mode="wb") as compressed:
+                    compressed.write(data)
             return candidate
         except FileExistsError:
             pass
@@ -83,10 +97,10 @@ def _write_archive(filename, data, output_dir):
         )
         occupied = candidate
         number += 1
-        collision_dir = output_dir.joinpath(
-            "archive_path_collision", filename.parent.name
-        )
-        collision_dir.mkdir(parents=True, exist_ok=True)
+        collision_root = output_dir / "archive_path_collision"
+        collision_root.mkdir(mode=0o700, exist_ok=True)
+        collision_dir = collision_root / filename.parent.name
+        collision_dir.mkdir(mode=0o700, exist_ok=True)
         candidate = collision_dir.joinpath(f"{filename.stem}_{number}{filename.suffix}")
         logging.warning(
             "%s %s. Will instead save the record within %s.",
@@ -119,9 +133,12 @@ def save_patient_data(start_timestamp, patient_data, output_dir: pathlib.Path):
     )
     data = b"".join(patient_data)
     patient_id = _delivery_patient_id(patient_data)
+    output_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     if patient_id is None:
-        directory = output_dir / "unknown_error_in_record" / "invalid_patient_id"
-        directory.mkdir(parents=True, exist_ok=True)
+        error_root = output_dir / "unknown_error_in_record"
+        error_root.mkdir(mode=0o700, exist_ok=True)
+        directory = error_root / "invalid_patient_id"
+        directory.mkdir(mode=0o700, exist_ok=True)
         filename = directory / f"{reformatted_timestamp}.xz"
         logging.warning(
             "Invalid or inconsistent Patient ID. Saving the record within %s.",
@@ -149,7 +166,7 @@ def save_patient_data(start_timestamp, patient_data, output_dir: pathlib.Path):
 
     # Windows does not allow the double quotes that patient names can contain.
     patient_dir = output_dir.joinpath(encode_file_name(f"{patient_id}_{patient_name}"))
-    patient_dir.mkdir(parents=True, exist_ok=True)
+    patient_dir.mkdir(mode=0o700, exist_ok=True)
 
     logging.debug(
         "The patient archive directory to be used is %(patient_dir)s.",
@@ -174,11 +191,11 @@ def save_patient_data(start_timestamp, patient_data, output_dir: pathlib.Path):
         return
 
     except UnableToReadIcom as _:
-        new_location = filename.parent.parent.joinpath(
-            "unknown_error_in_record", filename.parent.name, filename.name
-        )
+        error_root = filename.parent.parent / "unknown_error_in_record"
+        error_root.mkdir(mode=0o700, exist_ok=True)
+        new_location = error_root.joinpath(filename.parent.name, filename.name)
         new_dir = new_location.parent
-        new_dir.mkdir(parents=True, exist_ok=True)
+        new_dir.mkdir(mode=0o700, exist_ok=True)
 
         filename = new_location
 

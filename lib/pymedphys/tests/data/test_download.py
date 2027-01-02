@@ -1,3 +1,4 @@
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2026 Matthew Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,7 +17,9 @@
 
 import email.message
 import io
+import os
 import pathlib
+import stat
 import threading
 import urllib.error
 import urllib.request
@@ -51,10 +54,6 @@ def no_sleep(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(retry.time, "sleep", lambda _: None)
 
 
-def _leftovers(directory: pathlib.Path, name: str):
-    return [path for path in directory.iterdir() if name in path.name]
-
-
 def test_file_url_is_copied(tmp_path: pathlib.Path):
     source = tmp_path / "source.bin"
     payload = bytes(range(256)) * 4
@@ -80,13 +79,19 @@ def test_a_download_needs_no_tqdm(tmp_path: pathlib.Path, monkeypatch):
     assert destination.read_bytes() == payload
 
 
-@pytest.mark.parametrize("url", ["ftp://example.invalid/data.zip", "data:,hello"])
+@pytest.mark.parametrize(
+    "url",
+    ["ftp://example.invalid/private-file?token=synthetic-credential", "data:,hello"],
+)
 def test_unsupported_scheme_is_rejected(url: str, tmp_path: pathlib.Path):
     destination = tmp_path / "unused.bin"
 
-    with pytest.raises(ValueError, match="Unsupported URL scheme"):
+    with pytest.raises(ValueError, match="Unsupported URL scheme") as error:
         download.download_with_progress(url, destination)
 
+    assert url.partition(":")[0] in str(error.value)
+    assert "synthetic-credential" not in str(error.value)
+    assert "private-file" not in str(error.value)
     assert not destination.exists()
 
 
@@ -158,24 +163,33 @@ def test_interrupted_download_leaves_nothing_behind(
             "https://example.invalid/interrupted.bin", destination
         )
 
-    assert _leftovers(tmp_path, "interrupted.bin") == []
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.usefixtures("no_sleep")
-def test_truncated_response_is_rejected(tmp_path: pathlib.Path, monkeypatch):
+@pytest.mark.parametrize("cached", [False, True])
+def test_truncated_response_is_rejected(tmp_path, monkeypatch, cached, capsys):
     monkeypatch.setattr(
         urllib.request,
         "urlopen",
         lambda _url, **_kwargs: _FakeResponse(b"short", content_length=100),
     )
+    destination = tmp_path / "cached.bin"
+    if cached:
+        destination.write_bytes(b"previous validated contents")
+    url = "https://example.invalid/private-file?token=synthetic-credential"
 
-    destination = tmp_path / "truncated.bin"
-    with pytest.raises(urllib.error.ContentTooShortError):
-        download.download_with_progress(
-            "https://example.invalid/truncated.bin", destination
-        )
+    with pytest.raises(urllib.error.ContentTooShortError) as error:
+        download.download_with_progress(url, destination)
 
-    assert _leftovers(tmp_path, "truncated.bin") == []
+    output = capsys.readouterr()
+    diagnostics = f"{error.value}{output.out}{output.err}"
+    assert "synthetic-credential" not in diagnostics
+    assert "private-file" not in diagnostics
+    assert "5 of 100 bytes" in str(error.value)
+    if cached:
+        assert destination.read_bytes() == b"previous validated contents"
+    assert list(tmp_path.iterdir()) == ([destination] if cached else [])
 
 
 def test_oversized_response_is_rejected_without_replacing_cached_file(
@@ -197,7 +211,7 @@ def test_oversized_response_is_rejected_without_replacing_cached_file(
         )
 
     assert destination.read_bytes() == b"previous validated contents"
-    assert _leftovers(tmp_path, "cached.bin") == [destination]
+    assert list(tmp_path.iterdir()) == [destination]
 
 
 def test_negative_declared_size_is_rejected_before_cache_replacement(
@@ -217,7 +231,7 @@ def test_negative_declared_size_is_rejected_before_cache_replacement(
         )
 
     assert destination.read_bytes() == b"old cached data"
-    assert _leftovers(tmp_path, "cached.bin") == [destination]
+    assert list(tmp_path.iterdir()) == [destination]
 
 
 @pytest.mark.parametrize(
@@ -274,7 +288,7 @@ def test_invalid_http_framing_is_rejected_before_caching(
         thread.join(timeout=5)
 
     assert destination.read_bytes() == b"previously cached content"
-    assert _leftovers(tmp_path, "cache.bin") == [destination]
+    assert list(tmp_path.iterdir()) == [destination]
 
 
 def test_data_directory_can_be_overridden(tmp_path: pathlib.Path, monkeypatch):
@@ -283,6 +297,38 @@ def test_data_directory_can_be_overridden(tmp_path: pathlib.Path, monkeypatch):
 
     assert download.get_data_dir() == override
     assert override.is_dir()
+
+
+def test_new_data_directory_has_private_permissions(
+    tmp_path: pathlib.Path, monkeypatch
+):
+    if os.name != "posix":
+        pytest.skip("POSIX directory permission semantics")
+
+    override = tmp_path / "nested" / "sensitive-data"
+    monkeypatch.setenv("PYMEDPHYS_DATA_DIR", str(override))
+    # Simulate an ordinary multi-user machine where defaults would be 0755.
+    old_umask = os.umask(0o022)
+    try:
+        assert download.get_data_dir() == override
+    finally:
+        os.umask(old_umask)
+    assert stat.S_IMODE(override.stat().st_mode) == 0o700
+
+
+def test_existing_data_directory_permissions_are_not_changed(
+    tmp_path: pathlib.Path, monkeypatch
+):
+    if os.name != "posix":
+        pytest.skip("POSIX directory permission semantics")
+
+    existing = tmp_path / "existing-data"
+    existing.mkdir()
+    existing.chmod(0o750)  # Deterministic regardless of the test worker umask.
+    monkeypatch.setenv("PYMEDPHYS_DATA_DIR", str(existing))
+
+    assert download.get_data_dir() == existing
+    assert stat.S_IMODE(existing.stat().st_mode) == 0o750
 
 
 @pytest.mark.usefixtures("no_sleep")

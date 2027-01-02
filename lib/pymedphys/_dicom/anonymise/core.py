@@ -363,10 +363,19 @@ def is_anonymised_directory(dirpath, ignore_private_tags=False):
     is_anonymised : ``bool``
         ``True`` if ``is_anonymised_file`` is ``True`` for every file
         checked, including when an accessible tree has no matches.
-        A missing or unreadable directory, a linked child directory,
-        or a linked or unreadable DICOM file gives ``False``. This includes
-        a missing DICOM file header. This check does not validate file
-        completeness or DICOM conformance.
+        The check returns ``False`` for reported filesystem access errors,
+        detected links to child directories or DICOM files, and missing
+        DICOM file headers.
+
+    Notes
+    -----
+    The directory walk can skip a link to a directory if it cannot
+    access the target. Check which files were present before sharing.
+
+    Some decoding errors can interrupt the check. For example, a truncated
+    Deflated Explicit VR Little Endian file can raise ``zlib.error``. Treat
+    an interrupted check as incomplete. This check does not validate file
+    completeness or DICOM conformance.
     """
 
     def raise_walk_error(error):

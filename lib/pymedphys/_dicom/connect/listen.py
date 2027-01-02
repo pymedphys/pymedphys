@@ -23,6 +23,7 @@ import sys
 import tempfile
 import time
 import uuid
+import zlib
 
 from pymedphys._imports import pydicom, pynetdicom
 
@@ -40,19 +41,33 @@ def hierarchical_dicom_storage_directory(
 
     Each value becomes a single folder name (see ``encode_file_name`` in
     ``pymedphys._utilities.filesystem``), so no value can place the folder
-    outside ``storage_directory``.
+    outside ``storage_directory``. An empty value adds no folder.
     """
-    root = pathlib.Path(storage_directory).resolve()
-    series_path = pathlib.Path(storage_directory).joinpath(
-        encode_file_name(ds.PatientID),
-        encode_file_name(ds.StudyInstanceUID),
-        encode_file_name(ds.SeriesInstanceUID),
-    )
-    # Each identifier is encoded, but a pre-existing patient or study
-    # directory can still be a symlink to a destination outside storage.
-    if not series_path.resolve().is_relative_to(root):
-        raise ValueError("DICOM storage path resolves outside the storage directory")
-    return series_path
+    folder = pathlib.Path(storage_directory)
+    root = folder.resolve()
+    for identifier in (ds.PatientID, ds.StudyInstanceUID, ds.SeriesInstanceUID):
+        folder = folder / encode_file_name(identifier)
+        # Each identifier is encoded, but an existing folder can still be a
+        # link to a destination outside storage. Resolve only what exists: on
+        # Windows, resolving a path while another transfer creates it can
+        # return it in a different form, which would not compare as inside.
+        if os.path.lexists(folder) and not _resolves_inside(folder, root):
+            raise ValueError(
+                "DICOM storage path resolves outside the storage directory"
+            )
+    return folder
+
+
+def _resolves_inside(folder: pathlib.Path, root: pathlib.Path) -> bool:
+    """Whether an existing folder is inside ``root`` once links are followed.
+
+    Without ``strict``, a path that can't be resolved in full is returned in
+    part, so the comparison could pass for a folder that is elsewhere.
+    """
+    try:
+        return folder.resolve(strict=True).is_relative_to(root)
+    except (OSError, RuntimeError):
+        return False
 
 
 class DicomListener(DicomConnectBase):
@@ -151,7 +166,13 @@ class DicomListener(DicomConnectBase):
         try:
             with redacted_pydicom_diagnostics():
                 self._store(event)
-        except (OSError, ValueError, RuntimeError, pydicom.errors.InvalidDicomError):
+        except (
+            OSError,
+            ValueError,
+            RuntimeError,
+            zlib.error,  # A damaged deflated file already at the destination.
+            pydicom.errors.InvalidDicomError,
+        ):
             # Do not pass a filesystem exception with its path to pynetdicom.
             logging.error("Could not store DICOM object. Check the storage directory.")
             status.ErrorComment = "SCP internal error - Unable to store file"
@@ -169,6 +190,7 @@ class DicomListener(DicomConnectBase):
         except KeyError:
             mode_prefix = "UN"
 
+        self.storage_directory.mkdir(parents=True, exist_ok=True)
         series_dir = hierarchical_dicom_storage_directory(
             self.storage_directory, dataset
         )
@@ -208,8 +230,12 @@ class DicomListener(DicomConnectBase):
 
         # Close a complete private file before making it visible at its
         # destination. The context removes the staging name even on failure.
+        # Resolve links before tempfile can collapse a following ".." and
+        # select a different directory from the one used for installation.
         with tempfile.NamedTemporaryFile(
-            dir=filepath.parent, prefix=".pymedphys-", delete_on_close=False
+            dir=filepath.parent.resolve(strict=True),
+            prefix=".pymedphys-",
+            delete_on_close=False,
         ) as output:
             file_ds.save_as(output, enforce_file_format=True)
             output.close()
@@ -258,7 +284,9 @@ class DicomListener(DicomConnectBase):
             if (
                 orphan.is_symlink()
                 or orphan.is_junction()
-                or not orphan.resolve().is_relative_to(self.storage_directory.resolve())
+                or not _resolves_inside(
+                    filepath.parent, self.storage_directory.resolve()
+                )
             ):
                 raise ValueError("Unsafe DICOM conflict directory.")
             orphan.mkdir(exist_ok=True)

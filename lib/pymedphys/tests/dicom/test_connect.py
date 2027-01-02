@@ -17,6 +17,7 @@
 
 # pylint: disable=redefined-outer-name, no-member
 
+import os
 import pathlib
 import re
 import shutil
@@ -25,6 +26,7 @@ import subprocess
 import tempfile
 import threading
 import types
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
@@ -741,6 +743,23 @@ def test_receiver_retains_incoming_dose_when_stored_encoding_is_uncertain(
     assert copy.PixelData == event.dataset.PixelData
 
 
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_receiver_reports_failure_when_the_stored_deflated_file_is_damaged(tmp_path):
+    listener = DicomListener(storage_directory=tmp_path)
+    event = _dose_event(pydicom.uid.DeflatedExplicitVRLittleEndian)
+    assert listener.on_c_store(event).Status == 0
+    (target,) = tmp_path.rglob("*.dcm")
+    damaged = target.read_bytes()[:-4]
+    target.write_bytes(damaged)
+    with pytest.raises(zlib.error):
+        pydicom.dcmread(target)
+
+    assert listener.on_c_store(event).Status == 0xA700
+    assert target.read_bytes() == damaged
+    assert list(target.parent.iterdir()) == [target]
+
+
 def _store_event(dataset):
     return types.SimpleNamespace(
         dataset=dataset,
@@ -748,6 +767,38 @@ def _store_event(dataset):
             transfer_syntax=pydicom.uid.ImplicitVRLittleEndian
         ),
     )
+
+
+@pytest.mark.pydicom
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory link traversal")
+def test_listener_stages_in_series_after_following_link_then_dotdot(
+    tmp_path, test_dataset, monkeypatch
+):
+    actual = tmp_path / "actual"
+    (actual / "sub").mkdir(parents=True)
+    link = tmp_path / "linked"
+    link.symlink_to(actual / "sub", target_is_directory=True)
+    listener = DicomListener(storage_directory=link / ".." / "incoming")
+    event = _store_event(test_dataset)
+    staged_in = []
+
+    def record_install(staged, destination):
+        staged_in.append(staged.parent.resolve(strict=True))
+        _install_stored_object(staged, destination)
+
+    monkeypatch.setattr(listen, "_install_stored_object", record_install)
+    assert listener.on_c_store(event).Status == 0x0000
+    target = _build_hierarchical_path_to_plan(actual / "incoming", test_dataset)
+    original = target.read_bytes()
+    check_dicom_agrees(pydicom.dcmread(target), test_dataset)
+    assert target.stat().st_mode & 0o077 == 0
+
+    assert listener.on_c_store(event).Status == 0x0000
+    assert staged_in == [target.parent.resolve(strict=True)]
+    assert target.read_bytes() == original
+    assert list(target.parent.iterdir()) == [target]
+    assert not (tmp_path / "incoming").exists()
 
 
 @pytest.mark.pydicom
