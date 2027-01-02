@@ -118,8 +118,10 @@ def _save_report(directory, plan, expected, *, evaluation=None):
         "distance_criterion_mm": 2,
         "interpolator": "scipy",
     }
+    other_patient = evaluation is not None
     if evaluation is None:
-        evaluation = plan
+        # A label that differs shows that each side has its own.
+        evaluation = dict(plan, identifier="EVALUATED")
     run_calculation(plan, evaluation, settings, directory, directory)
     (pdf_path,) = directory.glob("comparison-*.pdf")
     assert re.fullmatch(r"comparison-[0-9a-f]{32}", pdf_path.stem)
@@ -140,7 +142,7 @@ def _save_report(directory, plan, expected, *, evaluation=None):
             or _type3_text_can_be_read()
         ):
             assert f"Patient Name: {expected} {labels}" in text
-        if evaluation is not plan:
+        if other_patient:
             assert evaluation["patient_name"] not in text
             assert evaluation["patient_id"] not in text
         pdf_pixels = np.asarray(page.render().to_pil().convert("L"))
@@ -402,7 +404,12 @@ def test_only_reference_demographics_in_reports(
     caplog.set_level(logging.INFO)
     raw = "==Kawase^Hana^Hiddenpart"
     plan = _import_plan(tmp_path, monkeypatch, raw, "File upload")
-    evaluation = dict(plan, patient_name="OtherSurname", patient_id="OtherID")
+    evaluation = dict(
+        plan,
+        identifier="EVALUATED",
+        patient_name="OtherSurname",
+        patient_id="OtherID",
+    )
     directory = tmp_path / "reports"
     with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
         headers, results = _save_report(
