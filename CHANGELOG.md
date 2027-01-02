@@ -92,6 +92,20 @@ scale of individual changes.**
   Repeat earlier depth doses and profiles if the geometry was incomplete
   or tilted. The vertical sampler now rejects tilt and conflicting
   descriptions of the entrance.
+- **iCOM archives.** Repeat MetersetMap comparisons and experimental
+  iCOM analyses that used an XZ file with padding between streams.
+  In 0.41.0 the reader could stop at the padding and silently omit
+  the rest of the recording. For example, it could report 10 of 15 MU.
+  The PyMedPhys listener writes a single stream, so check files that were
+  joined from separately compressed parts. `xz -lv` shows any padding.
+  Check the total and each part of the fraction against the original
+  delivery record. [PR #2778](https://github.com/pymedphys/pymedphys/pull/2778)
+- **MetersetMap selections.** MetersetMap in 0.41.0 dropped an iCOM or
+  TRF recording from the selection without a message if its file was moved
+  or deleted before the calculation, leaving a comparison with fewer
+  monitor units. Check the recordings and total on earlier reports.
+  MetersetMap now clears the selection and asks you to choose again.
+  [PR #2899](https://github.com/pymedphys/pymedphys/pull/2899)
 - **TRF couch angles.** Decode the original logfiles again if you used
   isocentric table angles from `pymedphys.trf.read` or `pymedphys trf to-csv`
   in v0.40.0 or v0.41.0. A recorded 359° could appear as 358°. Regenerate
@@ -747,6 +761,14 @@ stored as zeros count towards the mean.
   from both gamma counts. MetersetMap report
   labels identify the complete ordered iCOM or TRF selection.
   [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880)
+- **iCOM archives.** MetersetMap and the experimental iCOM tools read
+  all streams separated by valid XZ padding. They reject incomplete
+  streams, invalid padding, and files exceeding 128 MiB on disk, 128 MiB
+  of decoder memory, or 256 MiB after decompression. Each MetersetMap
+  selection also has a 256 MiB total after decompression. Check the
+  archive or use another complete source if a selection fails. Keep
+  all parts of a fraction together.
+  [PR #2778](https://github.com/pymedphys/pymedphys/pull/2778)
 - **Compatibility period.** Use `dicom.dose_grid`, named `Grid.interp`
   for Cartesian products, `Grid.sample` for paired positions, and
   `Delivery.metersetmap_grid(spacing=...)` for new work. Retain the old
@@ -1405,6 +1427,16 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   energy of each exported beam.
   [PR #2615](https://github.com/pymedphys/pymedphys/pull/2615)
 
+- **iCOM sequence checks.** The iCOM listener now keeps just the last
+  accepted message from each IP address for sequence checks. In 0.41.0
+  it kept every message, so this history kept growing in memory. It still
+  collects the whole active delivery separately. Existing archives need
+  no conversion. Restart `pymedphys icom listen` after upgrading, between
+  deliveries and once the last one has been archived. Stopping the
+  listener during a delivery loses the part of that delivery held in
+  memory, as it also did in 0.41.0.
+  [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
+
 - **[Privacy]** `get_file_within_data_zip()` no longer prints matching archive
   paths when it finds zero or multiple files. Those paths can include patient
   identifiers.
@@ -1707,6 +1739,9 @@ selection and checks, and made exports and upload errors safer.
   keeps before the first complete timestamp and tested every split
   within the header.
   [PR #2709](https://github.com/pymedphys/pymedphys/pull/2709)
+- Jeffrey D. Cooney added a shared reader for compressed iCOM archives
+  and tested limits on both individual recordings and selections.
+  [PR #2778](https://github.com/pymedphys/pymedphys/pull/2778)
 - Jeffrey also limited reuse of Mosaiq connections to the current
   Streamlit session and removed shared caching of query rows in the
   Mosaiq to CSV app. Sites still control access to the database.
@@ -1723,6 +1758,9 @@ selection and checks, and made exports and upload errors safer.
   [PR #2683](https://github.com/pymedphys/pymedphys/pull/2683),
   [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
+- Jeffrey D. Cooney reduced the iCOM listener’s sequence history and
+  tested duplicate messages and independent senders.
+  [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
 
 [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
 made the opt-in Anthropic key check independent of the model and the
