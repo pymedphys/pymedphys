@@ -58,6 +58,8 @@ class RunRedactedTests(unittest.TestCase):
 
         self.assertEqual(code_name(Name("module")), "module")
 
+    # On Windows, os.kill ends the process instead of raising the signal.
+    @unittest.skipIf(os.name == "nt", "needs POSIX signals")
     def test_a_second_interrupt_does_not_end_the_report(self):
         def main(_arguments):
             raise ValueError(SECRET)
