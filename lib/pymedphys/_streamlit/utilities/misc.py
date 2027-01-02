@@ -53,6 +53,36 @@ def normalize_and_convert_to_uint8(data, vmin, vmax):
     return img
 
 
+def follow_default(key, default, basis=None):
+    """Set a widget to its default when what it was based on changes.
+
+    Streamlit keeps the value of a widget that has a key, even when the app
+    gives it another default. The patient ID of an evaluation starts as the
+    reference's, for example. Without this it would stay on the patient before
+    when the reference changes, without a message. A value that the user
+    enters is kept until the basis changes again.
+
+    Call this just before the widget, and give the widget only the key, not a
+    default of its own.
+
+    Parameters
+    ----------
+    key : str
+        The widget key.
+    default
+        The value to start with, and to return to when ``basis`` changes.
+    basis : optional
+        What the value was chosen for, such as a patient ID. The default is
+        ``default`` itself.
+    """
+    basis = default if basis is None else basis
+    basis_key = f"{key}_chosen_for"
+
+    if key not in st.session_state or st.session_state.get(basis_key) != basis:
+        st.session_state[key] = default
+    st.session_state[basis_key] = basis
+
+
 def site_picker(config, radio_label, default=None, key=None):
     site_directories = _config.get_site_directories(config)
 
@@ -79,7 +109,11 @@ def site_picker(config, radio_label, default=None, key=None):
 
 
 def _select_site(radio_label, site_options, default_index, key):
-    chosen_site = st.radio(radio_label, site_options, index=default_index, key=key)
+    if key is None or not site_options:
+        return st.radio(radio_label, site_options, index=default_index, key=key)
+
+    follow_default(key, site_options[default_index])
+    chosen_site = st.radio(radio_label, site_options, key=key)
 
     return chosen_site
 

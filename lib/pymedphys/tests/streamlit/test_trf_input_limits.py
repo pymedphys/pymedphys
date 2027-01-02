@@ -24,11 +24,15 @@ from unittest.mock import Mock
 
 import pytest
 
+import pymedphys
 from pymedphys._streamlit.apps.metersetmap import _config, _deliveries, _trf
 from pymedphys._streamlit.apps.metersetmap._trf import (
     _read_limited_trf_bytes,
     _read_trf,
 )
+
+from pymedphys._trf.decode.trf2csv import trf2csv
+from pymedphys._trf.decode.trf2pandas import trf2pandas
 
 from ..trf.test_decode import _synthetic_trf
 
@@ -206,6 +210,17 @@ def test_a_recording_cut_partway_through_a_row_is_refused(tmp_path, kept):
         else:
             with pytest.raises(ValueError, match="^The file is incomplete$"):
                 _read_trf(source)
+
+
+@pytest.mark.parametrize(
+    "read", [trf2pandas, trf2csv, pymedphys.Delivery.from_trf], ids=lambda f: f.__name__
+)
+def test_every_reader_refuses_a_recording_cut_partway_through_a_row(tmp_path, read):
+    path = tmp_path / "sample.trf"
+    path.write_bytes(_two_samples(15)[:-28])
+    with pytest.raises(ValueError, match="ends partway through a row"):
+        read(path)
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_a_recording_without_rows_is_refused():

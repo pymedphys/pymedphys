@@ -46,9 +46,9 @@ def mosaiq_input_method(config, patient_id="", key_namespace="", site=None, **_)
     )
     st.write(f"Mosaiq SQL login being used: `{sql_user}`")
 
-    patient_id = st.text_input(
-        "Patient ID", patient_id, key=f"{key_namespace}_patient_id"
-    )
+    patient_id_key = f"{key_namespace}_patient_id"
+    st_misc.follow_default(patient_id_key, patient_id)
+    patient_id = st.text_input("Patient ID", key=patient_id_key)
     st.write(patient_id)
     if not patient_id:
         return {}

@@ -31,6 +31,7 @@ from pymedphys._streamlit.apps.metersetmap import (
     _patient_pattern,
 )
 from pymedphys._streamlit.utilities import exceptions as _exceptions
+from pymedphys._streamlit.utilities import misc as st_misc
 from pymedphys._utilities import patient as utl_patient
 
 
@@ -131,9 +132,9 @@ def icom_input_method(
     icom_directories = [pathlib.Path(path) for path in icom_directories]
 
     if advanced_mode:
-        patient_id = st.text_input(
-            "Patient ID", patient_id, key=f"{key_namespace}_patient_id"
-        )
+        patient_id_key = f"{key_namespace}_patient_id"
+        st_misc.follow_default(patient_id_key, patient_id)
+        patient_id = st.text_input("Patient ID", key=patient_id_key)
         st.write(patient_id)
 
     try:

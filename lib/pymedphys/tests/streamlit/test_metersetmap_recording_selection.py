@@ -410,3 +410,107 @@ def test_different_patients_are_shown_before_the_calculation(
     assert bool(messages) is warned
     if warned:
         assert f"`{reference}`" in messages[0] and f"`{evaluation}`" in messages[0]
+
+
+PATIENT_BOX_APP = """
+import pathlib
+import streamlit as st
+from pymedphys._streamlit.apps.metersetmap import _dicom, _icom, _mosaiq, _trf
+from pymedphys._streamlit.utilities import monaco
+
+method = st.session_state["method"]
+root = pathlib.Path(st.session_state["root"])
+config = {
+    "icom": {"patient_directories": [str(root)]},
+    "site": [
+        {
+            "name": name,
+            "monaco": {"focaldata": str(root), "clinic": name},
+            "mosaiq": {"timezone": "UTC", "hostname": "synthetic", "port": 1433},
+        }
+        for name in ("one", "two")
+    ],
+}
+
+kwargs = {"patient_id": st.session_state["patient"], "key_namespace": "evaluation"}
+if method == "monaco":
+    monaco.monaco_patient_directory_picker(config, site=st.session_state["site"], **kwargs)
+elif method == "icom":
+    _icom.icom_input_method(config, advanced_mode=True, **kwargs)
+elif method == "trf":
+    _trf.trf_input_method(config, **kwargs)
+else:
+    importer = {
+        "dicom": _dicom.dicom_input_method, "mosaiq": _mosaiq.mosaiq_input_method
+    }[method]
+    importer(config, site=st.session_state["site"], **kwargs)
+"""
+
+
+@pytest.mark.parametrize("method", ("dicom", "icom", "monaco", "mosaiq", "trf"))
+def test_the_evaluation_follows_a_change_of_reference(
+    tmp_path, load, monkeypatch, method
+):
+    streamlit = importlib.import_module("streamlit")
+    app_modules = "pymedphys._streamlit.apps.metersetmap"
+    mosaiq = importlib.import_module(f"{app_modules}._mosaiq")
+    config = importlib.import_module(f"{app_modules}._config")
+    monkeypatch.setattr(
+        mosaiq._pp_msq_credentials,  # pylint: disable = protected-access
+        "get_username",
+        lambda **_: "test",
+    )
+    monkeypatch.setattr(
+        mosaiq.st_mosaiq,
+        "get_uncached_mosaiq_connection",
+        lambda **_: streamlit.stop(),
+    )
+    monkeypatch.setattr(config, "get_indexed_trf_directory", lambda _: tmp_path)
+    state = {"root": str(tmp_path), "method": method, "patient": "PATA", "site": "one"}
+    if method in ("dicom", "trf"):
+        state[f"evaluation_{method}_file_import_method"] = {
+            "dicom": "Search Monaco file export location",
+            "trf": "Search indexed TRF directory",
+        }[method]
+    app = load(PATIENT_BOX_APP, **state)
+
+    def box():
+        return app.text_input(key="evaluation_patient_id").value
+
+    assert box() == "PATA"
+
+    # An ID that the user types stays while the reference is the same.
+    app.text_input(key="evaluation_patient_id").set_value("QA-1").run()
+    app.run()
+    assert box() == "QA-1"
+
+    app.session_state["patient"] = "PATB"
+    app.session_state["site"] = "two"
+    app.run()
+    assert box() == "PATB"
+    sites = [radio.value for radio in app.radio if "site" in radio.key]
+    assert sites == ([] if method in ("icom", "trf") else ["two"])
+
+
+CHOICE_APP = """
+import streamlit as st
+from pymedphys._streamlit.utilities import misc
+
+options = st.session_state["options"]
+misc.follow_default("plan", options[0], basis=st.session_state["patient"])
+st.radio("Plan", options, key="plan")
+"""
+
+
+def test_a_plan_choice_is_kept_for_one_patient_only(load):
+    app = load(CHOICE_APP, options=["old", "older"], patient="PATA")
+    app.radio[0].set_value("older").run()
+
+    # A new plan is listed first. The choice that the user made stays.
+    app.session_state["options"] = ["new", "old", "older"]
+    app.run()
+    assert app.radio[0].value == "older"
+
+    app.session_state["patient"] = "PATB"
+    app.run()
+    assert app.radio[0].value == "new"

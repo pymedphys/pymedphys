@@ -59,13 +59,20 @@ def test_patient_names_are_queried_for_each_call(monkeypatch):
 def _configure_site(monkeypatch):
     server = {"hostname": "synthetic", "port": 1433, "alias": "local"}
     ui = Mock()
-    ui.text_input.side_effect = lambda _label, value, **_kwargs: value
+    # Requests run in threads here, so keep the patient ID box of each apart.
+    box = threading.local()
+    ui.text_input.side_effect = lambda _label, key: box.value
     ui.multiselect.side_effect = lambda _label, choices, **_kwargs: choices
     monkeypatch.setattr(_mosaiq, "st", ui)
     monkeypatch.setattr(
         _config, "get_mosaiq_details", lambda _config: {"site": {"server": server}}
     )
     monkeypatch.setattr(_mosaiq.st_misc, "site_picker", lambda *_a, **_k: "site")
+    monkeypatch.setattr(
+        _mosaiq.st_misc,
+        "follow_default",
+        lambda _key, default: setattr(box, "value", default),
+    )
     monkeypatch.setattr(credentials, "get_username", lambda **_kwargs: "test")
     return server
 

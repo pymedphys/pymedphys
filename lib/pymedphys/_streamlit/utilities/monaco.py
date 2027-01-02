@@ -84,11 +84,9 @@ def monaco_tel_files_picker(
     if plan_selection_text != "":
         st.write(plan_selection_text)
 
-    selected_monaco_plan = st.radio(
-        "Select a Monaco plan",
-        list(plans),
-        key=f"{key_namespace}_monaco_plans",
-    )
+    plans_key = f"{key_namespace}_monaco_plans"
+    misc.follow_default(plans_key, next(iter(plans)), basis=str(patient_directory))
+    selected_monaco_plan = st.radio("Select a Monaco plan", list(plans), key=plans_key)
 
     tel_paths = []
 
@@ -131,9 +129,9 @@ def monaco_patient_directory_picker(
     if advanced_mode:
         st.write(monaco_directory)
 
-    patient_id = st.text_input(
-        "Patient ID", patient_id, key=f"{key_namespace}_patient_id"
-    )
+    patient_id_key = f"{key_namespace}_patient_id"
+    misc.follow_default(patient_id_key, patient_id)
+    patient_id = st.text_input("Patient ID", key=patient_id_key)
     if advanced_mode:
         st.write(patient_id)
 

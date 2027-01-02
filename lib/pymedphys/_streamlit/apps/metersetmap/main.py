@@ -739,9 +739,9 @@ def run_calculation(
 def _warn_of_different_patients(reference_results, evaluation_results):
     """Show when each side belongs to a different patient.
 
-    A patient ID box keeps its text when the reference changes, so the
-    evaluation can stay on the patient that was compared before. A difference
-    isn't refused, as a delivery can be recorded under another ID on purpose.
+    The patient ID of the evaluation follows the reference until the user types
+    another one. A difference isn't refused, as a delivery can be recorded
+    under another ID on purpose.
     """
     reference_id, evaluation_id = (
         str(results.get("patient_id") or "").strip()

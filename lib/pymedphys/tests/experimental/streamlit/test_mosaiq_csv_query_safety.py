@@ -45,7 +45,7 @@ def test_unapproved_identifiers_are_rejected_before_database_access(
     monkeypatch.setattr(app.pymedphys.mosaiq, "execute", unexpected_database_access)
 
     with pytest.raises(ValueError, match="allowlist"):
-        _get_filtered_table(object(), table, column, "synthetic")
+        _get_filtered_table(object(), table, ["Pat_ID1"], column, "synthetic")
 
 
 @pytest.mark.parametrize(
@@ -54,16 +54,13 @@ def test_unapproved_identifiers_are_rejected_before_database_access(
 def test_filter_values_remain_bound_parameters(monkeypatch, value):
     connection = object()
     calls = []
-    monkeypatch.setattr(
-        app, "_get_all_columns", lambda *_args: (["Pat_ID1"], ["varchar"])
-    )
 
     def execute(conn, query, parameters):
         calls.append((conn, query, parameters))
         return [(value,)]
 
     monkeypatch.setattr(app.pymedphys.mosaiq, "execute", execute)
-    result = _get_filtered_table(connection, "Patient", "Pat_ID1", value)
+    result = _get_filtered_table(connection, "Patient", ["Pat_ID1"], "Pat_ID1", value)
 
     assert len(calls) == 1
     actual_connection, query, parameters = calls[0]

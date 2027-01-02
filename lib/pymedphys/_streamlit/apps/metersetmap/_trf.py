@@ -31,6 +31,7 @@ from pymedphys._streamlit.apps.metersetmap import (
     _patient_pattern,
 )
 from pymedphys._streamlit.utilities import exceptions as _exceptions
+from pymedphys._streamlit.utilities import misc as st_misc
 from pymedphys._streamlit.utilities import mosaiq as st_mosaiq
 from pymedphys._trf.decode import header as _header
 from pymedphys._trf.decode import partition as _partition
@@ -192,9 +193,9 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
             )
             return {}
 
-        patient_id = st.text_input(
-            "Patient ID", patient_id, key=f"{key_namespace}_patient_id"
-        )
+        patient_id_key = f"{key_namespace}_patient_id"
+        st_misc.follow_default(patient_id_key, patient_id)
+        patient_id = st.text_input("Patient ID", key=patient_id_key)
         st.write(patient_id)
 
         try:
@@ -368,8 +369,8 @@ def _read_trf(path_or_binary):
         header = _header.decode_header(trf_header_contents)
         header_dataframe = pd.DataFrame([header], columns=_header.Header._fields)
 
-        # The decoder accepts a table that ends partway through a row, as a
-        # file does while it's copied. Its monitor units would be too low.
+        # The decoder refuses a table that ends partway through a row too, but
+        # with its own message, and it accepts a file without rows.
         row_length = _table.row_length(header.version, header.item_parts_length)
         if not row_length:
             raise ValueError("The header lists no columns")

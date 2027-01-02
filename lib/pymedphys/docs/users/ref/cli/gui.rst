@@ -301,9 +301,9 @@ server restarts, so check the whole selection again then.
 
 MetersetMap warns before the calculation if the reference and the evaluation
 have different patient IDs. That can be right for a delivery recorded under
-a quality assurance patient. Otherwise, the evaluation can still belong to
-the patient you looked at before. The report shows only the reference's
-patient ID.
+a quality assurance patient. The evaluation takes the reference's patient ID
+again whenever the reference's changes, so type another ID after you choose
+the reference. The report shows only the reference's patient ID.
 
 The iCOM listener writes each file as a single XZ stream. Files joined
 from separately compressed parts can hold several streams with padding

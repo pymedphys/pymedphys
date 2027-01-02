@@ -95,9 +95,9 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
         monaco_export_directory = dicom_export_locations[monaco_site]
         st.write(monaco_export_directory.resolve())
 
-        patient_id = st.text_input(
-            "Patient ID", patient_id, key=f"{key_namespace}_patient_id"
-        )
+        patient_id_key = f"{key_namespace}_patient_id"
+        st_misc.follow_default(patient_id_key, patient_id)
+        patient_id = st.text_input("Patient ID", key=patient_id_key)
 
         try:
             literal_patient_id = _patient_pattern.escape_patient_id(patient_id)
@@ -132,10 +132,14 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
         if len(dicom_plan_options) == 1:
             selected_plan = dicom_plan_options[0]
         else:
+            plan_key = f"{key_namespace}_select_monaco_export_plan"
+            st_misc.follow_default(
+                plan_key,
+                dicom_plan_options[0],
+                basis=(str(monaco_export_directory), patient_id),
+            )
             selected_plan = st.radio(
-                "Select DICOM Plan",
-                dicom_plan_options,
-                key=f"{key_namespace}_select_monaco_export_plan",
+                "Select DICOM Plan", dicom_plan_options, key=plan_key
             )
 
         st.write(f"DICOM file being used: `{selected_plan}`")
@@ -190,10 +194,17 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
                 fraction
             )
 
+        fraction_group_options = list(fraction_group_choices)
+        fraction_group_key = f"{key_namespace}_dicom_perscription_chooser"
+        st_misc.follow_default(
+            fraction_group_key,
+            fraction_group_options[0],
+            basis=str(dicom_plan.get("SOPInstanceUID")),
+        )
         fraction_group_selection = st.radio(
             "Select relevant perscription",
-            list(fraction_group_choices.keys()),
-            key=f"{key_namespace}_dicom_perscription_chooser",
+            fraction_group_options,
+            key=fraction_group_key,
         )
 
         fraction_group_number = fraction_group_choices[fraction_group_selection]
