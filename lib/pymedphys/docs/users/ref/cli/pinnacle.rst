@@ -13,8 +13,9 @@ Selecting a plan
 
 Listing and export check every plan identifier before loading plans,
 including when you request one by name. A missing or empty identifier,
-an unsafe filename character, a trailing period or space, or a linked
-plan directory can stop the command with a ``ValueError``. Use ordinary
+an unsafe filename character, a trailing period or space, a duplicate
+identifier (ignoring case), an unquoted decimal such as ``1.``, or a
+linked plan directory can stop the command with a ``ValueError``. Use ordinary
 ``Plan_<id>`` directories and keep the export unchanged while reading it.
 The check covers selecting the plan folder. Use a trusted export without
 linked data files inside it. If the layout is uncertain, obtain a fresh

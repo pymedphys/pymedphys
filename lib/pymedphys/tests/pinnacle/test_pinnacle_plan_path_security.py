@@ -20,6 +20,7 @@ import logging
 import os
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 from pymedphys._imports import pytest
 
@@ -52,6 +53,8 @@ def _export(tmp_path, plan_ids, monkeypatch):
         None,
         "",
         "1.",
+        1.0,
+        True,
         "1 ",
         " ",
         "N\n1",
@@ -80,6 +83,16 @@ def test_pinnacle_export_rejects_unsafe_plan_id_before_opening_files(
         _ = export.plans
     assert str(error.value) == "Unsafe Pinnacle plan identifier"
     assert not constructed
+
+
+@pytest.mark.parametrize("plan_ids", ([1, "1"], ["A", "2", "a"]))
+def test_plans_cannot_share_a_folder(tmp_path, monkeypatch, plan_ids):
+    construct = mock.Mock()
+    monkeypatch.setattr(pinnacle, "PinnaclePlan", construct)
+    export = _export(tmp_path, plan_ids, monkeypatch)
+    with pytest.raises(ValueError, match="^Duplicate Pinnacle plan identifier$"):
+        _ = export.plans
+    construct.assert_not_called()
 
 
 @pytest.mark.parametrize("sibling", [True, False])

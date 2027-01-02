@@ -167,7 +167,8 @@ class PinnacleExport:
         Raises
         ------
         ValueError
-            If any plan identifier or directory is unsafe. All entries are
+            If any plan identifier or directory is unsafe, or if two
+            identifiers are equal when case is ignored. All entries are
             checked before creating the first plan, including when selecting
             a single plan. Keep the source tree stable during use.
         """
@@ -179,12 +180,16 @@ class PinnacleExport:
             # A separator could make Plan_<id> traverse outside this patient.
             root = os.path.realpath(self._path)
             safe_plans = []
+            seen = set()
             for plan in self.patient_info["PlanList"]:
                 raw_id = plan.get("PlanID")
                 plan_id = "" if raw_id is None else str(raw_id)
                 invalid_characters = {"/", "\\", ":", "*", "?", '"', "<", ">", "|"}
                 if (
-                    not plan_id
+                    # The reader turns an unquoted 1. into 1.0, which names
+                    # another folder.
+                    isinstance(raw_id, (bool, float))
+                    or not plan_id
                     or plan_id.endswith((" ", "."))
                     or any(
                         character in invalid_characters or ord(character) < 32
@@ -192,6 +197,11 @@ class PinnacleExport:
                     )
                 ):
                     raise ValueError("Unsafe Pinnacle plan identifier")
+                # Two entries would share one folder. Some filesystems also
+                # ignore case.
+                if plan_id.casefold() in seen:
+                    raise ValueError("Duplicate Pinnacle plan identifier")
+                seen.add(plan_id.casefold())
                 name = f"Plan_{plan_id}"
                 path_plan = os.path.join(self._path, name)
                 # Reject pre-existing symlink/junction aliases as well as

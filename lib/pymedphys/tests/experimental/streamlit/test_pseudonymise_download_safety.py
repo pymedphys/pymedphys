@@ -16,6 +16,7 @@
 
 from pymedphys._imports import pytest
 
+# The experimental pseudonymise app is private code outside the dicom extra.
 pytest.importorskip("streamlit")
 pytest.importorskip("pydicom")
 

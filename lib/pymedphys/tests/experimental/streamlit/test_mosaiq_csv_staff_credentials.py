@@ -20,6 +20,7 @@ import csv
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import pytest
 
+# The experimental Mosaiq to CSV app is private code outside the mosaiq extra.
 pytest.importorskip("streamlit")
 pytest.importorskip("pandas")
 
