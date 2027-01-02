@@ -680,6 +680,21 @@ def test_saved_labels_hold_one_value(tmp_path, caplog, name, label):
 
 
 @pytest.mark.pydicom
+def test_a_comment_with_a_backslash_is_left_out(tmp_path, caplog):
+    for comment in ("Synthetic\\comment", "Synthetic comment"):
+        plan = _plan_with_structures(tmp_path)
+        plan.pinnacle.patient_info["Comment"] = comment
+        PinnacleExport.export_struct(plan, export_path=tmp_path)
+        (path,) = tmp_path.glob("RS.*.dcm")
+        described = pydicom.dcmread(path).get("StudyDescription")
+        assert described == (None if "\\" in comment else comment)
+        assert ("it was left out" in caplog.text) is ("\\" in comment)
+        assert comment not in caplog.text
+        caplog.clear()
+        path.unlink()
+
+
+@pytest.mark.pydicom
 @pytest.mark.parametrize(
     "writer",
     [

@@ -82,7 +82,11 @@ def _quote(value):
 
 # A quoted text on a line of its own, such as: Name = "Trial_1";
 # The spacing around the equals sign doesn't matter.
-_QUOTED_TEXT = re.compile(r'^(\s*)([^\s"=](?:[^"=]*[^\s"=])?)\s*=\s*"(.*)"\s*;?\s*$')
+_QUOTED_TEXT = re.compile(r'^(\s*)([^\s"=](?:[^"=]*[^\s"=])?)\s*=\s*"(.*)"\s*;?$')
+# Two assignments on one line aren't one text. YAML refuses such a line.
+_SECOND_ASSIGNMENT = re.compile(r'(?<!\\)"\s*;\s*[^\s"=;][^"=;]*=')
+# A comment after an assignment, such as: Name = "Trial_1"; /* first */
+_TRAILING_COMMENT = re.compile(r'^([^"]*(?:"(?:[^"\\]|\\.)*")?\s*;?)\s*/\*.*\*/\s*$')
 
 
 def _read_text(value):
@@ -108,17 +112,21 @@ def convert_to_yaml(data):
         # Get the indentation of this line
         thisIndent = len(re.match(r"^\s*", line).group())
 
+        # Remove a comment after an assignment on the same line
+        if "*/" in line:
+            line = _TRAILING_COMMENT.sub(lambda m: m[1].rstrip() + "\n", line)
+
         # Keep a quoted text exactly. The rules below are for the structure of
         # the file, and would change a name such as "A = B" or drop "A}".
-        text = _QUOTED_TEXT.match(line)
-        if text:
+        text = _QUOTED_TEXT.match(line.rstrip())
+        if text and not _SECOND_ASSIGNMENT.search(text[3]):
             dash = "- " if thisIndent - 2 in listIndents else ""
             value = _quote(_read_text(text[3]))
             out += f"{text[1]}{dash}{text[2]} : {value}\n"
             c += 1
             continue
 
-        # Remove the rest of a line that ends a comment
+        # Remove any other line that ends a comment
         if "*/" in line:
             continue
 
