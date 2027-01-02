@@ -264,11 +264,12 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
     )
 
     headers = []
-    tables = []
+    deliveries = []
     digests = []
     for number, path_or_binary in enumerate(selected_files, start=1):
         try:
             header, table, digest = _read_trf(path_or_binary)
+            delivery = _delivery_from_table(table)
         except _TrfInputError as error:
             st.error(
                 f"Cannot load TRF file {number} in this selection. {error}. "
@@ -276,19 +277,15 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
                 "of up to 512 MiB each. Keep all parts of the fraction together."
             )
             st.stop()
+        deliveries.append(delivery)
         digests.append(digest)
         headers.append(header)
-        tables.append(table)
 
     headers = pd.concat(headers)
     headers.reset_index(inplace=True)
     headers.drop("index", axis=1, inplace=True)
 
     st.write(headers)
-
-    deliveries = _deliveries.cached_deliveries_loading(
-        tables, _deliveries.delivery_from_trf
-    )
 
     identifier = _deliveries.recording_label("TRF", digests)
 
@@ -354,6 +351,15 @@ def _read_stream(stream: BinaryIO) -> bytes:
             contents.write(chunk)
 
 
+def _delivery_from_table(table):
+    try:
+        return _deliveries.delivery_from_trf(table)
+    except (ValueError, LookupError, TypeError, ArithmeticError, AttributeError):
+        raise _TrfInputError("The file is damaged or isn't a TRF logfile") from None
+    except MemoryError:
+        raise _TrfInputError("The server doesn't have enough memory") from None
+
+
 def _read_trf(path_or_binary):
     # Read the current contents on every selection. Keep the full decoded
     # header and table out of process-wide caches.
@@ -370,6 +376,8 @@ def _read_trf(path_or_binary):
         # The decoder accepts a table that ends partway through a row, as a
         # file does while it's copied. Its monitor units would be too low.
         row_length = _table.row_length(header.version, header.item_parts_length)
+        if not row_length:
+            raise ValueError("The header lists no columns")
         if not trf_table_contents or len(trf_table_contents) % row_length:
             raise _TrfInputError("The file is incomplete")
 

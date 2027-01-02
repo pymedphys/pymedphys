@@ -90,15 +90,15 @@ TRF file. This applies to uploads and to logfiles selected from the
 index. Streamlit can set a lower upload limit with
 ``server.maxUploadSize`` (200 MB by default). It receives the upload
 before the app can check it. The server also needs memory for the decoded
-tables of every selected file, about 15 to 30 times the size of the files.
-A 30 minute recording of 32 MB needed about 1 GB, so lower
-``server.maxUploadSize`` if the server has less memory than that allows.
+tables of every selected file, about 15 to 40 times the size of the files.
+A 30 minute recording of 32 MB needed about 1 GB. Choose files that the
+server has the memory for, and lower ``server.maxUploadSize`` to suit it.
 
 If a file cannot be loaded, is damaged, ends partway through a row, or
 changes while it is read, the app reports its position in the selection and
-stops. A file that is cut exactly at the end of a row can't be recognised,
-so check the monitor units against the plan. Check the original file, its
-size, and access permissions. Select a complete set of logs or another
+stops. A file that is cut exactly at the end of a row, or has lost whole
+rows, can't be recognised. Compare its size with the original's, and check
+the monitor units against the plan. Check access permissions too. Select a complete set of logs or another
 complete delivery source. Omitting part of a fraction can change the
 comparison.
 

@@ -220,3 +220,19 @@ def test_running_out_of_memory_is_reported(monkeypatch):
     )
     with pytest.raises(ValueError, match="enough memory"):
         _read_trf(io.BytesIO(_two_samples(15)))
+
+
+def test_a_version_1_header_without_columns_is_refused():
+    raw = _synthetic_trf([], [(42,)], version=1)
+    with pytest.raises(ValueError, match="damaged or isn't a TRF"):
+        _read_trf(io.BytesIO(raw))
+
+
+@pytest.mark.parametrize(
+    "failure, message",
+    [(KeyError("SYNTHETIC"), "damaged"), (MemoryError(), "enough memory")],
+)
+def test_a_failed_conversion_is_reported(monkeypatch, failure, message):
+    monkeypatch.setattr(_deliveries, "delivery_from_trf", Mock(side_effect=failure))
+    with pytest.raises(ValueError, match=message):
+        getattr(_trf, "_delivery_from_table")(None)
