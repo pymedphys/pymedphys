@@ -16,9 +16,17 @@
 
 import contextlib
 import itertools
+import re
 import unicodedata
 
 from pymedphys._imports import font_manager, matplotlib
+
+# Unicode's Default_Ignorable_Code_Point marks, such as variation selectors, and
+# Hangul fillers. Its format characters have a category of their own.
+_SHOWN_AS_NOTHING = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u3164"
+    "\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
+)
 
 
 def _letters(text: str) -> list[str]:
@@ -36,6 +44,18 @@ def _is_mark(character: str) -> bool:
     return unicodedata.category(character).startswith("M")
 
 
+def _is_hidden(character: str) -> bool:
+    """Whether Matplotlib can hide a character without a warning.
+
+    These are control, format, and separator characters, some of which reorder
+    the others, and the other characters that Unicode says to show as nothing.
+    """
+    return (
+        unicodedata.category(character) in ("Cc", "Cf", "Zl", "Zp")
+        or _SHOWN_AS_NOTHING.match(character) is not None
+    )
+
+
 def places_accents() -> bool:
     """Whether Matplotlib places accents by the font's own rules, as from 3.11.
 
@@ -46,34 +66,48 @@ def places_accents() -> bool:
     return hasattr(matplotlib.ft2font.FT2Font, "_layout")
 
 
-def drawn_text(text: str) -> str:
-    """Return the spelling of a text that Matplotlib can draw.
+def drawn_text(text: str, *, fallback: bool) -> str | None:
+    """Return the text as the report's fonts can draw it, or None if they can't.
 
-    Before version 3.11 it draws two accents of a letter over each other. So
-    draw the single character for a letter and its accents, if there is one.
-    Unicode defines the two as equal. The stored label and name don't change.
+    Unicode can spell a letter with accents in several equal ways, and the fonts
+    might draw only some of them. The stored label and name don't change.
+
+    This checks the fonts directly. Matplotlib only warns of a missing character,
+    and another session can switch that warning off while a report is rendered.
+    It doesn't warn of accents that are drawn over each other or their letter.
     """
-    if places_accents():
-        return text
-    return "".join(
-        unicodedata.normalize("NFC", letter) if len(letter) > 1 else letter
+    if any(_is_hidden(character) for character in text if character != "\n"):
+        return None
+    paths = _font_paths(fallback)
+    drawn = [
+        letter
+        if letter == "\n"
+        else next(
+            (each for each in _spellings(letter) if fonts_draw(paths, each)), None
+        )
         for letter in _letters(text)
-    )
+    ]
+    return None if None in drawn else "".join(filter(None, drawn))
 
 
-def fonts_can_show(text: str, *, fallback: bool) -> bool:
-    """Check the report's fonts directly.
+def _spellings(letter: str) -> list[str]:
+    """Return the spellings of a letter that Unicode defines as equal, best first.
 
-    Matplotlib only warns of a missing character, and another session can
-    switch that warning off while a report is rendered. It doesn't warn of
-    accents that are drawn over each other or over their letter.
+    Before version 3.11, Matplotlib draws two accents on the same side of a letter
+    over each other, so a single character is best. Later versions find it too.
     """
-    # Matplotlib hides control, format, and separator characters without a
-    # warning, and some of them reorder the others.
-    if any(
-        unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text if c != "\n"
-    ):
-        return False
+    composed, separate = (
+        unicodedata.normalize(form, letter) for form in ("NFC", "NFD")
+    )
+    if len(separate) == 1:
+        return [letter]
+    if places_accents() or not all(map(unicodedata.combining, separate[1:])):
+        return [letter, composed]
+    return [composed, letter, separate]
+
+
+def _font_paths(fallback: bool) -> list[str]:
+    """Return the report's fonts, in the order in which Matplotlib looks in them."""
     properties = font_manager.FontProperties(size=21)
     paths = []
     if fallback:
@@ -86,10 +120,7 @@ def fonts_can_show(text: str, *, fallback: bool) -> bool:
                         fallback_to_default=False,
                     )
                 )
-    if not paths:
-        paths = [font_manager.findfont(properties)]
-    letters = set(_letters(drawn_text(text))) - {"\n"}
-    return all(fonts_draw(paths, letter) for letter in letters)
+    return paths or [font_manager.findfont(properties)]
 
 
 def fonts_draw(paths: list[str], letter: str) -> bool:

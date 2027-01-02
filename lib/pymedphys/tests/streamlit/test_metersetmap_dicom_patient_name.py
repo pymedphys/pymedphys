@@ -36,7 +36,7 @@ from pymedphys._imports import streamlit as st
 
 from pymedphys._streamlit.apps.metersetmap import _config, _dicom
 from pymedphys._streamlit.apps.metersetmap._report_text import (
-    fonts_can_show,
+    drawn_text,
     fonts_draw,
     places_accents,
 )
@@ -119,7 +119,7 @@ def _type3_text_can_be_read():
     return tuple(map(int, matplotlib.__version__.split(".")[:2])) >= (3, 11)
 
 
-def _save_report(directory, plan, expected, *, evaluation=None):
+def _save_report(directory, plan, expected, *, evaluation=None, readable=True):
     settings = {
         "dose_criterion_percent": 3,
         "distance_criterion_mm": 2,
@@ -146,7 +146,7 @@ def _save_report(directory, plan, expected, *, evaluation=None):
         assert "Patient ID: SYNTHETIC Patient Name:" in text
         can_be_read = (
             matplotlib.rcParams["pdf.fonttype"] == 42 or _type3_text_can_be_read()
-        )
+        ) and readable
         if labels.isascii() or can_be_read:
             assert labels in text
             if expected.isascii() or can_be_read:
@@ -322,7 +322,7 @@ def test_report_withholds_an_id_or_label_that_its_fonts_lack(
     directory = tmp_path / "reports"
     with (
         matplotlib.rc_context({"font.family": "DejaVu Sans"}),
-        pytest.raises(RuntimeError, match="a character the font lacks") as exc,
+        pytest.raises(RuntimeError, match="its fonts can't draw") as exc,
     ):
         _save_report(directory, plan, plan["patient_name"], evaluation=evaluation)
     assert "山田" not in "".join(traceback.format_exception(exc.value))
@@ -339,10 +339,10 @@ def test_a_letter_and_its_accent_need_one_font():
     # Only the first font has the accent, and only the second has this letter.
     assert [bool(font.get_char_index(ord(accent))) for font in fonts] == [True, False]
     with matplotlib.rc_context({"font.family": both}):
-        assert fonts_can_show(f"a{accent}の", fallback=True)
-        assert not fonts_can_show(f"の{accent}", fallback=True)
+        assert drawn_text(f"a{accent}の", fallback=True) == f"a{accent}の"
+        assert drawn_text(f"の{accent}", fallback=True) is None
         # An accent that starts a line has no letter to join.
-        assert fonts_can_show(f"の\n{accent}", fallback=True)
+        assert drawn_text(f"の\n{accent}", fallback=True) == f"の\n{accent}"
 
 
 @pytest.mark.filterwarnings("error:Glyph .* missing from font")
@@ -369,7 +369,7 @@ def test_report_label_can_hold_its_accent_separately(tmp_path, monkeypatch, font
     options = {"font.family": "DejaVu Serif", "pdf.fonttype": fonttype}
     with matplotlib.rc_context(options):
         # No single letter has this accent.
-        with pytest.raises(RuntimeError, match="a character the font lacks"):
+        with pytest.raises(RuntimeError, match="its fonts can't draw"):
             save("unsupported", f"Plan x{separate[-1]}")
         reports = [
             save("composed", composed),
@@ -385,12 +385,12 @@ def test_report_label_can_hold_its_accent_separately(tmp_path, monkeypatch, font
         assert not np.array_equal(first, plain)
 
 
-@pytest.mark.parametrize("code", [0x0D, 0xAD, 0x200B, 0x202E, 0x2028])
+@pytest.mark.parametrize("code", [0x0D, 0xAD, 0x200B, 0x202E, 0x2028, 0x34F, 0xFE0F])
 def test_characters_that_matplotlib_hides_are_refused(code):
     """A reader of the report couldn't see them, or that they reorder others."""
     with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
-        assert fonts_can_show("12\n34", fallback=True)
-        assert not fonts_can_show(f"12{chr(code)}34", fallback=True)
+        assert drawn_text("12\n34", fallback=True) == "12\n34"
+        assert drawn_text(f"12{chr(code)}34", fallback=True) is None
 
 
 @pytest.mark.parametrize(
@@ -441,11 +441,11 @@ def test_accents_of_a_letter_are_not_drawn_over_each_other(
 
     with matplotlib.rc_context({"font.family": family, "pdf.fonttype": fonttype}):
         # No font here has a place for both accents of this letter.
-        with pytest.raises(RuntimeError, match="a character the font lacks"):
+        with pytest.raises(RuntimeError, match="its fonts can't draw"):
             save("stacked", "x\N{COMBINING CIRCUMFLEX ACCENT}\N{COMBINING TILDE}")
         if not separated:
             for label in labels:
-                with pytest.raises(RuntimeError, match="a character the font lacks"):
+                with pytest.raises(RuntimeError, match="its fonts can't draw"):
                     save("refused", label)
             return
         reports = [save(str(index), label) for index, label in enumerate(labels)]
@@ -455,6 +455,46 @@ def test_accents_of_a_letter_are_not_drawn_over_each_other(
         np.testing.assert_array_equal(first, second)
         for other in without:
             assert not np.array_equal(first, other)
+
+
+@pytest.mark.filterwarnings("error:Glyph .* missing from font")
+@pytest.mark.parametrize("fonttype", [3, 42])
+@pytest.mark.parametrize("label", ["Bụng", "Hạch", "Thuật"])
+def test_a_label_is_drawn_in_a_spelling_that_the_font_has(
+    tmp_path, monkeypatch, label, fonttype
+):
+    """STIXGeneral lacks these whole letters, but can draw their accents apart."""
+    plan = _import_plan(tmp_path, monkeypatch, "==Example", "File upload")
+    composed, separate = (unicodedata.normalize(form, label) for form in ("NFC", "NFD"))
+    font = font_manager.get_font(font_manager.findfont("STIXGeneral"))
+    assert not all(font.get_char_index(ord(character)) for character in composed)
+
+    def save(name, text):
+        labelled = dict(plan, identifier=text)
+        # PDFium repeats a letter that has several glyphs, as from Matplotlib 3.11,
+        # when it extracts the text. The page itself is right.
+        return _save_report(
+            tmp_path / name, labelled, plan["patient_name"], readable=False
+        )[0]
+
+    with matplotlib.rc_context(
+        {"font.family": "STIXGeneral", "pdf.fonttype": fonttype}
+    ):
+        reports = [save("composed", composed), save("separate", separate)]
+        # The same label without one of its accents.
+        others = [
+            save(f"without-{index}", separate.replace(accent, ""))
+            for index, accent in enumerate(separate)
+            if unicodedata.combining(accent)
+        ]
+    assert others
+    for first, second, *without in zip(*reports, *others):
+        # Later versions place the two accents of "ậ" a little differently.
+        if not places_accents():
+            np.testing.assert_array_equal(first, second)
+        for other in without:
+            assert not np.array_equal(first, other)
+            assert not np.array_equal(second, other)
 
 
 @pytest.mark.parametrize(
