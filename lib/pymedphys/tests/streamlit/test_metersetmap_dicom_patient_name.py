@@ -21,12 +21,17 @@ empty. The plans here are synthetic.
 """
 
 import io
+import logging
+import re
+import traceback
+import warnings
 from unittest.mock import Mock
 
 import pytest
 
-from pymedphys._imports import PILImage, matplotlib, pypdfium2
+from pymedphys._imports import PILImage, font_manager, matplotlib, plt, pypdfium2
 from pymedphys._imports import numpy as np
+from pymedphys._imports import streamlit as st
 
 from pymedphys._streamlit.apps.metersetmap import _config, _dicom
 from pymedphys._streamlit.apps.metersetmap.main import run_calculation
@@ -35,11 +40,17 @@ from pymedphys._streamlit.utilities import misc as st_misc
 from .test_metersetmap import open_field_plan
 
 
-def _import_plan(tmp_path, monkeypatch, patient_name, method):
+@pytest.fixture(autouse=True)
+def _report_widgets(monkeypatch):
+    for widget in ("write", "pyplot", "download_button"):
+        monkeypatch.setattr(st, widget, Mock())
+
+
+def _import_plan(tmp_path, monkeypatch, patient_name, method, *, charset="ISO_IR 192"):
     ui = Mock()
     ui.radio.return_value = method
     monkeypatch.setattr(_dicom, "st", ui)
-    plan = open_field_plan(patient_name)
+    plan = open_field_plan(patient_name, charset=charset)
     if method == "File upload":
         ui.file_uploader.return_value = io.BytesIO(plan)
     else:
@@ -66,8 +77,11 @@ def _import_plan(tmp_path, monkeypatch, patient_name, method):
     [
         ("Yamada^Tarou=山田^太郎=やまだ^たろう", "YAMADA, Tarou"),
         ("=山田^太郎=やまだ^たろう", "山田, 太郎"),
+        ("=山田^太郎", "山田, 太郎"),
+        ("==やまだ^たろう", "やまだ, たろう"),
         ("=山田=^^ミドル", "山田"),
         ("^^Middle=^^ミドル", "(no patient name)"),
+        ("Part, Two=Alias^Test", "PART, TWO"),
         ("Sample=山田^太郎", "SAMPLE"),
         ("Sample^^Middle=山田^太郎", "SAMPLE, "),
         ("", "(no patient name)"),
@@ -80,21 +94,57 @@ def test_plan_reaches_delivery_extraction(
     assert result["patient_name"] == expected_label
 
 
-def _save_report(directory, plan, expected):
+@pytest.mark.usefixtures("pydicom_behaviour")
+def test_japanese_name_with_code_extension(tmp_path, monkeypatch):
+    plan = _import_plan(
+        tmp_path,
+        monkeypatch,
+        "=山田^太郎=やまだ^たろう",
+        "File upload",
+        charset=["ISO 2022 IR 6", "ISO 2022 IR 87"],
+    )
+    assert plan["patient_name"] == "山田, 太郎"
+
+
+def _type3_text_can_be_read():
+    # Matplotlib before 3.11 draws Type 3 letters outside Latin-1 as shapes.
+    # They are visible, but a reader can't extract them as text.
+    return tuple(map(int, matplotlib.__version__.split(".")[:2])) >= (3, 11)
+
+
+def _save_report(directory, plan, expected, *, evaluation=None):
     settings = {
         "dose_criterion_percent": 3,
         "distance_criterion_mm": 2,
         "interpolator": "scipy",
     }
-    run_calculation(plan, plan, settings, directory, directory)
+    other_patient = evaluation is not None
+    if evaluation is None:
+        # A label that differs shows that each side has its own.
+        evaluation = dict(plan, identifier="EVALUATED")
+    run_calculation(plan, evaluation, settings, directory, directory)
     (pdf_path,) = directory.glob("comparison-*.pdf")
+    assert re.fullmatch(r"comparison-[0-9a-f]{32}", pdf_path.stem)
     images = pdf_path.with_suffix("")
     with PILImage.open(images / "report.png") as png:
         png_pixels = np.asarray(png.convert("L"))
     with pypdfium2.PdfDocument(pdf_path) as pdf:
         page = pdf[0]
         text = " ".join(page.get_textpage().get_text_bounded().split())
-        assert f"Patient ID: SYNTHETIC Patient Name: {expected} Reference:" in text
+        labels = (
+            f"Reference: {plan['identifier']} Evaluation: {evaluation['identifier']}"
+        )
+        assert "Patient ID: SYNTHETIC Patient Name:" in text
+        assert labels in text
+        if (
+            expected.isascii()
+            or matplotlib.rcParams["pdf.fonttype"] == 42
+            or _type3_text_can_be_read()
+        ):
+            assert f"Patient Name: {expected} {labels}" in text
+        if other_patient:
+            assert evaluation["patient_name"] not in text
+            assert evaluation["patient_id"] not in text
         pdf_pixels = np.asarray(page.render().to_pil().convert("L"))
 
     # Only the header has the name. Exclude the unique comparison ID in the footer.
@@ -107,23 +157,39 @@ def _save_report(directory, plan, expected):
 
 
 @pytest.mark.filterwarnings("error:Glyph .* missing from font")
-def test_readable_surnames_in_saved_reports(tmp_path, monkeypatch):
-    # Use the default Matplotlib font. Distinct strings can produce identical
-    # missing-glyph boxes. Compare both rendered headers with ASCII controls.
-    for widget in ("write", "pyplot", "download_button"):
-        monkeypatch.setattr(_dicom.st, widget, Mock())
+@pytest.mark.parametrize(
+    "family, names",
+    [
+        (
+            "DejaVu Sans",
+            [("Yamada=山田^太郎", "YAMADA"), ("Takahashi=高橋^次郎", "TAKAHASHI")],
+        ),
+        # Matplotlib ships STIXGeneral with the hiragana character の.
+        # These synthetic phonetic forms work without a system CJK font.
+        ("STIXGeneral", [("==の", "の"), ("==のの", "のの")]),
+        (
+            "Noto Sans CJK JP",
+            [("=山田^太郎", "山田, 太郎"), ("=高橋^次郎", "高橋, 次郎")],
+        ),
+    ],
+)
+def test_readable_surnames_in_saved_reports(tmp_path, monkeypatch, family, names):
+    if (
+        family == "Noto Sans CJK JP"
+        and family not in font_manager.fontManager.get_font_names()
+    ):
+        pytest.skip("Install Noto Sans CJK JP to test ideographic report headers")
+
+    # Older Matplotlib versions can draw CJK as paths with no extractable
+    # text in Type 3 PDFs. Exercise both text and pixels with Type 42.
+    options: dict[str, object] = {"font.family": family}
+    if family != "DejaVu Sans":
+        options["pdf.fonttype"] = 42
     reports = []
-    with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
-        for index, (name, expected, method) in enumerate(
-            [
-                ("Yamada=山田^太郎", "YAMADA", "File upload"),
-                (
-                    "Takahashi=高橋^次郎",
-                    "TAKAHASHI",
-                    "Search Monaco file export location",
-                ),
-            ]
-        ):
+    methods = ["File upload", "Search Monaco file export location"]
+    with matplotlib.rc_context(options):
+        for index, (name, expected) in enumerate(names):
+            method = methods[index]
             plan = _import_plan(tmp_path, monkeypatch, name, method)
             report = _save_report(tmp_path / f"plan-{index}", plan, expected)
             control = dict(plan, patient_name=expected)
@@ -136,3 +202,231 @@ def test_readable_surnames_in_saved_reports(tmp_path, monkeypatch):
     for first, second in zip(first_headers, second_headers):
         assert not np.array_equal(first, second)
     assert first_results == second_results
+
+
+@pytest.mark.usefixtures("pydicom_behaviour")
+@pytest.mark.parametrize(
+    "method", ["File upload", "Search Monaco file export location"]
+)
+def test_adjacent_dollar_signs_are_literal_in_both_reports(
+    tmp_path, monkeypatch, method
+):
+    with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
+        plan = _import_plan(tmp_path, monkeypatch, "^^Middle==Example$$Label", method)
+        label = "EXAMPLE$$LABEL"
+        assert plan["patient_name"] == label
+        headers, results = _save_report(tmp_path / "plan", plan, label)
+        control = dict(plan, patient_name="EXAMPLELABEL")
+        other, baseline = _save_report(tmp_path / "control", control, "EXAMPLELABEL")
+    for actual, without_dollars in zip(headers, other):
+        assert not np.array_equal(actual, without_dollars)
+    assert results == baseline
+
+
+@pytest.mark.parametrize(
+    "family, dpi, prefix",
+    [
+        ("DejaVu Sans", 100, "W" * 47),
+        # At 72 dpi this string can fit the screen but overflow a 100 dpi PNG.
+        ("STIXGeneral", 72, "A" * 59),
+    ],
+)
+def test_wide_names_keep_their_last_letter_in_both_reports(
+    tmp_path, monkeypatch, family, dpi, prefix
+):
+    reports = []
+    with matplotlib.rc_context({"font.family": family, "figure.dpi": dpi}):
+        for method, suffix in (
+            ("File upload", "A"),
+            ("Search Monaco file export location", "B"),
+        ):
+            label = prefix + suffix
+            plan = _import_plan(tmp_path, monkeypatch, "^^Middle==" + label, method)
+            reports.append(_save_report(tmp_path / suffix, plan, label))
+
+    (first, results), (second, baseline) = reports
+    # Reading the PDF text alone cannot show that the suffix was on the page.
+    for a, b in zip(first, second):
+        assert not np.array_equal(a, b)
+        assert np.all(a[:, -2:] == 255)
+        assert np.all(b[:, -2:] == 255)
+    assert results == baseline
+
+
+@pytest.mark.parametrize("font_type", [3, 42])
+def test_pdf_core_fonts_cannot_substitute_the_same_character_for_two_names(
+    tmp_path, monkeypatch, font_type
+):
+    options = {
+        "font.family": "DejaVu Sans",
+        "pdf.use14corefonts": True,
+        "pdf.fonttype": font_type,
+    }
+    reports = []
+    with matplotlib.rc_context(options):
+        for index, name in enumerate(("Ω", "Δ")):
+            plan = _import_plan(
+                tmp_path, monkeypatch, "^^Middle==" + name, "File upload"
+            )
+            reports.append(_save_report(tmp_path / str(index), plan, name))
+            assert matplotlib.rcParams["pdf.use14corefonts"] is True
+            assert matplotlib.rcParams["pdf.fonttype"] == font_type
+
+    (first, results), (second, baseline) = reports
+    for a, b in zip(first, second):
+        assert not np.array_equal(a, b)
+    assert results == baseline
+
+
+def test_report_withholds_a_header_that_cannot_fit_even_without_a_name(
+    tmp_path, monkeypatch
+):
+    plan = _import_plan(tmp_path, monkeypatch, "==Example", "File upload")
+    plan["patient_id"] = "W" * 64
+    directory = tmp_path / "reports"
+    before = plt.get_fignums()
+    with (
+        matplotlib.rc_context({"font.family": "DejaVu Sans"}),
+        pytest.raises(RuntimeError, match="render the comparison report") as exc,
+    ):
+        _save_report(directory, plan, plan["patient_name"])
+    assert exc.value.__context__ is None
+    assert not list(directory.iterdir())
+    assert plt.get_fignums() == before
+    st.download_button.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["png", "pdf", "display", "glyph"])
+def test_report_error_keeps_identifiers_private(
+    tmp_path, monkeypatch, failure, caplog, capsys, recwarn
+):
+    plan = _import_plan(
+        tmp_path, monkeypatch, "^^Middle==Private$$Label", "File upload"
+    )
+    directory = tmp_path / "reports"
+    before = plt.get_fignums()
+    save = plt.Figure.savefig
+    pdf_core_fonts = []
+
+    def fail(figure):
+        header = next(
+            t.get_text()
+            for axis in figure.axes
+            for t in axis.texts
+            if "Patient Name" in t.get_text()
+        )
+        if failure == "glyph":
+            warnings.warn(f"Glyph 1 missing from font {header}", stacklevel=2)
+        else:
+            raise ValueError(header)
+
+    def save_or_fail(figure, filename, **kwargs):
+        if filename.suffix == ".pdf":
+            pdf_core_fonts.append(matplotlib.rcParams["pdf.use14corefonts"])
+        if filename.suffix == f".{failure}":
+            fail(figure)
+        save(figure, filename, **kwargs)
+
+    monkeypatch.setattr(plt.Figure, "savefig", save_or_fail)
+    if failure in ("display", "glyph"):
+        monkeypatch.setattr(st, "pyplot", fail)
+
+    with matplotlib.rc_context({"pdf.use14corefonts": True}):
+        with pytest.raises(RuntimeError, match="render the comparison report") as exc:
+            _save_report(directory, plan, plan["patient_name"])
+        assert matplotlib.rcParams["pdf.use14corefonts"] is True
+    assert pdf_core_fonts == ([] if failure == "png" else [False])
+    assert exc.value.__context__ is None
+    captured = capsys.readouterr()
+    diagnostics = [caplog.text, captured.out, captured.err]
+    diagnostics.extend(traceback.format_exception(exc.value))
+    diagnostics.extend(str(warning.message) for warning in recwarn)
+    for key in ("patient_name", "patient_id", "identifier"):
+        assert plan[key] not in "".join(diagnostics)
+    assert not list(directory.iterdir())
+    assert plt.get_fignums() == before
+    st.download_button.assert_not_called()
+
+
+@pytest.mark.filterwarnings("error:Glyph .* missing from font")
+@pytest.mark.parametrize(
+    "raw, label, expected",
+    [
+        ("=\U00020000^Test", "\U00020000, Test", "(name unavailable in report font)"),
+        ("=山田^太郎", "山田, 太郎", "(name unavailable in report font)"),
+        ("^^Middle=^^ミドル", "(no patient name)", "(no patient name)"),
+        ("==Part, Two^Test", "PART, TWO, Test", "PART, TWO, Test"),
+        ("Test$X$=Other^Example", "TEST$X$", "TEST$X$"),
+        ("^^Middle==" + "W" * 64, "W" * 64, "(name too long for report)"),
+    ],
+)
+def test_report_shows_the_whole_name_or_a_notice(
+    tmp_path, monkeypatch, raw, label, expected
+):
+    # U+20000 is a CJK ideograph outside DejaVu Sans. The app can still
+    # show it using the browser's fonts. The report must be unambiguous.
+    with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
+        plan = _import_plan(tmp_path, monkeypatch, raw, "File upload")
+        assert plan["patient_name"] == label
+        headers, results = _save_report(tmp_path / "plan", plan, expected)
+        control = dict(plan, patient_name=expected)
+        reference, baseline = _save_report(tmp_path / "control", control, expected)
+        for actual, wanted in zip(headers, reference):
+            np.testing.assert_array_equal(actual, wanted)
+        assert results == baseline
+
+
+@pytest.mark.parametrize("source", ["Monaco", "MOSAIQ"])
+def test_unavailable_font_notice_for_a_native_reference(tmp_path, monkeypatch, source):
+    # The reference uses the same synthetic delivery but a native name
+    # already supplied by the input method, without DICOM component groups.
+    plan = _import_plan(tmp_path, monkeypatch, "Example", "File upload")
+    native = {
+        "deliveries": plan["deliveries"],
+        "identifier": source,
+        "patient_id": plan["patient_id"],
+        "patient_name": "山田, 太郎",
+    }
+    notice = "(name unavailable in report font)"
+    with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
+        headers, results = _save_report(tmp_path / "native", native, notice)
+        control = dict(native, patient_name=notice)
+        expected, baseline = _save_report(tmp_path / "control", control, notice)
+    for actual, wanted in zip(headers, expected):
+        np.testing.assert_array_equal(actual, wanted)
+    assert results == baseline
+
+
+@pytest.mark.filterwarnings("error:Glyph .* missing from font")
+def test_only_reference_demographics_in_reports(
+    tmp_path, monkeypatch, caplog, capsys, recwarn
+):
+    caplog.set_level(logging.INFO)
+    raw = "==Kawase^Hana^Hiddenpart"
+    plan = _import_plan(tmp_path, monkeypatch, raw, "File upload")
+    evaluation = dict(
+        plan,
+        identifier="EVALUATED",
+        patient_name="OtherSurname",
+        patient_id="OtherID",
+    )
+    directory = tmp_path / "reports"
+    with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
+        headers, results = _save_report(
+            directory, plan, "KAWASE, Hana", evaluation=evaluation
+        )
+        download = st.download_button.call_args.kwargs["file_name"]
+        control, baseline = _save_report(tmp_path / "control", plan, "KAWASE, Hana")
+    for actual, wanted in zip(headers, control):
+        np.testing.assert_array_equal(actual, wanted)
+    assert results == baseline
+
+    # Keep both sets of demographics out of filenames and diagnostics.
+    output = capsys.readouterr()
+    diagnostics = [caplog.text, output.out, output.err, download]
+    diagnostics.extend(str(warning.message) for warning in recwarn)
+    diagnostics.extend(path.name for path in directory.rglob("*"))
+    captured = "\n".join(diagnostics).casefold()
+    names = raw.lstrip("=").split("^")
+    for value in (*names, plan["patient_id"], "OtherSurname", "OtherID"):
+        assert value.casefold() not in captured
