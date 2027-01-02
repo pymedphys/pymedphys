@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A MetersetMap selection must never lose a recording without a message."""
+"""A MetersetMap selection must never change without a message."""
 
 import lzma
 import sys
@@ -26,28 +26,32 @@ import streamlit as st
 from pymedphys._streamlit.apps.metersetmap import _utilities
 
 for side in ("reference", "evaluation"):
-    available = st.session_state[side]
+    recordings = st.session_state[side]
     selected = _utilities.select_recordings(
         side,
-        available,
+        recordings,
         patient_id=st.session_state["patient"],
-        key=f"{side}_recordings",
+        key=f"{side}_widget",
     )
-    st.write(f"{side}: {len(selected)}")
+    st.write(",".join(recordings[item] for item in selected) or "none")
 """
 
 ICOM_APP = """
 import streamlit as st
 from pymedphys._streamlit.apps.metersetmap import _icom
 
-config = {"icom": {"patient_directories": [st.session_state["root"]]}}
+config = {"icom": {"patient_directories": st.session_state["roots"]}}
 results = _icom.icom_input_method(
-    config, patient_id="SYNTHETIC", key_namespace="reference"
+    config, patient_id=st.session_state["patient"], key_namespace="reference"
 )
 if st.button("Run Calculation"):
-    total = sum(delivery.mu[-1] for delivery in results["deliveries"])
+    total = sum(delivery.mu[-1] for delivery in results.get("deliveries", []))
     st.success(f"Compared {total:g} MU")
 """
+
+MORNING = "2026-12-19 09:00:00"
+LATER = "2026-12-19 09:10:00"
+EVENING = "2026-12-19 18:00:00"
 
 
 @pytest.fixture(name="load")
@@ -66,73 +70,141 @@ def fixture_load(monkeypatch):
     return load
 
 
-@pytest.mark.parametrize("remaining", (["3", "1"], ["1"]))
+def _choose(app, side, *labels):
+    app.multiselect(key=f"{side}_widget").set_value(list(labels)).run()
+
+
+@pytest.mark.parametrize(
+    "remaining",
+    (
+        {EVENING: "c", MORNING: "a"},
+        {MORNING: "a"},
+        {},
+        # The same date and time, in another folder.
+        {LATER: "other", MORNING: "a"},
+    ),
+)
 def test_losing_one_recording_clears_only_that_side(load, remaining):
-    app = load(SELECTION_APP, reference=["3", "2", "1"], evaluation=["1"], patient="A")
-    app.multiselect[0].set_value(["1", "2"]).run()
-    assert app.markdown.values == ["reference: 2", "evaluation: 1"]
+    everything = {EVENING: "c", LATER: "b", MORNING: "a"}
+    app = load(SELECTION_APP, reference=everything, evaluation={"x": "y"}, patient="A")
+    _choose(app, "reference", MORNING, LATER)
+    assert app.markdown.values == ["a,b", "y"]
 
     app.session_state["reference"] = remaining
-    # The message stays until the user chooses again.
-    for _ in range(2):
+    app.run()
+    # Restoring the recording isn't enough. The user must choose again.
+    for available in (remaining, everything, everything):
+        app.session_state["reference"] = available
         app.run()
-        assert app.markdown.values == ["reference: 0", "evaluation: 1"]
+        assert app.markdown.values == ["none", "y"]
         (message,) = app.error.values
-        assert "1 of the 2 selected" in message
+        assert "moved or deleted" in message
         assert not app.warning and not app.exception
 
-    app.multiselect[0].set_value(["1"]).run()
+    _choose(app, "reference", MORNING)
     assert not app.error
-    assert app.markdown.values == ["reference: 1", "evaluation: 1"]
-
-
-def test_restored_recording_still_needs_a_new_selection(load):
-    app = load(SELECTION_APP, reference=["2", "1"], evaluation=[], patient="A")
-    app.multiselect[0].set_value(["1", "2"]).run()
-    app.session_state["reference"] = ["1"]
-    app.run()
-    assert app.error
-
-    app.session_state["reference"] = ["2", "1"]
-    app.run()
-    assert not app.error
-    assert app.markdown.values[0] == "reference: 0"
+    assert app.markdown.values == ["a", "y"]
 
 
 def test_each_patient_keeps_their_own_selection(load):
-    app = load(SELECTION_APP, reference=["1"], evaluation=[], patient="A")
-    assert app.markdown.values[0] == "reference: 1"
+    first = {EVENING: "a3", LATER: "a2", MORNING: "a1"}
+    second = {EVENING: "b2", MORNING: "b1"}
+    app = load(SELECTION_APP, reference=first, evaluation={}, patient="A")
+    _choose(app, "reference", MORNING, LATER)
 
-    # A new recording or another patient is no loss.
-    app.session_state["reference"] = ["2", "1"]
+    # Streamlit would carry the shared label over to the next patient.
+    app.session_state["patient"], app.session_state["reference"] = "B", second
     app.run()
-    assert not app.error
-    app.session_state["patient"] = "B"
-    app.session_state["reference"] = ["9", "8"]
+    assert app.markdown.values[0] == "none"
+    _choose(app, "reference", EVENING)
+
+    app.session_state["patient"], app.session_state["reference"] = "A", first
     app.run()
+    assert app.markdown.values[0] == "a1,a2"
     assert not app.error
-    assert app.markdown.values[0] == "reference: 0"
+
+    # A part that goes while another patient is shown still counts as lost.
+    app.session_state["patient"], app.session_state["reference"] = "B", second
+    app.run()
+    assert app.markdown.values[0] == "b2"
+    app.session_state["patient"] = "A"
+    app.session_state["reference"] = {MORNING: "a1"}
+    app.run()
+    assert app.markdown.values[0] == "none"
+    assert app.error
 
 
-def test_run_calculation_stops_when_a_selected_recording_has_gone(tmp_path, load):
-    folder = tmp_path / "SYNTHETIC_TEST"
-    folder.mkdir()
-    paths = [folder / f"20261219_11000{index}.xz" for index in range(2)]
+def test_new_recordings_keep_the_selection(load):
+    app = load(SELECTION_APP, reference={}, evaluation={}, patient="A")
+    app.session_state["reference"] = {MORNING: "a"}
+    app.run()
+    assert app.markdown.values[0] == "a"
+
+    # The label changes when a second recording shares the same second.
+    relabelled = {EVENING: "c", f"{MORNING} (a)": "a", f"{MORNING} (b)": "b"}
+    app.session_state["reference"] = relabelled
+    app.run()
+    assert app.markdown.values[0] == "a"
+    assert not app.error
+
+
+def test_labels_are_unique_and_keep_midnight_times():
+    # MetersetMap is private and depends on pandas and Streamlit.
+    pytest.importorskip("streamlit")
+    pytest.importorskip("pandas")
+    from pymedphys._streamlit.apps.metersetmap import _utilities
+
+    stamps = ["20261219_000000", "20261219_120000", "20261219_120000"]
+    assert _utilities.label_recordings(stamps[:1], ["a"], "%Y%m%d_%H%M%S") == {
+        "2026-12-19 00:00:00": "a"
+    }
+    assert list(
+        _utilities.label_recordings(stamps, ["a", "b", "c"], "%Y%m%d_%H%M%S").items()
+    ) == [
+        ("2026-12-19 12:00:00 (c)", "c"),
+        ("2026-12-19 12:00:00 (b)", "b"),
+        ("2026-12-19 00:00:00", "a"),
+    ]
+
+
+def _write_recording(path, total):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    points = [
+        _delivery_point(i, b"SYNTHETIC", mu) for i, mu in enumerate((b"0.0", total))
+    ]
+    path.write_bytes(lzma.compress(b"".join(points)))
+
+
+@pytest.mark.parametrize("event", ("removed", "replaced elsewhere", "patient changed"))
+def test_run_calculation_never_uses_a_different_selection(tmp_path, load, event):
+    roots = [tmp_path / "one", tmp_path / "two"]
+    times = ("20261219_110000", "20261219_110500")
+    paths = [roots[0] / "PATA_TEST" / f"{time}.xz" for time in times]
     for path, total in zip(paths, (b"10.0", b"5.0")):
-        points = [
-            _delivery_point(i, b"SYNTHETIC", mu) for i, mu in enumerate((b"0.0", total))
-        ]
-        path.write_bytes(lzma.compress(b"".join(points)))
+        _write_recording(path, total)
+    _write_recording(roots[0] / "PATB_TEST" / f"{times[0]}.xz", b"7.0")
+    _write_recording(roots[0] / "PATB_TEST" / "20261219_120000.xz", b"8.0")
 
-    app = load(ICOM_APP, root=str(tmp_path))
+    app = load(ICOM_APP, roots=[str(root) for root in roots], patient="PATA")
     app.multiselect[0].set_value(app.multiselect[0].options).run()
     app.button[0].click().run()
     assert app.success.values == ["Compared 15 MU"]
 
-    # Remove a part after it was selected, then ask for the calculation.
+    if event == "patient changed":
+        app.session_state["patient"] = "PATB"
+        app.run()
+        app.session_state["patient"] = "PATA"
+        app.run()
+        app.button[0].click().run()
+        assert app.success.values == ["Compared 15 MU"]
+        return
+
+    # Change a part after it was selected, then ask for the calculation.
     paths[1].unlink()
+    if event == "replaced elsewhere":
+        _write_recording(roots[1] / "PATA_TEST" / f"{times[1]}.xz", b"2.0")
     app.button[0].click().run()
     assert not app.success
     (message,) = app.error.values
-    assert "1 of the 2 selected" in message
+    assert "moved or deleted" in message
     assert str(tmp_path) not in message

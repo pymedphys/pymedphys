@@ -80,14 +80,18 @@ scale of individual changes.**
   In 0.41.0 the reader could stop at the padding and silently omit
   the rest of the recording. For example, it could report 10 of 15 MU.
   The PyMedPhys listener writes a single stream, so check files that were
-  joined from separately compressed parts. `xz -lv` shows any padding.
+  joined from separately compressed parts. Look for padding before the
+  last stream in `xz -lv`.
   Check the total and each part of the fraction against the original
   delivery record. [PR #2778](https://github.com/pymedphys/pymedphys/pull/2778)
-- **MetersetMap selections.** MetersetMap in 0.41.0 dropped an iCOM or
-  TRF recording from the selection without a message if its file was moved
-  or deleted before the calculation, leaving a comparison with fewer
+- **MetersetMap selections.** In 0.41.0 the iCOM and indexed TRF
+  selectors could lose part of a selection, or swap a recording for
+  another from the same second, without a message. This could happen if
+  a file was moved, deleted, or replaced before the calculation, or if
+  you changed patient and came back. The comparison then used different
   monitor units. Check the recordings and total on earlier reports.
-  MetersetMap now clears the selection and asks you to choose again.
+  MetersetMap now keeps each patient's selection. If a selected file has
+  gone, it clears the selection and asks you to choose again.
   [PR #2899](https://github.com/pymedphys/pymedphys/pull/2899)
 - **TRF couch angles.** Decode the original logfiles again if you used
   isocentric table angles from `pymedphys.trf.read` or `pymedphys trf to-csv`

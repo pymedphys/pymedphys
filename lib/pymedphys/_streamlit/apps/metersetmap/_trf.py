@@ -203,15 +203,18 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
         raw_timestamps = [
             "_".join(path.parent.name.split("_")[0:2]) for path in filepaths
         ]
-        timestamps = list(
-            pd.to_datetime(raw_timestamps, format="%Y-%m-%d_%H%M%S").astype(str)
+        recordings = _utilities.label_recordings(
+            raw_timestamps, filepaths, "%Y-%m-%d_%H%M%S"
         )
 
-        timestamp_filepath_map = dict(zip(timestamps, filepaths))
+        selected_trf_deliveries = _utilities.select_recordings(
+            "Select TRF delivery timestamp(s)",
+            recordings,
+            patient_id=patient_id,
+            key=f"{key_namespace}_trf_deliveries",
+        )
 
-        timestamps = sorted(timestamps, reverse=True)
-
-        if len(timestamps) == 0:
+        if not recordings:
             if patient_id != "":
                 st.write(
                     _exceptions.NoRecordsFound(
@@ -219,13 +222,6 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
                     )
                 )
             return {"patient_id": patient_id}
-
-        selected_trf_deliveries = _utilities.select_recordings(
-            "Select TRF delivery timestamp(s)",
-            timestamps,
-            patient_id=patient_id,
-            key=f"{key_namespace}_trf_deliveries",
-        )
 
         if not selected_trf_deliveries:
             return {}
@@ -236,9 +232,7 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
             """
         )
 
-        selected_files = [
-            timestamp_filepath_map[timestamp] for timestamp in selected_trf_deliveries
-        ]
+        selected_files = [recordings[selected] for selected in selected_trf_deliveries]
         st.write([str(path.resolve()) for path in selected_files])
 
         data_paths = selected_files

@@ -121,16 +121,18 @@ For a fraction recorded in several parts, select every part in delivery
 order. Check the number of recordings on the report and verify the total
 monitor units against the source.
 
-If a selected iCOM or TRF recording is moved or deleted before the
-comparison runs, MetersetMap clears the whole selection and shows an
-error. Restore the recording or choose another complete record, then
-select every part again.
+If a selected iCOM or indexed TRF recording is moved or deleted before
+the comparison runs, MetersetMap clears the whole selection and shows an
+error until you choose again. Restore the recording or choose another
+complete record, then select every part again. Recordings from the same
+second are listed with their paths. If you change patient and come back,
+the earlier selection returns.
 
 The iCOM listener writes each file as a single XZ stream. Files joined
 from separately compressed parts can hold several streams with padding
 between them, and the reader in 0.41.0 could stop at the padding.
-``xz -lv recording.xz`` lists the number of streams and any stream
-padding. Repeat comparisons that used a file with padding.
+``xz -lv recording.xz`` lists each stream and the padding after it.
+Repeat comparisons that used a file with padding before its last stream.
 
 MetersetMap and the experimental iCOM tools accept up to 128 MiB on disk
 and 256 MiB of decompressed data per archive. The XZ decoder can use up
