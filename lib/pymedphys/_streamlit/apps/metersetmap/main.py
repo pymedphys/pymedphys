@@ -21,6 +21,7 @@ import os
 import pathlib
 import tempfile
 import threading
+import unicodedata
 import uuid
 import warnings
 from datetime import datetime
@@ -589,10 +590,43 @@ def _fonts_can_show(text, *, fallback) -> bool:
                     )
                 )
     fonts = [font_manager.get_font(path) for path in paths]
+    # Matplotlib draws a letter and its accents together, from one font.
+    groups: list[str] = []
+    for character in text.replace("\n", ""):
+        if groups and unicodedata.category(character).startswith("M"):
+            groups[-1] += character
+        else:
+            groups.append(character)
     return all(
-        character == "\n" or any(font.get_char_index(ord(character)) for font in fonts)
-        for character in text
+        any(
+            all(font.get_char_index(ord(character)) for character in spelling)
+            for font in fonts
+            for spelling in _drawn_spellings(group)
+        )
+        for group in groups
     )
+
+
+def _drawn_spellings(group: str) -> set[str]:
+    """Return the spellings of a letter and its accents that Matplotlib can draw.
+
+    From version 3.11, Matplotlib draws "o" and a separate acute accent with a
+    font's "ó" where the font lacks the accent, and the other way round.
+    """
+    decomposed = unicodedata.normalize("NFD", group)
+    # Matplotlib doesn't always exchange a character that stands for one other,
+    # which can look different, or an accent that stands for others.
+    fixed = any(
+        character != (parts := unicodedata.normalize("NFD", character))
+        and (len(parts) == 1 or unicodedata.category(character).startswith("M"))
+        for character in group
+    )
+    if fixed or not hasattr(matplotlib.ft2font, "__libraqm_version__"):
+        return {group}
+    return {group} | {
+        unicodedata.normalize("NFC", decomposed[:count]) + decomposed[count:]
+        for count in range(len(decomposed) + 1)
+    }
 
 
 def _report_headers(reference, evaluation) -> tuple[str, str | None]:

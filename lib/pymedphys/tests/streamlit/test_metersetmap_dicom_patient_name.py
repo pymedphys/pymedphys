@@ -24,6 +24,7 @@ import io
 import logging
 import re
 import traceback
+import unicodedata
 import warnings
 from unittest.mock import Mock
 
@@ -34,7 +35,11 @@ from pymedphys._imports import numpy as np
 from pymedphys._imports import streamlit as st
 
 from pymedphys._streamlit.apps.metersetmap import _config, _dicom
-from pymedphys._streamlit.apps.metersetmap.main import run_calculation
+from pymedphys._streamlit.apps.metersetmap.main import (
+    _drawn_spellings,
+    _fonts_can_show,
+    run_calculation,
+)
 from pymedphys._streamlit.utilities import misc as st_misc
 
 from .test_metersetmap import open_field_plan
@@ -134,6 +139,8 @@ def _save_report(directory, plan, expected, *, evaluation=None):
         labels = (
             f"Reference: {plan['identifier']} Evaluation: {evaluation['identifier']}"
         )
+        # An accent can be extracted separately or with its letter.
+        text, labels = (unicodedata.normalize("NFC", item) for item in (text, labels))
         assert "Patient ID: SYNTHETIC Patient Name:" in text
         assert labels in text
         if (
@@ -320,19 +327,99 @@ def test_report_withholds_an_id_or_label_that_its_fonts_lack(
     assert not list(directory.iterdir())
 
 
+def test_a_letter_and_its_accent_need_one_font():
+    both = ["DejaVu Sans", "STIXGeneral"]
+    accent = "\N{COMBINING EQUALS SIGN BELOW}"
+    fonts = [
+        font_manager.get_font(font_manager.findfont(family, fallback_to_default=False))
+        for family in both
+    ]
+    # Only the first font has the accent, and only the second has this letter.
+    assert [bool(font.get_char_index(ord(accent))) for font in fonts] == [True, False]
+    with matplotlib.rc_context({"font.family": both}):
+        assert _fonts_can_show(f"a{accent}の", fallback=True)
+        assert not _fonts_can_show(f"の{accent}", fallback=True)
+
+
 @pytest.mark.filterwarnings("error:Glyph .* missing from font")
-def test_report_label_can_use_a_fallback_font(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fonttype", [3, 42])
+def test_report_label_can_hold_its_accent_separately(tmp_path, monkeypatch, fonttype):
+    """Accept an accent that the font has only as part of a letter.
+
+    Many common fonts are like this for "ó". Of the fonts that Matplotlib
+    ships, DejaVu Serif is, for this Greek accent.
+    """
     plan = _import_plan(tmp_path, monkeypatch, "==Example", "File upload")
-    plan["identifier"] = "Plan の"
-    with matplotlib.rc_context({"font.family": ["DejaVu Sans", "STIXGeneral"]}):
-        run_calculation(
-            plan,
-            plan,
-            {"dose_criterion_percent": 3, "distance_criterion_mm": 2},
-            tmp_path,
-            tmp_path,
-        )
-    assert list(tmp_path.glob("comparison-*.pdf"))
+    composed = "Plan \N{GREEK SMALL LETTER ALPHA WITH PERISPOMENI}"
+    separate = unicodedata.normalize("NFD", composed)
+    font = font_manager.get_font(font_manager.findfont("DejaVu Serif"))
+    assert font.get_char_index(ord(composed[-1]))
+    assert not font.get_char_index(ord(separate[-1]))
+
+    def save(name, label):
+        labelled = dict(plan, identifier=label)
+        return _save_report(tmp_path / name, labelled, plan["patient_name"])[0]
+
+    options = {"font.family": "DejaVu Serif", "pdf.fonttype": fonttype}
+    with matplotlib.rc_context(options):
+        # No single letter has this accent.
+        with pytest.raises(RuntimeError, match="a character the font lacks"):
+            save("unsupported", f"Plan x{separate[-1]}")
+        if not hasattr(matplotlib.ft2font, "__libraqm_version__"):
+            # An older Matplotlib would draw a box in place of the accent.
+            with pytest.raises(RuntimeError, match="a character the font lacks"):
+                save("separate", separate)
+            return
+        reports = [
+            save("composed", composed),
+            save("separate", separate),
+            save("plain", separate[:-1]),
+        ]
+
+    # Each holds the header of the PNG and of the PDF.
+    for first, second, plain in zip(*reports):
+        np.testing.assert_array_equal(first, second)
+        assert not np.array_equal(first, plain)
+
+
+@pytest.mark.parametrize(
+    "group, spellings",
+    [
+        # Vietnamese, where a font can have "ê" and the accent but not "ế".
+        ("e\u0302\u0301", {"e\u0302\u0301", "\u00ea\u0301", "\u1ebf"}),
+        ("\u1ebf", {"e\u0302\u0301", "\u00ea\u0301", "\u1ebf"}),
+        # These compatibility characters stay as written.
+        ("\uf900", {"\uf900"}),
+        ("e\u0341", {"e\u0341"}),
+        ("I\u0344", {"I\u0344"}),
+    ],
+)
+def test_spellings_that_matplotlib_can_draw(group, spellings):
+    if not hasattr(matplotlib.ft2font, "__libraqm_version__"):
+        spellings = {group}
+    assert _drawn_spellings(group) == spellings
+
+
+@pytest.mark.filterwarnings("error:Glyph .* missing from font")
+@pytest.mark.parametrize("fonttype", [3, 42])
+def test_report_labels_can_use_a_fallback_font(tmp_path, monkeypatch, fonttype):
+    plan = _import_plan(tmp_path, monkeypatch, "==Example", "File upload")
+    options = {"font.family": ["DejaVu Sans", "STIXGeneral"], "pdf.fonttype": fonttype}
+    reports = []
+    with matplotlib.rc_context(options):
+        for index, labels in enumerate((("の", "ののの"), ("ののの", "の"))):
+            reference, evaluation = (
+                dict(plan, identifier=f"Plan {label}") for label in labels
+            )
+            evaluation.update(patient_name="OTHER", patient_id="OTHER-ID")
+            directory = tmp_path / f"report-{index}"
+            # This asserts that the PNG and the PDF exist, and reads both.
+            headers, _ = _save_report(
+                directory, reference, plan["patient_name"], evaluation=evaluation
+            )
+            reports.append(headers)
+    for first, second in zip(*reports):
+        assert not np.array_equal(first, second)
 
 
 @pytest.mark.parametrize("failure", ["png", "pdf", "display", "glyph"])
