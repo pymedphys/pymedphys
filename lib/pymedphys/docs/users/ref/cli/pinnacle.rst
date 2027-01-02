@@ -29,7 +29,7 @@ such a name, and for a plan without one, the label has the number of the plan's
 folder, for example ``Folder 3`` for ``Plan_3``, and a warning says so. If the
 number has more than seven characters, the command stops. A patient comment with a
 backslash is left out of the Study Description. If another single-valued
-text, such as the patient ID, contains a backslash, the command stops
+text, such as the patient ID, contains a backslash or a line break, the command stops
 without exporting anything.
 
 Listing and export check every plan identifier before loading plans,

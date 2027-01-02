@@ -400,6 +400,10 @@ def test_every_trial_is_read_whatever_comments_precede_it(tmp_path, start, betwe
     source.write_text(start + between.join(trials))
     assert pinnacle_plan.pinn_to_dict(source) == [{"Name": "A"}, {"Name": "B"}]
 
+    # A comment before an indented line leaves it in its object.
+    source.write_text('Trial ={\n/* c */  Name = "A";\n};\n')
+    assert pinnacle_plan.pinn_to_dict(source) == {"Trial": {"Name": "A"}}
+
 
 def test_trials_after_other_content_are_refused(tmp_path):
     """YAML would keep only the last trial."""
@@ -413,11 +417,12 @@ def test_trials_after_other_content_are_refused(tmp_path):
 
 
 @pytest.mark.parametrize("equals", [" = ", "="])
-def test_a_line_break_in_a_name_is_not_read_as_a_space(tmp_path, equals):
+@pytest.mark.parametrize("end", ["", " /* c */"])
+def test_a_line_break_in_a_name_is_not_read_as_a_space(tmp_path, equals, end):
     source = tmp_path / "Patient"
-    names = ["A B", "A\nB", "A\x85B", "A\n\n B", "A\xa0B"]
+    names = ["A B", "A\nB", "A\x85B", "A\n\n B", "A\n}\nB = C", "A\xa0B"]
     plans = "".join(
-        f'  Plan ={{\n    PlanID = 1 ;  \n    PlanName{equals}"{name}";\n  }};\n'
+        f'  Plan ={{\n    PlanID = 1 ;  \n    PlanName{equals}"{name}";{end}\n  }};\n'
         for name in names
     )
     source.write_text(f"PlanList ={{\n{plans}}};\n", encoding="ISO-8859-1")

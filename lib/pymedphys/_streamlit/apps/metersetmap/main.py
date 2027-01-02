@@ -588,6 +588,12 @@ def _fonts_can_show(text, *, fallback) -> bool:
     Matplotlib only warns of a missing character, and another session can
     switch that warning off while a report is rendered.
     """
+    # Matplotlib hides control, format, and separator characters without a
+    # warning, and some of them reorder the others.
+    if any(
+        unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in text if c != "\n"
+    ):
+        return False
     properties = font_manager.FontProperties(size=21)
     paths = {font_manager.findfont(properties)}
     if fallback:

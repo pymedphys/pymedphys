@@ -53,10 +53,11 @@ _SECOND_ASSIGNMENT = re.compile(r'(?<!\\)"\s*;\s*[^\s"=;][^"=;]*=')
 # A quoted text that covers several lines, a quoted text, or a comment.
 # The first two are matched so that a comment isn't looked for within them.
 _TEXT_OR_COMMENT = re.compile(
-    r'(?P<long>=[ \t]*"(?:[^"\\\n]|\\.)*\n(?:[^"\\]|\\.)*"[ \t]*;?[ \t]*$)'
+    r'(?P<long>=[ \t]*"(?:[^"\\\n]|\\.)*\n(?:[^"\\]|\\.)*"(?=[ \t]*;?[ \t]*(?:$|/\*)))'
     r'|"(?:[^"\\\n]|\\.)*"'
     # A path such as /data/* doesn't start a comment.
-    r"|(?<![^\s;{}\"])(?P<comment>/\*(?s:.*?)\*/[ \t]*)",
+    # One space after it isn't an indentation.
+    r"|(?<![^\s;{}\"])(?P<comment>/\*(?s:.*?)\*/)(?: (?!\s))?",
     re.MULTILINE,
 )
 # Stands for a line break within a text. ISO-8859-1 doesn't have it.

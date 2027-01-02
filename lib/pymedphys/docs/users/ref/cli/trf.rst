@@ -15,7 +15,7 @@ Before exporting CSV files
 The ``to-csv`` command refuses a logfile that ends within its header or
 partway through a row, as an interrupted copy can. It names each file that it
 can't convert, converts the others, and then exits with status 1. The status is
-also 1 if there is no file to convert. It can't recognise a file that is cut
+also 1 if a name or pattern matches no file. It can't recognise a file that is cut
 exactly after the header or between rows, so compare the monitor units with the
 original delivery record. Delete any CSV file that an earlier version wrote
 from a logfile that is now refused, as the command leaves it in place.

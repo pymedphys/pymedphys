@@ -389,6 +389,14 @@ def test_report_label_can_hold_its_accent_separately(tmp_path, monkeypatch, font
         assert not np.array_equal(first, plain)
 
 
+@pytest.mark.parametrize("code", [0x0D, 0xAD, 0x200B, 0x202E, 0x2028])
+def test_characters_that_matplotlib_hides_are_refused(code):
+    """A reader of the report couldn't see them, or that they reorder others."""
+    with matplotlib.rc_context({"font.family": "DejaVu Sans"}):
+        assert _fonts_can_show("12\n34", fallback=True)
+        assert not _fonts_can_show(f"12{chr(code)}34", fallback=True)
+
+
 @pytest.mark.parametrize(
     "group, drawn",
     [

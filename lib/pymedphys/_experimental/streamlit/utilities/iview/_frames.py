@@ -185,8 +185,8 @@ def xml_frame_based_database(
         cannot be resolved, confined to the database, read, or parsed
         stops the entire selection. So does one that names another
         series or has an unexpected structure, and two selected series
-        with the same DICOM UID. An empty sequence leaves only that frame's
-        JPG path missing.
+        with the same DICOM UID. Check the export for the repeated UID.
+        An empty sequence leaves only that frame's JPG path missing.
 
         A selected ``_Frame.xml`` over the 16 MiB per-document limit
         also stops the selection. Files exactly at the limit proceed

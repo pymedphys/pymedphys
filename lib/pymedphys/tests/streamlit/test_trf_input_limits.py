@@ -270,9 +270,13 @@ def test_to_csv_names_each_refused_file_and_converts_the_rest(
     assert str(tmp_path) not in caplog.text
 
     with pytest.raises(SystemExit) as caught:
-        trf2csv_cli(SimpleNamespace(filepaths=[str(tmp_path / "*.missing")]))
+        trf2csv_cli(
+            SimpleNamespace(
+                filepaths=[str(tmp_path / name) for name in ("a.trf", "*.missing")]
+            )
+        )
     assert caught.value.code == 1
-    assert "No TRF files were found." in caplog.text
+    assert "No TRF files were found for 1 of 2 names or patterns." in caplog.text
 
 
 def test_a_recording_without_rows_is_refused():
