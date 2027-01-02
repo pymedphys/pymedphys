@@ -106,6 +106,12 @@ def test_japanese_name_with_code_extension(tmp_path, monkeypatch):
     assert plan["patient_name"] == "山田, 太郎"
 
 
+def _type3_text_can_be_read():
+    # Matplotlib before 3.11 draws Type 3 letters outside Latin-1 as shapes.
+    # They are visible, but a reader can't extract them as text.
+    return tuple(map(int, matplotlib.__version__.split(".")[:2])) >= (3, 11)
+
+
 def _save_report(directory, plan, expected, *, evaluation=None):
     settings = {
         "dose_criterion_percent": 3,
@@ -123,10 +129,17 @@ def _save_report(directory, plan, expected, *, evaluation=None):
     with pypdfium2.PdfDocument(pdf_path) as pdf:
         page = pdf[0]
         text = " ".join(page.get_textpage().get_text_bounded().split())
-        assert (
-            f"Patient ID: SYNTHETIC Patient Name: {expected} "
+        labels = (
             f"Reference: {plan['identifier']} Evaluation: {evaluation['identifier']}"
-        ) in text
+        )
+        assert "Patient ID: SYNTHETIC Patient Name:" in text
+        assert labels in text
+        if (
+            expected.isascii()
+            or matplotlib.rcParams["pdf.fonttype"] == 42
+            or _type3_text_can_be_read()
+        ):
+            assert f"Patient Name: {expected} {labels}" in text
         if evaluation is not plan:
             assert evaluation["patient_name"] not in text
             assert evaluation["patient_id"] not in text
