@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026 Jeffrey D. Cooney
 # Copyright (C) 2019 Simon Biggs, Matt Jennings
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +15,10 @@
 # limitations under the License.
 
 
+import contextlib
+import os
+import pathlib
+import tempfile
 from copy import deepcopy
 
 from pymedphys._imports import pydicom
@@ -44,10 +50,43 @@ class DicomBase:
         return cls(dataset)
 
     def to_file(self, fp):
-        """Write the DicomBase instance's dataset to a file denoted by
-        a filepath or file-like object.
+        """Write the dataset to a path or open binary stream.
+
+        On POSIX the destination directory must allow creating and
+        renaming files. Stage a complete file with mode 0600 subject to
+        the creation mask, then replace the destination. This replaces
+        its permissions and any final symlink, leaving the link target
+        alone. The last successful replacement wins.
+
+        On Windows, write directly to retain existing file access rules.
+        Protect the destination directory and check for incomplete output
+        if a direct write fails. For open streams the caller controls
+        permissions, error recovery, and closing the stream.
         """
-        self.dataset.save_as(fp)
+        if os.name != "posix" or not isinstance(fp, (str, bytes, os.PathLike)):
+            self.dataset.save_as(fp)
+            return
+
+        # Splitting before normalisation preserves a final slash or dot.
+        parent, name = os.path.split(os.fsdecode(fp))
+        if name in {"", ".", ".."}:
+            raise OSError("A file destination is required for DICOM export.")
+        try:
+            directory = pathlib.Path(parent).resolve(strict=True)
+            destination = directory / name
+            descriptor, temporary = tempfile.mkstemp(
+                prefix=".pmp-dicom-", suffix=".tmp", dir=directory
+            )
+            try:
+                with os.fdopen(descriptor, "wb") as stream:
+                    self.dataset.save_as(stream)
+                os.replace(temporary, destination)
+            except BaseException:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(temporary)
+                raise
+        except OSError as error:
+            raise OSError(error.errno, "Could not write DICOM export.") from None
 
     @classmethod
     def from_dict(cls, dictionary):
