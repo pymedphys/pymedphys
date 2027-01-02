@@ -131,3 +131,26 @@ def test_successful_export_removes_only_the_extraction(tmp_path, monkeypatch, ca
     assert str(seen[0].parent) not in capsys.readouterr().out
     assert archive.exists()
     assert (tmp_path / "output" / "exported").read_bytes() == b"synthetic output"
+
+
+def test_export_by_an_ambiguous_plan_name_stops(tmp_path, monkeypatch, capsys):
+    args = _args(_archive(tmp_path))
+    args.list = False
+    args.output_directory = str(tmp_path / "output")
+    args.modality = ["RTSTRUCT"]
+    args.plan = "test"
+
+    class MockPinnacle:
+        def __init__(self, _path, _logger):
+            self.plans = [SimpleNamespace(plan_info={"PlanName": "test"})] * 2
+
+        def export_struct(self, **_kwargs):
+            pytest.fail("It isn't clear which plan to export")
+
+    monkeypatch.setattr(pinnacle_cli, "PinnacleExport", MockPinnacle)
+    with pytest.raises(SystemExit) as caught:
+        pinnacle_cli.export_cli(args)
+
+    assert caught.value.code == 1
+    captured = capsys.readouterr()
+    assert "2 plans have this name" in captured.out + captured.err

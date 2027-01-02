@@ -188,9 +188,17 @@ def _export_cli(args, scratch):
     plans = p.plans
     plan = None
 
-    for pl in plans:
-        if pl.plan_info["PlanName"] == plan_name:
-            plan = pl
+    matches = [pl for pl in plans if pl.plan_info["PlanName"] == plan_name]
+    if len(matches) > 1:
+        logger.error(
+            "%d plans have this name (%s). Nothing was exported. Export a copy "
+            "of the patient in which each plan has its own name.",
+            len(matches),
+            plan_name,
+        )
+        sys.exit(1)
+    if matches:
+        plan = matches[0]
 
     if not plan:
         if plan_name:

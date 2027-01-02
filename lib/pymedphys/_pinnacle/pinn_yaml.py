@@ -130,6 +130,8 @@ def convert_to_yaml(data):
             r"^(\s*(?:- )?PlanID\s+:\s+)(?!(?:0|[1-9][0-9]*)\s*$)([^\s\"'].*?)\s*$",
             lambda match: f"{match[1]}{_quote(match[2])}\n",
             line,
+            # Keep a no-break space, which the folder's name doesn't have.
+            flags=re.ASCII,
         )
 
         out += "" + line
