@@ -259,6 +259,7 @@ def test_document_from_another_series_stops_the_selection(tmp_path, both_selecte
     "before, after",
     [
         ("<DeltaMs>10<", "<DeltaMs>SYNTHETIC-PRIVATE<"),
+        ("<DeltaMs>10<", "<DeltaMs>1234567890123456789012345<"),
         ("DeltaMs>", "PRIVATE>"),
         ("DicomUID>", "PRIVATE>"),
         ("Frames>", "PRIVATE>"),
@@ -277,3 +278,14 @@ def test_frame_must_be_an_existing_regular_file(tmp_path, directory):
         (tmp_path / "_Frame.xml").mkdir()
     with pytest.raises(ValueError, match="database directory"):
         _frames._safe_iview_xml_path(tmp_path, "_Frame.xml")
+
+
+@pytest.mark.usefixtures("uncached")
+def test_two_patients_with_one_series_uid_stop_the_selection(tmp_path):
+    for patient in ("P123", "P456"):
+        path = tmp_path / f"patient_{patient}/MV_IMAGES/img_1.2.3/_Frame.xml"
+        path.parent.mkdir(parents=True)
+        path.write_text(_XML, encoding="utf-8")
+    table = pd.concat([_selection(), _selection().assign(patient_id="P456")])
+    with pytest.raises(ValueError, match="^Two selected iView series have the same"):
+        _frames.xml_frame_based_database(tmp_path, table)

@@ -759,7 +759,8 @@ stored as zeros count towards the mean.
   goes to the parser. Check the export size and XML encoding locally.
   This PyMedPhys limit applies to each raw document. An empty sequence
   still leaves the frame's JPG path missing. A document that names another
-  series now stops the selection. Earlier versions gave its frames to that
+  series now stops the selection, and so do two selected series with the same
+  DICOM UID, whose frames were mixed. Earlier versions gave its frames to that
   series, or dropped them, without a message. Verify the earlier series
   and image selection before reusing an alignment if identifiers
   contained path separators, links led outside the export, or a frame

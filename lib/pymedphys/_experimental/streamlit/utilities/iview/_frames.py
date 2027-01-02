@@ -29,6 +29,7 @@ this module. ``dbf_frame_based_database`` and
 import pathlib
 from xml.parsers.expat import ExpatError
 
+from pymedphys._imports import numpy as np
 from pymedphys._imports import pandas as pd
 from pymedphys._imports import streamlit as st
 from pymedphys._imports import xmltodict
@@ -216,6 +217,11 @@ def xml_frame_based_database(
 
     frame_table = pd.DataFrame.from_dict(frame_table_rows)
 
+    # Each series has one document. Two rows with the same UID would each be
+    # given both series' frames.
+    if filtered_table["DICOM_UID"].duplicated().any():
+        raise ValueError("Two selected iView series have the same DICOM UID")
+
     merged = filtered_table.merge(
         frame_table, left_on="DICOM_UID", right_on="DICOM_UID"
     )
@@ -290,7 +296,7 @@ def _load_xml(filepath):
         raise ValueError("iView frame XML exceeds its permitted size")
     try:
         return xmltodict.parse(raw)
-    except (ValueError, LookupError, ExpatError):
+    except (ValueError, LookupError, RecursionError, ExpatError):
         raise ValueError("Cannot read iView frame XML") from None
 
 
@@ -305,12 +311,12 @@ def _data_from_doc(doc):
         return [
             {
                 "sequence": frame["Seq"],
-                "DELTA_MS": int(frame["DeltaMs"]),
+                "DELTA_MS": np.int64(int(frame["DeltaMs"])),
                 "DICOM_UID": dicom_uid,
             }
             for frame in (frames if isinstance(frames, list) else [frames])
         ]
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         raise ValueError("Unexpected content in iView frame XML") from None
 
 
