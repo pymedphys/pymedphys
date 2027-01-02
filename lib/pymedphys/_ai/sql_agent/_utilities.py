@@ -14,6 +14,7 @@
 
 
 import pathlib
+import threading
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
@@ -34,7 +35,8 @@ SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE
 FROM INFORMATION_SCHEMA.COLUMNS
 """
 
-DATABASE_EXECUTION_LOCK = trio.Lock()
+# Each chat runs its own event loop, which a Trio lock cannot span.
+DATABASE_EXECUTION_LOCK = threading.Lock()
 
 
 async def get_schema_formatted_for_prompt(
@@ -91,12 +93,11 @@ async def _get_columns_by_table_name(connection):
 
 
 async def execute_query(connection: pymedphys.mosaiq.Connection, query: str):
-    async with DATABASE_EXECUTION_LOCK:
-        result = await trio.to_thread.run_sync(
-            pymedphys.mosaiq.execute, connection, query
-        )
+    def execute():
+        with DATABASE_EXECUTION_LOCK:
+            return pymedphys.mosaiq.execute(connection, query)
 
-    return result
+    return await trio.to_thread.run_sync(execute)
 
 
 async def words_in_mouth_prompting(
@@ -117,8 +118,6 @@ async def words_in_mouth_prompting(
         ]
     else:
         messages_to_submit = []
-
-    print(messages_to_submit)
 
     if messages_to_submit and messages_to_submit[-1]["role"] == "user":
         messages_to_submit[-1]["content"] += f"\n\n{appended_user_prompt}"
@@ -142,6 +141,4 @@ async def words_in_mouth_prompting(
 
     text: str = content_response.text
     result = start_of_assistant_prompt + text
-    print(result)
-
     return result

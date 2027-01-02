@@ -9,7 +9,6 @@ from typing import List, Optional, TypedDict
 from pymedphys._imports import streamlit as st
 
 from pymedphys._monaco import patient as mnc_patient
-from pymedphys._streamlit.utilities import exceptions as _exceptions
 
 from . import exceptions, misc
 
@@ -31,7 +30,7 @@ def monaco_tel_files_picker(
     site: Optional[str] = None,
     plan_selection_text: str = "",
 ) -> TelFilePickerResults:
-    """A Streamit widget for selecting a Monaco plan tel file.
+    """A Streamlit widget for selecting a Monaco plan tel file.
 
     Parameters
     ----------
@@ -69,21 +68,17 @@ def monaco_tel_files_picker(
 
     st.write(f"Patient Name: `{patient_name}`")
 
-    all_tel_paths = list(plan_directory.glob("**/*tel.1"))
-    all_tel_paths = sorted(all_tel_paths, key=os.path.getmtime, reverse=True)
+    try:
+        paths = sorted(
+            plan_directory.glob("**/*tel.1"), key=os.path.getmtime, reverse=True
+        )
+    except OSError:
+        st.error("Unable to list Monaco plans. Check the selected site and access.")
+        st.stop()
 
-    plan_names_to_choose_from = [
-        str(path.relative_to(plan_directory)) for path in all_tel_paths
-    ]
-
-    if len(plan_names_to_choose_from) == 0:
-        if patient_id != "":
-            st.write(
-                _exceptions.NoRecordsFound(
-                    f"No Monaco plans found for patient ID {patient_id}"
-                )
-            )
-
+    plans = {str(path.relative_to(plan_directory)): path for path in paths}
+    if not plans:
+        st.write(exceptions.NoRecordsFound("No Monaco plans found for this ID"))
         return {"patient_id": patient_id}
 
     if plan_selection_text != "":
@@ -91,21 +86,26 @@ def monaco_tel_files_picker(
 
     selected_monaco_plan = st.radio(
         "Select a Monaco plan",
-        plan_names_to_choose_from,
+        list(plans),
         key=f"{key_namespace}_monaco_plans",
     )
 
     tel_paths = []
 
     if selected_monaco_plan is not None:
-        current_plans = list(
-            monaco_directory.glob(f"*~{patient_id}/plan/{selected_monaco_plan}")
-        )
-        current_plans = [path.resolve() for path in current_plans]
-        if len(current_plans) != 1:
-            st.write("Plans found:", current_plans)
-            raise ValueError("Exactly one plan should have been found")
-        tel_paths += current_plans
+        # Check and return the same resolved file from the choices shown.
+        try:
+            selected = plans[selected_monaco_plan].resolve(strict=True)
+            if (
+                not selected.is_relative_to(plan_directory.resolve(strict=True))
+                or not selected.is_file()
+                or selected.stat().st_nlink > 1
+            ):
+                raise ValueError("Unsafe Monaco plan file")
+        except (KeyError, OSError, RuntimeError, ValueError):
+            st.error("Select a regular file inside the Monaco plan folder.")
+            st.stop()
+        tel_paths.append(selected)
 
     return {
         "monaco_site": monaco_site,
@@ -129,7 +129,7 @@ def monaco_patient_directory_picker(
     )
 
     if advanced_mode:
-        st.write(monaco_directory.resolve())
+        st.write(monaco_directory)
 
     patient_id = st.text_input(
         "Patient ID", patient_id, key=f"{key_namespace}_patient_id"
@@ -140,24 +140,23 @@ def monaco_patient_directory_picker(
     if patient_id == "":
         st.stop()
 
-    plan_directories = list(monaco_directory.glob(f"*~{patient_id}/plan"))
-    if len(plan_directories) == 0:
-        if patient_id != "":
-            st.write(
-                exceptions.NoRecordsFound(
-                    f"No Monaco plan directories found for patient ID {patient_id}"
-                )
-            )
-            st.stop()
-
-        return {"patient_id": patient_id}
-    elif len(plan_directories) > 1:
-        raise ValueError(
-            "More than one patient plan directory found for this ID, "
-            "please only have one directory per patient. "
-            "Directories found were "
-            f"{', '.join([str(path.resolve()) for path in plan_directories])}"
+    try:
+        plan_directories = find_monaco_patient_plans(monaco_directory, patient_id)
+    except (OSError, RuntimeError):
+        st.error(
+            "Unable to read the Monaco location. Check the selected site and access."
         )
+        st.stop()
+    if not plan_directories:
+        st.write(
+            exceptions.NoRecordsFound("No Monaco plan directories found for this ID")
+        )
+        st.stop()
+    if len(plan_directories) > 1:
+        st.error(
+            "More than one plan directory matches this ID. Check the selected site."
+        )
+        st.stop()
 
     plan_directory = plan_directories[0]
     patient_directory = pathlib.Path(plan_directory).parent
@@ -165,6 +164,23 @@ def monaco_patient_directory_picker(
     return monaco_site, monaco_directory, patient_id, plan_directory, patient_directory
 
 
-@st.cache_data
+def find_monaco_patient_plans(monaco_directory, patient_id):
+    """Return plan folders for the exact Monaco patient ID, never a glob."""
+    root = pathlib.Path(monaco_directory)
+    suffix = os.path.normcase(f"~{patient_id}")
+    return sorted(
+        folder / "plan"
+        for folder in root.iterdir()
+        if os.path.normcase(folder.name).endswith(suffix)
+        and _ordinary_directory(folder)
+        and _ordinary_directory(folder / "plan")
+    )
+
+
+def _ordinary_directory(path):
+    return not path.is_symlink() and not path.is_junction() and path.is_dir()
+
+
 def read_monaco_patient_name(monaco_patient_directory):
+    """Check the demographic file again each time the picker displays a name."""
     return mnc_patient.read_patient_name(monaco_patient_directory)

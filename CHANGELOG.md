@@ -122,11 +122,18 @@ scale of individual changes.**
   reuse the preceding score. Check beam types and control point order
   against the original plan. The supported geometry requires Millennium
   120 leaf boundaries.
-- **MetersetMap searches.** Recheck the files selected for comparisons
-  that used wildcards or brackets in a patient ID. A search for `PAT*`
-  could include another patient’s records. Repeat any uncertain comparison
-  with one full ID as stored in the filename or folder.
-  [PR #2787](https://github.com/pymedphys/pymedphys/pull/2787)
+- **Plan and field selection.** Verify the records used in earlier
+  MetersetMap comparisons, electron insert calculations, and Monaco
+  exports if IDs or plan names contained brackets or wildcards. A
+  pattern could select another record. Recheck comparisons made after
+  a DICOM plan was replaced at the same path or a Mosaiq field list
+  changed. An earlier revision could still appear. The difference in
+  results depends on the deliveries. Repeat uncertain cases with the
+  intended inputs.
+  [PR #2787](https://github.com/pymedphys/pymedphys/pull/2787),
+  [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
+  [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
+  [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793)
 - **MetersetMaps.** Recompute integer sweeps, crossed apertures, and
   unequal-width leaf banks. A 200 mm sweep over 100 MU could give
   100 MU at the centre instead of 50 MU. Its corrected integral is
@@ -753,6 +760,35 @@ stored as zeros count towards the mean.
   angle for values previously reported one degree too small in magnitude.
   See "TRF isocentric table angles" above.
   [PR #2830](https://github.com/pymedphys/pymedphys/pull/2830)
+- **Monaco plan folders.** The MetersetMap, Electrons, and Monaco
+  anonymisation apps now match literal folder suffixes using platform
+  case rules. The plan picker rereads the demographic file each time
+  it displays a name. Recheck previous selections if a record changed.
+  Select the full ID and the exact plan name. Use a stable
+  export with ordinary patient and plan folders. Linked folders, plans
+  resolving outside the plan tree, plans with multiple hard links,
+  and linked demographic files can stop selection. Obtain a fresh
+  copy if the layout is uncertain.
+  [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
+  [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
+- **MetersetMap inputs.** Search Monaco file export location now
+  rereads the RT Plan when you select a previously used path. Check
+  which revision earlier comparisons used. The Mosaiq input reads names,
+  fields, and deliveries on a separate connection for each request.
+  TRF lookups still use the current session's connection. Allow
+  for additional connections and recheck selections if records changed.
+  [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880),
+  [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
+  [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793)
+- **iView Database Explorer.** The experimental Explorer skips XML
+  and JPG files it cannot verify inside the export, including files with
+  multiple hard links. Use separate copies and keep that tree stable
+  while viewing. The XML preview rechecks the selection, reads
+  up to 32 MiB plus one byte to detect larger files, and uses XML
+  encoding rules. Use an approved local viewer for larger exports.
+  Check the encoding declaration if text no longer displays.
+  [PR #2772](https://github.com/pymedphys/pymedphys/pull/2772),
+  [PR #2773](https://github.com/pymedphys/pymedphys/pull/2773)
 - **Apertures.** The named and array interfaces now use the same
   floating-point motion, cumulative leaf boundaries, and independent
   jaw and leaf clipping. Check crossings against device-specific
@@ -1021,6 +1057,32 @@ stored as zeros count towards the mean.
 - New `pymedphys.coordinate_systems` converts positions between the "DICOM patient", "IEC patient", and "IEC fixed" coordinate systems: `convert_points` converts points, and `transform` gives the 4 by 4 matrix of a conversion. A conversion between "IEC fixed" and either patient system takes a `PatientSetup`, which holds the Patient Position (one of the eight recumbent head first and feet first positions), the isocentre, and the patient support, table top eccentric, table top pitch, and table top roll angles. Those conversions support a Table Top Eccentric Angle of zero or a whole number of turns, and refuse other values. Points are a NumPy array (an `ndarray`, a `memmap`, or a `MaskedArray` of either with nothing masked), or a list or a tuple of real numbers (Python's `int` and `float`, and NumPy's integer and floating-point scalars), of NumPy arrays, or of such lists or tuples, each of these types itself, not a subclass. Anything else is refused: find which of its values give each point's x, y, and z in mm, by name for a structured array or a DataFrame, whose fields or columns may be stored in another order, deal with any masked or missing values, and give them in that order, as floats or as a NumPy array of floats; convert values such as pydicom's `DSfloat`, in mm, with `float()`. `PatientSetup` takes the isocentre as a list, a tuple, or a pydicom `MultiValue`, or as a NumPy array, each itself, not a subclass, read by position as x, y, and z, so an Isocenter Position read with pydicom's default float values is taken as it is; any other sequence, such as a named tuple, a `sqlite3.Row`, or psycopg2's `DictRow`, which may hold its values in another order, and an `ndarray` subclass or a masked array of one, whose values may be in other units, are refused, with the isocentre's form of the advice for points. By the module's convention, the two patient systems share the origin of "DICOM patient". A conversion between "IEC fixed" and either patient system is for isocentric equipment in the nominal pose, with the patient's axes along the table top's as the Patient Position says (a patient turned relative to the table top by other angles, such as on a pitched or rolled fixation device, is not covered), and takes the setup's isocentre to the origin of "IEC fixed", so the points and the isocentre must be in the same patient frame. The [reference page](https://docs.pymedphys.com/en/latest/users/ref/lib/coordinate-systems.html) gives each definition and its source in DICOM PS3.3, shows how to convert data in a patient frame centred elsewhere, and lists the points that DICOM's text does not settle, with how far each was checked against IEC 61217:2011, which defines the IEC systems. [PR #2845](https://github.com/pymedphys/pymedphys/pull/2845)
 - **[Privacy]** Set `PYMEDPHYS_REDACT_TRF_PATHS=1` to omit patient-bearing file paths from TRF-to-CSV conversion progress logs. The default preserves local file-identifying diagnostics for clinical operators. [PR #2642](https://github.com/pymedphys/pymedphys/pull/2642)
 - The experimental Mosaiq to CSV app asks for the Mosaiq server's hostname, port, database and site name when no Mosaiq site is configured, instead of failing. After the first successful connection it can save these settings, but not the credentials, to the `config.toml` that PyMedPhys reads, following any `redirect`; settings that fail to connect stay editable in the app. Sites configured in `config.toml` now connect to their `database` entry, which defaults to `MOSAIQ`, and each site's login prompt names its hostname, port and database, so sites that share an alias keep separate logins. [PR #1975](https://github.com/pymedphys/pymedphys/pull/1975)
+- **[Security]** Experimental iCOM and iView apps now keep cached
+  data and file lists within a browser session. Start a new session
+  after replacing an export. Allow memory for separate copies when
+  several people use the apps at once.
+  [PR #2702](https://github.com/pymedphys/pymedphys/pull/2702),
+  [PR #2781](https://github.com/pymedphys/pymedphys/pull/2781)
+- **[Security]** MOSAIQ Claude Chat keeps user-entered keys and
+  clients in the current session. A configured server key still
+  applies to everyone. Allow for separate connection pools when several
+  sessions use that key. Restart shared servers and rotate keys that
+  may have been shared before upgrading.
+  [PR #2769](https://github.com/pymedphys/pymedphys/pull/2769)
+- **[Privacy]** The MOSAIQ SQL agent behind Claude Chat no longer prints
+  prompts, model responses, or SQL results to standard output. Console
+  logs kept from 0.41.0 can hold patient data, so store or delete them
+  accordingly. [PR #2651](https://github.com/pymedphys/pymedphys/pull/2651)
+- **Shared Streamlit servers.** The Mosaiq login form and Claude Chat keep
+  sessions on one server further apart. Several chats can run at the same
+  time, and their database queries take turns. Chat transcripts have names of their own. The experimental iView
+  Explorer opens database tables again.
+  [PR #2892](https://github.com/pymedphys/pymedphys/pull/2892)
+- **[Security]** DICOM Pseudonymisation offers a numbered download
+  button for each successful part. ZIP names now include a random
+  preparation identifier. Save all parts before refreshing and check
+  their contents before sharing them.
+  [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795)
 - A reusable gamma benchmark in `examples/gamma_benchmark` compares PyMedPhys versions and branches, or the SciPy and PyMedPhys interpolators in one checkout. Saved workload plans cover grid size, above-cutoff fraction, search settings and resource budgets, with numerical verification and illustrated offline reports. Follow the [comparison guide](https://docs.pymedphys.com/en/latest/contrib/info/gamma-benchmark.html) to prepare a study and run it when ready to measure. [PR #2183](https://github.com/pymedphys/pymedphys/pull/2183)
 - Use `exclude_nan_reference=True` in `pymedphys.gamma` for unmeasured reference points represented by NaN. They are excluded from the default normalisation and counts, and their results remain NaN. For missing evaluation points, crop to a valid region or use the measurement as the reference where appropriate. [PR #2124](https://github.com/pymedphys/pymedphys/pull/2124)
 - New `pymedphys.gamma_pass_counts` counts the analysed reference points of a gamma array and those that pass (gamma at most 1), and new `pymedphys.gamma_percent_passed` gives the passing points as a percentage of the analysed points. A result from `pymedphys.gamma` carries these counts already; the functions apply the same counting rules to any other gamma array, such as the part of `result.values` within a region of interest. Both leave out the NaN points that were not analysed and any masked values of a masked array. `gamma_pass_counts` returns a `pymedphys.GammaPassCounts` holding `passed`, `analysed`, and `percent_passed`; report the counts with a percentage wherever the number of analysed points could be small. Both count positive infinity as an analysed point that failed. A negative unmasked gamma value raises `ValueError`. A result, a tuple of results, or a mapping raises `TypeError`. Pass the array for the comparison you want to count. When no point was analysed the counts are zero, and asking for the percentage raises `ValueError`. Gamma from other software, or from earlier versions of `pymedphys.gamma`, can be NaN at analysed points, which the counts would leave out; recalculate such gamma with `pymedphys.gamma` first. They replace a private helper that counted only gamma below 1 and divided by zero when there were no points. [PR #2120](https://github.com/pymedphys/pymedphys/pull/2120), [PR #2127](https://github.com/pymedphys/pymedphys/pull/2127), [PR #2658](https://github.com/pymedphys/pymedphys/pull/2658), [PR #2661](https://github.com/pymedphys/pymedphys/pull/2661)
@@ -1471,6 +1533,22 @@ against known shapes.
 We thank the contributors whose work came together in
 [PR #2880](https://github.com/pymedphys/pymedphys/pull/2880).
 
+- [Jeffrey D. Cooney](https://github.com/jdotc1) separated clinical app
+  caches and chat credentials by session, stopped the SQL agent printing
+  conversations, tightened Monaco and iView file selection, checked that
+  revised records are read, and replaced hand-written download links in the
+  DICOM Pseudonymisation app.
+  [PR #2651](https://github.com/pymedphys/pymedphys/pull/2651),
+  [PR #2702](https://github.com/pymedphys/pymedphys/pull/2702),
+  [PR #2769](https://github.com/pymedphys/pymedphys/pull/2769),
+  [PR #2771](https://github.com/pymedphys/pymedphys/pull/2771),
+  [PR #2772](https://github.com/pymedphys/pymedphys/pull/2772),
+  [PR #2773](https://github.com/pymedphys/pymedphys/pull/2773),
+  [PR #2781](https://github.com/pymedphys/pymedphys/pull/2781),
+  [PR #2792](https://github.com/pymedphys/pymedphys/pull/2792),
+  [PR #2793](https://github.com/pymedphys/pymedphys/pull/2793),
+  [PR #2795](https://github.com/pymedphys/pymedphys/pull/2795),
+  [PR #2803](https://github.com/pymedphys/pymedphys/pull/2803)
 - [Vishu](https://github.com/httpsVishu) reported that electron insert
   widths could be too small, and replaced the random search.
   [PR #2527](https://github.com/pymedphys/pymedphys/pull/2527)
@@ -1570,7 +1648,9 @@ remote catalogue and archive reads.
   [PR #2709](https://github.com/pymedphys/pymedphys/pull/2709)
 - Jeffrey also limited reuse of Mosaiq connections to the current
   Streamlit session and removed shared caching of query rows in the
-  Mosaiq to CSV app. Sites still control access to the database.
+  Mosaiq to CSV app. The app also reads a table's column names for each export.
+  It could previously show another site's column names after a change of
+  connection. Sites still control access to the database.
   [PR #2750](https://github.com/pymedphys/pymedphys/pull/2750),
   [PR #2752](https://github.com/pymedphys/pymedphys/pull/2752)
 - [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
