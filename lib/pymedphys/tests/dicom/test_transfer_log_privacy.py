@@ -327,3 +327,43 @@ def test_an_unsuccessful_status_is_a_warning(monkeypatch, caplog, status, level)
 
     (record,) = [each for each in caplog.records if "C-STORE status" in each.message]
     assert record.levelname == level
+
+
+def test_commands_hide_a_peers_password_and_a_threads_traceback(capsys):
+    association_log = logging.getLogger("pynetdicom._handlers")
+    original = threading.excepthook
+
+    def fail():
+        raise ValueError("SYNTHETIC_PRIVATE")
+
+    with _root_log() as log, transfer_command_diagnostics():
+        association_log.debug("Requested User Identity Negotiation:")
+        association_log.debug("  Username: [SYNTHETIC_PRIVATE]")
+        association_log.debug("  Password: [SYNTHETIC_PRIVATE]")
+        thread = threading.Thread(target=fail)
+        thread.start()
+        thread.join()
+
+    assert log.getvalue() == "Requested User Identity Negotiation:\n"
+    shown = capsys.readouterr().err
+    assert "Error in a background thread: ValueError." in shown
+    assert "SYNTHETIC_PRIVATE" not in shown
+    assert threading.excepthook is original
+
+
+@pytest.mark.pydicom
+@pytest.mark.parametrize(
+    "setting, reason",
+    [
+        ({"aetitle": "AN_AE_TITLE_THAT_IS_TOO_LONG"}, "AN_AE_TITLE_THAT_IS_TOO_LONG"),
+        ({"port": 70000}, "port"),
+    ],
+)
+def test_send_cli_explains_a_mistaken_connection_setting(caplog, setting, reason):
+    args = {"host": "127.0.0.1", "port": 11112, "aetitle": "TEST", "dcmfiles": []}
+    with pytest.raises(SystemExit) as caught:
+        send.send_cli(SimpleNamespace(**(args | setting)))
+
+    assert caught.value.code == 1
+    (record,) = [each for each in caplog.records if "Could not connect" in each.message]
+    assert reason in record.message

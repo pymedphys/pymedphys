@@ -16,6 +16,7 @@
 
 import io
 import logging
+import struct
 
 from pymedphys._imports import pytest
 
@@ -150,3 +151,35 @@ def test_upload_without_patient_details_stops_with_the_generic_error(
         if record.name == loader.__name__
     ] == ["DICOM upload decoding failed (AttributeError)"]
     assert "SYNTHETIC" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "tag, value",
+    [
+        # pydicom decodes these when they're used, after the file is read.
+        ((0x0018, 0x9087), b"SECRET"),  # FD needs a multiple of 8 bytes.
+        ((0x0020, 0x0013), b"SECRET"),  # Not an integer string.
+    ],
+)
+def test_a_value_decoded_after_reading_is_withheld(caplog, tag, value):
+    from streamlit.testing.v1 import AppTest
+
+    def explorer():
+        from pymedphys._experimental.streamlit.apps import dicom_explorer
+
+        dicom_explorer.main()
+
+    elements = {(0x0010, 0x0010): b"SYNTHETIC ", (0x0010, 0x0020): b"P1", tag: value}
+    raw = b"".join(
+        struct.pack("<HHL", *each, len(contents)) + contents
+        for each, contents in sorted(elements.items())
+    )
+    with caplog.at_level(logging.DEBUG):
+        app = AppTest.from_function(explorer, default_timeout=30).run()
+        app.file_uploader[0].upload("x.dcm", raw, mime_type="application/dicom")
+        app.run()
+
+    assert not app.exception
+    assert "SECRET" not in caplog.text
+    shown = " ".join(each.value for each in app.error)
+    assert "Unable to read the uploaded DICOM file" in shown or "SECRET" not in shown

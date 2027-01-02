@@ -107,6 +107,10 @@ def dicom_file_loader(
                 # up the patient details before treating it as readable.
                 patient_id = dataset.PatientID
                 patient_name = _dcm_utilities.pretty_patient_name(dataset)
+                # pydicom decodes most values when they're first used. Decode
+                # them all here, where an error that quotes one is withheld.
+                for _ in dataset.iterall():
+                    pass
         except Exception as error:  # pylint: disable = broad-exception-caught
             # Record only the exception class, never the uploaded filename,
             # exception text, or traceback, which may contain patient details.

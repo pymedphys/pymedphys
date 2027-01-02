@@ -18,6 +18,7 @@
 import contextlib
 import logging
 import pathlib
+import socket
 
 from pymedphys._imports import pydicom, pynetdicom
 
@@ -154,7 +155,16 @@ def send_cli(args):
     dicom_sender = DicomSender(host=args.host, port=args.port, ae_title=args.aetitle)
 
     # Check we can contact the listener
-    if not dicom_sender.verify():
+    try:
+        if not 0 < args.port < 65536:
+            raise ValueError("The port must be from 1 to 65535.")
+        verified = dicom_sender.verify()
+    except (socket.gaierror, ValueError) as error:
+        # No file has been read, so this can only quote the host, port, or AE
+        # title. It's the only explanation of a mistake in them.
+        logging.error("Could not connect to the DICOM receiver: %s", error)
+        raise
+    if not verified:
         logging.error("DICOM verification failed. No files were sent.")
         return
 

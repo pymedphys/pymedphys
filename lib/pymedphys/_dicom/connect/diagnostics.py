@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import sys
+import threading
 import warnings
 from collections.abc import Iterator
 
@@ -49,8 +50,10 @@ _CONNECTION_PROBLEMS = (
     "No accepted presentation contexts",
 )
 _CONNECTION_PROBLEM_PREFIXES = ("Reason: ", "Result: ", "TCP Initialisation Error: ")
-# These two describe an association: AE titles, addresses, and contexts.
+# These two describe an association: AE titles, addresses, and contexts. A
+# peer can also send a user name and a password, which they print.
 _ASSOCIATION_LOGGERS = ("pynetdicom._handlers", "pynetdicom.acse")
+_CREDENTIALS = ("Username:", "Password:")
 
 
 def _belongs_to(record: logging.LogRecord, package: str) -> bool:
@@ -63,7 +66,9 @@ def _without_identifiers(record: logging.LogRecord) -> bool:
         default = None
     elif _belongs_to(record, "pynetdicom"):
         if record.levelno < logging.WARNING:
-            return record.name in _ASSOCIATION_LOGGERS
+            return record.name in _ASSOCIATION_LOGGERS and not any(
+                credential in str(record.msg) for credential in _CREDENTIALS
+            )
         default = _PYNETDICOM_SUMMARY
     else:
         return True
@@ -98,24 +103,38 @@ def _show_warning_summary(
     print(f"{category.__name__}: {summary}", file=file or sys.stderr)
 
 
+def _show_thread_error(args) -> None:
+    """Replace ``threading.excepthook``, which prints the whole traceback."""
+    if args.exc_type is not SystemExit:
+        print(
+            f"Error in a background thread: {args.exc_type.__name__}. Details are "
+            "not shown because they can contain DICOM values.",
+            file=sys.stderr,
+        )
+
+
 @contextlib.contextmanager
 def transfer_command_diagnostics() -> Iterator[None]:
-    """Keep an object's values out of a command's logs and warnings.
+    """Keep an object's values out of a command's logs, warnings, and errors.
 
     It applies to every thread, so it is for commands and not for library
     code. Records from pydicom and pynetdicom are filtered at the root
     logger's handlers. Connection problems are kept as they are; other
     problems are reported without their details. Below ``WARNING``, only
-    pynetdicom's description of each association is kept.
+    pynetdicom's description of each association is kept, without any user
+    name or password. The error that ends the command isn't changed here.
     """
     handlers = list(logging.getLogger().handlers)
     show = warnings.showwarning
+    thread_hook = threading.excepthook
     for handler in handlers:
         handler.addFilter(_without_identifiers)
     warnings.showwarning = _show_warning_summary
+    threading.excepthook = _show_thread_error
     try:
         yield
     finally:
         warnings.showwarning = show
+        threading.excepthook = thread_hook
         for handler in handlers:
             handler.removeFilter(_without_identifiers)

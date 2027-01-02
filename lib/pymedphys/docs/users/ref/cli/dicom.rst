@@ -70,9 +70,10 @@ an identifier it needs, with status ``0xC211``.
 
 The ``dicom send`` and ``dicom listen`` commands leave an object's
 identifiers and other values out of their own messages, and out of those
-from pydicom and pynetdicom. Connection problems are still reported in
-full. With ``--debug``, the log lists the AE titles, addresses, and SOP
-classes that each side proposes. Python code that uses ``DicomSender`` or
+from pydicom and pynetdicom. Connection problems are still explained, such
+as an unknown host, a refused connection, or a rejected AE title. With
+``--debug``, the log lists the AE titles, addresses, and SOP classes that
+each side proposes, without any user name or password. Python code that uses ``DicomSender`` or
 ``DicomListener`` still receives pynetdicom's messages, which can hold
 identifiers. Protect logs and check them before sharing. Other tools and
 the receiving system can still record identifiers.
