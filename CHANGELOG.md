@@ -1249,6 +1249,16 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   energy of each exported beam.
   [PR #2615](https://github.com/pymedphys/pymedphys/pull/2615)
 
+- **iCOM sequence checks.** The iCOM listener now keeps just the last
+  accepted message from each IP address for sequence checks. In 0.41.0
+  it kept every message, so this history kept growing in memory. It still
+  collects the whole active delivery separately. Existing archives need
+  no conversion. Restart `pymedphys icom listen` after upgrading, between
+  deliveries and once the last one has been archived. Stopping the
+  listener during a delivery loses the part of that delivery held in
+  memory, as it also did in 0.41.0.
+  [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
+
 - **[Privacy]** `get_file_within_data_zip()` no longer prints matching archive
   paths when it finds zero or multiple files. Those paths can include patient
   identifiers.
@@ -1363,6 +1373,14 @@ Shapely 1.7 or later, and toml.
   setting introduced in 1.61. The security workflow explicitly ignores
   PYSEC-2025-183, a disputed PyJWT advisory without a fix. [PR #2036](https://github.com/pymedphys/pymedphys/pull/2036), [PR #2039](https://github.com/pymedphys/pymedphys/pull/2039), [PR #2041](https://github.com/pymedphys/pymedphys/pull/2041), [PR #2166](https://github.com/pymedphys/pymedphys/pull/2166)
 - The lockfile and exported requirements now select Pillow 13.0.0 with compatible Streamlit 1.66.1, addressing the known Pillow image-processing vulnerabilities. Recreate pinned environments from the updated dependency files. [PR #2447](https://github.com/pymedphys/pymedphys/pull/2447)
+- The lockfile and exported requirements now select pyarrow 26.0.1, which
+  fixes a critical flaw in its bundled Brotli decoder (CVE-2026-111497).
+  Streamlit installs pyarrow. In an existing pip installation of this
+  release, run `python -m pip install "pymedphys[user]" "pyarrow>=26.0.1"`
+  in the GUI environment, then run `python -m pip check`. This lets pip
+  update Streamlit too, since each version accepts only some versions of
+  pyarrow.
+  [PR #2912](https://github.com/pymedphys/pymedphys/pull/2912)
 - The experimental iCom, iView, and DICOM RT viewer apps pass `width="stretch"` to `st.altair_chart` and `st.plotly_chart` instead of `use_container_width=True`, which Streamlit deprecates for removal. Their charts look the same, Streamlit no longer logs a deprecation message for each chart, and the apps keep drawing charts once Streamlit removes the keyword. [PR #2414](https://github.com/pymedphys/pymedphys/pull/2414)
 - The `user` and `all` extras now install `plotly`, which draws the experimental DICOM RT viewer. [PR #1885](https://github.com/pymedphys/pymedphys/pull/1885), [PR #2138](https://github.com/pymedphys/pymedphys/pull/2138)
 - The documentation and gamma-scaling example environments include the
@@ -1478,6 +1496,9 @@ remote catalogue and archive reads.
   [PR #2683](https://github.com/pymedphys/pymedphys/pull/2683),
   [PR #2738](https://github.com/pymedphys/pymedphys/pull/2738),
   [PR #2742](https://github.com/pymedphys/pymedphys/pull/2742)
+- Jeffrey D. Cooney reduced the iCOM listener’s sequence history and
+  tested duplicate messages and independent senders.
+  [PR #2713](https://github.com/pymedphys/pymedphys/pull/2713)
 
 [Marchant Van der Walt](https://github.com/kkushsyndrome-stack)
 made the opt-in Anthropic key check independent of the model and the
