@@ -22,7 +22,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
-from pymedphys._imports import pytest, yaml
+from pymedphys._imports import pytest
 
 from pymedphys._pinnacle import pinnacle, pinnacle_plan
 from pymedphys.cli import define_parser
@@ -337,7 +337,7 @@ def test_a_comment_or_another_assignment_on_the_same_line(tmp_path):
         'Name = "A /* B */"; /* say "C" */\n'
         'Other ="D"/* E */\n'
         "Number = 3; /* F */\n"
-        "Count = 4 /* a */ /* b */;\n"
+        "Count =/* a */4 /* a *//* b */;\n"
         "Path = /data/*; \n"
         "Next = 5; /* g\n h = 6;\n */\n"
         'Last = "G";   \n'
@@ -353,13 +353,57 @@ def test_a_comment_or_another_assignment_on_the_same_line(tmp_path):
     }
 
     # A long run of spaces is read without delay.
-    source.write_text("A = 1;" + " " * 50_000 + "*\nB = 2;\n")
+    source.write_text("A = 1" + " " * 50_000 + "*\nB = 2;\n")
     assert pinnacle_plan.pinn_to_dict(source)["B"] == 2
 
-    # Refuse two assignments instead of reading them as one text.
-    source.write_text('Name = "A"; Other = "B";\n')
-    with pytest.raises(yaml.YAMLError):
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        # Two statements on one line.
+        'Name = "A"; Other = "B";\n',
+        "Number = 1; Other = 2;\n",
+        'Trial ={ Name = "A"; };\n',
+        'Trial ={\n  Name = "A"; };\n',
+        'Trial ={\n  Name = "A\nB"; };\n',
+        "}; Trial ={\n};\n",
+        # An object, a text, or a comment that doesn't end, or ends twice.
+        'Trial ={\n  Name = "A";\n',
+        'Trial ={\n  Name = "A";\n};\n};\n',
+        'Trial ={\n  Name = "A;\n};\n',
+        'Trial ={\n  /* Name = "A";\n};\n',
+        'Trial ={\n  Name/* c */ = "A";\n};\n',
+        # A name that an object repeats.
+        'Trial ={\n  Name = "A";\n  Name = "B";\n};\n',
+        "Trial ={\n  Dose ={\n    A = 1;\n  };\n  Dose ={\n    A = 1;\n  };\n};\n",
+    ],
+)
+def test_a_layout_that_would_lose_something_is_refused(tmp_path, written):
+    source = tmp_path / "plan.Trial"
+    source.write_text(written)
+    with pytest.raises(ValueError, match="The Pinnacle file|A line of"):
         pinnacle_plan.pinn_to_dict(source)
+
+
+@pytest.mark.parametrize(
+    "written", ["Trial_1", "010", "1.", "true", "A # B", "A = B", "A: B", "'A'", "A\\B"]
+)
+def test_a_name_without_quotes_is_kept_as_written(tmp_path, written):
+    source = tmp_path / "plan.Trial"
+    source.write_text(f"Trial ={{\n  Name = {written} ; \n  Number = 010;\n}};\n")
+    assert pinnacle_plan.pinn_to_dict(source) == {
+        "Trial": {"Name": written, "Number": 8}
+    }
+
+
+def test_a_list_can_repeat_a_name(tmp_path):
+    beam = {"Beam": None, "A": 1}
+    source = tmp_path / "plan.Trial"
+    source.write_text(
+        "BeamList ={\n  Beam ={\n    A = 1;\n    A = 1;\n  };\n"
+        "  Beam ={\n    A = 1;\n  };\n};\n"
+    )
+    assert pinnacle_plan.pinn_to_dict(source) == {"BeamList": [beam, beam]}
 
 
 def test_names_can_repeat_with_different_spacing(tmp_path):
@@ -392,11 +436,19 @@ def test_names_can_repeat_with_different_spacing(tmp_path):
         ("/* Synthetic */\n", ""),
         ("\n\n/* Two\n lines */\n\n", "\n/* Next */\n"),
         ("/* One */ ", "  \n"),
+        ("  /* One */ ", "\t/* Two */   "),
+        ("    ", "/* Two\n */  "),
     ],
 )
-def test_every_trial_is_read_whatever_comments_precede_it(tmp_path, start, between):
+@pytest.mark.parametrize(
+    "opening", ["Trial ={", "Trial={", "Trial = {", "Trial  =  { "]
+)
+def test_every_trial_is_read_whatever_surrounds_it(tmp_path, start, between, opening):
     source = tmp_path / "plan.Trial"
-    trials = ('Trial ={\n  Name = "A";\n};\n', 'Trial ={ \n  Name = "B";\n};\n')
+    trials = (
+        'Trial ={\n  Name = "A";\n};\n',
+        f'{opening}\n/* c */  Name = "B";\n  }} ;\n',
+    )
     source.write_text(start + between.join(trials))
     assert pinnacle_plan.pinn_to_dict(source) == [{"Name": "A"}, {"Name": "B"}]
 
@@ -408,16 +460,17 @@ def test_trials_after_other_content_are_refused(tmp_path):
     source.write_text("Version = 1;\n" + trial)
     assert pinnacle_plan.pinn_to_dict(source) == {"Version": 1, "Trial": {"Name": "A"}}
     source.write_text("Version = 1;\n" + trial + trial)
-    with pytest.raises(ValueError, match="repeats an object"):
+    with pytest.raises(ValueError, match="repeats a name"):
         pinnacle_plan.pinn_to_dict(source)
 
 
 @pytest.mark.parametrize("equals", [" = ", "="])
-def test_a_line_break_in_a_name_is_not_read_as_a_space(tmp_path, equals):
+@pytest.mark.parametrize("end", ["", " /* c */", " /* c\n */ /* d */"])
+def test_a_line_break_in_a_name_is_not_read_as_a_space(tmp_path, equals, end):
     source = tmp_path / "Patient"
-    names = ["A B", "A\nB", "A\x85B", "A\n\n B", "A\xa0B"]
+    names = ["A B", "A\nB", "A\x85B", "A\n\n B", "A\n}\nB = C", "A\xa0B"]
     plans = "".join(
-        f'  Plan ={{\n    PlanID = 1 ;  \n    PlanName{equals}"{name}";\n  }};\n'
+        f'  Plan ={{\n    PlanID = 1 ;  \n    PlanName{equals}"{name}";{end}\n  }};\n'
         for name in names
     )
     source.write_text(f"PlanList ={{\n{plans}}};\n", encoding="ISO-8859-1")
