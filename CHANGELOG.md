@@ -18,6 +18,14 @@ This project adheres to
 Check the following inputs before reusing a result. The examples give the
 scale of individual changes.**
 
+- **[Security]** **Mosaiq logins on a shared server.** A Mosaiq login saved
+  by the PyMedPhys GUI belongs to the server, not to one person. Everyone who
+  opens the GUI there uses it, in 0.41.0 and in this release. If several
+  people can reach your server, let each person run the GUI on their own
+  computer instead, or let only people who may see that Mosaiq data reach
+  the server. Use a Mosaiq account with read-only access. The guide
+  says how to remove a saved login.
+  [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
 - **CT extension.** If you used the private CT extension helper, verify
   the added planes against the original end spacing. With pydicom's
   Decimal reader at precision 3, extending a 0.8 mm stack could place a

@@ -53,6 +53,23 @@ without ``--address``, ``server.allowedHosts`` to Streamlit on the command
 line, so these settings override Streamlit's configuration files and
 environment variables.
 
+Mosaiq logins on a shared server
+--------------------------------
+
+The GUI saves a Mosaiq login in the credential store of the operating system
+account that runs it. On your own computer, that is your login. On a server,
+everyone who opens the GUI uses the same login, whoever saved it.
+
+- Let each person run the GUI on their own computer, or run a separate one
+  for each person, under their own operating system account, that only they
+  can reach.
+- If people have to share one, let only those who may see that Mosaiq data
+  reach the server.
+- Use a Mosaiq account with read-only access.
+- To remove a saved login, stop the GUI and delete the entries whose names
+  contain ``PyMedPhys_SQLLogin_Mosaiq`` from that account's credential
+  store, such as Credential Manager on Windows.
+
 Selecting a Monaco plan
 -----------------------
 
