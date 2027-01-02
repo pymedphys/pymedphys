@@ -240,6 +240,37 @@ def test_invalid_xml_has_a_generic_error(tmp_path):
     assert error.value.__suppress_context__
 
 
+@pytest.mark.usefixtures("uncached")
+@pytest.mark.parametrize("both_selected", [True, False])
+def test_document_from_another_series_stops_the_selection(tmp_path, both_selected):
+    # 1.2.4's folder holds a copy of 1.2.3's document.
+    for uid in ("1.2.3", "1.2.4"):
+        path = tmp_path / f"patient_P123/MV_IMAGES/img_{uid}/_Frame.xml"
+        path.parent.mkdir(parents=True)
+        path.write_text(_XML, encoding="utf-8")
+    other = _selection().assign(DICOM_UID="1.2.4")
+    table = pd.concat([_selection(), other]) if both_selected else other
+    with pytest.raises(ValueError, match="^An iView frame XML belongs to another"):
+        _frames.xml_frame_based_database(tmp_path, table)
+
+
+@pytest.mark.usefixtures("uncached")
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ("<DeltaMs>10<", "<DeltaMs>SYNTHETIC-PRIVATE<"),
+        ("DeltaMs>", "PRIVATE>"),
+        ("DicomUID>", "PRIVATE>"),
+        ("Frames>", "PRIVATE>"),
+    ],
+)
+def test_unexpected_xml_content_is_not_quoted(tmp_path, before, after):
+    _frame_path(tmp_path).write_text(_XML.replace(before, after), encoding="utf-8")
+    with pytest.raises(ValueError, match="^Unexpected content in iView") as error:
+        _frames.xml_frame_based_database(tmp_path, _selection())
+    assert error.value.__suppress_context__
+
+
 @pytest.mark.parametrize("directory", [True, False])
 def test_frame_must_be_an_existing_regular_file(tmp_path, directory):
     if directory:

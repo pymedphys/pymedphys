@@ -183,8 +183,9 @@ def xml_frame_based_database(
         A missing patient ID or DICOM UID, an unsafe path component
         (including a supplied sequence), or a frame XML file that
         cannot be resolved, confined to the database, read, or parsed
-        stops the entire selection. An empty sequence leaves only
-        that frame's JPG path missing.
+        stops the entire selection. So does one that names another
+        series or has an unexpected structure. An empty sequence leaves
+        only that frame's JPG path missing.
 
         A selected ``_Frame.xml`` over the 16 MiB per-document limit
         also stops the selection. Files exactly at the limit proceed
@@ -205,8 +206,13 @@ def xml_frame_based_database(
         for filepath in xml_filepaths
     ]
     frame_table_rows = []
-    for doc in xml_docs:
-        frame_table_rows += _data_from_doc(doc)
+    for dicom_uid, doc in zip(filtered_table["DICOM_UID"], xml_docs):
+        rows = _data_from_doc(doc)
+        # The frames belong to the series that the document names. A copied
+        # or linked document would otherwise move them to another series.
+        if any(row["DICOM_UID"] != str(dicom_uid) for row in rows):
+            raise ValueError("An iView frame XML belongs to another series")
+        frame_table_rows += rows
 
     frame_table = pd.DataFrame.from_dict(frame_table_rows)
 
@@ -290,32 +296,22 @@ def _load_xml(filepath):
 
 @st.cache_data(scope="session")
 def _data_from_doc(doc):
-    table_rows = []
+    """List the frames of one document, without quoting it in an error."""
+    try:
+        projection_set = doc["ProjectionSet"]
+        dicom_uid = projection_set["Image"]["DicomUID"]
+        frames = projection_set["Frames"]["Frame"]
 
-    projection_set = doc["ProjectionSet"]
-    dicom_uid = projection_set["Image"]["DicomUID"]
-
-    frames = projection_set["Frames"]["Frame"]
-
-    if isinstance(frames, dict):
-        sequence = frames["Seq"]
-        delta_ms = frames["DeltaMs"]
-
-        table_rows.append(
-            {"sequence": sequence, "DELTA_MS": delta_ms, "DICOM_UID": dicom_uid}
-        )
-    elif isinstance(frames, list):
-        for frame in frames:
-            sequence = frame["Seq"]
-            delta_ms = frame["DeltaMs"]
-
-            table_rows.append(
-                {"sequence": sequence, "DELTA_MS": delta_ms, "DICOM_UID": dicom_uid}
-            )
-    else:
-        raise ValueError("Unexpected type of frame")
-
-    return table_rows
+        return [
+            {
+                "sequence": frame["Seq"],
+                "DELTA_MS": int(frame["DeltaMs"]),
+                "DICOM_UID": dicom_uid,
+            }
+            for frame in (frames if isinstance(frames, list) else [frames])
+        ]
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("Unexpected content in iView frame XML") from None
 
 
 def _safe_iview_component(value: str) -> str:

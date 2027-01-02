@@ -72,6 +72,13 @@ def test_table_open_error_omits_source_in_traceback(monkeypatch, failure):
     assert marker not in "".join(traceback.format_exception(error.value))
 
 
+def test_truncated_table_has_a_generic_error(tmp_path):
+    path = tmp_path / "SYNTHETIC-PRIVATE.DBF"
+    path.write_bytes(b"\x03\x7e")
+    with pytest.raises(ValueError, match="^Invalid DBF table header$"):
+        dbf.get_dbf_table(path)
+
+
 def test_missing_table_lookup_omits_directory(tmp_path):
     marker = "SYNTHETIC-PRIVATE"
     directory = tmp_path / marker

@@ -64,8 +64,9 @@ For iCom-oriented command line workflows, see the
 
 When `FRAME.DBF` is missing, the experimental iView/iCOM alignment utility
 reads one `_Frame.xml` file per selected series. A missing or unsafe patient
-ID or DICOM UID, an unsafe sequence, or a file that cannot be read within
-the database directory stops the entire selection. Use a separate copy of
+ID or DICOM UID, an unsafe sequence, a file that cannot be read within the
+database directory, or one that names another series stops the entire
+selection. Use a separate copy of
 each frame XML file. The loader refuses multiple hard links even when
 both names are inside the database. Check the local export, its links,
 and read permissions. Keep the directory stable during loading.

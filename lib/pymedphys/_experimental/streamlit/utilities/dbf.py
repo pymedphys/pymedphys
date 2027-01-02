@@ -1,3 +1,5 @@
+import struct
+
 from pymedphys._imports import dbfread
 
 
@@ -12,5 +14,5 @@ def get_dbf_table(path):
         raise PermissionError("Cannot access DBF table") from None
     except OSError:
         raise OSError("Cannot open DBF table") from None
-    except (ValueError, LookupError):
+    except (ValueError, LookupError, struct.error):
         raise ValueError("Invalid DBF table header") from None

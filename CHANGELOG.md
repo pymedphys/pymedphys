@@ -758,13 +758,17 @@ stored as zeros count towards the mean.
   a `ValueError` that omits the filename and contents. Exactly 16 MiB
   goes to the parser. Check the export size and XML encoding locally.
   This PyMedPhys limit applies to each raw document. An empty sequence
-  still leaves the frame's JPG path missing. Verify the earlier series
+  still leaves the frame's JPG path missing. A document that names another
+  series now stops the selection. Earlier versions gave its frames to that
+  series, or dropped them, without a message. Verify the earlier series
   and image selection before reusing an alignment if identifiers
-  contained path separators or links led outside the export.
+  contained path separators, links led outside the export, or a frame
+  document was copied between series.
   [PR #2782](https://github.com/pymedphys/pymedphys/pull/2782),
   [PR #2783](https://github.com/pymedphys/pymedphys/pull/2783)
 - **iView table lookups.** The experimental DBF reader now opens
-  headers afresh on each call. A missing table raises `FileNotFoundError`
+  headers afresh on each call. Its cache could fail on a valid table with
+  the package versions in this release. A missing table raises `FileNotFoundError`
   without the source path. Check the configured directory and table
   name. The Explorer's file lists and the alignment utility's parsed
   tables still have separate caches within each session. Handle
