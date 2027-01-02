@@ -204,6 +204,14 @@ scale of individual changes.**
   including the messages that delimit the delivery. Only the latest 256
   messages per linac are kept. See "iCOM fields 10 bytes long" below.
   [PR #2826](https://github.com/pymedphys/pymedphys/pull/2826)
+- **iView and iCOM alignments.** If you aligned images from an export
+  without `FRAME.DBF`, check that each frame belongs to its series. Frames
+  could be listed under two series, given to the wrong one, or dropped if
+  two selected series shared a DICOM UID or a `_Frame.xml` was copied
+  between series. Repeat the alignment from an export where each series has
+  its own UID and frame document.
+  [PR #2782](https://github.com/pymedphys/pymedphys/pull/2782),
+  [PR #2897](https://github.com/pymedphys/pymedphys/pull/2897)
 - **Pinnacle.** Re-export CT, RT Dose, and RT Structure Set together.
   Check the prescription point, the first and last planes, and referenced
   CT instances against original images. Recheck unequal spacing,
@@ -954,14 +962,14 @@ stored as zeros count towards the mean.
   a `ValueError` that omits the filename and contents. Exactly 16 MiB
   goes to the parser. Check the export size and XML encoding locally.
   This PyMedPhys limit applies to each raw document. An empty sequence
-  still leaves the frame's JPG path missing. A document that names another
-  series now stops the selection. Earlier versions gave its frames to that
-  series, or dropped them, without a message. So do two selected series with
-  the same DICOM UID. Two of them with one frame each gave four rows, with
-  each frame under both series. Verify the earlier series
-  and image selection before reusing an alignment if identifiers
-  contained path separators, links led outside the export, or a frame
-  document was copied between series.
+  still leaves the frame's JPG path missing. The selection now also stops
+  if a document names a different series from the one that lists it, or if
+  two selected series share a DICOM UID. Before, the misnamed document's
+  frames went to the series that it names, or were dropped, and each frame of
+  two series with one UID was listed under both of them. Neither gave a
+  message. Verify the earlier series and image selection before reusing an
+  alignment if identifiers contained path separators or were repeated, links
+  led outside the export, or a frame document was copied between series.
   [PR #2782](https://github.com/pymedphys/pymedphys/pull/2782),
   [PR #2783](https://github.com/pymedphys/pymedphys/pull/2783)
 - **iView table lookups.** The experimental DBF reader now opens
