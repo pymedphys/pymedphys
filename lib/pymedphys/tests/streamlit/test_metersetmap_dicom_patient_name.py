@@ -339,6 +339,8 @@ def test_a_letter_and_its_accent_need_one_font():
     with matplotlib.rc_context({"font.family": both}):
         assert _fonts_can_show(f"a{accent}の", fallback=True)
         assert not _fonts_can_show(f"の{accent}", fallback=True)
+        # An accent that starts a line has no letter to join.
+        assert _fonts_can_show(f"の\n{accent}", fallback=True)
 
 
 @pytest.mark.filterwarnings("error:Glyph .* missing from font")
@@ -392,6 +394,8 @@ def test_report_label_can_hold_its_accent_separately(tmp_path, monkeypatch, font
         ("\uf900", {"\uf900"}),
         ("e\u0341", {"e\u0341"}),
         ("I\u0344", {"I\u0344"}),
+        # So does a letter whose accents aren't in the standard order.
+        ("\u1f80\u0342", {"\u1f80\u0342"}),
     ],
 )
 def test_spellings_that_matplotlib_can_draw(group, spellings):

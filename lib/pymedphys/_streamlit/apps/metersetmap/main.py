@@ -592,8 +592,10 @@ def _fonts_can_show(text, *, fallback) -> bool:
     fonts = [font_manager.get_font(path) for path in paths]
     # Matplotlib draws a letter and its accents together, from one font.
     groups: list[str] = []
-    for character in text.replace("\n", ""):
-        if groups and unicodedata.category(character).startswith("M"):
+    for character in text:
+        if character == "\n":
+            groups.append("")
+        elif groups and unicodedata.category(character).startswith("M"):
             groups[-1] += character
         else:
             groups.append(character)
@@ -613,14 +615,17 @@ def _drawn_spellings(group: str) -> set[str]:
     From version 3.11, Matplotlib draws "o" and a separate acute accent with a
     font's "ó" where the font lacks the accent, and the other way round.
     """
-    decomposed = unicodedata.normalize("NFD", group)
+    each = [unicodedata.normalize("NFD", character) for character in group]
+    decomposed = "".join(each)
     # Matplotlib doesn't always exchange a character that stands for one other,
     # which can look different, or an accent that stands for others.
     fixed = any(
-        character != (parts := unicodedata.normalize("NFD", character))
+        character != parts
         and (len(parts) == 1 or unicodedata.category(character).startswith("M"))
-        for character in group
+        for character, parts in zip(group, each)
     )
+    # Nor does it always reorder accents that aren't in the standard order.
+    fixed = fixed or decomposed != unicodedata.normalize("NFD", group)
     if fixed or not hasattr(matplotlib.ft2font, "__libraqm_version__"):
         return {group}
     return {group} | {
