@@ -234,15 +234,16 @@ class DicomListener(DicomConnectBase):
         meta.ImplementationVersionName = pynetdicom.PYNETDICOM_IMPLEMENTATION_VERSION
         # The encoding given here must match the transfer syntax: save_as
         # refuses to convert between little and big endian.
+        # Elements that haven't been decoded are taken as they are. Assigning
+        # a private one to another dataset would decode it.
         file_ds = pydicom.FileDataset(
             filepath,
-            {},
+            {tag: received.get_item(tag) for tag in received.keys()},
             file_meta=meta,
             preamble=b"\0" * 128,
             is_implicit_VR=transfer_syntax.is_implicit_VR,
             is_little_endian=transfer_syntax.is_little_endian,
         )
-        file_ds.update(received)
         # Write undecoded elements as they arrived. Encoding them again would
         # replace any text that the character set can't decode.
         file_ds.set_original_encoding(

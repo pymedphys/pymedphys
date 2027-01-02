@@ -38,6 +38,13 @@ When pydicom's dataset JSON matches, the listener checks the stored media
 storage SOP class and instance UIDs. It refuses the transfer if either is
 missing or inconsistent. Check the stored file before retrying.
 
+The listener writes each value that it hasn't decoded as it arrived. It
+still writes its own file header, and can change padding or the order of
+elements, so the file isn't a copy of the whole byte stream. It decodes
+values to compare an object with a stored one. Text that its character set
+can't decode is never treated as a match. Decimal strings that differ only
+beyond double precision, in about the sixteenth digit, are.
+
 The listener keeps one copy when the datasets match and both transfer
 syntaxes use the same known native byte order. For example, a retransmission
 with explicit VR can keep the original implicit VR little-endian file.
@@ -65,9 +72,9 @@ keep track of the order of your input files. A status other than
 ``0x0000`` is a warning. Use ``--verbose`` before ``dicom`` to see
 successful transfers too. A file that isn't DICOM is identified by its
 position. Any other error ends the command and is reported by its type
-alone. The listener refuses an object that lacks an identifier it needs, or
-has one that it can't decode, with status ``0xC211``. It stores other values
-as they arrive and doesn't check them.
+alone. The listener refuses an object that lacks an identifier it needs, with
+status ``0xC211``. It stores a malformed value as it arrived, and can refuse
+to compare a repeat of that object with the stored one.
 
 The ``dicom send`` and ``dicom listen`` commands leave an object's
 identifiers and other values out of their own messages, and out of those
