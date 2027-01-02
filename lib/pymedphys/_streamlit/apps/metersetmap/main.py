@@ -317,7 +317,8 @@ def _render_safely(render, *args, **kwargs):
     # Raise outside the handler so the original exception is not chained.
     raise RuntimeError(
         "Unable to render the comparison report. A patient ID, name, or plan "
-        "label might be too long for it, or use a character the font lacks."
+        "label might be too long for it, or use a character or an accent that "
+        "its fonts can't draw."
     )
 
 
@@ -573,29 +574,30 @@ def stop_unless_deliveries_loaded(reference_results, evaluation_results):
 def _report_headers(reference, evaluation) -> tuple[str, str | None]:
     """Keep the reference ID and both plan labels in every header."""
 
-    def header(name=None):
-        name_line = "" if name is None else f"Patient Name: {name}\n"
-        return _report_text.drawn_text(
-            f"Patient ID: {reference['patient_id']}\n"
-            f"{name_line}"
-            f"Reference: {reference['identifier']}\n"
-            f"Evaluation: {evaluation['identifier']}"
-        )
-
+    patient = _report_text.drawn_text(
+        f"Patient ID: {reference['patient_id']}\n", fallback=True
+    )
+    plans = _report_text.drawn_text(
+        f"Reference: {reference['identifier']}\nEvaluation: {evaluation['identifier']}",
+        fallback=True,
+    )
     # The report must show these in full, so refuse it otherwise.
-    if not _report_text.fonts_can_show(header(), fallback=True):
-        raise ValueError("The report's fonts lack a character.")
+    if patient is None or plans is None:
+        raise ValueError("The report's fonts can't draw a character.")
 
     if reference.get("patient_name") is None:
-        return header(), None
+        return f"{patient}{plans}", None
 
     # Font coverage depends on the displayed label, regardless of which
     # input supplied it. Only the DICOM reader interprets name groups.
-    name = str(reference["patient_name"])
-    if not _report_text.fonts_can_show(name, fallback=False):
-        return header("(name unavailable in report font)"), None
-
-    return header(name), header("(name too long for report)")
+    name = _report_text.drawn_text(str(reference["patient_name"]), fallback=False)
+    unavailable, too_long = (
+        f"{patient}Patient Name: ({reason})\n{plans}"
+        for reason in ("name unavailable in report font", "name too long for report")
+    )
+    if name is None:
+        return unavailable, None
+    return f"{patient}Patient Name: {name}\n{plans}", too_long
 
 
 def _save_reports(fig, images, staged_pdf):
