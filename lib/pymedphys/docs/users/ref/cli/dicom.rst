@@ -41,8 +41,10 @@ missing or inconsistent. Check the stored file before retrying.
 The listener writes each value that it hasn't decoded as it arrived. It
 still writes its own file header, and can change padding or the order of
 elements, so the file isn't a copy of the whole byte stream. It decodes
-values to compare an object with a stored one. Text that its character set
-can't decode is never treated as a match. Decimal strings that differ only
+values to compare an object with a stored one. If the character set can't
+decode some text, the two objects never match, even if they are identical.
+Values that pydicom keeps as bytes, such as private ones that it doesn't
+recognise, match if their bytes do. Decimal strings that differ only
 beyond double precision, in about the sixteenth digit, are.
 
 The listener keeps one copy when the datasets match and both transfer

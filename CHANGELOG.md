@@ -1427,8 +1427,9 @@ and a [reproducible two-hour workflow](https://docs.pymedphys.com/en/latest/cont
   different doses.
   Recheck affected receipts against the originals. The listener now
   retains the second object as a conflict. It does the same when a dataset
-  has text that its character set can't decode, because two different texts
-  could look the same. Check for reused instance UIDs
+  has decoded text with characters that its character set lacks, because two
+  different texts could look the same. Values kept as bytes are compared as
+  bytes. Check for reused instance UIDs
   across destinations separately. It refuses a duplicate if the file's media
   storage SOP class or instance UID is missing or inconsistent.
   Inspect the `orphan` directory before retrying a conflict. Each retry
