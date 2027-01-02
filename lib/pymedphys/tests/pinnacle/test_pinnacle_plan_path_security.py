@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Matthew Jennings
+# Copyright (C) 2026-2027 Matthew Jennings
 # Copyright (C) 2026 Jeffrey D. Cooney
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -94,7 +94,8 @@ def _write_patient_file(tmp_path, *identifiers):
     )
     (tmp_path / "Patient").write_text(
         'LastName = "Synthetic";\nFirstName = "Example";\nMiddleName = "";\n'
-        f'DateOfBirth = "2000-01-01";\nPlanList ={{\n{plans}}};\n',
+        'DateOfBirth = "2000-01-01";\nImageSetList = [];\n'
+        f"PlanList ={{\n{plans}}};\n",
         encoding="latin-1",
     )
     with pytest.warns(UserWarning, match="research purposes only"):
@@ -123,6 +124,36 @@ def test_folder_uses_the_identifier_as_the_patient_file_writes_it(
     else:
         assert export.plans == [None, None]
         assert paths == [str(tmp_path / "Plan_7"), str(tmp_path / f"Plan_{folder}")]
+
+
+@pytest.mark.parametrize(
+    "written, identifier",
+    [
+        # Ordinary whole numbers stay integers, as in 0.41.0.
+        ("0", 0),
+        ("12", 12),
+        ("12 ", 12),
+        ('"12"', "12"),
+        # YAML would read each of these as a different value.
+        ("010", "010"),
+        ("+1", "+1"),
+        ("1_0", "1_0"),
+        ("0x10", "0x10"),
+        ("1e3", "1e3"),
+        ("true", "true"),
+        ("null", "null"),
+        ("2001-01-01", "2001-01-01"),
+        ("A'1", "A'1"),
+    ],
+)
+def test_identifier_type_and_text_reach_python_callers(tmp_path, written, identifier):
+    export = _write_patient_file(tmp_path, written)
+    (listed,) = export.patient_info["PlanList"]
+    (plan,) = export.plans
+    for value in (listed["PlanID"], plan.plan_info["PlanID"]):
+        assert value == identifier
+        assert type(value) is type(identifier)
+    assert plan.path == str(tmp_path / f"Plan_{identifier}")
 
 
 @pytest.mark.parametrize("identifiers", [("1.", "2"), ("[1]/x", "2"), ("3", '"3"')])

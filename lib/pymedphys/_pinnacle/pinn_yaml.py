@@ -123,10 +123,11 @@ def convert_to_yaml(data):
         # Remove semicolons at end of lines
         line = re.sub(";$", "", line)
 
-        # A plan's folder is named by its identifier as written. Unquoted, YAML
-        # would read 010 as the number 8 and 1. as 1.0.
+        # A plan's folder is named by its identifier as written. YAML would
+        # read 010 as the number 8 and 1. as 1.0, so quote any unquoted
+        # identifier except an ordinary whole number, which stays an integer.
         line = re.sub(
-            r"^(\s*(?:- )?PlanID\s+:\s+)([^\s\"'].*?)\s*$",
+            r"^(\s*(?:- )?PlanID\s+:\s+)(?!(?:0|[1-9][0-9]*)\s*$)([^\s\"'].*?)\s*$",
             lambda match: f"{match[1]}{_quote(match[2])}\n",
             line,
         )

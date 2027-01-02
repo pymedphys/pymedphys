@@ -186,8 +186,8 @@ class PinnacleExport:
                 plan_id = "" if raw_id is None else str(raw_id)
                 invalid_characters = {"/", "\\", ":", "*", "?", '"', "<", ">", "|"}
                 if (
-                    # The reader keeps identifiers as text. Pinnacle writes
-                    # whole numbers counted from 0.
+                    # Pinnacle writes whole numbers counted from 0. The reader
+                    # keeps any other unquoted spelling as text.
                     isinstance(raw_id, bool)
                     or not isinstance(raw_id, (int, str))
                     or not plan_id

@@ -723,8 +723,10 @@ stored as zeros count towards the mean.
   identifier before loading any plans. Invalid names, including names
   ending in a space or period, duplicate identifiers, and linked
   `Plan_<id>` directories can stop processing. The folder name keeps the
-  identifier exactly as the patient file writes it. Use a complete, trusted copy with ordinary plan
-  directories. If an earlier export used an unexpected folder, verify
+  identifier exactly as the patient file writes it. An ordinary whole
+  number is still an integer in `plan_info["PlanID"]`. Another unquoted
+  spelling, such as `010`, is now text. Use a complete, trusted copy with
+  ordinary plan directories. If an earlier export used an unexpected folder, verify
   the selected plan against the original before reusing it.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804)
 - `pymedphys.trf.read` and `pymedphys trf to-csv` return the recorded couch

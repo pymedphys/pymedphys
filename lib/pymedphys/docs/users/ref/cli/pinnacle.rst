@@ -17,7 +17,9 @@ an unsafe filename character, a trailing period or space, a duplicate
 identifier (ignoring case), or a linked plan directory can stop the
 command with a ``ValueError``. The folder name uses the identifier exactly
 as the ``Patient`` file writes it. Pinnacle 16.0 exports number their plans
-0, 1, 2, and so on. Use ordinary
+0, 1, 2, and so on, and Python reads these as integers, as before. Any other
+unquoted spelling, such as ``010`` or ``true``, is kept as text and names a
+folder spelled the same way. Use ordinary
 ``Plan_<id>`` directories and keep the export unchanged while reading it.
 The check covers selecting the plan folder. Use a trusted export without
 linked data files inside it. If the layout is uncertain, obtain a fresh
