@@ -104,8 +104,10 @@ scale of individual changes.**
   TRF recording from the selection without a message if its file was moved
   or deleted before the calculation, leaving a comparison with fewer
   monitor units. Check the recordings and total on earlier reports.
-  MetersetMap now clears the selection and asks you to choose again.
-  [PR #2899](https://github.com/pymedphys/pymedphys/pull/2899)
+  MetersetMap now clears the selection and asks you to choose again. It
+  does the same if a selected Mosaiq field is no longer listed.
+  [PR #2899](https://github.com/pymedphys/pymedphys/pull/2899),
+  [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)
 - **TRF couch angles.** Decode the original logfiles again if you used
   isocentric table angles from `pymedphys.trf.read` or `pymedphys trf to-csv`
   in v0.40.0 or v0.41.0. A recorded 359° could appear as 358°. Regenerate

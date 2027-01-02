@@ -16,53 +16,56 @@
 from pymedphys._imports import streamlit as st
 
 
-def select_recordings(label, timestamps, *, patient_id, key):
-    """Choose delivery recordings without losing part of a selection.
+def select_deliveries(label, available, *, patient_id, key, select_only=True):
+    """Choose deliveries without losing part of a selection.
 
-    The available recordings are found again on every rerun. Streamlit drops
+    The available deliveries are found again on every rerun. Streamlit drops
     a selected option that is no longer available without saying so, which
     would leave fewer monitor units in the comparison. The selection is
     therefore also kept outside the widget, per patient and per ``key``. If
-    any selected recording has gone, the widget is emptied and an error is
-    shown until the user changes the selection. A recording that is the only
-    one available starts selected.
+    any selected delivery has gone, the widget is emptied and an error is
+    shown until the user changes the selection.
 
     Parameters
     ----------
     label : str
         The widget label.
-    timestamps : sequence of str
-        The recordings that are available now.
+    available : sequence of str or int
+        The timestamps or field identifiers that are available now.
     patient_id : str
-        The patient that the recordings belong to.
+        The patient that the deliveries belong to.
     key : str
         The widget key, which differs between the reference and evaluation.
+    select_only : bool, optional
+        Start with a delivery selected if it is the only one available.
 
     Returns
     -------
-    list of str
-        The selected timestamps. Empty if a selected recording has gone.
+    list
+        The selected items. Empty if a selected delivery has gone.
     """
     intended = st.session_state.setdefault(f"{key}_intended", {})
 
     def confirm_selection():
         intended[patient_id] = list(st.session_state[key])
 
-    missing = [item for item in intended.get(patient_id, ()) if item not in timestamps]
+    missing = [item for item in intended.get(patient_id, ()) if item not in available]
     if missing:
         st.session_state[key] = []
         st.error(
             f"{len(missing)} of the {len(intended[patient_id])} selected "
-            "recordings can no longer be found, so the whole selection was "
-            "cleared. Restore the missing recording, or choose another complete "
+            "deliveries can no longer be found, so the whole selection was "
+            "cleared. Restore the missing delivery, or choose another complete "
             "record of the fraction, then select every part again."
         )
 
     selected = st.multiselect(
         label,
-        timestamps,
+        available,
         # Streamlit warns about a default beside a value set just above.
-        default=timestamps if len(timestamps) == 1 and not missing else None,
+        default=(
+            available if select_only and len(available) == 1 and not missing else None
+        ),
         key=key,
         on_change=confirm_selection,
     )

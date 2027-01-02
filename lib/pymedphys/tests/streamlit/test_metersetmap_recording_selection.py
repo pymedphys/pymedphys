@@ -27,7 +27,7 @@ from pymedphys._streamlit.apps.metersetmap import _utilities
 
 for side in ("reference", "evaluation"):
     available = st.session_state[side]
-    selected = _utilities.select_recordings(
+    selected = _utilities.select_deliveries(
         side,
         available,
         patient_id=st.session_state["patient"],
@@ -112,6 +112,49 @@ def test_each_patient_keeps_their_own_selection(load):
     app.run()
     assert not app.error
     assert app.markdown.values[0] == "reference: 0"
+
+
+MOSAIQ_APP = """
+import pandas as pd
+import streamlit as st
+from pymedphys._streamlit.apps.metersetmap import _deliveries, _mosaiq
+
+fields = st.session_state["fields"]
+_mosaiq.get_patient_name = lambda *_: "SYNTHETIC"
+_mosaiq.get_patient_fields = lambda *_: pd.DataFrame(
+    {"field_id": list(fields), "monitor_units": list(fields.values())}
+)
+_deliveries.cached_deliveries_loading = lambda items, _: [
+    fields[field_id] for _, field_id in items
+]
+results = _mosaiq._select_fields(None, "site", "SYNTHETIC", "reference")
+st.success(f"{sum(results['deliveries'])} MU")
+"""
+
+
+def test_mosaiq_field_that_disappears_clears_the_selection(load, monkeypatch):
+    from pymedphys._streamlit.apps.metersetmap import _deliveries, _mosaiq
+
+    # The app script replaces these for the synthetic database.
+    for name in ("get_patient_name", "get_patient_fields"):
+        monkeypatch.setattr(_mosaiq, name, getattr(_mosaiq, name))
+    monkeypatch.setattr(
+        _deliveries,
+        "cached_deliveries_loading",
+        _deliveries.cached_deliveries_loading,
+    )
+    app = load(MOSAIQ_APP, fields={101: 10})
+    assert app.success.values == ["0 MU"]
+    app.session_state["fields"] = {101: 10, 102: 5}
+    app.run()
+    app.multiselect[0].set_value([101, 102]).run()
+    assert app.success.values == ["15 MU"]
+
+    # Mosaiq now reports no monitor units for one selected field.
+    app.session_state["fields"] = {101: 10, 102: 0}
+    app.run()
+    assert app.success.values == ["0 MU"]
+    assert "1 of the 2 selected" in app.error.values[0]
 
 
 def test_run_calculation_stops_when_a_selected_recording_has_gone(tmp_path, load):

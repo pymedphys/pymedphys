@@ -181,7 +181,7 @@ def icom_input_method(
 
     timestamps = sorted(timestamps, reverse=True)
 
-    selected_icom_deliveries = _utilities.select_recordings(
+    selected_icom_deliveries = _utilities.select_deliveries(
         "Select iCOM delivery timestamp(s)",
         timestamps,
         patient_id=patient_id,

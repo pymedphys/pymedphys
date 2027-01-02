@@ -192,8 +192,9 @@ monitor units against the source.
 
 If a selected iCOM or TRF recording is moved or deleted before the
 comparison runs, MetersetMap clears the whole selection and shows an
-error. Restore the recording or choose another complete record, then
-select every part again.
+error. It does the same if a selected Mosaiq field is no longer listed
+with monitor units. Restore the recording or choose another complete
+record, then select every part again.
 
 The iCOM listener writes each file as a single XZ stream. Files joined
 from separately compressed parts can hold several streams with padding

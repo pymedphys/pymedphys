@@ -220,7 +220,7 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
                 )
             return {"patient_id": patient_id}
 
-        selected_trf_deliveries = _utilities.select_recordings(
+        selected_trf_deliveries = _utilities.select_deliveries(
             "Select TRF delivery timestamp(s)",
             timestamps,
             patient_id=patient_id,

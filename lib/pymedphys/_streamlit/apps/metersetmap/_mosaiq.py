@@ -16,7 +16,7 @@ from pymedphys._imports import streamlit as st
 
 import pymedphys._mosaiq.credentials as _pp_msq_credentials
 from pymedphys._mosaiq import helpers as msq_helpers
-from pymedphys._streamlit.apps.metersetmap import _config, _deliveries
+from pymedphys._streamlit.apps.metersetmap import _config, _deliveries, _utilities
 from pymedphys._streamlit.utilities import misc as st_misc
 from pymedphys._streamlit.utilities import mosaiq as st_mosaiq
 
@@ -79,8 +79,12 @@ def _select_fields(connection, mosaiq_site, patient_id, key_namespace):
     field_ids = patient_fields["field_id"]
     field_ids = field_ids.values.tolist()
 
-    selected_field_ids = st.multiselect(
-        "Select Mosaiq field id(s)", field_ids, key=f"{key_namespace}_mosaiq_field_id"
+    selected_field_ids = _utilities.select_deliveries(
+        "Select Mosaiq field id(s)",
+        field_ids,
+        patient_id=patient_id,
+        key=f"{key_namespace}_mosaiq_field_id",
+        select_only=False,
     )
 
     connection_and_field_ids = [

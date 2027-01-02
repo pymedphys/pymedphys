@@ -24,7 +24,12 @@ from pymedphys._imports import pandas as pd
 from pymedphys._imports import pytest
 
 from pymedphys._mosaiq import credentials
-from pymedphys._streamlit.apps.metersetmap import _config, _deliveries, _mosaiq
+from pymedphys._streamlit.apps.metersetmap import (
+    _config,
+    _deliveries,
+    _mosaiq,
+    _utilities,
+)
 
 pytest.importorskip("streamlit")
 
@@ -112,6 +117,11 @@ def test_overlapping_requests_read_and_close_their_own_connections(monkeypatch):
     monkeypatch.setattr(_mosaiq.msq_helpers, "get_patient_name", name)
     monkeypatch.setattr(_mosaiq.msq_helpers, "get_patient_fields", fields)
     monkeypatch.setattr(_deliveries, "delivery_from_mosaiq", load)
+    monkeypatch.setattr(
+        _mosaiq._utilities,
+        "select_deliveries",
+        lambda _label, available, **_: available,
+    )
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         jobs = [pool.submit(_mosaiq.mosaiq_input_method, {}, "test") for _ in range(2)]
