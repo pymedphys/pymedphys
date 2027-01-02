@@ -315,7 +315,10 @@ def _render_safely(render, *args, **kwargs):
         pass
 
     # Raise outside the handler so the original exception is not chained.
-    raise RuntimeError("Unable to render the comparison report.")
+    raise RuntimeError(
+        "Unable to render the comparison report. A patient ID, name, or plan "
+        "label might be too long for it, or use a character the font lacks."
+    )
 
 
 def _fit_report_header(axis, header_text, short_header):
