@@ -19,6 +19,7 @@
 import hashlib
 import io
 import os
+import re
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -246,26 +247,26 @@ def test_to_csv_names_each_refused_file_and_converts_the_rest(
     complete = _two_samples(15)
     for name, contents in (("a", complete), ("b", complete[:-28]), ("c", complete)):
         (tmp_path / f"{name}.trf").write_bytes(contents)
-    args = SimpleNamespace(filepaths=[str(tmp_path / f"{name}.trf") for name in "abc"])
+    # The table of this one can't be written.
+    (tmp_path / "d.trf").write_bytes(complete)
+    (tmp_path / "d_table.csv").mkdir()
+    args = SimpleNamespace(filepaths=[str(tmp_path / "*.trf")])
 
     monkeypatch.delenv("PYMEDPHYS_REDACT_TRF_PATHS", raising=False)
     with pytest.raises(SystemExit) as caught:
         trf2csv_cli(args)
     assert caught.value.code == 1
-    assert sorted(path.stem[0] for path in tmp_path.glob("*.csv")) == [
-        "a",
-        "a",
-        "c",
-        "c",
-    ]
+    written = [path.stem[0] for path in tmp_path.glob("*.csv") if path.is_file()]
+    assert sorted(written) == ["a", "a", "c", "c"]
     assert f"Could not convert {tmp_path / 'b.trf'}: The TRF logfile is" in caplog.text
-    assert "1 of 3 TRF files were not converted." in caplog.text
+    assert "2 of 4 TRF files were not converted." in caplog.text
 
     caplog.clear()
     monkeypatch.setenv("PYMEDPHYS_REDACT_TRF_PATHS", "1")
     with pytest.raises(SystemExit):
         trf2csv_cli(args)
-    assert "Could not convert TRF file 2: " in caplog.text
+    assert "Could not convert TRF file 2: The TRF logfile is" in caplog.text
+    assert re.search(r"Could not convert TRF file 4: \w+Error\n", caplog.text)
     assert str(tmp_path) not in caplog.text
 
 

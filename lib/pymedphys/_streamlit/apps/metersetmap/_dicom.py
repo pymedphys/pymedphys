@@ -116,7 +116,7 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
             if dcm is not None:
                 dicom_plans[path.name] = dcm
 
-        dicom_plan_options = list(dicom_plans.keys())
+        dicom_plan_options = sorted(dicom_plans)
 
         if not dicom_plan_options:
             if not patient_id:
@@ -129,18 +129,15 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
             )
             return {"patient_id": patient_id}
 
-        if len(dicom_plan_options) == 1:
-            selected_plan = dicom_plan_options[0]
-        else:
-            plan_key = f"{key_namespace}_select_monaco_export_plan"
-            st_misc.follow_default(
-                plan_key,
-                dicom_plan_options[0],
-                basis=(str(monaco_export_directory), patient_id),
-            )
-            selected_plan = st.radio(
-                "Select DICOM Plan", dicom_plan_options, key=plan_key
-            )
+        selected_plan = st_misc.keep_choice(
+            "Select DICOM Plan",
+            dicom_plan_options,
+            key=f"{key_namespace}_select_monaco_export_plan",
+            basis=(str(monaco_export_directory), patient_id),
+            noun="DICOM plan",
+        )
+        if selected_plan is None:
+            return {"patient_id": patient_id}
 
         st.write(f"DICOM file being used: `{selected_plan}`")
 
@@ -166,7 +163,7 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
         )
     except AttributeError:
         st.write(_exceptions.WrongFileType("Does not appear to be a photon DICOM plan"))
-        return {}
+        return {"patient_id": patient_id}
     except ValueError as e:
         st.warning(
             """While extracting the delivery information out of the
@@ -179,7 +176,7 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
 
     if not deliveries_all_fractions:
         st.warning("No treatment deliveries were found in the uploaded plan.")
-        return {}
+        return {"patient_id": patient_id}
 
     fraction_groups = list(deliveries_all_fractions.keys())
     if len(fraction_groups) == 1:
@@ -195,17 +192,15 @@ def dicom_input_method(  # pylint: disable = too-many-return-statements
             )
 
         fraction_group_options = list(fraction_group_choices)
-        fraction_group_key = f"{key_namespace}_dicom_perscription_chooser"
-        st_misc.follow_default(
-            fraction_group_key,
-            fraction_group_options[0],
-            basis=str(dicom_plan.get("SOPInstanceUID")),
-        )
-        fraction_group_selection = st.radio(
+        fraction_group_selection = st_misc.keep_choice(
             "Select relevant perscription",
             fraction_group_options,
-            key=fraction_group_key,
+            key=f"{key_namespace}_dicom_perscription_chooser",
+            basis=str(dicom_plan.get("SOPInstanceUID")),
+            noun="prescription",
         )
+        if fraction_group_selection is None:
+            return {"patient_id": patient_id}
 
         fraction_group_number = fraction_group_choices[fraction_group_selection]
         delivery = deliveries_all_fractions[fraction_group_number]

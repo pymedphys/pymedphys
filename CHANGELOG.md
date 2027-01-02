@@ -129,7 +129,8 @@ scale of individual changes.**
   MetersetMap now keeps each patient's selection. If a selected file has
   gone, or a selected Mosaiq field is no longer listed, it clears the
   selection and asks you to choose again. It does the same for a Monaco
-  plan, where 0.41.0 selected the newest one instead. It also warns when the
+  plan, or a DICOM plan in the Monaco export folder, where 0.41.0 selected
+  another one instead. It also warns when the
   reference and the evaluation have different patient IDs.
   [PR #2899](https://github.com/pymedphys/pymedphys/pull/2899),
   [PR #2911](https://github.com/pymedphys/pymedphys/pull/2911)

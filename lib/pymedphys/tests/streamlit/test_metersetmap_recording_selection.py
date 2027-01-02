@@ -24,6 +24,8 @@ from pymedphys._imports import pytest
 from pymedphys._streamlit.apps.metersetmap import _utilities
 from pymedphys.tests.icom.test_patients import _delivery_point
 
+from .test_metersetmap import open_field_plan
+
 SELECTION_APP = """
 import streamlit as st
 from pymedphys._streamlit.apps.metersetmap import _utilities
@@ -547,12 +549,18 @@ import streamlit as st
 from pymedphys._streamlit.utilities import misc
 
 options = st.session_state["options"]
-misc.follow_default("plan", options[0], basis=st.session_state["patient"])
-st.radio("Plan", options, key="plan")
+choice = None
+if options:
+    choice = misc.keep_choice(
+        "Plan", options, key="plan", basis=st.session_state["patient"], noun="plan"
+    )
+new_default = misc.take_new_default()
+if st.button("Run Calculation"):
+    st.success("Check again" if new_default else f"Compared {choice}")
 """
 
 
-def test_a_plan_choice_is_kept_for_one_patient_only(load):
+def test_a_choice_is_kept_for_one_patient_only(load):
     app = load(CHOICE_APP, options=["old", "older"], patient="PATA")
     app.radio[0].set_value("older").run()
 
@@ -561,6 +569,76 @@ def test_a_plan_choice_is_kept_for_one_patient_only(load):
     app.run()
     assert app.radio[0].value == "older"
 
+    # A patient that arrives with a click starts with a plan not yet seen.
     app.session_state["patient"] = "PATB"
-    app.run()
+    app.button[0].click().run()
     assert app.radio[0].value == "new"
+    assert app.success.values == ["Check again"]
+    app.button[0].click().run()
+    assert app.success.values == ["Compared new"]
+
+
+def test_a_choice_that_goes_is_not_replaced(load):
+    app = load(CHOICE_APP, options=["a", "b"], patient="PATA")
+    app.radio[0].set_value("b").run()
+
+    # A network folder can list nothing for a moment.
+    app.session_state["options"] = []
+    app.run()
+    app.session_state["options"] = ["a", "b"]
+    app.button[0].click().run()
+    assert app.success.values == ["Compared b"]
+
+    app.session_state["options"] = ["a"]
+    app.button[0].click().run()
+    assert app.success.values == ["Compared None"]
+    (message,) = app.error.values
+    assert "no longer available" in message
+
+    # Its return doesn't choose it again. Only the user does.
+    app.session_state["options"] = ["a", "b"]
+    app.run()
+    assert app.radio[0].value is None and app.error
+    app.radio[0].set_value("a").run()
+    app.button[0].click().run()
+    assert app.success.values == ["Compared a"]
+    assert not app.error
+
+
+DICOM_APP = """
+import pathlib
+import streamlit as st
+from pymedphys._streamlit.apps.metersetmap import _dicom
+
+root = pathlib.Path(st.session_state["root"])
+site = {"name": "one", "monaco": {"focaldata": str(root), "clinic": "one"}}
+st.session_state["result"] = _dicom.dicom_input_method(
+    {"site": [site]}, patient_id="SYNTHETIC", key_namespace="reference", site="one"
+)
+"""
+
+
+def test_a_dicom_plan_that_goes_is_not_replaced(load, monkeypatch, tmp_path):
+    config = importlib.import_module("pymedphys._streamlit.apps.metersetmap._config")
+    monkeypatch.setattr(
+        config, "get_dicom_export_locations", lambda _: {"one": tmp_path}
+    )
+    paths = [tmp_path / f"SYNTHETIC_{name}.dcm" for name in "ab"]
+    for path in paths:
+        path.write_bytes(open_field_plan())
+    app = load(
+        DICOM_APP,
+        root=str(tmp_path),
+        reference_dicom_file_import_method="Search Monaco file export location",
+    )
+    assert app.session_state["result"]["data_paths"] == [paths[0]]
+    plans = app.radio(key="reference_select_monaco_export_plan")
+    plans.set_value(paths[1].name).run()
+    assert app.session_state["result"]["data_paths"] == [paths[1]]
+
+    paths[1].unlink()
+    app.run()
+    assert not app.exception
+    assert app.session_state["result"] == {"patient_id": "SYNTHETIC"}
+    (message,) = app.error.values
+    assert "DICOM plan that was selected is no longer available" in message

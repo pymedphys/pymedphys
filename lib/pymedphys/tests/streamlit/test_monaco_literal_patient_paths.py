@@ -129,7 +129,7 @@ st.text(",".join(path.parent.name for path in selection["tel_paths"]))
         assert not app.exception
         assert app.text.values == [""]
         (message,) = app.error.values
-        assert "no longer in the patient's folder" in message
+        assert "Monaco plan that was selected is no longer available" in message
 
     choice = app.radio(key="_monaco_plans")
     choice.set_value(choice.options[0]).run()

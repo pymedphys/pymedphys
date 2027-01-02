@@ -85,16 +85,12 @@ def monaco_tel_files_picker(
         st.write(plan_selection_text)
 
     plans_key = f"{key_namespace}_monaco_plans"
-    misc.follow_default(plans_key, next(iter(plans)), basis=str(patient_directory))
-    if st.session_state[plans_key] not in plans:
-        # Streamlit would select the newest plan without saying so.
-        st.session_state[plans_key] = None
-        st.error(
-            "The Monaco plan that was selected is no longer in the patient's "
-            "folder. Check the list and select a plan again."
-        )
-    selected_monaco_plan = st.radio(
-        "Select a Monaco plan", list(plans), index=None, key=plans_key
+    selected_monaco_plan = misc.keep_choice(
+        "Select a Monaco plan",
+        list(plans),
+        key=plans_key,
+        basis=str(patient_directory),
+        noun="Monaco plan",
     )
 
     tel_paths = []

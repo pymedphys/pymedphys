@@ -131,16 +131,22 @@ def trf2csv_cli(args):
         glob_string = glob_string.replace("<[>", "[[]")
         glob_string = glob_string.replace("<]>", "[]]")
 
-        filepaths = glob(glob_string)
+        filepaths = sorted(glob(glob_string))
 
         for filepath in filepaths:
             count += 1
             try:
                 trf2csv(filepath)
-            except ValueError as error:
+            except (ValueError, LookupError, OSError) as error:
                 failed += 1
-                name = f"TRF file {count}" if _redact_progress_paths() else filepath
-                logging.error("Could not convert %s: %s", name, error)
+                redact = _redact_progress_paths()
+                name = f"TRF file {count}" if redact else filepath
+                reason = str(error)
+                if not isinstance(error, ValueError):
+                    # The message of an OSError can hold the path.
+                    detail = "" if redact else f": {error}"
+                    reason = f"{type(error).__name__}{detail}"
+                logging.error("Could not convert %s: %s", name, reason)
 
     if failed:
         logging.error("%d of %d TRF files were not converted.", failed, count)

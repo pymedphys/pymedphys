@@ -78,9 +78,9 @@ def follow_default(key, default, basis=None):
     gives it another default. The patient ID of an evaluation starts as the
     reference's, for example. Without this it would stay on the patient before
     when the reference changes, without a message. A value that the user
-    enters is kept until the basis changes again. If this replaces a different
-    value, ``take_new_default`` tells the app, as the user could have entered
-    that value in the same run.
+    enters is kept until the basis changes again. ``take_new_default`` tells
+    the app that the user may not have seen the new value, or could have entered
+    another one in the same run.
 
     Call this just before the widget, and give the widget only the key, not a
     default of its own.
@@ -99,10 +99,54 @@ def follow_default(key, default, basis=None):
     basis_key = f"{key}_chosen_for"
 
     if key not in st.session_state or st.session_state.get(basis_key) != basis:
-        if st.session_state.get(key, default) != default:
+        if st.session_state.get(key, "") != default:
             note_new_default()
         st.session_state[key] = default
     st.session_state[basis_key] = basis
+
+
+def keep_choice(label, options, *, key, basis, noun):
+    """Show a radio button that never replaces the user's choice unnoticed.
+
+    Streamlit selects the first option, without a message, if the chosen one
+    goes or the widget wasn't shown in the last run.
+
+    Parameters
+    ----------
+    label : str
+        The widget label.
+    options : list of str
+        The choices. The first is the default.
+    key : str
+        The widget key.
+    basis
+        What the choice is for, such as a patient ID. Another one starts again
+        with the default. See also ``take_new_default``.
+    noun : str
+        What the error calls a choice that is no longer available.
+
+    Returns
+    -------
+    str or None
+        The choice, or None until the user replaces one that has gone.
+    """
+    state = st.session_state.setdefault(f"{key}_confirmed", {})
+
+    def confirm_choice():
+        state["choice"] = st.session_state[key]
+
+    if "choice" not in state or state["basis"] != basis:
+        state.update(basis=basis, choice=options[0])
+        note_new_default()
+    if state["choice"] not in options:
+        state["choice"] = None
+        st.error(
+            f"The {noun} that was selected is no longer available. Check the "
+            "list and select one again."
+        )
+
+    st.session_state[key] = state["choice"]
+    return st.radio(label, options, index=None, key=key, on_change=confirm_choice)
 
 
 def site_picker(config, radio_label, default=None, key=None):
