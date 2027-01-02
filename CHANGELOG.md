@@ -1563,7 +1563,8 @@ loading errors.
   A rejected listing leaves no new series directory. Check the listing
   and retry that series in the same location. The downloader reads each
   object in 1 MiB chunks and retries incomplete HTTP transfers from the
-  beginning. Allow space for the full series on disk and use a fresh
+  beginning. A full disk or another write error stops at once with its
+  error number. Allow space for the full series on disk and use a fresh
   destination after a partial download.
   The MIDI-B answer-key tool limits TCIA index pages to 1 MiB, refuses
   symbolic links and junctions at the root and inside received packages,

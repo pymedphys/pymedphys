@@ -1,5 +1,6 @@
 """Check IDC series listings and downloads with offline responses."""
 
+import errno
 import http.client
 import importlib.util
 import io
@@ -242,7 +243,7 @@ def test_failed_stream_is_discarded_before_retry(tmp_path, monkeypatch):
     monkeypatch.setattr(IDCMODULE.time, "sleep", lambda seconds: None)
     path = tmp_path / "object.dcm"
     IDCMODULE._download_to_file(IDCMODULE.BUCKET + "file", path)
-    assert len(attempts) == 2
+    assert attempts == [IDCMODULE.BUCKET + "file"] * 2
     assert path.read_bytes() == b"valid"
 
 
@@ -260,7 +261,8 @@ def test_incomplete_http_object_is_discarded(tmp_path, monkeypatch, recover, chu
     delays = []
     replies = []
 
-    def open_object(_url, timeout):
+    def open_object(url, timeout):
+        assert url == IDCMODULE.BUCKET + "file"
         assert timeout > 0
         assert not path.exists()
         if recover and replies:
@@ -273,13 +275,13 @@ def test_incomplete_http_object_is_discarded(tmp_path, monkeypatch, recover, chu
     monkeypatch.setattr(IDCMODULE.urllib.request, "urlopen", open_object)
     monkeypatch.setattr(IDCMODULE.time, "sleep", delays.append)
     if recover:
-        IDCMODULE._download_to_file(IDCMODULE.BUCKET, path)
+        IDCMODULE._download_to_file(IDCMODULE.BUCKET + "file", path)
         assert path.read_bytes() == b"valid"
         assert delays == [2]
         assert len(replies) == 2
     else:
         with pytest.raises(OSError, match="^IDC object download failed$") as error:
-            IDCMODULE._download_to_file(IDCMODULE.BUCKET, path)
+            IDCMODULE._download_to_file(IDCMODULE.BUCKET + "file", path)
         assert error.value.__suppress_context__ and error.value.__cause__ is None
         assert delays == [2, 4, 8, 16]
         assert len(replies) == 5
@@ -299,7 +301,39 @@ def test_failed_download_preserves_existing_target(tmp_path, monkeypatch, connec
         else mock.Mock(side_effect=OSError("SYNTHETIC"))
     )
     monkeypatch.setattr(IDCMODULE.urllib.request, "urlopen", response)
-    with pytest.raises(OSError, match="^IDC object download failed$"):
+    message = "Cannot write IDC object" if connected else "^IDC object download failed$"
+    with pytest.raises(OSError, match=message):
         IDCMODULE._download_to_file(IDCMODULE.BUCKET, path)
     assert path.read_bytes() == b"original"
     assert delays == ([] if connected else [2, 4, 8, 16])
+
+
+@pytest.mark.parametrize("fails_on_close", [True, False])
+def test_full_disk_is_reported_without_a_retry(tmp_path, monkeypatch, fails_on_close):
+    path = tmp_path / "SYNTHETIC-PRIVATE.dcm"
+
+    class FullDisk(io.BytesIO):
+        def write(self, _data, /):
+            path.touch()
+            if not fails_on_close:
+                raise OSError(errno.ENOSPC, "No space left on device", str(path))
+            return 0
+
+        def close(self):
+            super().close()
+            if fails_on_close:
+                raise OSError(errno.ENOSPC, "No space left on device", str(path))
+
+    opened = mock.Mock(return_value=io.BytesIO(b"valid"))
+    sleep = mock.Mock()
+    monkeypatch.setattr(IDCMODULE.urllib.request, "urlopen", opened)
+    monkeypatch.setattr(IDCMODULE.time, "sleep", sleep)
+    monkeypatch.setattr(Path, "open", lambda *_args: FullDisk())
+    with pytest.raises(OSError, match="Cannot write IDC object") as error:
+        IDCMODULE._download_to_file(IDCMODULE.BUCKET, path)
+    assert error.value.errno == errno.ENOSPC
+    assert path.name not in str(error.value) and error.value.filename is None
+    assert error.value.__suppress_context__ and error.value.__cause__ is None
+    opened.assert_called_once()
+    sleep.assert_not_called()
+    assert not path.exists()

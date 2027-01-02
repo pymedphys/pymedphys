@@ -36,7 +36,6 @@ import concurrent.futures
 import http.client
 import pathlib
 import re
-import shutil
 import sys
 import time
 import urllib.parse
@@ -77,14 +76,27 @@ def _get(url: str, timeout: float = 120.0, *, max_bytes: int | None = None) -> b
 
 
 def _download_to_file(url: str, destination: pathlib.Path, timeout: float = 120.0):
-    """Stream an object using bounded memory, retrying from the beginning."""
+    """Stream an object using bounded memory, retrying from the beginning.
+
+    Only a failed transfer is retried. An error from the destination, such as
+    a full disk, stops at once with its error number and without the path.
+    """
     for attempt in range(_ATTEMPTS):
         created = False
+        receiving = True
         try:
             with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310
+                receiving = False
                 with destination.open("xb") as target:
                     created = True
-                    shutil.copyfileobj(response, target, length=1 << 20)
+                    while True:
+                        receiving = True
+                        chunk = response.read(1 << 20)
+                        receiving = False
+                        if not chunk:
+                            break
+                        target.write(chunk)
+                receiving = True
                 # Sized reads can reach EOF with a positive Content-Length
                 # balance, even though the last read returned no bytes.
                 if isinstance(response, http.client.HTTPResponse) and response.length:
@@ -96,7 +108,9 @@ def _download_to_file(url: str, destination: pathlib.Path, timeout: float = 120.
                     destination.unlink(missing_ok=True)
                 except OSError:
                     raise OSError("Cannot remove incomplete IDC object") from None
-            if isinstance(error, FileExistsError) or attempt == _ATTEMPTS - 1:
+            if not receiving and isinstance(error, OSError):
+                raise OSError(error.errno, "Cannot write IDC object") from None
+            if attempt == _ATTEMPTS - 1:
                 raise OSError("IDC object download failed") from None
             time.sleep(2 ** (attempt + 1))
 
