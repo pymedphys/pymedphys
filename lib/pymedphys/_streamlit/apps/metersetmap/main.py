@@ -36,7 +36,7 @@ import pymedphys
 from pymedphys._streamlit.utilities import exceptions as _exceptions
 from pymedphys._streamlit.utilities import misc as st_misc
 
-from . import _config, _dicom, _icom, _monaco, _mosaiq, _trf
+from . import _config, _dicom, _icom, _monaco, _mosaiq, _trf, _utilities
 
 # pyplot has a process-wide current figure shared by Streamlit sessions.
 _PLOT_LOCK = threading.RLock()
@@ -548,8 +548,16 @@ def stop_unless_deliveries_loaded(reference_results, evaluation_results):
     """Stop the script, with a message, unless both sides have deliveries.
 
     The input methods return no deliveries until data has been selected and
-    loaded without error.
+    loaded without error. Also stop if the app selected a recording by itself
+    during this run, as the user hasn't seen that selection yet.
     """
+    if _utilities.has_new_default():
+        st.warning(
+            "MetersetMap has just selected the only recording that it found. "
+            "Check the selection, then click Run Calculation again."
+        )
+        st.stop()
+
     missing = [
         side
         for side, results in (
@@ -712,6 +720,8 @@ def _warn_of_different_patients(reference_results, evaluation_results):
 
 
 def main():
+    _utilities.forget_new_defaults()
+
     st.write(
         """
         Tool to compare the MetersetMap between planned and delivery.

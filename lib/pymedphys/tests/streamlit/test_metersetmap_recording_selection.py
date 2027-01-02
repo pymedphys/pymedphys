@@ -116,7 +116,7 @@ def test_losing_one_recording_clears_only_that_side(load, remaining):
         app.run()
         assert app.markdown.values == ["none", "y"]
         (message,) = app.error.values
-        assert "can no longer be found" in message
+        assert "no longer matches the current list" in message
         assert not app.warning and not app.exception
 
     _choose(app, "reference", MORNING)
@@ -217,6 +217,38 @@ def test_run_calculation_never_selects_an_indexed_trf_by_itself(
     assert app.success.values == ["Compared 10 MU"]
 
 
+CALCULATION_APP = """
+import streamlit as st
+from pymedphys._streamlit.apps.metersetmap import _utilities
+from pymedphys._streamlit.apps.metersetmap.main import stop_unless_deliveries_loaded
+
+_utilities.forget_new_defaults()
+recordings = st.session_state["reference"]
+selected = _utilities.select_recordings(
+    "reference", recordings, patient_id="A", key="reference_widget"
+)
+results = {"deliveries": [recordings[item] for item in selected]}
+if st.button("Run Calculation"):
+    stop_unless_deliveries_loaded(results, results)
+    st.success("Compared " + ",".join(results["deliveries"]))
+"""
+
+
+def test_run_calculation_waits_for_the_user_to_see_a_default_selection(load):
+    app = load(CALCULATION_APP, reference={})
+    # The first recording arrives together with the click.
+    app.session_state["reference"] = {MORNING: "a"}
+    app.button[0].click().run()
+    assert app.multiselect[0].value == [MORNING]
+    assert not app.success
+    (message,) = app.warning.values
+    assert "click Run Calculation again" in message
+
+    app.button[0].click().run()
+    assert app.success.values == ["Compared a"]
+    assert not app.warning
+
+
 def test_labels_are_unique_and_keep_midnight_times():
     # MetersetMap is private and depends on pandas and Streamlit.
     pytest.importorskip("streamlit")
@@ -274,7 +306,7 @@ def test_run_calculation_never_uses_a_different_selection(tmp_path, load, event)
     app.button[0].click().run()
     assert not app.success
     (message,) = app.error.values
-    assert "can no longer be found" in message
+    assert "no longer matches the current list" in message
     assert str(tmp_path) not in message
 
 
@@ -318,7 +350,9 @@ def test_mosaiq_field_that_disappears_clears_the_selection(load, monkeypatch):
     app.session_state["fields"] = {101: 10, 102: 0}
     app.run()
     assert app.success.values == ["0 MU"]
-    assert "A selected field can no longer be found" in app.error.values[0]
+    assert (
+        "The field selection no longer matches the current list" in app.error.values[0]
+    )
 
     # Listing the field again doesn't bring the selection back by itself.
     app.session_state["fields"] = {101: 10, 102: 5}

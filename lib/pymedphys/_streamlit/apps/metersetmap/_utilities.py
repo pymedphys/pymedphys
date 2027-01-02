@@ -37,6 +37,23 @@ def label_recordings(raw_timestamps, paths, timestamp_format):
     return dict(sorted(recordings.items(), reverse=True))
 
 
+_NEW_DEFAULT_KEY = "metersetmap_selected_by_default"
+
+
+def forget_new_defaults():
+    """Call at the start of each run of the app, before any selector."""
+    st.session_state[_NEW_DEFAULT_KEY] = False
+
+
+def has_new_default():
+    """Whether this run of the app selected a recording by itself.
+
+    A recording can appear in the same run as a click on "Run Calculation".
+    The user hasn't seen that selection yet.
+    """
+    return st.session_state.get(_NEW_DEFAULT_KEY, False)
+
+
 def select_recordings(
     label, recordings, *, patient_id, key, noun="recording", select_only=True
 ):
@@ -66,12 +83,13 @@ def select_recordings(
         What the error calls one of the recordings.
     select_only : bool, optional
         Start with a recording selected if it is the only one available.
+        See also ``has_new_default``.
 
     Returns
     -------
     list
-        The labels of the selected recordings. Empty if a selected
-        recording has gone.
+        The labels of the selected recordings. Empty if the selection
+        no longer matches the list.
     """
     state = st.session_state.setdefault(
         f"{key}_confirmed", {"paths": {}, "lost": set()}
@@ -92,18 +110,20 @@ def select_recordings(
     # Record an empty choice too. Otherwise a file that goes later could leave
     # one recording, which would be selected although nobody chose it.
     if patient_id not in confirmed and recordings:
-        confirmed[patient_id] = (
-            list(labels) if select_only and len(recordings) == 1 else []
-        )
+        confirmed[patient_id] = []
+        if select_only and len(recordings) == 1:
+            confirmed[patient_id] = list(labels)
+            st.session_state[_NEW_DEFAULT_KEY] = True
 
     if any(path not in labels for path in confirmed.get(patient_id, ())):
         lost.add(patient_id)
     if patient_id in lost:
         confirmed[patient_id] = []
         st.error(
-            f"A selected {noun} can no longer be found, so the whole "
-            "selection was cleared. Restore it, or choose another complete "
-            "record of the fraction, then select every part again."
+            f"The {noun} selection no longer matches the current list, so the "
+            "whole selection was cleared. Check the list and choose every part "
+            "of the fraction again. "
+            "If a part is missing, restore it or choose another complete record."
         )
 
     if not recordings:

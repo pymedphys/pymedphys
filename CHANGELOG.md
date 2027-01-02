@@ -109,6 +109,13 @@ scale of individual changes.**
   last stream in `xz -lv`.
   Check the total and each part of the fraction against the original
   delivery record. [PR #2778](https://github.com/pymedphys/pymedphys/pull/2778)
+- **Cut-off TRF logfiles.** Check the monitor units of earlier comparisons
+  in the MetersetMap app that used a TRF. If a file ended partway through a
+  row, as an interrupted copy can, 0.41.0 compared the part that was there,
+  without a message. One public recording of 853.2 MU, cut short, gave
+  618.1 MU. The app now refuses such a file. It can't recognise one that is
+  cut exactly between rows, so compare each part with the original delivery
+  record. [PR #2900](https://github.com/pymedphys/pymedphys/pull/2900)
 - **MetersetMap selections.** In 0.41.0 the iCOM and indexed TRF
   selectors could lose part of a selection, or swap a recording for
   another from the same second, without a message. This could happen if
@@ -827,9 +834,8 @@ stored as zeros count towards the mean.
   accept up to 512 MiB per uploaded or indexed TRF file. Streamlit can
   set a lower upload limit. If a file is refused, check its size and
   select a complete record of the fraction. MetersetMap now refuses a TRF
-  that ends partway through a row, as an interrupted copy can. Earlier
-  versions compared the part that was there, with too few monitor units.
-  Check the monitor units of earlier comparisons. Both apps read TRF headers
+  that ends partway through a row; see “Cut-off TRF logfiles” above. Both
+  apps read TRF headers
   and tables again. MetersetMap converts the supplied TRF, iCOM, Monaco
   TEL, and Mosaiq inputs again on each load. Reruns can take longer.
   MetersetMap and gamma calculations still use shared caches.

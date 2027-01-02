@@ -316,6 +316,8 @@ def _assert_calculation_asks_for(app_test, missing: str) -> None:
 
 def test_run_calculation_without_deliveries_asks_for_both():
     app_test = _load_file_upload_metersetmap()
+    # Each run forgets a default selection that an earlier run made.
+    app_test.session_state["metersetmap_selected_by_default"] = True
 
     utl.widget(app_test.button, "Run Calculation").click().run()
 

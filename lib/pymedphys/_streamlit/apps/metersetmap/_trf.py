@@ -257,8 +257,7 @@ def trf_input_method(  # pylint: disable = too-many-return-statements
     digests = []
     for number, path_or_binary in enumerate(selected_files, start=1):
         try:
-            header, table, digest = _read_trf(path_or_binary)
-            delivery = _delivery_from_table(table)
+            header, delivery, digest = _load_trf(path_or_binary)
         except _TrfInputError as error:
             st.error(
                 f"Cannot load TRF file {number} in this selection. {error}. "
@@ -347,6 +346,13 @@ def _delivery_from_table(table):
         raise _TrfInputError("The file is damaged or isn't a TRF logfile") from None
     except MemoryError:
         raise _TrfInputError("The server doesn't have enough memory") from None
+
+
+def _load_trf(path_or_binary):
+    # The decoded table can be much larger than the file. It goes when this
+    # returns, before the next file is read.
+    header, table, digest = _read_trf(path_or_binary)
+    return header, _delivery_from_table(table), digest
 
 
 def _read_trf(path_or_binary):

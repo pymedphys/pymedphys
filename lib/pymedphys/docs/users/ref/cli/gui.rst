@@ -222,13 +222,17 @@ tables of every selected file, about 15 to 40 times the size of the files.
 A 30 minute recording of 32 MB needed about 1 GB. Choose files that the
 server has the memory for, and lower ``server.maxUploadSize`` to suit it.
 
-If a file cannot be loaded, is damaged, ends partway through a row, or
-changes while it is read, the app reports its position in the selection and
-stops. A file that is cut exactly at the end of a row, or has lost whole
-rows, can't be recognised. Compare its size with the original's, and check
-the monitor units against the plan. Check access permissions too. Select a complete set of logs or another
-complete delivery source. Omitting part of a fraction can change the
-comparison.
+If the app detects that a file can't be read, decoded, or converted, ends
+partway through a row, or changed while it was read, it reports the file's
+position in the selection and stops. Check access permissions, then select a
+complete set of logs or another complete delivery source.
+
+Not every incomplete file can be detected. One that is cut exactly at the
+end of a row, or has lost whole rows, loads without a message. Compare the
+number of parts, and the monitor units that each one delivered, with the
+original delivery record, above all for a fraction that was interrupted.
+The planned total alone can't show that a record is complete. Omitting part
+of a fraction can change the comparison.
 
 Rechecking an updated delivery
 ------------------------------
@@ -281,8 +285,11 @@ order. Check the number of recordings on the report and verify the total
 monitor units against the source.
 
 MetersetMap looks for iCOM and indexed TRF recordings again each time the
-page updates. If a selected one is missing from that list, it clears the
-whole selection and shows an error until you choose again. It does the same
+page updates. If it finds only one, it selects it. If that happens as you
+click **Run Calculation**, it asks you to check the selection and click
+again. If a selected recording is missing from the updated list, or its
+label has changed, it clears the whole selection and shows an error until
+you choose every part of the fraction again. It does the same
 if a selected Mosaiq field is no longer listed with monitor units. If a file
 goes just before it is read, the comparison stops. Restore the recording or
 choose another complete record, then select every part again. Recordings
