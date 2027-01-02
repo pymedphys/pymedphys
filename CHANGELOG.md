@@ -931,13 +931,17 @@ stored as zeros count towards the mean.
   An empty name is now a request like any other. The command gives status 1,
   not 0, when it finds no plan or trial of the given name. `--list` tells a
   missing name from an empty one. An RT Structure Set or RT Plan whose plan
-  name can't be a DICOM label, because it is empty, missing, or contains a
-  backslash or a tab, takes its folder's number, such as `Folder 3`. So does a
-  plan whose name has a closing brace and more than 14 characters. Another
-  short text with a tab, such as a patient ID, stops the export. A file is
-  refused if a line has two statements, an object isn't complete, or an object
-  repeats a name with another value; some content was lost before. An RT Plan
-  from a plan with several machines takes each beam's own. If an earlier
+  name can't be a DICOM label, because it has more than 14 characters, is empty
+  or missing, or contains a backslash or a tab, takes its folder's number, such
+  as `Folder 3`. The RT Plan Name and the Structure Set Description then hold
+  the whole name, where DICOM allows it. A patient's comment that is too long
+  for a description is left out with a warning. Another text that DICOM can't
+  hold, such as a patient ID with a tab or a machine name of more than 16
+  characters, stops the export. A file is refused if a line has two statements,
+  an object isn't complete, an object repeats a name with another value, or
+  there is other content between two trials; some content was lost before. An
+  RT Plan from a plan with several machines takes each beam's own, and is
+  refused if two records of that machine differ. If an earlier
   export used an unexpected folder, verify the selected plan against the
   original before reusing it.
   [PR #2804](https://github.com/pymedphys/pymedphys/pull/2804),

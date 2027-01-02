@@ -55,9 +55,10 @@ from ._geometry import _patient_position
 from ._metadata import (
     _check_image_uids,
     _check_single_values,
-    _comment_on_one_line,
     _plan_label,
+    _plan_name,
     _series_uid,
+    _set_description,
     _set_study_attributes,
 )
 from .constants import (
@@ -78,14 +79,22 @@ def _positive(value) -> bool:
 
 
 def _beam_machine(machines, beam: dict) -> dict:
-    """Return the beam's machine from a plan that has one machine or several."""
+    """Return the beam's machine from a plan that has one machine or several.
+
+    The order of two records that differ must not decide the calibration.
+    """
     if isinstance(machines, dict):
         return machines
-    for machine in machines:
-        written = f"{machine.get('Name')}: {machine.get('VersionTimestamp')}"
-        if beam["MachineNameAndVersion"] == written:
-            return machine
-    raise ValueError("Missing Pinnacle machine calibration.")
+    matches = [
+        machine
+        for machine in machines
+        if isinstance(machine, dict)
+        and beam["MachineNameAndVersion"]
+        == f"{machine.get('Name')}: {machine.get('VersionTimestamp')}"
+    ]
+    if not matches or any(machine != matches[0] for machine in matches):
+        raise ValueError("Missing or inconsistent Pinnacle machine calibration.")
+    return matches[0]
 
 
 def _calibrated_energy(machine: dict, beam: dict) -> float:
@@ -390,8 +399,8 @@ def convert_plan(plan, export_path):
 
     label = _plan_label(plan)
     ds.RTPlanLabel = f"{label}.0"
-    ds.RTPlanName = label
-    ds.RTPlanDescription = _comment_on_one_line(patient_info)
+    ds.RTPlanName = _plan_name(plan, "LO") or label
+    _set_description(ds, "RTPlanDescription", plan)
     ds.RTPlanDate = ds.StudyDate
     ds.RTPlanTime = ds.StudyTime
 

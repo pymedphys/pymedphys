@@ -383,6 +383,14 @@ def test_a_comment_or_another_assignment_on_the_same_line(tmp_path):
         # A name that an object repeats.
         'Trial ={\n  Name = "A";\n  Name = "B";\n};\n',
         "Trial ={\n  Dose ={\n    A = 1;\n  };\n  Dose ={\n    A = 1;\n  };\n};\n",
+        'Trial ={\n  A}B = "1";\n  A}B = "2";\n};\n',
+        'Trial ={\n  }A = "SYNTHETIC";\n};\n',
+        # Content between two trials, which would be lost.
+        "Trial ={\n  A = 1;\n};\nPoi ={\n  A = 2;\n};\nTrial ={\n  A = 3;\n};\n",
+        # Values that aren't YAML errors, and far too many levels.
+        "Trial ={\n  Other = !!int SYNTHETIC;\n};\n",
+        "Trial ={\n  Other = 2018-13-45;\n};\n",
+        "A ={\n" * 101 + "};\n" * 101,
     ],
 )
 def test_a_layout_that_would_lose_something_is_refused(tmp_path, written):
